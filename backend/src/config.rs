@@ -81,6 +81,7 @@ pub struct AppConfig {
     pub server: ServerConfig,
     pub database_url: String,
     pub discuz_schema: String,
+    pub database_pool_max_size: u32,
     pub media: Arc<MediaConfig>,
     pub link_previews: Arc<LinkPreviewConfig>,
     pub avatars: Option<Arc<DiscuzAvatarConfig>>,
@@ -102,6 +103,7 @@ pub struct AppConfig {
 pub struct ConfigFile {
     server: ServerSettings,
     discuz: DiscuzSettings,
+    database: DatabaseSettings,
     media: MediaSettings,
     auth: AuthSettings,
     group_chat: GroupChatSettings,
@@ -126,6 +128,11 @@ struct ServerSettings {
 #[serde(default, deny_unknown_fields)]
 struct DiscuzSettings {
     schema: Option<String>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct DatabaseSettings {
+    pool_max_size: Option<toml::Value>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -277,6 +284,7 @@ impl AppConfig {
         let ConfigFile {
             server,
             discuz,
+            database,
             media,
             auth,
             group_chat,
@@ -437,6 +445,15 @@ impl AppConfig {
         .filter(|days| (1..=365).contains(days))
         .unwrap_or_else(|| panic!("LIST_SYNC_RETENTION_DAYS must be an integer from 1 to 365"))
             as u32;
+        let database_pool_max_size = match env("DATABASE_POOL_MAX_SIZE") {
+            Some(value) => value.parse::<u32>().ok(),
+            None => match database.pool_max_size {
+                Some(value) => value.as_integer().and_then(|n| u32::try_from(n).ok()),
+                None => Some(10),
+            },
+        }
+        .filter(|size| *size > 0)
+        .expect("DATABASE_POOL_MAX_SIZE must be an integer from 1 to 4294967295");
         Self {
             server: ServerConfig {
                 app_addr: socket(
@@ -456,6 +473,7 @@ impl AppConfig {
                 discuz.schema.as_deref().unwrap_or(DEFAULT_DISCUZ_SCHEMA),
             )
             .unwrap_or_else(|error| panic!("{error}")),
+            database_pool_max_size,
             media: Arc::new(MediaConfig {
                 bucket: required(env("S3_BUCKET_NAME").or(media.bucket), "S3_BUCKET_NAME"),
                 attachment_prefix: env("ATTACHMENTS_PREFIX")
@@ -558,6 +576,45 @@ mod tests {
     }
     fn parse(raw: &str) -> ConfigFile {
         toml::from_str(raw).unwrap()
+    }
+
+    #[test]
+    fn database_pool_size_uses_environment_then_file_then_default() {
+        let mut values = base();
+        assert_eq!(
+            AppConfig::resolve(ConfigFile::default(), env(&values), false).database_pool_max_size,
+            10
+        );
+        let file = || parse("[database]\npool_max_size = 20\n");
+        assert_eq!(
+            AppConfig::resolve(file(), env(&values), false).database_pool_max_size,
+            20
+        );
+        values.push(("DATABASE_POOL_MAX_SIZE", "32"));
+        // An environment override must also replace an invalid file value.
+        let file = parse("[database]\npool_max_size = 'invalid'\n");
+        assert_eq!(
+            AppConfig::resolve(file, env(&values), false).database_pool_max_size,
+            32
+        );
+    }
+
+    #[test]
+    fn database_pool_size_rejects_invalid_values() {
+        for value in ["", "0", "-1", "4294967296", "1.5", "invalid"] {
+            let mut values = base();
+            values.push(("DATABASE_POOL_MAX_SIZE", value));
+            assert!(std::panic::catch_unwind(|| {
+                AppConfig::resolve(ConfigFile::default(), env(&values), false)
+            })
+            .is_err());
+        }
+        for value in ["0", "-1", "4294967296", "1.5", "'20'", "true", "[]"] {
+            let file = parse(&format!("[database]\npool_max_size = {value}\n"));
+            assert!(
+                std::panic::catch_unwind(|| AppConfig::resolve(file, env(&base()), false)).is_err()
+            );
+        }
     }
 
     #[test]

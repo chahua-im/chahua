@@ -11,6 +11,11 @@
 # [discuz]
 # schema = "discuz"
 
+# [database]
+# Maximum connections per backend process (positive u32; default 10).
+# DATABASE_POOL_MAX_SIZE overrides this value. Restart to apply.
+# pool_max_size = 10
+
 # [logging]
 # format = "json"
 # filter = "info"

@@ -94,6 +94,7 @@ async fn main() {
 
     // TODO: consider deadpool for pool
     let pool = DbPool::builder()
+        .max_size(config.database_pool_max_size)
         .event_handler(Box::new(metrics.pool_events()))
         .connection_customizer(Box::new(metrics::queries::QueryConnectionCustomizer::new(
             metrics.queries.clone(),
