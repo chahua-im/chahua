@@ -217,7 +217,9 @@ async fn list_sync_dependency_shared_avatar_scope_and_identity() {
 
 #[tokio::test]
 async fn list_sync_dependency_projection_and_thread_lifecycle() {
-    use crate::{dto::messages::ListMessagesQuery, services::api::chats::messages::get_messages};
+    use crate::{
+        dto::messages::ListMessagesQuery, services::api::chats::messages::get_messages_with_deps,
+    };
     let Some(fixture) = SyncFixture::new() else {
         return;
     };
@@ -246,7 +248,7 @@ async fn list_sync_dependency_projection_and_thread_lifecycle() {
         conn.batch_execute(sql).unwrap();
         let page = delta(&deps, &mut conn, UID, &mut token, &mut map, &[10], &[(101,false)]).await;
         assert_eq!(array(&page, "chats").len(), 1, "{sql}");
-        let history = get_messages(UID, 10, ListMessagesQuery { before: None, around: None, after: None, max: None, thread_id: None }, &mut conn, &deps.media, &deps.avatars).await.unwrap();
+        let history = get_messages_with_deps(UID, 10, ListMessagesQuery { before: None, around: None, after: None, max: None, thread_id: None }, &mut conn, &deps.media, &deps.avatars).await.unwrap();
         let selected = history.messages.iter().find(|m| m.id == 110).unwrap();
         assert_eq!(array(&page, "latestMessages")[0], serde_json::to_value(selected).unwrap(), "{sql}");
     }

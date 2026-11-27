@@ -19,7 +19,7 @@ use crate::{
     errors::AppError,
     rpc::session::MAX_FRAME_BYTES,
     schema::group_membership,
-    services::{api::chats::messages::get_messages, sync_projection::check_projection},
+    services::{api::chats::messages::get_messages_with_deps, sync_projection::check_projection},
 };
 
 use super::{Advance, ReplayService, SyncSubscription};
@@ -238,7 +238,7 @@ impl SyncDriver {
                     let page = if matches!(advance, Advance::Revoked) {
                         None
                     } else {
-                        let page = futures::executor::block_on(get_messages(
+                        let page = futures::executor::block_on(get_messages_with_deps(
                             uid,
                             chat_id,
                             ListMessagesQuery {

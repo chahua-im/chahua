@@ -19,100 +19,28 @@ use crate::dto::ws::{
     ServerWsMessage,
 };
 use crate::errors::AppError;
-use crate::metrics::Metrics;
 use crate::models::{FriendRequest, FriendRequestStatus};
 use crate::services::{
     api::users::build_member_summary_map,
     authentication::Principal,
     authz::{Action as AuthzAction, AuthorizationService},
     avatars::AvatarService,
-    media::MediaStore,
     presence::PresenceSnapshotService,
-    privacy_exceptions,
-    push::PushService,
-    read_receipts,
-    social::{self, CreateRequestOutcome, FriendRequestServiceDeps, ResolveOutcome},
+    privacy_exceptions, read_receipts,
+    social::{self, CreateRequestOutcome, ResolveOutcome, SocialService},
     user::lookup_user_profiles,
     ws_registry::ConnectionRegistry,
 };
-use crate::utils::ids::IdGen;
 
 const MAX_FRIEND_REQUEST_MESSAGE_CHARS: usize = 200;
 const MAX_FRIEND_VERIFICATION_QUESTION_CHARS: usize = 100;
 
-pub struct CreateFriendRequestDeps<'a> {
-    pub authz_service: &'a Arc<AuthorizationService>,
-    pub avatars: &'a Arc<AvatarService>,
-    pub id_gen: &'a Arc<IdGen>,
-    pub media: &'a MediaStore,
-    pub metrics: &'a Arc<Metrics>,
-    pub ws_registry: &'a Arc<ConnectionRegistry>,
-    pub presence_service: &'a Arc<PresenceSnapshotService>,
-    pub push_service: &'a Arc<PushService>,
-}
-
-impl CreateFriendRequestDeps<'_> {
-    fn social(&self) -> FriendRequestServiceDeps<'_> {
-        FriendRequestServiceDeps {
-            id_gen: self.id_gen,
-            media: self.media,
-            avatars: self.avatars,
-            metrics: self.metrics,
-            ws_registry: self.ws_registry,
-            presence_service: self.presence_service,
-            push_service: self.push_service,
-        }
-    }
-}
-
-pub struct AcceptFriendRequestDeps<'a> {
-    pub authz_service: &'a Arc<AuthorizationService>,
-    pub avatars: &'a Arc<AvatarService>,
-    pub id_gen: &'a Arc<IdGen>,
-    pub media: &'a MediaStore,
-    pub metrics: &'a Arc<Metrics>,
-    pub ws_registry: &'a Arc<ConnectionRegistry>,
-    pub presence_service: &'a Arc<PresenceSnapshotService>,
-    pub push_service: &'a Arc<PushService>,
-}
-
-impl AcceptFriendRequestDeps<'_> {
-    fn social(&self) -> FriendRequestServiceDeps<'_> {
-        FriendRequestServiceDeps {
-            id_gen: self.id_gen,
-            media: self.media,
-            avatars: self.avatars,
-            metrics: self.metrics,
-            ws_registry: self.ws_registry,
-            presence_service: self.presence_service,
-            push_service: self.push_service,
-        }
-    }
-}
-
-pub struct RejectFriendRequestDeps<'a> {
-    pub authz_service: &'a Arc<AuthorizationService>,
-    pub avatars: &'a Arc<AvatarService>,
-    pub id_gen: &'a Arc<IdGen>,
-    pub media: &'a MediaStore,
-    pub metrics: &'a Arc<Metrics>,
-    pub ws_registry: &'a Arc<ConnectionRegistry>,
-    pub presence_service: &'a Arc<PresenceSnapshotService>,
-    pub push_service: &'a Arc<PushService>,
-}
-
-impl RejectFriendRequestDeps<'_> {
-    fn social(&self) -> FriendRequestServiceDeps<'_> {
-        FriendRequestServiceDeps {
-            id_gen: self.id_gen,
-            media: self.media,
-            avatars: self.avatars,
-            metrics: self.metrics,
-            ws_registry: self.ws_registry,
-            presence_service: self.presence_service,
-            push_service: self.push_service,
-        }
-    }
+pub struct FriendsService {
+    authz_service: Arc<AuthorizationService>,
+    avatars: Arc<AvatarService>,
+    ws_registry: Arc<ConnectionRegistry>,
+    presence_service: Arc<PresenceSnapshotService>,
+    social: Arc<SocialService>,
 }
 
 pub enum CreateFriendRequestResult {
@@ -212,417 +140,478 @@ fn build_request_responses(
         .collect())
 }
 
-pub async fn get_friends(
-    principal: Principal,
-    conn: &mut PgConnection,
-    authz_service: &AuthorizationService,
-    avatars: &AvatarService,
-) -> Result<ListFriendsResponse, AppError> {
-    let uid =
-        principal.require_user_action(conn, authz_service, AuthzAction::OnBehalfOfSocialRead)?;
-    let friends = social::list_friends_with_since(conn, uid)?;
-    let uids: Vec<i32> = friends.iter().map(|(uid, _)| *uid).collect();
-    let summaries = build_member_summary_map(conn, avatars, &uids)?;
-    let friends = friends
-        .into_iter()
-        .filter_map(|(uid, since)| {
-            summaries.get(&uid).map(|user| FriendResponse {
-                user: user.clone(),
-                since,
-            })
-        })
-        .collect();
-    Ok(ListFriendsResponse { friends })
-}
-
-pub async fn get_friend_relationship(
-    principal: Principal,
-    peer_uid: i32,
-    conn: &mut PgConnection,
-    authz_service: &AuthorizationService,
-) -> Result<FriendRelationshipResponse, AppError> {
-    let uid =
-        principal.require_user_action(conn, authz_service, AuthzAction::OnBehalfOfSocialRead)?;
-    if peer_uid <= 0 || peer_uid == uid {
-        return Err(AppError::BadRequest("Peer UID is invalid"));
-    }
-    let relationship = social::peer_relationships(conn, uid, &[peer_uid])?
-        .remove(&peer_uid)
-        .expect("peer_relationships includes every requested peer");
-    let is_friend = relationship.friends_since.is_some();
-    let has_pending_outgoing_request = relationship
-        .pending_request
-        .is_some_and(|(_, uid_is_sender, _)| uid_is_sender);
-    Ok(FriendRelationshipResponse {
-        peer_uid,
-        is_friend,
-        dm_chat_id: relationship.dm_chat_id,
-        blocking: relationship.blocking,
-        blocked_by: relationship.blocked_by,
-        can_dm: is_friend && !relationship.blocking && !relationship.blocked_by,
-        has_pending_outgoing_request,
-    })
-}
-
-pub async fn delete_friend(
-    principal: Principal,
-    other: i32,
-    conn: &mut PgConnection,
-    authz_service: &AuthorizationService,
-    presence_service: &PresenceSnapshotService,
-    ws_registry: &Arc<ConnectionRegistry>,
-) -> Result<(), AppError> {
-    let uid =
-        principal.require_user_action(conn, authz_service, AuthzAction::OnBehalfOfSocialWrite)?;
-    if !social::remove_friendship(conn, uid, other)? {
-        return Err(AppError::NotFound("Friendship not found"));
-    }
-    presence_service.pair_policy_changed(uid, other);
-    read_receipts::broadcast_pair_privacy_changed(conn, ws_registry, uid, other)?;
-    ws_registry.broadcast_to_uids(
-        &[uid, other],
-        Arc::new(ServerWsMessage::FriendshipRemoved(
-            FriendshipRemovedPayload { actor_uid: uid },
-        )),
-    );
-    Ok(())
-}
-
-pub async fn create_friend_request(
-    principal: Principal,
-    body: CreateFriendRequestBody,
-    conn: &mut PgConnection,
-    deps: CreateFriendRequestDeps<'_>,
-) -> Result<CreateFriendRequestResult, AppError> {
-    let uid = principal.require_user_action(
-        conn,
-        deps.authz_service,
-        AuthzAction::OnBehalfOfSocialWrite,
-    )?;
-    validate_friend_request_message(body.message.as_deref())?;
-    let target_profiles = lookup_user_profiles(conn, &[body.to_uid])?;
-    if !target_profiles.contains_key(&body.to_uid) {
-        return Err(AppError::NotFound("User not found"));
-    }
-    match social::create_friend_request(conn, deps.social(), uid, body.to_uid, body.message).await?
-    {
-        CreateRequestOutcome::Created { request } => {
-            deps.ws_registry.broadcast_to_uids(
-                &[request.to_uid],
-                Arc::new(ServerWsMessage::FriendRequestReceived(
-                    FriendRequestReceivedPayload { from_uid: uid },
-                )),
-            );
-            Ok(CreateFriendRequestResult::Created(build_request_response(
-                conn,
-                deps.avatars,
-                &request,
-            )?))
+impl FriendsService {
+    pub(crate) fn new(
+        authz_service: Arc<AuthorizationService>,
+        avatars: Arc<AvatarService>,
+        ws_registry: Arc<ConnectionRegistry>,
+        presence_service: Arc<PresenceSnapshotService>,
+        social: Arc<SocialService>,
+    ) -> Self {
+        Self {
+            authz_service,
+            avatars,
+            ws_registry,
+            presence_service,
+            social,
         }
-        CreateRequestOutcome::AutoAccepted { request } => {
-            deps.ws_registry.broadcast_to_uids(
-                &[request.from_uid],
-                Arc::new(ServerWsMessage::FriendRequestResolved(
-                    FriendRequestResolvedPayload {
-                        request_id: request.id,
-                        status: FriendRequestStatus::Accepted,
-                        by_uid: uid,
-                    },
-                )),
-            );
-            Ok(CreateFriendRequestResult::AutoAccepted(
-                build_request_response(conn, deps.avatars, &request)?,
-            ))
-        }
-        CreateRequestOutcome::AlreadyPending => {
-            Err(AppError::Conflict("Friend request already pending"))
-        }
-        CreateRequestOutcome::AlreadyFriends => Err(AppError::Conflict("Already friends")),
     }
-}
 
-pub async fn count_pending_incoming_requests(
-    principal: Principal,
-    conn: &mut PgConnection,
-    authz_service: &AuthorizationService,
-) -> Result<PendingFriendRequestCountResponse, AppError> {
-    let uid =
-        principal.require_user_action(conn, authz_service, AuthzAction::OnBehalfOfSocialRead)?;
-    Ok(PendingFriendRequestCountResponse {
-        pending_incoming_count: social::count_pending_incoming_requests(conn, uid)?,
-    })
-}
-
-pub async fn list_friend_request_history(
-    principal: Principal,
-    query: ListFriendRequestsQuery,
-    conn: &mut PgConnection,
-    authz_service: &AuthorizationService,
-    avatars: &AvatarService,
-) -> Result<ListFriendRequestHistoryResponse, AppError> {
-    let uid =
-        principal.require_user_action(conn, authz_service, AuthzAction::OnBehalfOfSocialRead)?;
-    let rows = social::list_friend_request_history(conn, uid, query.archived)?;
-    let directions = rows
-        .iter()
-        .map(|row| {
-            if row.to_uid == uid {
-                FriendRequestDirection::Incoming
-            } else {
-                FriendRequestDirection::Outgoing
-            }
-        })
-        .collect::<Vec<_>>();
-    let requests = build_request_responses(conn, avatars, &rows)?
-        .into_iter()
-        .zip(directions)
-        .map(|(request, direction)| FriendRequestHistoryEntry { request, direction })
-        .collect();
-    Ok(ListFriendRequestHistoryResponse { requests })
-}
-
-pub async fn accept_friend_request(
-    principal: Principal,
-    request_id: i64,
-    conn: &mut PgConnection,
-    deps: AcceptFriendRequestDeps<'_>,
-) -> Result<FriendRequestResponse, AppError> {
-    let uid = principal.require_user_action(
-        conn,
-        deps.authz_service,
-        AuthzAction::OnBehalfOfSocialWrite,
-    )?;
-    let outcome =
-        social::resolve_friend_request(conn, deps.social(), uid, request_id, true).await?;
-    let request = outcome.request();
-    deps.ws_registry.broadcast_to_uids(
-        &[request.from_uid],
-        Arc::new(ServerWsMessage::FriendRequestResolved(
-            FriendRequestResolvedPayload {
-                request_id: request.id,
-                status: FriendRequestStatus::Accepted,
-                by_uid: uid,
-            },
-        )),
-    );
-    build_request_response(conn, deps.avatars, request)
-}
-
-pub async fn reject_friend_request(
-    principal: Principal,
-    request_id: i64,
-    conn: &mut PgConnection,
-    deps: RejectFriendRequestDeps<'_>,
-) -> Result<FriendRequestResponse, AppError> {
-    let uid = principal.require_user_action(
-        conn,
-        deps.authz_service,
-        AuthzAction::OnBehalfOfSocialWrite,
-    )?;
-    let outcome =
-        social::resolve_friend_request(conn, deps.social(), uid, request_id, false).await?;
-    let request = outcome.request();
-    deps.ws_registry.broadcast_to_uids(
-        &[request.from_uid],
-        Arc::new(ServerWsMessage::FriendRequestResolved(
-            FriendRequestResolvedPayload {
-                request_id: request.id,
-                status: FriendRequestStatus::Rejected,
-                by_uid: uid,
-            },
-        )),
-    );
-    if matches!(&outcome, ResolveOutcome::RejectedWhileFriends(_)) {
-        return Err(AppError::Conflict("You are already friends with this user"));
-    }
-    build_request_response(conn, deps.avatars, request)
-}
-
-pub async fn archive_friend_request(
-    principal: Principal,
-    request_id: i64,
-    conn: &mut PgConnection,
-    authz_service: &AuthorizationService,
-) -> Result<(), AppError> {
-    let uid =
-        principal.require_user_action(conn, authz_service, AuthzAction::OnBehalfOfSocialWrite)?;
-    social::archive_friend_request(conn, uid, request_id)
-}
-
-pub async fn get_my_friend_settings(
-    uid: i32,
-    conn: &mut PgConnection,
-) -> Result<FriendSettingsResponse, AppError> {
-    let (mode, question) = social::get_friend_settings(conn, uid)?;
-    Ok(FriendSettingsResponse { mode, question })
-}
-
-pub async fn update_my_friend_settings(
-    uid: i32,
-    body: UpdateFriendSettingsBody,
-    conn: &mut PgConnection,
-) -> Result<FriendSettingsResponse, AppError> {
-    validate_friend_verification_question(body.question.as_deref())?;
-    let (mode, question) = social::upsert_friend_settings(conn, uid, body.mode, body.question)?;
-    Ok(FriendSettingsResponse { mode, question })
-}
-
-pub async fn get_user_friend_add_info(
-    principal: Principal,
-    target_uid: i32,
-    conn: &mut PgConnection,
-    authz_service: &AuthorizationService,
-) -> Result<FriendAddInfoResponse, AppError> {
-    principal.require_user_action(conn, authz_service, AuthzAction::OnBehalfOfSocialRead)?;
-    let (mode, question) = social::get_friend_settings(conn, target_uid)?;
-    Ok(FriendAddInfoResponse { mode, question })
-}
-
-pub async fn get_my_presence_settings(
-    uid: i32,
-    conn: &mut PgConnection,
-) -> Result<PresenceSettingsResponse, AppError> {
-    let visibility = social::get_presence_settings(conn, uid)?;
-    Ok(PresenceSettingsResponse {
-        visibility,
-        exception_count: privacy_exceptions::count(conn, uid, PrivacyExceptionKind::Presence)?,
-    })
-}
-
-pub async fn update_my_presence_settings(
-    uid: i32,
-    body: UpdatePresenceSettingsBody,
-    conn: &mut PgConnection,
-    presence_service: &PresenceSnapshotService,
-) -> Result<PresenceSettingsResponse, AppError> {
-    let visibility = social::update_presence_settings(conn, uid, body.visibility)?;
-    presence_service.user_policy_changed(uid);
-    Ok(PresenceSettingsResponse {
-        visibility,
-        exception_count: privacy_exceptions::count(conn, uid, PrivacyExceptionKind::Presence)?,
-    })
-}
-
-pub async fn get_my_read_receipt_settings(
-    uid: i32,
-    conn: &mut PgConnection,
-) -> Result<ReadReceiptSettingsResponse, AppError> {
-    let visibility = social::get_read_receipt_settings(conn, uid)?;
-    Ok(ReadReceiptSettingsResponse {
-        visibility,
-        exception_count: privacy_exceptions::count(conn, uid, PrivacyExceptionKind::ReadReceipts)?,
-    })
-}
-
-pub async fn update_my_read_receipt_settings(
-    uid: i32,
-    body: UpdateReadReceiptSettingsBody,
-    conn: &mut PgConnection,
-    ws_registry: &Arc<ConnectionRegistry>,
-) -> Result<ReadReceiptSettingsResponse, AppError> {
-    let previous = social::get_read_receipt_settings(conn, uid)?;
-    let visibility = social::update_read_receipt_settings(conn, uid, body.visibility)?;
-    if previous != visibility {
-        read_receipts::broadcast_global_privacy_changed(conn, ws_registry, uid)?;
-    }
-    Ok(ReadReceiptSettingsResponse {
-        visibility,
-        exception_count: privacy_exceptions::count(conn, uid, PrivacyExceptionKind::ReadReceipts)?,
-    })
-}
-
-pub async fn get_friend_presence_settings(
-    uid: i32,
-    peer_uid: i32,
-    conn: &mut PgConnection,
-) -> Result<FriendPresenceSettingsResponse, AppError> {
-    validate_presence_friend_uid(uid, peer_uid)?;
-    Ok(FriendPresenceSettingsResponse {
-        override_value: social::get_friend_presence_settings(conn, uid, peer_uid)?,
-    })
-}
-
-pub async fn update_friend_presence_settings(
-    uid: i32,
-    peer_uid: i32,
-    body: UpdateFriendPresenceSettingsBody,
-    conn: &mut PgConnection,
-    presence_service: &PresenceSnapshotService,
-) -> Result<FriendPresenceSettingsResponse, AppError> {
-    validate_presence_friend_uid(uid, peer_uid)?;
-    let override_value =
-        social::update_friend_presence_settings(conn, uid, peer_uid, body.override_value)?;
-    presence_service.pair_policy_changed(uid, peer_uid);
-    Ok(FriendPresenceSettingsResponse { override_value })
-}
-
-pub async fn get_friend_read_receipt_settings(
-    uid: i32,
-    peer_uid: i32,
-    conn: &mut PgConnection,
-) -> Result<FriendReadReceiptSettingsResponse, AppError> {
-    validate_presence_friend_uid(uid, peer_uid)?;
-    Ok(FriendReadReceiptSettingsResponse {
-        override_value: social::get_friend_read_receipt_settings(conn, uid, peer_uid)?,
-    })
-}
-
-pub async fn update_friend_read_receipt_settings(
-    uid: i32,
-    peer_uid: i32,
-    body: UpdateFriendReadReceiptSettingsBody,
-    conn: &mut PgConnection,
-    ws_registry: &Arc<ConnectionRegistry>,
-) -> Result<FriendReadReceiptSettingsResponse, AppError> {
-    validate_presence_friend_uid(uid, peer_uid)?;
-    let previous = social::get_friend_read_receipt_settings(conn, uid, peer_uid)?;
-    let override_value =
-        social::update_friend_read_receipt_settings(conn, uid, peer_uid, body.override_value)?;
-    if previous != override_value {
-        read_receipts::broadcast_pair_privacy_changed(conn, ws_registry, uid, peer_uid)?;
-    }
-    Ok(FriendReadReceiptSettingsResponse { override_value })
-}
-
-pub async fn get_privacy_exceptions(
-    uid: i32,
-    kind: PrivacyExceptionKind,
-    conn: &mut PgConnection,
-    avatars: &AvatarService,
-) -> Result<PrivacyExceptionsResponse, AppError> {
-    let rows = privacy_exceptions::list(conn, uid, kind)?;
-    let uids: Vec<i32> = rows.iter().map(|(peer, _)| *peer).collect();
-    let mut summaries = build_member_summary_map(conn, avatars, &uids)?;
-    Ok(PrivacyExceptionsResponse {
-        exceptions: rows
+    pub async fn get_friends(
+        &self,
+        principal: Principal,
+        conn: &mut PgConnection,
+    ) -> Result<ListFriendsResponse, AppError> {
+        let uid = principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialRead,
+        )?;
+        let friends = social::list_friends_with_since(conn, uid)?;
+        let uids: Vec<i32> = friends.iter().map(|(uid, _)| *uid).collect();
+        let summaries = build_member_summary_map(conn, &self.avatars, &uids)?;
+        let friends = friends
             .into_iter()
-            .map(|(peer, share)| PrivacyException {
-                user: summaries
-                    .remove(&peer)
-                    .unwrap_or_else(|| missing_user_summary(peer)),
-                share,
+            .filter_map(|(uid, since)| {
+                summaries.get(&uid).map(|user| FriendResponse {
+                    user: user.clone(),
+                    since,
+                })
             })
-            .collect(),
-    })
-}
+            .collect();
+        Ok(ListFriendsResponse { friends })
+    }
 
-pub async fn clear_privacy_exceptions(
-    uid: i32,
-    kind: PrivacyExceptionKind,
-    conn: &mut PgConnection,
-    presence_service: &PresenceSnapshotService,
-    ws_registry: &Arc<ConnectionRegistry>,
-) -> Result<(), AppError> {
-    let peers = privacy_exceptions::clear(conn, uid, kind)?;
-    if !peers.is_empty() {
-        match kind {
-            PrivacyExceptionKind::Presence => presence_service.user_policy_changed(uid),
-            PrivacyExceptionKind::ReadReceipts => {
-                read_receipts::broadcast_privacy_changed_for_peers(conn, ws_registry, uid, &peers)?;
+    pub async fn get_friend_relationship(
+        &self,
+        principal: Principal,
+        peer_uid: i32,
+        conn: &mut PgConnection,
+    ) -> Result<FriendRelationshipResponse, AppError> {
+        let uid = principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialRead,
+        )?;
+        if peer_uid <= 0 || peer_uid == uid {
+            return Err(AppError::BadRequest("Peer UID is invalid"));
+        }
+        let relationship = social::peer_relationships(conn, uid, &[peer_uid])?
+            .remove(&peer_uid)
+            .expect("peer_relationships includes every requested peer");
+        let is_friend = relationship.friends_since.is_some();
+        let has_pending_outgoing_request = relationship
+            .pending_request
+            .is_some_and(|(_, uid_is_sender, _)| uid_is_sender);
+        Ok(FriendRelationshipResponse {
+            peer_uid,
+            is_friend,
+            dm_chat_id: relationship.dm_chat_id,
+            blocking: relationship.blocking,
+            blocked_by: relationship.blocked_by,
+            can_dm: is_friend && !relationship.blocking && !relationship.blocked_by,
+            has_pending_outgoing_request,
+        })
+    }
+
+    pub async fn delete_friend(
+        &self,
+        principal: Principal,
+        other: i32,
+        conn: &mut PgConnection,
+    ) -> Result<(), AppError> {
+        let uid = principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialWrite,
+        )?;
+        if !social::remove_friendship(conn, uid, other)? {
+            return Err(AppError::NotFound("Friendship not found"));
+        }
+        self.presence_service.pair_policy_changed(uid, other);
+        read_receipts::broadcast_pair_privacy_changed(conn, &self.ws_registry, uid, other)?;
+        self.ws_registry.broadcast_to_uids(
+            &[uid, other],
+            Arc::new(ServerWsMessage::FriendshipRemoved(
+                FriendshipRemovedPayload { actor_uid: uid },
+            )),
+        );
+        Ok(())
+    }
+
+    pub async fn create_friend_request(
+        &self,
+        principal: Principal,
+        body: CreateFriendRequestBody,
+        conn: &mut PgConnection,
+    ) -> Result<CreateFriendRequestResult, AppError> {
+        let uid = principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialWrite,
+        )?;
+        validate_friend_request_message(body.message.as_deref())?;
+        let target_profiles = lookup_user_profiles(conn, &[body.to_uid])?;
+        if !target_profiles.contains_key(&body.to_uid) {
+            return Err(AppError::NotFound("User not found"));
+        }
+        match self
+            .social
+            .create_friend_request(conn, uid, body.to_uid, body.message)
+            .await?
+        {
+            CreateRequestOutcome::Created { request } => {
+                self.ws_registry.broadcast_to_uids(
+                    &[request.to_uid],
+                    Arc::new(ServerWsMessage::FriendRequestReceived(
+                        FriendRequestReceivedPayload { from_uid: uid },
+                    )),
+                );
+                Ok(CreateFriendRequestResult::Created(build_request_response(
+                    conn,
+                    &self.avatars,
+                    &request,
+                )?))
             }
+            CreateRequestOutcome::AutoAccepted { request } => {
+                self.ws_registry.broadcast_to_uids(
+                    &[request.from_uid],
+                    Arc::new(ServerWsMessage::FriendRequestResolved(
+                        FriendRequestResolvedPayload {
+                            request_id: request.id,
+                            status: FriendRequestStatus::Accepted,
+                            by_uid: uid,
+                        },
+                    )),
+                );
+                Ok(CreateFriendRequestResult::AutoAccepted(
+                    build_request_response(conn, &self.avatars, &request)?,
+                ))
+            }
+            CreateRequestOutcome::AlreadyPending => {
+                Err(AppError::Conflict("Friend request already pending"))
+            }
+            CreateRequestOutcome::AlreadyFriends => Err(AppError::Conflict("Already friends")),
         }
     }
-    Ok(())
+
+    pub async fn count_pending_incoming_requests(
+        &self,
+        principal: Principal,
+        conn: &mut PgConnection,
+    ) -> Result<PendingFriendRequestCountResponse, AppError> {
+        let uid = principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialRead,
+        )?;
+        Ok(PendingFriendRequestCountResponse {
+            pending_incoming_count: social::count_pending_incoming_requests(conn, uid)?,
+        })
+    }
+
+    pub async fn list_friend_request_history(
+        &self,
+        principal: Principal,
+        query: ListFriendRequestsQuery,
+        conn: &mut PgConnection,
+    ) -> Result<ListFriendRequestHistoryResponse, AppError> {
+        let uid = principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialRead,
+        )?;
+        let rows = social::list_friend_request_history(conn, uid, query.archived)?;
+        let directions = rows
+            .iter()
+            .map(|row| {
+                if row.to_uid == uid {
+                    FriendRequestDirection::Incoming
+                } else {
+                    FriendRequestDirection::Outgoing
+                }
+            })
+            .collect::<Vec<_>>();
+        let requests = build_request_responses(conn, &self.avatars, &rows)?
+            .into_iter()
+            .zip(directions)
+            .map(|(request, direction)| FriendRequestHistoryEntry { request, direction })
+            .collect();
+        Ok(ListFriendRequestHistoryResponse { requests })
+    }
+
+    pub async fn accept_friend_request(
+        &self,
+        principal: Principal,
+        request_id: i64,
+        conn: &mut PgConnection,
+    ) -> Result<FriendRequestResponse, AppError> {
+        let uid = principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialWrite,
+        )?;
+        let outcome = self
+            .social
+            .resolve_friend_request(conn, uid, request_id, true)
+            .await?;
+        let request = outcome.request();
+        self.ws_registry.broadcast_to_uids(
+            &[request.from_uid],
+            Arc::new(ServerWsMessage::FriendRequestResolved(
+                FriendRequestResolvedPayload {
+                    request_id: request.id,
+                    status: FriendRequestStatus::Accepted,
+                    by_uid: uid,
+                },
+            )),
+        );
+        build_request_response(conn, &self.avatars, request)
+    }
+
+    pub async fn reject_friend_request(
+        &self,
+        principal: Principal,
+        request_id: i64,
+        conn: &mut PgConnection,
+    ) -> Result<FriendRequestResponse, AppError> {
+        let uid = principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialWrite,
+        )?;
+        let outcome = self
+            .social
+            .resolve_friend_request(conn, uid, request_id, false)
+            .await?;
+        let request = outcome.request();
+        self.ws_registry.broadcast_to_uids(
+            &[request.from_uid],
+            Arc::new(ServerWsMessage::FriendRequestResolved(
+                FriendRequestResolvedPayload {
+                    request_id: request.id,
+                    status: FriendRequestStatus::Rejected,
+                    by_uid: uid,
+                },
+            )),
+        );
+        if matches!(&outcome, ResolveOutcome::RejectedWhileFriends(_)) {
+            return Err(AppError::Conflict("You are already friends with this user"));
+        }
+        build_request_response(conn, &self.avatars, request)
+    }
+
+    pub async fn archive_friend_request(
+        &self,
+        principal: Principal,
+        request_id: i64,
+        conn: &mut PgConnection,
+    ) -> Result<(), AppError> {
+        let uid = principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialWrite,
+        )?;
+        social::archive_friend_request(conn, uid, request_id)
+    }
+
+    pub async fn get_my_friend_settings(
+        &self,
+        uid: i32,
+        conn: &mut PgConnection,
+    ) -> Result<FriendSettingsResponse, AppError> {
+        let (mode, question) = social::get_friend_settings(conn, uid)?;
+        Ok(FriendSettingsResponse { mode, question })
+    }
+
+    pub async fn update_my_friend_settings(
+        &self,
+        uid: i32,
+        body: UpdateFriendSettingsBody,
+        conn: &mut PgConnection,
+    ) -> Result<FriendSettingsResponse, AppError> {
+        validate_friend_verification_question(body.question.as_deref())?;
+        let (mode, question) = social::upsert_friend_settings(conn, uid, body.mode, body.question)?;
+        Ok(FriendSettingsResponse { mode, question })
+    }
+
+    pub async fn get_user_friend_add_info(
+        &self,
+        principal: Principal,
+        target_uid: i32,
+        conn: &mut PgConnection,
+    ) -> Result<FriendAddInfoResponse, AppError> {
+        principal.require_user_action(
+            conn,
+            &self.authz_service,
+            AuthzAction::OnBehalfOfSocialRead,
+        )?;
+        let (mode, question) = social::get_friend_settings(conn, target_uid)?;
+        Ok(FriendAddInfoResponse { mode, question })
+    }
+
+    pub async fn get_my_presence_settings(
+        &self,
+        uid: i32,
+        conn: &mut PgConnection,
+    ) -> Result<PresenceSettingsResponse, AppError> {
+        let visibility = social::get_presence_settings(conn, uid)?;
+        Ok(PresenceSettingsResponse {
+            visibility,
+            exception_count: privacy_exceptions::count(conn, uid, PrivacyExceptionKind::Presence)?,
+        })
+    }
+
+    pub async fn update_my_presence_settings(
+        &self,
+        uid: i32,
+        body: UpdatePresenceSettingsBody,
+        conn: &mut PgConnection,
+    ) -> Result<PresenceSettingsResponse, AppError> {
+        let visibility = social::update_presence_settings(conn, uid, body.visibility)?;
+        self.presence_service.user_policy_changed(uid);
+        Ok(PresenceSettingsResponse {
+            visibility,
+            exception_count: privacy_exceptions::count(conn, uid, PrivacyExceptionKind::Presence)?,
+        })
+    }
+
+    pub async fn get_my_read_receipt_settings(
+        &self,
+        uid: i32,
+        conn: &mut PgConnection,
+    ) -> Result<ReadReceiptSettingsResponse, AppError> {
+        let visibility = social::get_read_receipt_settings(conn, uid)?;
+        Ok(ReadReceiptSettingsResponse {
+            visibility,
+            exception_count: privacy_exceptions::count(
+                conn,
+                uid,
+                PrivacyExceptionKind::ReadReceipts,
+            )?,
+        })
+    }
+
+    pub async fn update_my_read_receipt_settings(
+        &self,
+        uid: i32,
+        body: UpdateReadReceiptSettingsBody,
+        conn: &mut PgConnection,
+    ) -> Result<ReadReceiptSettingsResponse, AppError> {
+        let previous = social::get_read_receipt_settings(conn, uid)?;
+        let visibility = social::update_read_receipt_settings(conn, uid, body.visibility)?;
+        if previous != visibility {
+            read_receipts::broadcast_global_privacy_changed(conn, &self.ws_registry, uid)?;
+        }
+        Ok(ReadReceiptSettingsResponse {
+            visibility,
+            exception_count: privacy_exceptions::count(
+                conn,
+                uid,
+                PrivacyExceptionKind::ReadReceipts,
+            )?,
+        })
+    }
+
+    pub async fn get_friend_presence_settings(
+        &self,
+        uid: i32,
+        peer_uid: i32,
+        conn: &mut PgConnection,
+    ) -> Result<FriendPresenceSettingsResponse, AppError> {
+        validate_presence_friend_uid(uid, peer_uid)?;
+        Ok(FriendPresenceSettingsResponse {
+            override_value: social::get_friend_presence_settings(conn, uid, peer_uid)?,
+        })
+    }
+
+    pub async fn update_friend_presence_settings(
+        &self,
+        uid: i32,
+        peer_uid: i32,
+        body: UpdateFriendPresenceSettingsBody,
+        conn: &mut PgConnection,
+    ) -> Result<FriendPresenceSettingsResponse, AppError> {
+        validate_presence_friend_uid(uid, peer_uid)?;
+        let override_value =
+            social::update_friend_presence_settings(conn, uid, peer_uid, body.override_value)?;
+        self.presence_service.pair_policy_changed(uid, peer_uid);
+        Ok(FriendPresenceSettingsResponse { override_value })
+    }
+
+    pub async fn get_friend_read_receipt_settings(
+        &self,
+        uid: i32,
+        peer_uid: i32,
+        conn: &mut PgConnection,
+    ) -> Result<FriendReadReceiptSettingsResponse, AppError> {
+        validate_presence_friend_uid(uid, peer_uid)?;
+        Ok(FriendReadReceiptSettingsResponse {
+            override_value: social::get_friend_read_receipt_settings(conn, uid, peer_uid)?,
+        })
+    }
+
+    pub async fn update_friend_read_receipt_settings(
+        &self,
+        uid: i32,
+        peer_uid: i32,
+        body: UpdateFriendReadReceiptSettingsBody,
+        conn: &mut PgConnection,
+    ) -> Result<FriendReadReceiptSettingsResponse, AppError> {
+        validate_presence_friend_uid(uid, peer_uid)?;
+        let previous = social::get_friend_read_receipt_settings(conn, uid, peer_uid)?;
+        let override_value =
+            social::update_friend_read_receipt_settings(conn, uid, peer_uid, body.override_value)?;
+        if previous != override_value {
+            read_receipts::broadcast_pair_privacy_changed(conn, &self.ws_registry, uid, peer_uid)?;
+        }
+        Ok(FriendReadReceiptSettingsResponse { override_value })
+    }
+
+    pub async fn get_privacy_exceptions(
+        &self,
+        uid: i32,
+        kind: PrivacyExceptionKind,
+        conn: &mut PgConnection,
+    ) -> Result<PrivacyExceptionsResponse, AppError> {
+        let rows = privacy_exceptions::list(conn, uid, kind)?;
+        let uids: Vec<i32> = rows.iter().map(|(peer, _)| *peer).collect();
+        let mut summaries = build_member_summary_map(conn, &self.avatars, &uids)?;
+        Ok(PrivacyExceptionsResponse {
+            exceptions: rows
+                .into_iter()
+                .map(|(peer, share)| PrivacyException {
+                    user: summaries
+                        .remove(&peer)
+                        .unwrap_or_else(|| missing_user_summary(peer)),
+                    share,
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn clear_privacy_exceptions(
+        &self,
+        uid: i32,
+        kind: PrivacyExceptionKind,
+        conn: &mut PgConnection,
+    ) -> Result<(), AppError> {
+        let peers = privacy_exceptions::clear(conn, uid, kind)?;
+        if !peers.is_empty() {
+            match kind {
+                PrivacyExceptionKind::Presence => self.presence_service.user_policy_changed(uid),
+                PrivacyExceptionKind::ReadReceipts => {
+                    read_receipts::broadcast_privacy_changed_for_peers(
+                        conn,
+                        &self.ws_registry,
+                        uid,
+                        &peers,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

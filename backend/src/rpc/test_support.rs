@@ -6,8 +6,7 @@ use std::sync::Arc;
 
 use diesel::{connection::SimpleConnection, prelude::*, r2d2::ConnectionManager};
 
-use super::{RpcServiceHandles, RpcServices};
-use crate::{config::AppConfig, metrics::Metrics, services, state::DbPool};
+use crate::{config::AppConfig, metrics::Metrics, state::DbPool, AppState};
 
 struct IsolatedTables(Arc<crate::metrics::queries::QueryMetrics>);
 
@@ -78,7 +77,7 @@ impl diesel::r2d2::CustomizeConnection<PgConnection, diesel::r2d2::Error> for Is
 /// Requires the normally migrated and bootstrap-seeded isolated smoke DB.
 /// The single retained connection keeps temporary tables consistent across
 /// service calls; concurrency/admission tests use explicit operation barriers.
-pub(crate) async fn services() -> Option<RpcServices> {
+pub(crate) async fn services() -> Option<AppState> {
     let Ok(database_url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
         eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
         return None;
@@ -92,65 +91,9 @@ pub(crate) async fn services() -> Option<RpcServices> {
         .connection_customizer(Box::new(IsolatedTables(metrics.queries.clone())))
         .build(ConnectionManager::<PgConnection>::new(database_url))
         .expect("connect isolated RPC test tables");
-    let ws_registry = Arc::new(services::ws_registry::ConnectionRegistry::new(
-        metrics.ws.clone(),
-    ));
-    let unread_service = Arc::new(services::unread::UnreadService::new());
-    let client_tracking = services::client_tracking::ClientTrackingService::start(
-        db.clone(),
-        metrics.client_tracking.clone(),
-    );
-    let presence_service = Arc::new(services::presence::PresenceSnapshotService::new(
-        db.clone(),
-        ws_registry.clone(),
-        metrics.presence.clone(),
-        client_tracking.last_seen.clone(),
-    ));
-    let media = crate::build_media_store(&config).await;
-    let avatars = Arc::new(services::avatars::AvatarService::new(
-        config.avatars.clone(),
-        metrics.avatars.clone(),
-    ));
-    let link_previews = services::link_previews::LinkPreviewService::start(
-        db.clone(),
-        media.clone(),
-        avatars.clone(),
-        ws_registry.clone(),
-        config.link_previews.clone(),
-    );
-    Some(RpcServices::new(RpcServiceHandles {
-        db: db.clone(),
-        id_gen: Arc::new(crate::utils::ids::new_generator(config.node_id)),
-        media,
-        avatars,
-        link_previews,
-        authz_service: services::authz::AuthorizationService::start(),
-        ws_registry: ws_registry.clone(),
-        presence_service,
-        push_service: services::push::PushService::start(
-            db.clone(),
-            ws_registry.clone(),
-            metrics.push.clone(),
-            unread_service.clone(),
-            config
-                .push
-                .clone()
-                .expect("push configuration for RPC services"),
-        ),
-        unread_service,
-        client_tracking,
-        background_service: services::background::BackgroundService::start(
-            db,
-            ws_registry,
-            metrics.background.clone(),
-            None,
-        ),
-        message_search: None,
-        auth_token_service: Arc::new(services::auth_token::AuthTokenService::new(
-            &config.auth.jwt_signing_key,
-        )),
-        token_generation: services::token_generation::TokenGenerationService::start(),
-        metrics,
-        config,
-    }))
+    let push_config = config
+        .push
+        .clone()
+        .expect("push configuration for RPC services");
+    Some(crate::bootstrap::build_app_state(db, config, metrics, push_config, None).await)
 }

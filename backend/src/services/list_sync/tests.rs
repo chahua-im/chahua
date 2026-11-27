@@ -384,7 +384,9 @@ async fn list_sync_whole_positions_bound_hydration_not_backlog() {
 
 #[tokio::test]
 async fn list_sync_projection_matches_legacy_and_history_with_hidden_tail_and_mixed_threads() {
-    use crate::{dto::messages::ListMessagesQuery, services::api::chats::messages::get_messages};
+    use crate::{
+        dto::messages::ListMessagesQuery, services::api::chats::messages::get_messages_with_deps,
+    };
     let Some(fixture) = SyncFixture::new() else {
         return;
     };
@@ -422,7 +424,7 @@ async fn list_sync_projection_matches_legacy_and_history_with_hidden_tail_and_mi
     );
     assert_eq!(array(&page, "chats")[0]["lastMessage"]["id"], "110");
     assert_eq!(array(&page, "latestMessages").len(), 1);
-    let history = get_messages(
+    let history = get_messages_with_deps(
         UID,
         10,
         ListMessagesQuery {

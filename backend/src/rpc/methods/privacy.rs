@@ -7,80 +7,83 @@ use crate::dto::rpc::privacy::{
     PrivacyUpdatePresenceSettingsParams, PrivacyUpdateReadReceiptSettingsParams,
 };
 use crate::errors::AppError;
-use crate::rpc::{RpcCallContext, RpcServices};
-use crate::services::api::friends;
+use crate::rpc::RpcCallContext;
+use crate::AppState;
 
 pub async fn get_presence_settings(
     context: &RpcCallContext,
-    services: &RpcServices,
+    services: &AppState,
     _: PrivacyGetPresenceSettingsParams,
 ) -> Result<PresenceSettingsResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
-    friends::get_my_presence_settings(uid, &mut conn).await
+    services
+        .friends
+        .get_my_presence_settings(uid, &mut conn)
+        .await
 }
 
 pub async fn update_presence_settings(
     context: &RpcCallContext,
-    services: &RpcServices,
+    services: &AppState,
     params: PrivacyUpdatePresenceSettingsParams,
 ) -> Result<PresenceSettingsResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
-    friends::update_my_presence_settings(
-        uid,
-        params.body,
-        &mut conn,
-        services.presence_service.as_ref(),
-    )
-    .await
+    services
+        .friends
+        .update_my_presence_settings(uid, params.body, &mut conn)
+        .await
 }
 
 pub async fn get_read_receipt_settings(
     context: &RpcCallContext,
-    services: &RpcServices,
+    services: &AppState,
     _: PrivacyGetReadReceiptSettingsParams,
 ) -> Result<ReadReceiptSettingsResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
-    friends::get_my_read_receipt_settings(uid, &mut conn).await
+    services
+        .friends
+        .get_my_read_receipt_settings(uid, &mut conn)
+        .await
 }
 
 pub async fn update_read_receipt_settings(
     context: &RpcCallContext,
-    services: &RpcServices,
+    services: &AppState,
     params: PrivacyUpdateReadReceiptSettingsParams,
 ) -> Result<ReadReceiptSettingsResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
-    friends::update_my_read_receipt_settings(uid, params.body, &mut conn, &services.ws_registry)
+    services
+        .friends
+        .update_my_read_receipt_settings(uid, params.body, &mut conn)
         .await
 }
 
 pub async fn list_exceptions(
     context: &RpcCallContext,
-    services: &RpcServices,
+    services: &AppState,
     params: PrivacyListExceptionsParams,
 ) -> Result<PrivacyExceptionsResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
-    friends::get_privacy_exceptions(uid, params.query.kind, &mut conn, services.avatars.as_ref())
+    services
+        .friends
+        .get_privacy_exceptions(uid, params.query.kind, &mut conn)
         .await
 }
 
 pub async fn clear_exceptions(
     context: &RpcCallContext,
-    services: &RpcServices,
+    services: &AppState,
     params: PrivacyClearExceptionsParams,
 ) -> Result<(), AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
-    friends::clear_privacy_exceptions(
-        uid,
-        params.query.kind,
-        &mut conn,
-        services.presence_service.as_ref(),
-        &services.ws_registry,
-    )
-    .await
+    services
+        .friends
+        .clear_privacy_exceptions(uid, params.query.kind, &mut conn)
+        .await
 }

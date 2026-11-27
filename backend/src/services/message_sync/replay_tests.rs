@@ -9,7 +9,7 @@ use crate::{
     dto::message_sync::{MessageSyncChange as Change, MessageSyncResetReason as ResetReason},
     dto::messages::ListMessagesQuery,
     metrics::Metrics,
-    services::{api::chats::messages::get_messages, avatars::AvatarService},
+    services::{api::chats::messages::get_messages_with_deps, avatars::AvatarService},
     state::DbPool,
 };
 
@@ -20,7 +20,7 @@ const VIEWER: i32 = 4_000_306;
 async fn service() -> Option<ReplayService> {
     let url = std::env::var("WETTY_TEST_DATABASE_URL").ok()?;
     let config = AppConfig::from_env(ConfigFile::from_env());
-    let media = crate::build_media_store(&config).await;
+    let media = crate::bootstrap::build_media_store(&config).await;
     let avatars = Arc::new(AvatarService::new(None, Metrics::new().avatars.clone()));
     let pool = DbPool::builder()
         .max_size(1)
@@ -100,7 +100,7 @@ async fn replay_coalesces_changes_and_projects_each_viewer_like_history() {
             };
             assert!(!appeared);
             assert_eq!(message.message.as_deref(), Some("final"));
-            let page = futures::executor::block_on(get_messages(uid, CHAT, ListMessagesQuery {
+            let page = futures::executor::block_on(get_messages_with_deps(uid, CHAT, ListMessagesQuery {
                 before: None, around: None, after: None, max: None, thread_id: None,
             }, conn, &service.media, &service.avatars))?;
             assert_eq!(page.messages.len(), 1);
@@ -176,27 +176,11 @@ async fn replay_distinguishes_cursor_fences_and_retention_boundaries() {
 
 #[tokio::test]
 async fn edits_retain_linked_tombstones_but_never_reattach_deleted_uploads() {
-    use crate::{
-        dto::messages::UpdateMessageBody,
-        services::{
-            api::chats::messages::{patch_message, PatchMessageDeps},
-            link_previews::LinkPreviewService,
-            ws_registry::ConnectionRegistry,
-        },
-    };
-    let Some(service) = service().await else {
+    use crate::dto::messages::UpdateMessageBody;
+    let Some(services) = crate::rpc::test_support::services().await else {
         return;
     };
-    let config = AppConfig::from_env(ConfigFile::from_env());
-    let registry = Arc::new(ConnectionRegistry::new(Metrics::new().ws.clone()));
-    let previews = LinkPreviewService::start(
-        service.pool.clone(),
-        service.media.clone(),
-        service.avatars.clone(),
-        registry.clone(),
-        config.link_previews,
-    );
-    let mut conn = service.pool.get().unwrap();
+    let mut conn = services.db.get().unwrap();
     conn.test_transaction::<_, crate::errors::AppError, _>(|conn| {
         setup(conn)?;
         conn.batch_execute(
@@ -212,13 +196,16 @@ async fn edits_retain_linked_tombstones_but_never_reattach_deleted_uploads() {
              VALUES (9876750001, 9876750011, 0);",
         )?;
         let edit = |conn: &mut diesel::PgConnection, ids: Vec<String>| {
-            futures::executor::block_on(patch_message(
-                AUTHOR, CHAT, CHAT + 1,
-                UpdateMessageBody { message: "edited caption".into(), attachment_ids: ids, metadata: None },
-                conn, PatchMessageDeps {
-                    restricted_user_group_ids: &[], media: &service.media, avatars: &service.avatars,
-                    ws_registry: &registry, message_search: &None, link_previews: &previews,
+            futures::executor::block_on(services.messages.patch_message(
+                AUTHOR,
+                CHAT,
+                CHAT + 1,
+                UpdateMessageBody {
+                    message: "edited caption".into(),
+                    attachment_ids: ids,
+                    metadata: None,
                 },
+                conn,
             ))
         };
         let response = edit(conn, vec![(CHAT + 11).to_string(), (CHAT + 12).to_string()])?;

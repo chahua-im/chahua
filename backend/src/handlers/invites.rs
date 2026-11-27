@@ -38,8 +38,7 @@ async fn post_invite(
     Json(body): Json<CreateInviteBody>,
 ) -> Result<(StatusCode, Json<InviteResponse>), AppError> {
     conn.run(move |mut conn| async move {
-        let response =
-            crate::services::api::invites::post_invite(uid, body, &mut conn, &state.id_gen).await?;
+        let response = state.invites.post_invite(uid, body, &mut conn).await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
     .await
@@ -62,21 +61,10 @@ async fn post_send_invite_message(
     Json(body): Json<SendInviteMessageBody>,
 ) -> Result<(StatusCode, Json<SendInviteMessageResponse>), AppError> {
     conn.run(move |mut conn| async move {
-        let response = crate::services::api::invites::post_send_invite_message(
-            uid,
-            body,
-            &mut conn,
-            crate::services::api::invites::PostSendInviteMessageDeps {
-                restricted_user_group_ids: &state.config.restricted_user_group_ids,
-                id_gen: &state.id_gen,
-                media: &state.media,
-                avatars: &state.avatars,
-                metrics: &state.metrics,
-                ws_registry: &state.ws_registry,
-                push_service: &state.push_service,
-            },
-        )
-        .await?;
+        let response = state
+            .invites
+            .post_send_invite_message(uid, body, &mut conn)
+            .await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
     .await
@@ -94,12 +82,13 @@ async fn post_send_invite_message(
 )]
 async fn get_invites(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     conn: DbConn,
     Query(query): Query<ListInvitesQuery>,
 ) -> Result<Json<ListInvitesResponse>, AppError> {
-    conn.run(move |mut conn| async move {
-        crate::services::api::invites::get_invites(uid, query, &mut conn).map(Json)
-    })
+    conn.run(
+        move |mut conn| async move { state.invites.get_invites(uid, query, &mut conn).map(Json) },
+    )
     .await
 }
 
@@ -117,11 +106,15 @@ async fn get_invites(
 )]
 async fn get_invite(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     Path(InviteIdPath { invite_id }): Path<InviteIdPath>,
     conn: DbConn,
 ) -> Result<Json<InviteResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        crate::services::api::invites::get_invite(uid, invite_id, &mut conn).map(Json)
+        state
+            .invites
+            .get_invite(uid, invite_id, &mut conn)
+            .map(Json)
     })
     .await
 }
@@ -146,14 +139,10 @@ async fn get_invite_by_code(
     Query(query): Query<GetInviteByCodeQuery>,
 ) -> Result<Json<InvitePreviewResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        crate::services::api::invites::get_invite_by_code(
-            uid,
-            query,
-            &mut conn,
-            &state.media,
-            &state.avatars,
-        )
-        .map(Json)
+        state
+            .invites
+            .get_invite_by_code(uid, query, &mut conn)
+            .map(Json)
     })
     .await
 }
@@ -173,12 +162,16 @@ async fn get_invite_by_code(
 )]
 async fn patch_invite(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     Path(InviteIdPath { invite_id }): Path<InviteIdPath>,
     conn: DbConn,
     Json(body): Json<PatchInviteBody>,
 ) -> Result<Json<InviteResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        crate::services::api::invites::patch_invite(uid, invite_id, body, &mut conn).map(Json)
+        state
+            .invites
+            .patch_invite(uid, invite_id, body, &mut conn)
+            .map(Json)
     })
     .await
 }
@@ -197,11 +190,12 @@ async fn patch_invite(
 )]
 async fn delete_invite(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     Path(InviteIdPath { invite_id }): Path<InviteIdPath>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        crate::services::api::invites::delete_invite(uid, invite_id, &mut conn)?;
+        state.invites.delete_invite(uid, invite_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -229,21 +223,11 @@ async fn post_redeem_invite(
     Json(body): Json<RedeemInviteBody>,
 ) -> Result<Json<RedeemInviteResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        crate::services::api::invites::post_redeem_invite(
-            uid,
-            body,
-            &mut conn,
-            crate::services::api::invites::PostRedeemInviteDeps {
-                id_gen: &state.id_gen,
-                media: &state.media,
-                avatars: &state.avatars,
-                metrics: &state.metrics,
-                ws_registry: &state.ws_registry,
-                push_service: &state.push_service,
-            },
-        )
-        .await
-        .map(Json)
+        state
+            .invites
+            .post_redeem_invite(uid, body, &mut conn)
+            .await
+            .map(Json)
     })
     .await
 }

@@ -15,13 +15,14 @@ use crate::{
     },
 };
 
-use super::super::{error::RpcLifecycleFailure, events::encode_event, RpcServices};
+use super::super::{error::RpcLifecycleFailure, events::encode_event};
 use super::{
     controls::handle_lifecycle_failure,
     io::{RpcIoError, RpcOutputSink},
     state::{Activation, BoundSession, SessionShared, VersionedPresenceWatch},
     PRESENCE_REFRESH_INTERVAL,
 };
+use crate::AppState;
 
 pub(super) enum WatchIdentity {
     Presence {
@@ -80,7 +81,7 @@ impl Activation {
     pub(super) fn start_publishers(
         self,
         session: &Arc<SessionShared>,
-        services: &RpcServices,
+        services: &AppState,
         sink: &RpcOutputSink,
     ) {
         let Activation {

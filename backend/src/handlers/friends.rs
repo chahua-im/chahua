@@ -17,10 +17,7 @@ use crate::dto::friends::{
 };
 use crate::errors::AppError;
 use crate::extractors::DbConn;
-use crate::services::api::friends::{
-    self, AcceptFriendRequestDeps, CreateFriendRequestDeps, CreateFriendRequestResult,
-    RejectFriendRequestDeps,
-};
+use crate::services::api::friends::CreateFriendRequestResult;
 use crate::services::authentication::Principal;
 use crate::utils::auth::CurrentUid;
 use crate::AppState;
@@ -49,15 +46,7 @@ async fn get_friends(
     conn: DbConn,
 ) -> Result<Json<ListFriendsResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        Ok(Json(
-            friends::get_friends(
-                principal,
-                &mut conn,
-                &state.authz_service,
-                state.avatars.as_ref(),
-            )
-            .await?,
-        ))
+        Ok(Json(state.friends.get_friends(principal, &mut conn).await?))
     })
     .await
 }
@@ -82,7 +71,9 @@ async fn get_friend_relationship(
 ) -> Result<Json<FriendRelationshipResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::get_friend_relationship(principal, peer_uid, &mut conn, &state.authz_service)
+            state
+                .friends
+                .get_friend_relationship(principal, peer_uid, &mut conn)
                 .await?,
         ))
     })
@@ -106,15 +97,10 @@ async fn delete_friend(
     Path(FriendPath { uid: other }): Path<FriendPath>,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        friends::delete_friend(
-            principal,
-            other,
-            &mut conn,
-            &state.authz_service,
-            state.presence_service.as_ref(),
-            &state.ws_registry,
-        )
-        .await?;
+        state
+            .friends
+            .delete_friend(principal, other, &mut conn)
+            .await?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -140,22 +126,10 @@ async fn create_friend_request(
     Json(body): Json<CreateFriendRequestBody>,
 ) -> Result<(StatusCode, Json<FriendRequestResponse>), AppError> {
     conn.run(move |mut conn| async move {
-        match friends::create_friend_request(
-            principal,
-            body,
-            &mut conn,
-            CreateFriendRequestDeps {
-                authz_service: &state.authz_service,
-                avatars: &state.avatars,
-                id_gen: &state.id_gen,
-                media: &state.media,
-                metrics: &state.metrics,
-                ws_registry: &state.ws_registry,
-                presence_service: &state.presence_service,
-                push_service: &state.push_service,
-            },
-        )
-        .await?
+        match state
+            .friends
+            .create_friend_request(principal, body, &mut conn)
+            .await?
         {
             CreateFriendRequestResult::Created(response) => {
                 Ok((StatusCode::CREATED, Json(response)))
@@ -183,7 +157,9 @@ async fn count_pending_incoming_requests(
 ) -> Result<Json<PendingFriendRequestCountResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::count_pending_incoming_requests(principal, &mut conn, &state.authz_service)
+            state
+                .friends
+                .count_pending_incoming_requests(principal, &mut conn)
                 .await?,
         ))
     })
@@ -209,14 +185,10 @@ async fn list_friend_request_history(
 ) -> Result<Json<ListFriendRequestHistoryResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::list_friend_request_history(
-                principal,
-                query,
-                &mut conn,
-                &state.authz_service,
-                state.avatars.as_ref(),
-            )
-            .await?,
+            state
+                .friends
+                .list_friend_request_history(principal, query, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -241,22 +213,10 @@ async fn accept_friend_request(
 ) -> Result<Json<FriendRequestResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::accept_friend_request(
-                principal,
-                request_id,
-                &mut conn,
-                AcceptFriendRequestDeps {
-                    authz_service: &state.authz_service,
-                    avatars: &state.avatars,
-                    id_gen: &state.id_gen,
-                    media: &state.media,
-                    metrics: &state.metrics,
-                    ws_registry: &state.ws_registry,
-                    presence_service: &state.presence_service,
-                    push_service: &state.push_service,
-                },
-            )
-            .await?,
+            state
+                .friends
+                .accept_friend_request(principal, request_id, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -284,22 +244,10 @@ async fn reject_friend_request(
 ) -> Result<Json<FriendRequestResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::reject_friend_request(
-                principal,
-                request_id,
-                &mut conn,
-                RejectFriendRequestDeps {
-                    authz_service: &state.authz_service,
-                    avatars: &state.avatars,
-                    id_gen: &state.id_gen,
-                    media: &state.media,
-                    metrics: &state.metrics,
-                    ws_registry: &state.ws_registry,
-                    presence_service: &state.presence_service,
-                    push_service: &state.push_service,
-                },
-            )
-            .await?,
+            state
+                .friends
+                .reject_friend_request(principal, request_id, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -323,7 +271,9 @@ async fn archive_friend_request(
     Path(RequestIdPath { request_id }): Path<RequestIdPath>,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        friends::archive_friend_request(principal, request_id, &mut conn, &state.authz_service)
+        state
+            .friends
+            .archive_friend_request(principal, request_id, &mut conn)
             .await?;
         Ok(StatusCode::NO_CONTENT)
     })
@@ -339,10 +289,13 @@ async fn archive_friend_request(
 )]
 async fn get_my_friend_settings(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     conn: DbConn,
 ) -> Result<Json<FriendSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        Ok(Json(friends::get_my_friend_settings(uid, &mut conn).await?))
+        Ok(Json(
+            state.friends.get_my_friend_settings(uid, &mut conn).await?,
+        ))
     })
     .await
 }
@@ -357,12 +310,16 @@ async fn get_my_friend_settings(
 )]
 async fn update_my_friend_settings(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     conn: DbConn,
     Json(body): Json<UpdateFriendSettingsBody>,
 ) -> Result<Json<FriendSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::update_my_friend_settings(uid, body, &mut conn).await?,
+            state
+                .friends
+                .update_my_friend_settings(uid, body, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -387,7 +344,9 @@ async fn get_user_friend_add_info(
 ) -> Result<Json<FriendAddInfoResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::get_user_friend_add_info(principal, uid, &mut conn, &state.authz_service)
+            state
+                .friends
+                .get_user_friend_add_info(principal, uid, &mut conn)
                 .await?,
         ))
     })
@@ -404,11 +363,15 @@ async fn get_user_friend_add_info(
 )]
 async fn get_my_presence_settings(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     conn: DbConn,
 ) -> Result<Json<PresenceSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::get_my_presence_settings(uid, &mut conn).await?,
+            state
+                .friends
+                .get_my_presence_settings(uid, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -431,13 +394,10 @@ async fn update_my_presence_settings(
 ) -> Result<Json<PresenceSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::update_my_presence_settings(
-                uid,
-                body,
-                &mut conn,
-                state.presence_service.as_ref(),
-            )
-            .await?,
+            state
+                .friends
+                .update_my_presence_settings(uid, body, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -453,11 +413,15 @@ async fn update_my_presence_settings(
 )]
 async fn get_my_read_receipt_settings(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     conn: DbConn,
 ) -> Result<Json<ReadReceiptSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::get_my_read_receipt_settings(uid, &mut conn).await?,
+            state
+                .friends
+                .get_my_read_receipt_settings(uid, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -480,7 +444,9 @@ async fn update_my_read_receipt_settings(
 ) -> Result<Json<ReadReceiptSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::update_my_read_receipt_settings(uid, body, &mut conn, &state.ws_registry)
+            state
+                .friends
+                .update_my_read_receipt_settings(uid, body, &mut conn)
                 .await?,
         ))
     })
@@ -501,12 +467,16 @@ async fn update_my_read_receipt_settings(
 )]
 async fn get_friend_presence_settings(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     conn: DbConn,
     Path(FriendPath { uid: peer_uid }): Path<FriendPath>,
 ) -> Result<Json<FriendPresenceSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::get_friend_presence_settings(uid, peer_uid, &mut conn).await?,
+            state
+                .friends
+                .get_friend_presence_settings(uid, peer_uid, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -534,14 +504,10 @@ async fn update_friend_presence_settings(
 ) -> Result<Json<FriendPresenceSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::update_friend_presence_settings(
-                uid,
-                peer_uid,
-                body,
-                &mut conn,
-                state.presence_service.as_ref(),
-            )
-            .await?,
+            state
+                .friends
+                .update_friend_presence_settings(uid, peer_uid, body, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -561,12 +527,16 @@ async fn update_friend_presence_settings(
 )]
 async fn get_friend_read_receipt_settings(
     CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
     conn: DbConn,
     Path(FriendPath { uid: peer_uid }): Path<FriendPath>,
 ) -> Result<Json<FriendReadReceiptSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::get_friend_read_receipt_settings(uid, peer_uid, &mut conn).await?,
+            state
+                .friends
+                .get_friend_read_receipt_settings(uid, peer_uid, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -594,14 +564,10 @@ async fn update_friend_read_receipt_settings(
 ) -> Result<Json<FriendReadReceiptSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::update_friend_read_receipt_settings(
-                uid,
-                peer_uid,
-                body,
-                &mut conn,
-                &state.ws_registry,
-            )
-            .await?,
+            state
+                .friends
+                .update_friend_read_receipt_settings(uid, peer_uid, body, &mut conn)
+                .await?,
         ))
     })
     .await
@@ -641,7 +607,9 @@ async fn get_privacy_exceptions(
 ) -> Result<Json<PrivacyExceptionsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(
-            friends::get_privacy_exceptions(uid, query.kind, &mut conn, state.avatars.as_ref())
+            state
+                .friends
+                .get_privacy_exceptions(uid, query.kind, &mut conn)
                 .await?,
         ))
     })
@@ -661,14 +629,10 @@ async fn clear_privacy_exceptions(
     Query(query): Query<PrivacyExceptionsQuery>,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        friends::clear_privacy_exceptions(
-            uid,
-            query.kind,
-            &mut conn,
-            state.presence_service.as_ref(),
-            &state.ws_registry,
-        )
-        .await?;
+        state
+            .friends
+            .clear_privacy_exceptions(uid, query.kind, &mut conn)
+            .await?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
