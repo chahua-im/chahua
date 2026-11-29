@@ -160,7 +160,8 @@ fn decode_optional_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{dto::ws::ServerWsMessage, rpc::events::encode_event};
+    use crate::dto::ws::ServerWsMessage;
+    use crate::transport::rpc::events::encode_event;
     use serde_json::{json, Value};
 
     #[test]
@@ -222,8 +223,8 @@ mod tests {
 
     #[test]
     fn message_sync_schema_marks_ids_but_not_checkpoints_or_request_ids() {
-        let openapi = serde_json::to_value(crate::openapi::document()).unwrap();
-        let openrpc = crate::rpc::schema::openrpc_document();
+        let openapi = serde_json::to_value(crate::transport::http::openapi::document()).unwrap();
+        let openrpc = crate::transport::rpc::schema::openrpc_document();
         for document in [openapi, openrpc] {
             let schemas = &document["components"]["schemas"];
             let batch = &schemas["MessageSyncBatch"]["properties"];

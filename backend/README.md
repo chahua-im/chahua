@@ -7,17 +7,18 @@ HTTP APIs, JSON-RPC operations, and real-time updates for the PWA and other clie
 
 | Layer | Responsibility |
 | --- | --- |
-| `src/main.rs`, `src/config.rs`, `src/state.rs` | Startup, configuration, dependency wiring, and shared state. |
-| `src/handlers/`, `src/rpc/` | HTTP and WebSocket transport, request decoding, session management, and response mapping. |
-| `src/services/api/` | Shared application operations, authorization, transactions, and post-commit publication. |
-| `src/services/` | Domain logic and integrations: messages, users, unread state, presence, media, search, and push. |
-| `src/dto/`, `src/models.rs`, `src/schema/` | Wire contracts, database models, and Diesel schema definitions. |
+| `src/main.rs`, `src/lib.rs`, `src/bootstrap.rs`, `src/config.rs`, `src/app.rs` | Binary entry point, library boundary, startup, configuration, and shared service ownership. |
+| `src/transport/http/`, `src/transport/rpc/`, `src/transport/ws/` | HTTP and WebSocket transport, request decoding, session management, and response mapping. |
+| `src/features/` | Domain-owned application services, queries, authorization, transactions, and post-commit publication. |
+| `src/infra/` | Authentication, provider reads, media, search, push, realtime coordination, and metrics. |
+| `src/dto/`, `src/models/`, `src/db/` | Wire contracts, domain-grouped database models, Diesel schema definitions, and database helpers. |
 
 Configuration is resolved once at startup from optional TOML plus environment
 overrides; secret values remain outside TOML. See [application configuration](../docs/local-setup.md#application-configuration).
 
-Transport adapters call shared application services rather than duplicating business
-logic. Services receive the dependencies they need, not the entire `AppState`.
+HTTP handlers and RPC sessions share one `AppState` backed by `Arc<AppServices>`.
+Application services are constructed once at startup with narrow dependencies;
+they do not receive the entire `AppState`. Transport adapters delegate to these services.
 HTTP database operations and DB-capable authentication run on blocking workers;
 request-body streaming stays on the async side.
 
@@ -53,7 +54,7 @@ uploads, resource delivery, and external/service-token integrations.
 ## Client WebSocket controls
 
 Clients report application activity and subscribe to scoped presence and
-conversation updates. RPC contracts are defined in `src/rpc/`; legacy command and
+conversation updates. RPC contracts are defined in `src/transport/rpc/`; legacy command and
 event types live in `src/dto/ws.rs`. Watch request IDs are optional correlation
 values that clients can supply to reject stale snapshots.
 
