@@ -258,7 +258,6 @@ export type AttachmentsCreateUploadUrlParams = {
   contentType: string;
   filename: string;
   height?: number;
-  order?: number;
   purpose?: Shared.AttachmentUploadPurpose;
   size: number;
   width?: number;

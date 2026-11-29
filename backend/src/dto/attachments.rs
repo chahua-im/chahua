@@ -31,7 +31,6 @@ pub struct UploadUrlRequest {
     pub purpose: Option<AttachmentUploadPurpose>,
     pub width: Option<i32>,
     pub height: Option<i32>,
-    pub order: Option<i16>,
 }
 
 #[derive(Deserialize, ToSchema)]

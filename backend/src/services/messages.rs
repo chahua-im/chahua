@@ -34,11 +34,13 @@ use crate::{
     metrics::Metrics,
     models::{
         Attachment, ForwardPlaceholder, ForwardedBundle, GroupKind, GroupRole, Media, MentionKind,
-        Message, MessageMention, MessageType, NewMessage, SpeakingMode, Sticker, TranscodeStatus,
+        Message, MessageAttachment, MessageMention, MessageType, NewMessage, SpeakingMode, Sticker,
+        TranscodeStatus,
     },
     schema::{
-        attachments, forwarded_bundles, group_membership, groups, media, message_mentions,
-        message_reactions, messages as messages_schema, stickers, user_favorite_stickers,
+        attachments, forwarded_bundles, group_membership, groups, media, message_attachments,
+        message_mentions, message_reactions, messages as messages_schema, stickers,
+        user_favorite_stickers,
     },
     services::{
         avatars::AvatarService,
@@ -99,7 +101,7 @@ pub fn extract_mention_uids(text: &str) -> Vec<i32> {
 #[derive(Clone)]
 pub enum PreparedAttachments {
     Uploads(Vec<i64>),
-    ForwardCopies(Vec<Attachment>),
+    ForwardReferences(Vec<Attachment>),
 }
 
 impl Default for PreparedAttachments {
@@ -112,14 +114,14 @@ impl PreparedAttachments {
     fn is_empty(&self) -> bool {
         match self {
             Self::Uploads(ids) => ids.is_empty(),
-            Self::ForwardCopies(rows) => rows.is_empty(),
+            Self::ForwardReferences(rows) => rows.is_empty(),
         }
     }
 
     #[cfg(test)]
-    pub(super) fn forward_copies(&self) -> &[Attachment] {
+    pub(super) fn forward_references(&self) -> &[Attachment] {
         match self {
-            Self::ForwardCopies(rows) => rows,
+            Self::ForwardReferences(rows) => rows,
             Self::Uploads(_) => &[],
         }
     }
@@ -670,18 +672,18 @@ fn load_forwarded_attachment_snapshots(
         return Ok(std::collections::HashMap::new());
     }
 
-    use crate::schema::attachments::dsl as a_dsl;
-    let attachments: Vec<Attachment> = attachments::table
-        .filter(a_dsl::message_id.eq_any(message_ids))
-        .order((a_dsl::message_id.asc(), a_dsl::order.asc(), a_dsl::id.asc()))
-        .select(Attachment::as_select())
+    let attachments: Vec<(i64, Attachment)> = message_attachments::table
+        .inner_join(attachments::table)
+        .filter(message_attachments::message_id.eq_any(message_ids))
+        .order((
+            message_attachments::message_id.asc(),
+            message_attachments::position.asc(),
+        ))
+        .select((message_attachments::message_id, Attachment::as_select()))
         .load(conn)?;
 
     let mut by_message_id = std::collections::HashMap::new();
-    for attachment in attachments {
-        let Some(message_id) = attachment.message_id else {
-            continue;
-        };
+    for (message_id, attachment) in attachments {
         by_message_id
             .entry(message_id)
             .or_insert_with(Vec::new)
@@ -1799,15 +1801,6 @@ pub fn sync_edited_message_mentions(
 /// Maximum attachments a single message may carry.
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 20;
 
-diesel::define_sql_function! {
-    /// Assign request ordinals in the association UPDATE, without per-attachment queries.
-    #[sql_name = "array_position"]
-    fn attachment_position(
-        ids: diesel::sql_types::Array<diesel::sql_types::BigInt>,
-        id: diesel::sql_types::BigInt,
-    ) -> diesel::sql_types::SmallInt;
-}
-
 /// Parses attachment IDs while preserving the request order.
 ///
 /// The sequence is part of the message-composition contract. Callers that
@@ -2238,17 +2231,8 @@ async fn write_prepared_message_inner(
         PreparedAttachments::Uploads(ref ids) => {
             associate_uploads(conn, id, prepared.sender_uid, ids)?
         }
-        PreparedAttachments::ForwardCopies(mut rows) => {
-            for (order, row) in rows.iter_mut().enumerate() {
-                row.message_id = Some(id);
-                row.order = i16::try_from(order)
-                    .map_err(|_| AppError::BadRequest("Too many attachments"))?;
-            }
-            if !rows.is_empty() {
-                diesel::insert_into(attachments::table)
-                    .values(&rows)
-                    .execute(conn)?;
-            }
+        PreparedAttachments::ForwardReferences(rows) => {
+            insert_attachment_links(conn, id, &rows.iter().map(|row| row.id).collect::<Vec<_>>())?;
             rows
         }
     };
@@ -2328,30 +2312,49 @@ fn associate_uploads(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let available_ids = attachments::table
+    let mut rows = attachments::table
         .filter(a::id.eq_any(ids))
-        .filter(a::message_id.is_null())
         .filter(a::deleted_at.is_null())
         .filter(a::uploader_uid.eq(sender_uid))
         .order(a::id.asc())
         .for_update()
-        .select(a::id)
-        .load::<i64>(conn)?;
-    if available_ids.len() != ids.len() {
+        .select(Attachment::as_select())
+        .load::<Attachment>(conn)?;
+    let linked_count = message_attachments::table
+        .filter(message_attachments::attachment_id.eq_any(ids))
+        .count()
+        .get_result::<i64>(conn)?;
+    if rows.len() != ids.len() || linked_count != 0 {
         return Err(AppError::BadRequest("Invalid attachment selection"));
     }
-    let mut rows = diesel::update(attachments::table.filter(a::id.eq_any(ids)))
-        .set((
-            a::message_id.eq(message_id),
-            a::order.eq(attachment_position(ids, a::id) - 1i16),
-        ))
-        .returning(Attachment::as_returning())
-        .get_results(conn)?;
-    if rows.len() != ids.len() {
-        return Err(AppError::BadRequest("Invalid attachment selection"));
-    }
-    rows.sort_unstable_by_key(|row| row.order);
+    insert_attachment_links(conn, message_id, ids)?;
+    rows.sort_unstable_by_key(|row| ids.iter().position(|id| *id == row.id));
     Ok(rows)
+}
+
+pub(super) fn insert_attachment_links(
+    conn: &mut PgConnection,
+    message_id: i64,
+    ids: &[i64],
+) -> Result<(), AppError> {
+    let links = ids
+        .iter()
+        .enumerate()
+        .map(|(position, &attachment_id)| {
+            Ok(MessageAttachment {
+                message_id,
+                attachment_id,
+                position: i16::try_from(position)
+                    .map_err(|_| AppError::BadRequest("Too many attachments"))?,
+            })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    if !links.is_empty() {
+        diesel::insert_into(message_attachments::table)
+            .values(&links)
+            .execute(conn)?;
+    }
+    Ok(())
 }
 
 pub(crate) const MESSAGE_ID_CONFLICT: &str =
@@ -2411,11 +2414,10 @@ fn has_conflict_scope(existing: &Message, uid: i32, chat_id: i64, thread_id: Opt
 }
 
 fn load_message_attachment_ids(conn: &mut PgConnection, message_id: i64) -> QueryResult<Vec<i64>> {
-    use crate::schema::attachments::dsl as a_dsl;
-    attachments::table
-        .filter(a_dsl::message_id.eq(message_id))
-        .select(a_dsl::id)
-        .order((a_dsl::order.asc(), a_dsl::id.asc()))
+    message_attachments::table
+        .filter(message_attachments::message_id.eq(message_id))
+        .select(message_attachments::attachment_id)
+        .order(message_attachments::position.asc())
         .load::<i64>(conn)
 }
 
@@ -2428,7 +2430,7 @@ fn validate_idempotent_message_payload(
     // Enrichment is mutable; the first accepted metadata wins and is not compared on replay.
     let attachment_ids_match = match &prepared.attachments {
         PreparedAttachments::Uploads(ids) => existing_attachment_ids == ids,
-        PreparedAttachments::ForwardCopies(rows) => rows
+        PreparedAttachments::ForwardReferences(rows) => rows
             .iter()
             .map(|row| row.id)
             .eq(existing_attachment_ids.iter().copied()),
@@ -2768,11 +2770,14 @@ pub(crate) async fn hydrate_messages(
         .into_iter()
         .collect();
     if !attachment_message_ids.is_empty() {
-        use crate::schema::attachments::dsl as a_dsl;
-        let attachments: Vec<Attachment> = match attachments::table
-            .filter(a_dsl::message_id.eq_any(&attachment_message_ids))
-            .order((a_dsl::message_id.asc(), a_dsl::order.asc(), a_dsl::id.asc()))
-            .select(Attachment::as_select())
+        let attachments: Vec<(i64, Attachment)> = match message_attachments::table
+            .inner_join(attachments::table)
+            .filter(message_attachments::message_id.eq_any(&attachment_message_ids))
+            .order((
+                message_attachments::message_id.asc(),
+                message_attachments::position.asc(),
+            ))
+            .select((message_attachments::message_id, Attachment::as_select()))
             .load(conn)
         {
             Ok(attachments) => attachments,
@@ -2785,10 +2790,8 @@ pub(crate) async fn hydrate_messages(
                 Vec::new()
             }
         };
-        for att in attachments {
-            if let Some(msg_id) = att.message_id {
-                message_attachments_map.entry(msg_id).or_default().push(att);
-            }
+        for (msg_id, att) in attachments {
+            message_attachments_map.entry(msg_id).or_default().push(att);
         }
     }
 
@@ -3049,6 +3052,39 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     #[test]
+    fn database_upload_selection_rejects_foreign_and_linked_attachments() {
+        use diesel::{connection::SimpleConnection, Connection};
+
+        let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+            return;
+        };
+        let mut conn = diesel::PgConnection::establish(&url).unwrap();
+        conn.test_transaction::<(), AppError, _>(|conn| {
+            conn.batch_execute(
+                "INSERT INTO groups(id, name) VALUES (-87400, 'attachment-selection');
+                 INSERT INTO messages(id, chat_id, sender_uid, message_type, client_generated_id, created_at)
+                 VALUES (-87401, -87400, 1, 'text', 'attachment-selection-one', NOW()),
+                        (-87402, -87400, 1, 'text', 'attachment-selection-two', NOW());
+                 INSERT INTO attachments(id, uploader_uid, kind, external_reference, size, created_at, file_name)
+                 VALUES (-87410, 1, 'image/png', 'one', 1, NOW(), 'one'),
+                        (-87411, 1, 'image/png', 'two', 1, NOW(), 'two'),
+                        (-87412, 2, 'image/png', 'foreign', 1, NOW(), 'foreign');"
+            )?;
+            assert!(matches!(super::associate_uploads(conn, -87401, 1, &[-87412]), Err(AppError::BadRequest(_))));
+            let rows = super::associate_uploads(conn, -87401, 1, &[-87411, -87410])?;
+            assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [-87411, -87410]);
+            assert_eq!(super::load_message_attachment_ids(conn, -87401)?, [-87411, -87410]);
+            assert!(matches!(super::associate_uploads(conn, -87402, 1, &[-87410]), Err(AppError::BadRequest(_))));
+            super::insert_attachment_links(conn, -87402, &[-87411, -87410])?;
+            conn.batch_execute("DELETE FROM message_attachments WHERE message_id = -87401")?;
+            super::insert_attachment_links(conn, -87401, &[-87410, -87411])?;
+            assert_eq!(super::load_message_attachment_ids(conn, -87401)?, [-87410, -87411]);
+            assert_eq!(super::load_message_attachment_ids(conn, -87402)?, [-87411, -87410]);
+            Ok(())
+        });
+    }
+
+    #[test]
     fn reply_validation_accepts_recalled_targets_in_the_same_conversation() {
         use diesel::{connection::SimpleConnection, Connection};
 
@@ -3156,7 +3192,6 @@ mod tests {
     fn attachment(kind: &str) -> Attachment {
         Attachment {
             id: 1,
-            message_id: None,
             uploader_uid: Some(7),
             file_name: "file.bin".to_string(),
             kind: kind.to_string(),
@@ -3169,7 +3204,6 @@ mod tests {
             deleted_at: None,
             width: None,
             height: None,
-            order: 0,
         }
     }
 

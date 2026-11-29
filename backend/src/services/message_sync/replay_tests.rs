@@ -199,11 +199,13 @@ async fn edits_retain_linked_tombstones_but_never_reattach_deleted_uploads() {
             "INSERT INTO messages(id, message_type, client_generated_id, sender_uid,
                 chat_id, created_at, has_attachments, message)
              VALUES (9876750001, 'text', 'edit-unavailable', 4000305, 9876750000, now(), true, 'before');
-             INSERT INTO attachments(id, message_id, uploader_uid, kind, external_reference,
-                \"order\", deleted_at, size, file_name, created_at) VALUES
-             (9876750011, 9876750001, 4000305, 'image/png', 'gone', 0, now(), 12, 'gone.png', now()),
-             (9876750012, NULL, 4000305, 'image/png', 'new', 0, NULL, 12, 'new.png', now()),
-             (9876750013, NULL, 4000305, 'image/png', 'deleted-upload', 0, now(), 12, 'deleted.png', now());",
+             INSERT INTO attachments(id, uploader_uid, kind, external_reference,
+                deleted_at, size, file_name, created_at) VALUES
+             (9876750011, 4000305, 'image/png', 'gone', now(), 12, 'gone.png', now()),
+             (9876750012, 4000305, 'image/png', 'new', NULL, 12, 'new.png', now()),
+             (9876750013, 4000305, 'image/png', 'deleted-upload', now(), 12, 'deleted.png', now());
+             INSERT INTO message_attachments(message_id, attachment_id, position)
+             VALUES (9876750001, 9876750011, 0);",
         )?;
         let edit = |conn: &mut diesel::PgConnection, ids: Vec<String>| {
             futures::executor::block_on(patch_message(
@@ -224,11 +226,19 @@ async fn edits_retain_linked_tombstones_but_never_reattach_deleted_uploads() {
         let response = edit(conn, vec![(CHAT + 12).to_string()])?;
         assert_eq!(response.attachments.len(), 1);
         assert!(edit(conn, vec![(CHAT + 11).to_string(), (CHAT + 12).to_string()]).is_err());
-        use crate::schema::attachments;
+        use crate::schema::{attachments, message_attachments};
         let removed = attachments::table.find(CHAT + 11)
-            .select((attachments::message_id, attachments::deleted_at))
-            .first::<(Option<i64>, Option<chrono::DateTime<chrono::Utc>>)>(conn)?;
-        assert!(removed.0.is_none() && removed.1.is_some());
+            .select(attachments::deleted_at)
+            .first::<Option<chrono::DateTime<chrono::Utc>>>(conn)?;
+        assert!(removed.is_some());
+        assert_eq!(
+            message_attachments::table
+                .filter(message_attachments::message_id.eq(CHAT + 1))
+                .filter(message_attachments::attachment_id.eq(CHAT + 11))
+                .count()
+                .get_result::<i64>(conn)?,
+            0
+        );
         Ok(())
     });
 }

@@ -37,6 +37,9 @@ impl SyncFixture {
             .unwrap();
         fixture.set_path(&mut conn);
         for table in tables {
+            if table.name == "message_attachments" {
+                continue;
+            }
             conn.batch_execute(&format!(
                 "CREATE TABLE \"{}\" (LIKE {} INCLUDING ALL)",
                 table.name.replace('"', "\"\""),
@@ -54,6 +57,15 @@ impl SyncFixture {
         .unwrap();
         conn.batch_execute(include_str!(
             "../../migrations/2026-11-20-234802-0000_list_sync/up.sql"
+        ))
+        .unwrap();
+        conn.batch_execute(
+            "ALTER TABLE attachments ADD COLUMN message_id BIGINT REFERENCES messages(id),
+             ADD COLUMN \"order\" SMALLINT NOT NULL DEFAULT 0;",
+        )
+        .unwrap();
+        conn.batch_execute(include_str!(
+            "../../migrations/2026-11-29-052717-0000_create_message_attachments/up.sql"
         ))
         .unwrap();
         Some(fixture)

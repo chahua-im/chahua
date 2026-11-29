@@ -15,7 +15,10 @@ use crate::{
     models::{
         Attachment, Group, Media, Message, MessageType, NewSavedMessage, SavedMessage, Sticker,
     },
-    schema::{attachments, group_membership, groups, media, messages, saved_messages, stickers},
+    schema::{
+        attachments, group_membership, groups, media, message_attachments, messages,
+        saved_messages, stickers,
+    },
     services::messages::{build_mention_info, extract_mention_uids},
     services::{avatars::AvatarService, media::MediaStore, user::lookup_user_profiles},
     utils::{ids, ids::IdGen, pagination::validate_limit},
@@ -209,16 +212,17 @@ fn load_attachment_snapshots(
         return Ok(Vec::new());
     }
 
-    let rows = attachments::table
-        .filter(attachments::message_id.eq(message.id))
-        .order((attachments::order.asc(), attachments::id.asc()))
-        .select(Attachment::as_select())
-        .load::<Attachment>(conn)?;
+    let rows = message_attachments::table
+        .inner_join(attachments::table.on(attachments::id.eq(message_attachments::attachment_id)))
+        .filter(message_attachments::message_id.eq(message.id))
+        .order(message_attachments::position.asc())
+        .select((message_attachments::position, Attachment::as_select()))
+        .load::<(i16, Attachment)>(conn)?;
 
     Ok(rows
         .into_iter()
-        .map(|attachment| SavedAttachmentSnapshot {
-            order: attachment.order,
+        .map(|(position, attachment)| SavedAttachmentSnapshot {
+            order: position,
             url: media.public_url(&attachment.external_reference),
             attachment: attachment.into(),
         })
@@ -766,10 +770,13 @@ mod tests {
         conn.test_transaction::<_, AppError, _>(|conn| {
             conn.batch_execute(
                 "CREATE TEMP TABLE attachments (LIKE public.attachments INCLUDING ALL);
-                 INSERT INTO attachments(id, message_id, kind, external_reference, file_name,
-                    size, width, height, \"order\", deleted_at, created_at) VALUES
-                 (1, 10, 'image/png', 'first', 'first.png', 123, 320, 240, 0, now(), now()),
-                 (2, 10, 'image/jpeg', 'second', 'second.jpg', 456, 640, 480, 1, NULL, now());",
+                 CREATE TEMP TABLE message_attachments (LIKE public.message_attachments INCLUDING ALL);
+                 INSERT INTO attachments(id, kind, external_reference, file_name,
+                    size, width, height, deleted_at, created_at) VALUES
+                 (1, 'image/png', 'first', 'first.png', 123, 320, 240, now(), now()),
+                 (2, 'image/jpeg', 'second', 'second.jpg', 456, 640, 480, NULL, now());
+                 INSERT INTO message_attachments(message_id, attachment_id, position) VALUES
+                 (10, 1, 0), (10, 2, 1);",
             )?;
             let mut source = message_for_save();
             source.has_attachments = true;

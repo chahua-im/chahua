@@ -55,6 +55,12 @@ cached messages. A client with an older cached URL may receive a 404. When a
 read reports an attachment unavailable, message bubbles and the media viewer
 should render a placeholder instead of offering media actions.
 
+Messages reference shared media through `message_attachments`, with a separate
+position for each message. Recalling a message removes its links, not the shared
+attachment. Editing one message changes only its links and positions. A single
+forward references the same attachment rows; media availability applies to every
+linked message. Unlinked media is not automatically deleted.
+
 Saved and forwarded snapshots have independent lifecycles; reading them never
 looks up the source attachment's current availability. Saving a new snapshot
 preserves unavailable slots. Creating a new single or merged forward from a

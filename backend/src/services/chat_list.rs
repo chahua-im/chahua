@@ -157,6 +157,7 @@ mod tests {
             conn.batch_execute(
                 "CREATE TEMP TABLE messages (LIKE public.messages INCLUDING ALL);
                  CREATE TEMP TABLE attachments (LIKE public.attachments INCLUDING ALL);
+                 CREATE TEMP TABLE message_attachments (LIKE public.message_attachments INCLUDING ALL);
                  CREATE TEMP TABLE stickers (LIKE public.stickers INCLUDING ALL);
                  INSERT INTO discuz.common_member(uid, username, loginname) VALUES
                    (987665900, 'preview-sender', 'preview-sender'),
@@ -175,12 +176,14 @@ mod tests {
                  UPDATE messages SET sticker_id = 77 WHERE id IN (11, 14);
                  UPDATE messages SET has_attachments = true WHERE id IN (10, 14);
                  UPDATE messages SET deleted_at = NOW() WHERE id = 14;
-                 INSERT INTO attachments(id, message_id, kind, external_reference, size,
-                                         created_at, \"order\", deleted_at) VALUES
-                   (100, 10, 'image/png', 'second', 1, NOW(), 1, NULL),
-                   (101, 10, 'image/jpeg', 'first', 1, NOW(), 0, NULL),
-                   (102, 10, 'image/gif', 'removed', 1, NOW(), 0, NOW()),
-                   (103, 14, 'application/pdf', 'secret', 1, NOW(), 0, NULL);",
+                 INSERT INTO attachments(id, kind, external_reference, size,
+                                         created_at, deleted_at) VALUES
+                   (100, 'image/png', 'second', 1, NOW(), NULL),
+                   (101, 'image/jpeg', 'first', 1, NOW(), NULL),
+                   (102, 'image/gif', 'removed', 1, NOW(), NOW()),
+                   (103, 'application/pdf', 'secret', 1, NOW(), NULL);
+                 INSERT INTO message_attachments(message_id, attachment_id, position) VALUES
+                   (10, 101, 0), (10, 102, 1), (10, 100, 2), (14, 103, 0);",
             )?;
             let messages = messages::table
                 .filter(messages::id.between(10, 14))

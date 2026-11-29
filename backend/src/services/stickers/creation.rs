@@ -10,7 +10,10 @@ use crate::{
         Attachment, Media, MediaPurpose, Message, MessageType, NewMedia, NewSticker, Sticker,
         StickerPackSticker,
     },
-    schema::{attachments, group_membership, media, messages, sticker_pack_stickers, stickers},
+    schema::{
+        attachments, group_membership, media, message_attachments, messages, sticker_pack_stickers,
+        stickers,
+    },
     services::{
         image_processing::{process_sticker, ProcessedMedia},
         media::{build_storage_key, MediaStore},
@@ -102,10 +105,13 @@ fn load_message_image(
                 "Message must contain only one image and no text",
             ));
         }
-        // The message_id index bounds the lookup; two rows suffice to reject an album.
-        let mut rows = attachments::table
-            .filter(attachments::message_id.eq(message_id))
-            .order(attachments::id.asc())
+        // The link primary key bounds the lookup; two rows suffice to reject an album.
+        let mut rows = message_attachments::table
+            .inner_join(
+                attachments::table.on(attachments::id.eq(message_attachments::attachment_id)),
+            )
+            .filter(message_attachments::message_id.eq(message_id))
+            .order(message_attachments::position.asc())
             .limit(2)
             .select(Attachment::as_select())
             .for_share()

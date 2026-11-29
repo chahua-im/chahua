@@ -158,7 +158,6 @@ pub async fn send(
             capture_single_forward(
                 tx_conn,
                 SingleForwardDeps {
-                    id_gen: deps.id_gen,
                     media: deps.media,
                     avatars: deps.avatars,
                 },
@@ -309,8 +308,9 @@ mod tests {
                 (-91402,-91400,2,'text','before','panel-source',NOW(),true,-91403),
                 (-91401,-91400,2,'text','second','panel-second',NOW(),true,NULL),
                 (-91501,-91500,2,'text','thread root','panel-thread',NOW(),true,NULL);
-            INSERT INTO attachments(id,message_id,uploader_uid,file_name,kind,external_reference,size,created_at)
-            VALUES (-91410,-91402,2,'photo.png','image/png','forward-test-photo',20,NOW());
+            INSERT INTO attachments(id,uploader_uid,file_name,kind,external_reference,size,created_at)
+            VALUES (-91410,2,'photo.png','image/png','forward-test-photo',20,NOW());
+            INSERT INTO message_attachments(message_id,attachment_id,position) VALUES (-91402,-91410,0);
             UPDATE messages SET has_attachments=true, reply_root_id=-91403 WHERE id=-91402;").unwrap();
     }
 

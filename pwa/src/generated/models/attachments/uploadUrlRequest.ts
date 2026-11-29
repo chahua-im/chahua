@@ -11,7 +11,6 @@ export interface UploadUrlRequest {
   contentType: string;
   filename: string;
   height?: number;
-  order?: number;
   purpose?: AttachmentUploadPurpose;
   size: number;
   width?: number;

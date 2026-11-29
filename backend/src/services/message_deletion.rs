@@ -8,7 +8,7 @@ use diesel::prelude::*;
 use crate::{
     errors::AppError,
     models::{Message, MessageType},
-    schema::{attachments, group_membership, groups, message_mentions, messages},
+    schema::{group_membership, groups, message_attachments, message_mentions, messages},
     services::{chat, threads},
 };
 
@@ -96,13 +96,8 @@ pub fn soft_delete_batch(
     .execute(conn)?;
     diesel::delete(message_mentions::table.filter(message_mentions::message_id.eq_any(ids)))
         .execute(conn)?;
-    diesel::update(
-        attachments::table
-            .filter(attachments::message_id.eq_any(ids))
-            .filter(attachments::deleted_at.is_null()),
-    )
-    .set(attachments::deleted_at.eq(now))
-    .execute(conn)?;
+    diesel::delete(message_attachments::table.filter(message_attachments::message_id.eq_any(ids)))
+        .execute(conn)?;
     Ok(impact)
 }
 
@@ -203,6 +198,7 @@ pub fn delete_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schema::attachments;
 
     #[test]
     fn system_messages_are_never_deletable() {
@@ -244,8 +240,10 @@ mod tests {
                  UPDATE groups SET last_message_id = 87304 WHERE id = 87300;
                  INSERT INTO group_membership(chat_id, uid, last_read_message_id) VALUES (87300, 1, 87304);
                  INSERT INTO message_mentions(message_id, mentioned_uid, chat_id) VALUES (87301, 2, 87300);
-                 INSERT INTO attachments(id, message_id, kind, external_reference, size, created_at)
-                 VALUES (87310, 87301, 'text/plain', 'system-recall-attachment', 1, NOW());",
+                 INSERT INTO attachments(id, kind, external_reference, size, created_at)
+                 VALUES (87310, 'text/plain', 'system-recall-attachment', 1, NOW());
+                 INSERT INTO message_attachments(message_id, attachment_id, position)
+                 VALUES (87301, 87310, 0);",
             )?;
             for system_id in [87302, 87303, 87304] {
                 for (uid, is_admin) in [(1, false), (2, true)] {
@@ -276,7 +274,7 @@ mod tests {
                 .first::<Option<i64>>(conn)?, Some(87304));
             assert_eq!(message_mentions::table.filter(message_mentions::chat_id.eq(87300))
                 .count().get_result::<i64>(conn)?, 1);
-            assert!(attachments::table.find(87310_i64).select(attachments::deleted_at)
+            assert!(crate::schema::attachments::table.find(87310_i64).select(crate::schema::attachments::deleted_at)
                 .first::<Option<chrono::DateTime<Utc>>>(conn)?.is_none());
             Ok(())
         });
@@ -321,8 +319,10 @@ mod tests {
                  VALUES (87100, 87102, 2, NOW());
                  INSERT INTO message_mentions(message_id, mentioned_uid, chat_id)
                  VALUES (87105, 2, 87100);
-                 INSERT INTO attachments(id, message_id, kind, external_reference, size, created_at)
-                 VALUES (87110, 87105, 'text/plain', 'bulk-test', 1, NOW());",
+                 INSERT INTO attachments(id, kind, external_reference, size, created_at)
+                 VALUES (87110, 'text/plain', 'bulk-test', 1, NOW());
+                 INSERT INTO message_attachments(message_id, attachment_id, position)
+                 VALUES (87105, 87110, 0);",
             )?;
 
             assert!(matches!(delete_selection(conn, 87100, 1, false, &[87103, 87104]), Err(AppError::Forbidden(_))));
@@ -349,6 +349,9 @@ mod tests {
                 .count().get_result::<i64>(conn)?, 1);
             assert!(attachments::table.find(87110_i64).select(attachments::deleted_at)
                 .first::<Option<chrono::DateTime<Utc>>>(conn)?.is_none());
+            assert_eq!(message_attachments::table
+                .filter(message_attachments::message_id.eq(87105_i64))
+                .count().get_result::<i64>(conn)?, 1);
 
             // An ordinary sender can delete their own messages in a batch.
             delete_selection(conn, 87100, 1, false, &[87103, 87105])?;
@@ -377,7 +380,10 @@ mod tests {
             assert_eq!(message_mentions::table.filter(message_mentions::chat_id.eq(87100))
                 .count().get_result::<i64>(conn)?, 0);
             assert!(attachments::table.find(87110_i64).select(attachments::deleted_at)
-                .first::<Option<chrono::DateTime<Utc>>>(conn)?.is_some());
+                .first::<Option<chrono::DateTime<Utc>>>(conn)?.is_none());
+            assert_eq!(message_attachments::table
+                .filter(message_attachments::message_id.eq(87105_i64))
+                .count().get_result::<i64>(conn)?, 0);
             let retried = delete_selection(conn, 87100, 1, true, &ids)?;
             assert_eq!(retried.impact.message_ids, result.impact.message_ids);
             Ok(())

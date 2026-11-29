@@ -294,7 +294,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::schema::{attachments, groups, message_mentions, thread_meta, thread_user_states};
+    use crate::schema::{
+        attachments, groups, message_attachments, message_mentions, thread_meta, thread_user_states,
+    };
     use crate::services::ws_registry::WsMetrics;
     use diesel::connection::SimpleConnection;
 
@@ -339,9 +341,11 @@ mod tests {
              VALUES (88100, 88101, 504, NOW());
              INSERT INTO message_mentions(message_id, mentioned_uid, chat_id)
              VALUES (88102, 2, 88100), (88803, 2, 88100);
-             INSERT INTO attachments(id, message_id, kind, external_reference, size, created_at)
-             VALUES (88910, 88900, 'audio/webm', 'cleanup-pending', 1, NOW()),
-                    (88911, 88102, 'text/plain', 'cleanup-old', 1, NOW());",
+             INSERT INTO attachments(id, kind, external_reference, size, created_at)
+             VALUES (88910, 'audio/webm', 'cleanup-pending', 1, NOW()),
+                    (88911, 'text/plain', 'cleanup-old', 1, NOW());
+             INSERT INTO message_attachments(message_id, attachment_id, position)
+             VALUES (88900, 88910, 0), (88102, 88911, 0);",
         ).unwrap();
         let registry = Arc::new(ConnectionRegistry::new(Arc::new(WsMetrics::new(
             &prometheus::Registry::new(),
@@ -420,13 +424,29 @@ mod tests {
                 .select(attachments::deleted_at)
                 .first::<Option<chrono::DateTime<Utc>>>(conn)
                 .unwrap()
-                .is_some());
+                .is_none());
+            assert_eq!(
+                message_attachments::table
+                    .filter(message_attachments::attachment_id.eq(88910_i64))
+                    .count()
+                    .get_result::<i64>(conn)
+                    .unwrap(),
+                0
+            );
             assert!(attachments::table
                 .find(88911_i64)
                 .select(attachments::deleted_at)
                 .first::<Option<chrono::DateTime<Utc>>>(conn)
                 .unwrap()
                 .is_none());
+            assert_eq!(
+                message_attachments::table
+                    .filter(message_attachments::attachment_id.eq(88911_i64))
+                    .count()
+                    .get_result::<i64>(conn)
+                    .unwrap(),
+                1
+            );
             assert_eq!(
                 message_mentions::table
                     .filter(message_mentions::chat_id.eq(88100))
@@ -463,6 +483,20 @@ mod tests {
                 .select(messages::has_thread)
                 .first::<bool>(conn)
                 .unwrap());
+            assert_eq!(
+                message_attachments::table
+                    .filter(message_attachments::attachment_id.eq(88911_i64))
+                    .count()
+                    .get_result::<i64>(conn)
+                    .unwrap(),
+                0
+            );
+            assert!(attachments::table
+                .find(88911_i64)
+                .select(attachments::deleted_at)
+                .first::<Option<chrono::DateTime<Utc>>>(conn)
+                .unwrap()
+                .is_none());
             assert_eq!(
                 group_membership::table
                     .filter(group_membership::chat_id.eq(88100))

@@ -65,6 +65,9 @@ fn list_sync_capture_tracks_projection_dependencies_and_effective_defaults() {
          INSERT INTO group_membership (chat_id, uid) VALUES (9876862000, 2147000001);
          INSERT INTO messages (id, message_type, client_generated_id, sender_uid, chat_id, created_at, has_thread, sticker_id)
              VALUES (9876862001, 'text', 'list-dependencies', 2147000001, 9876862000, now(), true, 9876862102);
+         INSERT INTO groups (id, name) VALUES (9876862200, 'shared attachment');
+         INSERT INTO messages (id, message_type, client_generated_id, sender_uid, chat_id, created_at)
+             VALUES (9876862201, 'text', 'list-shared-attachment', 2147000001, 9876862200, now());
          SET CONSTRAINTS message_sync_flush, list_sync_flush IMMEDIATE;
          SET CONSTRAINTS message_sync_flush, list_sync_flush DEFERRED;
          INSERT INTO thread_user_states (chat_id, thread_root_id, uid)
@@ -120,11 +123,30 @@ fn list_sync_capture_tracks_projection_dependencies_and_effective_defaults() {
          END $$;
          SET CONSTRAINTS message_sync_flush, list_sync_flush IMMEDIATE;
          SET CONSTRAINTS message_sync_flush, list_sync_flush DEFERRED;
-         INSERT INTO attachments (id, message_id, kind, external_reference, size, created_at)
-             VALUES (9876862103, 9876862001, 'image/png', 'list', 1, now());
+         INSERT INTO attachments (id, kind, external_reference, size, created_at)
+             VALUES (9876862103, 'image/png', 'list', 1, now());
+         INSERT INTO message_attachments (message_id, attachment_id, position)
+             VALUES (9876862001, 9876862103, 0);
          DO $$ BEGIN
              IF NOT (SELECT count(*)=2 FROM list_sync_pending WHERE txid=txid_current() AND chat_id=9876862000)
              THEN RAISE EXCEPTION 'attachment scopes missing'; END IF;
+         END $$;
+         INSERT INTO message_attachments (message_id, attachment_id, position)
+             VALUES (9876862201, 9876862103, 0);
+         SET CONSTRAINTS message_sync_flush, list_sync_flush IMMEDIATE;
+         SET CONSTRAINTS message_sync_flush, list_sync_flush DEFERRED;
+         UPDATE attachments SET deleted_at=now() WHERE id=9876862103;
+         DO $$ BEGIN
+             IF NOT (SELECT count(*)=2 FROM list_sync_pending WHERE txid=txid_current() AND chat_id=9876862000)
+                OR NOT EXISTS (SELECT 1 FROM list_sync_pending WHERE txid=txid_current() AND chat_id=9876862200)
+             THEN RAISE EXCEPTION 'shared attachment scopes missing'; END IF;
+         END $$;
+         SET CONSTRAINTS message_sync_flush, list_sync_flush IMMEDIATE;
+         SET CONSTRAINTS message_sync_flush, list_sync_flush DEFERRED;
+         DELETE FROM message_attachments WHERE message_id=9876862201 AND attachment_id=9876862103;
+         DO $$ BEGIN
+             IF NOT EXISTS (SELECT 1 FROM list_sync_pending WHERE txid=txid_current() AND chat_id=9876862200)
+             THEN RAISE EXCEPTION 'attachment unlink scope missing'; END IF;
          END $$;
          SET CONSTRAINTS message_sync_flush, list_sync_flush IMMEDIATE;
          SET CONSTRAINTS message_sync_flush, list_sync_flush DEFERRED;

@@ -103,7 +103,6 @@ diesel::table! {
 diesel::table! {
     attachments (id) {
         id -> Int8,
-        message_id -> Nullable<Int8>,
         #[max_length = 255]
         kind -> Varchar,
         external_reference -> Text,
@@ -114,7 +113,6 @@ diesel::table! {
         file_name -> Varchar,
         width -> Nullable<Int4>,
         height -> Nullable<Int4>,
-        order -> Int2,
         uploader_uid -> Nullable<Int4>,
     }
 }
@@ -309,6 +307,14 @@ diesel::table! {
         purpose -> MediaPurpose,
         #[max_length = 255]
         reference -> Nullable<Varchar>,
+    }
+}
+
+diesel::table! {
+    message_attachments (message_id, position) {
+        message_id -> Int8,
+        attachment_id -> Int8,
+        position -> Int2,
     }
 }
 
@@ -615,10 +621,11 @@ diesel::table! {
     }
 }
 
-diesel::joinable!(attachments -> messages (message_id));
 diesel::joinable!(chat_unread_revisions -> groups (chat_id));
 diesel::joinable!(group_membership -> groups (chat_id));
 diesel::joinable!(groups -> media (avatar_image_id));
+diesel::joinable!(message_attachments -> attachments (attachment_id));
+diesel::joinable!(message_attachments -> messages (message_id));
 diesel::joinable!(message_mentions -> groups (chat_id));
 diesel::joinable!(message_mentions -> messages (message_id));
 diesel::joinable!(message_reactions -> messages (message_id));
@@ -658,6 +665,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     list_sync_personal,
     list_sync_shared,
     media,
+    message_attachments,
     message_mentions,
     message_reactions,
     message_sync_change,

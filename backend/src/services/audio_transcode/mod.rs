@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::dto::ws::ServerWsMessage;
 use crate::errors::AppError;
 use crate::models::{Attachment, Message, MessageType, TranscodeStatus};
-use crate::schema::{attachments, messages};
+use crate::schema::{attachments, message_attachments, messages};
 use crate::services::chat::recalculate_group_last_message;
 use crate::services::media::MediaStore;
 use crate::services::messages::{attach_metadata, build_message_side_effects};
@@ -547,10 +547,11 @@ fn load_primary_attachment(
 ) -> Result<Option<Attachment>, AppError> {
     use crate::schema::attachments::dsl as a_dsl;
 
-    attachments::table
-        .filter(a_dsl::message_id.eq(message_id))
+    message_attachments::table
+        .inner_join(attachments::table.on(a_dsl::id.eq(message_attachments::attachment_id)))
+        .filter(message_attachments::message_id.eq(message_id))
         .filter(a_dsl::deleted_at.is_null())
-        .order((a_dsl::order.asc(), a_dsl::id.asc()))
+        .order(message_attachments::position.asc())
         .select(Attachment::as_select())
         .first(conn)
         .optional()

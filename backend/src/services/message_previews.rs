@@ -5,7 +5,7 @@ use diesel::prelude::*;
 use crate::{
     dto::messages::{MessagePreview, MessagePreviewAttachment},
     models::Message,
-    schema::{attachments, stickers},
+    schema::{attachments, message_attachments, stickers},
     services::{
         avatars::AvatarService,
         messages::{
@@ -72,26 +72,26 @@ pub(crate) fn load_message_previews(
     };
     let mut attachment_previews: HashMap<i64, Vec<MessagePreviewAttachment>> = HashMap::new();
     if !message_ids.is_empty() {
-        let rows = attachments::table
-            .filter(attachments::message_id.eq_any(&message_ids))
+        let rows = message_attachments::table
+            .inner_join(
+                attachments::table.on(attachments::id.eq(message_attachments::attachment_id)),
+            )
+            .filter(message_attachments::message_id.eq_any(&message_ids))
             .order((
-                attachments::message_id.asc(),
-                attachments::order.asc(),
-                attachments::id.asc(),
+                message_attachments::message_id.asc(),
+                message_attachments::position.asc(),
             ))
-            .select((attachments::message_id, attachments::kind))
-            .load::<(Option<i64>, String)>(conn)
+            .select((message_attachments::message_id, attachments::kind))
+            .load::<(i64, String)>(conn)
             .unwrap_or_else(|error| {
                 tracing::error!(?error, "failed to load message preview attachments");
                 Vec::new()
             });
         for (message_id, kind) in rows {
-            if let Some(message_id) = message_id {
-                attachment_previews
-                    .entry(message_id)
-                    .or_default()
-                    .push(MessagePreviewAttachment { kind });
-            }
+            attachment_previews
+                .entry(message_id)
+                .or_default()
+                .push(MessagePreviewAttachment { kind });
         }
     }
     messages

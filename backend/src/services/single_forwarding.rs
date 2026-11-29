@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::Utc;
 use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +12,7 @@ use crate::{
     },
     errors::AppError,
     models::{Attachment, GroupKind, Message, MessageType},
-    schema::{attachments, messages},
+    schema::{attachments, message_attachments, messages},
     services::{
         avatars::AvatarService,
         forwarding::{acquire_forward_retry_lock, load_forward_sources, source_placeholder},
@@ -26,12 +25,10 @@ use crate::{
         },
         user::UserProfile,
     },
-    utils::ids::{self, IdGen},
 };
 
 #[derive(Clone, Copy)]
 pub(crate) struct SingleForwardDeps<'a> {
-    pub id_gen: &'a IdGen,
     pub media: &'a MediaStore,
     pub avatars: &'a AvatarService,
 }
@@ -172,7 +169,7 @@ pub(super) async fn capture_single_forward(
             reply_to_id: None,
             reply_root_id: target.thread_id,
             client_generated_id: target.client_generated_id.clone(),
-            attachments: super::messages::PreparedAttachments::ForwardCopies(vec![]),
+            attachments: super::messages::PreparedAttachments::ForwardReferences(vec![]),
             publish_immediately: true,
             forwarded_from_message_id: Some(origin_id),
             forwarded_bundle_id: None,
@@ -182,16 +179,19 @@ pub(super) async fn capture_single_forward(
         return Ok(prepared);
     }
 
-    let source_attachments = if source.has_attachments {
-        attachments::table
-            .filter(attachments::message_id.eq(source.id))
-            .order((attachments::order.asc(), attachments::id.asc()))
-            .select(Attachment::as_select())
-            .for_share()
-            .load::<Attachment>(conn)?
-    } else {
-        Vec::new()
-    };
+    let attachment_ids = message_attachments::table
+        .filter(message_attachments::message_id.eq(source.id))
+        .order(message_attachments::position.asc())
+        .select(message_attachments::attachment_id)
+        .load::<i64>(conn)?;
+    let mut source_attachments = attachments::table
+        .filter(attachments::id.eq_any(&attachment_ids))
+        .order(attachments::id.asc())
+        .for_share()
+        .select(Attachment::as_select())
+        .load::<Attachment>(conn)?;
+    source_attachments
+        .sort_unstable_by_key(|row| attachment_ids.iter().position(|id| *id == row.id));
     if source_attachments
         .iter()
         .any(|attachment| attachment.deleted_at.is_some())
@@ -199,16 +199,6 @@ pub(super) async fn capture_single_forward(
         return Err(AppError::BadRequest(
             "Messages with unavailable attachments cannot be forwarded",
         ));
-    }
-    let mut copies = source_attachments;
-    for row in &mut copies {
-        row.id = ids::next_id(deps.id_gen).await.map_err(|error| {
-            tracing::error!(?error, "failed to allocate forwarded attachment ID");
-            AppError::Internal("ID generation failed")
-        })?;
-        row.message_id = None;
-        row.uploader_uid = Some(uid);
-        row.created_at = Utc::now();
     }
     let prepared = PreparedMessageSend {
         system_kind: None,
@@ -222,7 +212,7 @@ pub(super) async fn capture_single_forward(
         reply_to_id: None,
         reply_root_id: target.thread_id,
         client_generated_id: target.client_generated_id.clone(),
-        attachments: super::messages::PreparedAttachments::ForwardCopies(copies),
+        attachments: super::messages::PreparedAttachments::ForwardReferences(source_attachments),
         publish_immediately: true,
         forwarded_from_message_id: (source.message_type != MessageType::Sticker)
             .then_some(origin_id),
@@ -541,6 +531,8 @@ fn frozen_origin(message: &Message) -> Option<ForwardedFromInfo> {
 mod tests {
     use super::*;
     use crate::models::{ForwardPlaceholder, TranscodeStatus};
+    use crate::utils::ids::{self, IdGen};
+    use chrono::Utc;
 
     fn test_id_gen() -> &'static IdGen {
         static GENERATOR: std::sync::OnceLock<IdGen> = std::sync::OnceLock::new();
@@ -662,7 +654,6 @@ mod tests {
             2,
             vec![Attachment {
                 id: 20,
-                message_id: Some(2),
                 uploader_uid: Some(7),
                 file_name: "image.png".into(),
                 kind: "image/png".into(),
@@ -672,7 +663,6 @@ mod tests {
                 deleted_at: None,
                 width: Some(10),
                 height: Some(10),
-                order: 0,
             }],
         )]);
         let info = origins
@@ -769,17 +759,17 @@ mod tests {
              INSERT INTO messages(id, chat_id, sender_uid, message_type, message,
                                   client_generated_id, created_at, has_attachments)
              VALUES (-76001, -76000, 76001, 'file', NULL, 'single-forward-source-test', NOW(), true);
-             INSERT INTO attachments(id, message_id, kind, external_reference, size,
-                                     created_at, file_name, \"order\", deleted_at)
-             VALUES (-76002, -76001, 'application/pdf', 'last', 2, NOW(), 'last.pdf', 2, NULL),
-                    (-76003, -76001, 'application/pdf', 'first', 1, NOW(), 'first.pdf', 0, NULL),
-                    (-76004, -76001, 'application/pdf', 'deleted', 3, NOW(), 'deleted.pdf', 1, NOW());",
+             INSERT INTO attachments(id, uploader_uid, kind, external_reference, size,
+                                     created_at, file_name, deleted_at)
+             VALUES (-76002, 76001, 'application/pdf', 'last', 2, NOW(), 'last.pdf', NULL),
+                    (-76003, 76001, 'application/pdf', 'first', 1, NOW(), 'first.pdf', NULL),
+                    (-76004, 76001, 'application/pdf', 'deleted', 3, NOW(), 'deleted.pdf', NOW());
+             INSERT INTO message_attachments(message_id, attachment_id, position)
+             VALUES (-76001, -76003, 0), (-76001, -76004, 1), (-76001, -76002, 2);",
         ).unwrap();
-        let id_gen = test_id_gen();
         let media = crate::services::media::test_media_store("https://media.example");
         let avatars = AvatarService::new(None, crate::metrics::Metrics::new().avatars);
         let deps = SingleForwardDeps {
-            id_gen,
             media: &media,
             avatars: &avatars,
         };
@@ -824,8 +814,10 @@ mod tests {
         ));
         // Removing a tombstone from the source permits forwarding the remaining
         // available attachments, without resurrecting the removed upload.
-        conn.batch_execute("UPDATE attachments SET message_id=NULL WHERE id=-76004;")
-            .unwrap();
+        conn.batch_execute(
+            "DELETE FROM message_attachments WHERE attachment_id=-76004 AND message_id=-76001;",
+        )
+        .unwrap();
         let PreparedSingleForward::New(prepared) = prepare_single_forward(
             &mut conn,
             deps,
@@ -839,7 +831,7 @@ mod tests {
         .unwrap() else {
             panic!("first attempt must prepare a new copy")
         };
-        let copies = prepared.attachments.forward_copies();
+        let copies = prepared.attachments.forward_references();
         assert_eq!(copies.len(), 2);
         assert_eq!(
             copies
@@ -848,15 +840,19 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["first", "last"]
         );
-        assert!(copies
-            .iter()
-            .all(|a| a.uploader_uid == Some(76000) && a.message_id.is_none()));
+        assert_eq!(
+            copies.iter().map(|a| a.id).collect::<Vec<_>>(),
+            [-76003, -76002]
+        );
+        assert!(copies.iter().all(|a| a.uploader_uid == Some(76001)));
 
         // Simulate the committed send, then retry the same operation.
         conn.batch_execute(
             "INSERT INTO messages(id, chat_id, sender_uid, message_type, client_generated_id,
                                   created_at, forwarded_from_message_id)
-             VALUES (-76005, -76000, 76000, 'file', 'single-forward-retry-test', NOW(), -76001);",
+             VALUES (-76005, -76000, 76000, 'file', 'single-forward-retry-test', NOW(), -76001);
+             INSERT INTO message_attachments(message_id, attachment_id, position)
+             VALUES (-76005, -76003, 0), (-76005, -76002, 1);",
         )
         .unwrap();
         let PreparedSingleForward::Existing(existing) = prepare_single_forward(
@@ -906,6 +902,36 @@ mod tests {
             .await,
             Err(AppError::Forbidden(_))
         ));
+        let target = messages::table
+            .find(-76001_i64)
+            .select(crate::services::message_deletion::DeletionTarget::as_select())
+            .first::<crate::services::message_deletion::DeletionTarget>(&mut conn)
+            .unwrap();
+        crate::services::message_deletion::soft_delete_batch(&mut conn, &[target]).unwrap();
+        let remaining = message_attachments::table
+            .filter(message_attachments::message_id.eq(-76005_i64))
+            .order(message_attachments::position.asc())
+            .select(message_attachments::attachment_id)
+            .load::<i64>(&mut conn)
+            .unwrap();
+        assert_eq!(remaining, [-76003, -76002]);
+        assert_eq!(
+            message_attachments::table
+                .filter(message_attachments::message_id.eq(-76001_i64))
+                .count()
+                .get_result::<i64>(&mut conn)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            attachments::table
+                .filter(attachments::id.eq_any([-76003_i64, -76002]))
+                .filter(attachments::deleted_at.is_null())
+                .count()
+                .get_result::<i64>(&mut conn)
+                .unwrap(),
+            2
+        );
         conn.batch_execute("ROLLBACK").unwrap();
     }
 
@@ -957,7 +983,6 @@ mod tests {
         let media = crate::services::media::test_media_store("https://media.example");
         let avatars = AvatarService::new(None, crate::metrics::Metrics::new().avatars);
         let deps = SingleForwardDeps {
-            id_gen,
             media: &media,
             avatars: &avatars,
         };
@@ -1012,7 +1037,7 @@ mod tests {
             assert_eq!(prepared.forwarded_bundle_id, Some(bundle_id));
             assert_eq!(prepared.forwarded_from_message_id, Some(source_id));
             assert_eq!(prepared.reply_root_id, Some(-76211));
-            assert!(prepared.attachments.forward_copies().is_empty());
+            assert!(prepared.attachments.forward_references().is_empty());
             let copy_id = source_id - 10;
             persist(&mut conn, copy_id, &prepared);
             // Deleting the source wrapper leaves the destination's bundle and
@@ -1092,6 +1117,7 @@ mod tests {
                 let mut conn = PgConnection::establish(&self.0).unwrap();
                 conn.batch_execute(
                     "BEGIN;
+                     DELETE FROM message_attachments WHERE message_id = -76101;
                      DELETE FROM attachments WHERE id IN (-76102, -76103);
                      DELETE FROM messages WHERE chat_id = -76100;
                      DELETE FROM group_membership WHERE chat_id = -76100;
@@ -1111,18 +1137,17 @@ mod tests {
              INSERT INTO messages(id, chat_id, sender_uid, message_type, message,
                                   client_generated_id, created_at, has_attachments)
              VALUES (-76101, -76100, 76100, 'text', 'old caption', 'forward-lock-source', NOW(), true);
-             INSERT INTO attachments(id, message_id, uploader_uid, kind, external_reference,
+             INSERT INTO attachments(id, uploader_uid, kind, external_reference,
                                      size, created_at, file_name)
-             VALUES (-76102, -76101, 76100, 'image/png', 'old.png', 1, NOW(), 'old.png'),
-                    (-76103, NULL, 76100, 'image/png', 'new.png', 1, NOW(), 'new.png');
+             VALUES (-76102, 76100, 'image/png', 'old.png', 1, NOW(), 'old.png'),
+                    (-76103, 76100, 'image/png', 'new.png', 1, NOW(), 'new.png');
+             INSERT INTO message_attachments(message_id, attachment_id, position) VALUES (-76101, -76102, 0);
              COMMIT;
              BEGIN;",
         ).unwrap();
-        let id_gen = test_id_gen();
         let media = crate::services::media::test_media_store("https://media.example");
         let avatars = AvatarService::new(None, crate::metrics::Metrics::new().avatars);
         let deps = SingleForwardDeps {
-            id_gen,
             media: &media,
             avatars: &avatars,
         };
@@ -1158,15 +1183,15 @@ mod tests {
                     SET LOCAL lock_timeout = '100ms';
                     SELECT id FROM messages WHERE id = -76101 FOR UPDATE;
                     UPDATE messages SET message = 'new caption' WHERE id = -76101;
-                    UPDATE attachments SET message_id = NULL WHERE id = -76102;
-                    UPDATE attachments SET message_id = -76101 WHERE id = -76103;
+                    DELETE FROM message_attachments WHERE message_id = -76101;
+                    INSERT INTO message_attachments(message_id, attachment_id, position) VALUES (-76101, -76103, 0);
                     COMMIT;";
         let error = editor
             .batch_execute(edit)
             .expect_err("edit must wait for the source lock");
         assert!(error.to_string().contains("lock timeout"), "{error}");
         editor.batch_execute("ROLLBACK").unwrap();
-        let copied_file = &prepared.attachments.forward_copies()[0].file_name;
+        let copied_file = &prepared.attachments.forward_references()[0].file_name;
         assert_eq!(prepared.message.as_deref(), Some("old caption"));
         assert_eq!(copied_file, "old.png");
         conn.batch_execute("ROLLBACK").unwrap();
@@ -1188,7 +1213,7 @@ mod tests {
         .unwrap() else {
             panic!("expected a new copy");
         };
-        let copied_file = &prepared.attachments.forward_copies()[0].file_name;
+        let copied_file = &prepared.attachments.forward_references()[0].file_name;
         assert_eq!(prepared.message.as_deref(), Some("new caption"));
         assert_eq!(copied_file, "new.png");
         conn.batch_execute("ROLLBACK").unwrap();

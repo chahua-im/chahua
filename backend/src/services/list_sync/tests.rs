@@ -405,8 +405,9 @@ async fn list_sync_projection_matches_legacy_and_history_with_hidden_tail_and_mi
         UPDATE groups SET last_message_id=111 WHERE id=10;
         INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,subscribed_at,archived)
         VALUES (10,101,4305,true,'2020-01-01',false),(10,102,4305,true,'2020-01-01',true);
-        INSERT INTO attachments(id,message_id,kind,external_reference,size,created_at,\"order\")
-        VALUES (501,110,'image/png','test',1,now(),0);
+        INSERT INTO attachments(id,kind,external_reference,size,created_at)
+        VALUES (501,'image/png','test',1,now());
+        INSERT INTO message_attachments(message_id,attachment_id,position) VALUES (110,501,0);
         INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid)
         VALUES (110,4305,'👍',4306);
         COMMIT;").unwrap();

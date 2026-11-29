@@ -10,7 +10,7 @@ use crate::dto::attachments::{
 };
 use crate::errors::AppError;
 use crate::models::Attachment;
-use crate::schema::{attachments, messages};
+use crate::schema::{attachments, message_attachments, messages};
 use crate::services::api::members::check_membership;
 use crate::services::avatars::AvatarService;
 use crate::services::media::MediaStore;
@@ -25,8 +25,6 @@ struct AttachmentMessageRow {
     sender_uid: i32,
     message_created_at: DateTime<Utc>,
 }
-
-type AttachmentBoxedQuery<'a> = attachments::BoxedQuery<'a, Pg>;
 
 const MAX_ATTACHMENTS_PER_MESSAGE: i64 = 20;
 
@@ -71,10 +69,7 @@ pub fn get_chat_attachments(
         .collect();
 
     let mut response_attachments = Vec::with_capacity(attachments.len());
-    for attachment in attachments {
-        let Some(message_id) = attachment.message_id else {
-            continue;
-        };
+    for (message_id, position, attachment) in attachments {
         let Some(message) = message_map.get(&message_id) else {
             continue;
         };
@@ -90,7 +85,7 @@ pub fn get_chat_attachments(
             file_name: attachment.file_name,
             width: attachment.width,
             height: attachment.height,
-            order: attachment.order,
+            order: position,
         });
     }
 
@@ -99,22 +94,6 @@ pub fn get_chat_attachments(
         older_cursor,
         newer_cursor,
     })
-}
-
-fn apply_kind_filter<'a>(
-    query: AttachmentBoxedQuery<'a>,
-    kind: ChatAttachmentKindFilter,
-) -> AttachmentBoxedQuery<'a> {
-    use crate::schema::attachments::dsl as a_dsl;
-
-    match kind {
-        ChatAttachmentKindFilter::Image => query.filter(a_dsl::kind.like("image/%")),
-        ChatAttachmentKindFilter::Video => query.filter(a_dsl::kind.like("video/%")),
-        ChatAttachmentKindFilter::Other => query
-            .filter(a_dsl::kind.not_like("image/%"))
-            .filter(a_dsl::kind.not_like("video/%")),
-        ChatAttachmentKindFilter::All => query,
-    }
 }
 
 fn load_attachment_messages(
@@ -126,10 +105,12 @@ fn load_attachment_messages(
     after: Option<i64>,
 ) -> QueryResult<(Vec<AttachmentMessageRow>, bool)> {
     use crate::schema::attachments::dsl as a_dsl;
+    use crate::schema::message_attachments::dsl as ma_dsl;
     use crate::schema::messages::dsl as m_dsl;
 
     let mut query = messages::table
-        .inner_join(attachments::table.on(a_dsl::message_id.eq(m_dsl::id.nullable())))
+        .inner_join(message_attachments::table.on(ma_dsl::message_id.eq(m_dsl::id)))
+        .inner_join(attachments::table.on(a_dsl::id.eq(ma_dsl::attachment_id)))
         .into_boxed::<Pg>()
         .filter(m_dsl::chat_id.eq(chat_id))
         .filter(m_dsl::deleted_at.is_null())
@@ -150,12 +131,12 @@ fn load_attachment_messages(
     if let Some(before) = before {
         query = query
             .filter(m_dsl::id.lt(before))
-            .filter(a_dsl::message_id.lt(before));
+            .filter(ma_dsl::message_id.lt(before));
     }
     if let Some(after) = after {
         query = query
             .filter(m_dsl::id.gt(after))
-            .filter(a_dsl::message_id.gt(after));
+            .filter(ma_dsl::message_id.gt(after));
     }
 
     if after.is_some() {
@@ -206,27 +187,37 @@ fn load_matching_attachments(
     conn: &mut PgConnection,
     message_ids: &[i64],
     kind: ChatAttachmentKindFilter,
-) -> QueryResult<Vec<Attachment>> {
+) -> QueryResult<Vec<(i64, i16, Attachment)>> {
     use crate::schema::attachments::dsl as a_dsl;
 
     if message_ids.is_empty() {
         return Ok(Vec::new());
     }
 
-    apply_kind_filter(
-        attachments::table
-            .into_boxed::<Pg>()
-            .filter(a_dsl::message_id.eq_any(message_ids))
-            .filter(a_dsl::deleted_at.is_null()),
-        kind,
-    )
-    .order((
-        a_dsl::message_id.desc(),
-        a_dsl::order.asc(),
-        a_dsl::id.asc(),
-    ))
-    .select(Attachment::as_select())
-    .load(conn)
+    let mut query = message_attachments::table
+        .inner_join(attachments::table.on(a_dsl::id.eq(message_attachments::attachment_id)))
+        .into_boxed::<Pg>()
+        .filter(message_attachments::message_id.eq_any(message_ids))
+        .filter(a_dsl::deleted_at.is_null());
+    query = match kind {
+        ChatAttachmentKindFilter::Image => query.filter(a_dsl::kind.like("image/%")),
+        ChatAttachmentKindFilter::Video => query.filter(a_dsl::kind.like("video/%")),
+        ChatAttachmentKindFilter::Other => query
+            .filter(a_dsl::kind.not_like("image/%"))
+            .filter(a_dsl::kind.not_like("video/%")),
+        ChatAttachmentKindFilter::All => query,
+    };
+    query
+        .order((
+            message_attachments::message_id.desc(),
+            message_attachments::position.asc(),
+        ))
+        .select((
+            message_attachments::message_id,
+            message_attachments::position,
+            Attachment::as_select(),
+        ))
+        .load(conn)
 }
 
 fn attachment_cursors(
@@ -283,20 +274,22 @@ mod tests {
                 has_attachments boolean NOT NULL DEFAULT true
              ) ON COMMIT DROP;
              CREATE TEMP TABLE attachments (
-                id bigint PRIMARY KEY, message_id bigint, kind text NOT NULL,
-                deleted_at timestamptz
+                id bigint PRIMARY KEY, kind text NOT NULL, deleted_at timestamptz
+             ) ON COMMIT DROP;
+             CREATE TEMP TABLE message_attachments (
+                message_id bigint NOT NULL, attachment_id bigint NOT NULL, position smallint NOT NULL
              ) ON COMMIT DROP;
              INSERT INTO messages (id, chat_id, sender_uid)
                 VALUES (10, 1, 1), (20, 1, 1), (30, 1, 1), (40, 1, 1), (50, 1, 1),
                        (60, 2, 1);
-             INSERT INTO attachments (id, message_id, kind, deleted_at) VALUES
-                (1, 10, 'image/jpeg', NULL),
-                (2, 20, 'image/jpeg', NULL),
-                (3, 20, 'image/png', NULL),
-                (4, 30, 'image/jpeg', now()),
-                (5, 40, 'video/mp4', NULL),
-                (6, 50, 'image/jpeg', NULL),
-                (7, 60, 'image/jpeg', NULL);",
+             INSERT INTO attachments (id, kind, deleted_at) VALUES
+                (1, 'image/jpeg', NULL), (2, 'image/jpeg', NULL),
+                (3, 'image/png', NULL), (4, 'image/jpeg', now()),
+                (5, 'video/mp4', NULL), (6, 'image/jpeg', NULL),
+                (7, 'image/jpeg', NULL);
+             INSERT INTO message_attachments (message_id, attachment_id, position) VALUES
+                (10, 1, 0), (20, 2, 0), (20, 3, 1), (30, 4, 0),
+                (40, 5, 0), (50, 6, 0), (60, 7, 0);",
         )
         .unwrap();
 

@@ -920,7 +920,6 @@ mod tests {
 #[diesel(table_name = schema::attachments)]
 pub struct Attachment {
     pub id: i64,
-    pub message_id: Option<i64>,
     pub uploader_uid: Option<i32>,
 
     pub file_name: String,
@@ -931,7 +930,14 @@ pub struct Attachment {
     pub deleted_at: Option<DateTime<Utc>>,
     pub width: Option<i32>,
     pub height: Option<i32>,
-    pub order: i16,
+}
+
+#[derive(Debug, Clone, Queryable, Selectable, Insertable)]
+#[diesel(table_name = schema::message_attachments)]
+pub struct MessageAttachment {
+    pub message_id: i64,
+    pub attachment_id: i64,
+    pub position: i16,
 }
 
 #[derive(Debug, Clone, AsChangeset)]

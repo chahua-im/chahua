@@ -48,7 +48,6 @@ pub async fn post_upload_url(
 
     let new_attachment = Attachment {
         id,
-        message_id: None,
         uploader_uid: Some(uid),
         file_name: payload.filename,
         kind: content_type,
@@ -58,7 +57,6 @@ pub async fn post_upload_url(
         deleted_at: None,
         width: payload.width,
         height: payload.height,
-        order: payload.order.unwrap_or(0),
     };
 
     diesel::insert_into(attachments::table)
@@ -145,7 +143,6 @@ mod tests {
             purpose,
             width: None,
             height: None,
-            order: None,
         }
     }
 

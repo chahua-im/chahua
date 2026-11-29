@@ -13,7 +13,9 @@ use crate::dto::{
     ws::{ServerWsMessage, ThreadMembershipChangedPayload, ThreadUpdatePayload},
 };
 use crate::models::{GroupKind, Message};
-use crate::schema::{attachments, messages, stickers, thread_meta, thread_user_states};
+use crate::schema::{
+    attachments, message_attachments, messages, stickers, thread_meta, thread_user_states,
+};
 use crate::services::avatars::AvatarService;
 use crate::services::media::MediaStore;
 use crate::services::messages::{
@@ -873,16 +875,12 @@ pub fn get_unread_summary_counts(
 
 // --- Thread list enrichment types and logic ---
 
-fn attachment_preview_map(
-    atts: Vec<(Option<i64>, String)>,
-) -> HashMap<i64, Vec<MessagePreviewAttachment>> {
+fn attachment_preview_map(atts: Vec<(i64, String)>) -> HashMap<i64, Vec<MessagePreviewAttachment>> {
     let mut map: HashMap<i64, Vec<MessagePreviewAttachment>> = HashMap::new();
     for (message_id, kind) in atts {
-        if let Some(msg_id) = message_id {
-            map.entry(msg_id)
-                .or_default()
-                .push(MessagePreviewAttachment { kind });
-        }
+        map.entry(message_id)
+            .or_default()
+            .push(MessagePreviewAttachment { kind });
     }
     map
 }
@@ -1123,14 +1121,16 @@ pub fn enrich_thread_list(
     ) = if attachment_msg_ids.is_empty() {
         (HashMap::new(), HashMap::new())
     } else {
-        let atts: Vec<(Option<i64>, String)> = attachments::table
-            .filter(attachments::message_id.eq_any(&attachment_msg_ids))
+        let atts: Vec<(i64, String)> = message_attachments::table
+            .inner_join(
+                attachments::table.on(attachments::id.eq(message_attachments::attachment_id)),
+            )
+            .filter(message_attachments::message_id.eq_any(&attachment_msg_ids))
             .order((
-                attachments::message_id.asc(),
-                attachments::order.asc(),
-                attachments::id.asc(),
+                message_attachments::message_id.asc(),
+                message_attachments::position.asc(),
             ))
-            .select((attachments::message_id, attachments::kind))
+            .select((message_attachments::message_id, attachments::kind))
             .load(conn)
             .unwrap_or_default();
         let preview_map = attachment_preview_map(atts);
@@ -1431,10 +1431,10 @@ mod tests {
     #[test]
     fn attachment_preview_map_returns_all_attachments_per_message() {
         let map = attachment_preview_map(vec![
-            (Some(10), "image/png".to_string()),
-            (Some(10), "video/mp4".to_string()),
-            (Some(20), "audio/webm".to_string()),
-            (Some(20), "image/jpeg".to_string()),
+            (10, "image/png".to_string()),
+            (10, "video/mp4".to_string()),
+            (20, "audio/webm".to_string()),
+            (20, "image/jpeg".to_string()),
         ]);
 
         let msg10 = map.get(&10).unwrap();

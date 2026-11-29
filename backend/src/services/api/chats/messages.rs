@@ -14,7 +14,9 @@ use crate::dto::ws::{BulkDeletedPayload, NotificationPayload, NotificationType, 
 use crate::errors::AppError;
 use crate::metrics::Metrics;
 use crate::models::{GroupRole, Message, MessageType};
-use crate::schema::{attachments, group_membership, groups, messages, messages::dsl};
+use crate::schema::{
+    attachments, group_membership, groups, message_attachments, messages, messages::dsl,
+};
 use crate::services::api::{groups::load_requester_group_role, members::check_membership};
 use crate::services::authentication::Principal;
 use crate::services::authz::{Action as AuthzAction, AuthorizationService};
@@ -28,7 +30,7 @@ use crate::services::message_search::{
 };
 use crate::services::message_visibility::{history_query, MessageVisibility};
 use crate::services::messages::{
-    attach_metadata, attachment_position, authorize_message_send, load_username_by_uid,
+    attach_metadata, authorize_message_send, insert_attachment_links, load_username_by_uid,
     parse_attachment_ids, project_message_id_conflict, send_client_message,
     sync_edited_message_mentions, validate_message, PreparedAttachments, PreparedMessageSend,
     SendMessageOutcome, SendPreparedMessageDeps, MESSAGE_ID_CONFLICT,
@@ -834,7 +836,6 @@ pub async fn forward_message(
             let prepared = match prepare_single_forward(
                 conn,
                 SingleForwardDeps {
-                    id_gen: deps.id_gen,
                     media: deps.media,
                     avatars: deps.avatars,
                 },
@@ -1251,11 +1252,19 @@ pub async fn patch_message(
                 .for_update()
                 .select(crate::models::Attachment::as_select())
                 .load::<crate::models::Attachment>(conn)?;
+            let existing_ids = message_attachments::table
+                .filter(message_attachments::message_id.eq(message_id))
+                .select(message_attachments::attachment_id)
+                .load::<i64>(conn)?;
+            let linked_ids = message_attachments::table
+                .filter(message_attachments::attachment_id.eq_any(&attachment_ids))
+                .select(message_attachments::attachment_id)
+                .load::<i64>(conn)?;
             if requested.len() != attachment_ids.len()
                 || requested.iter().any(|attachment| {
-                    attachment.message_id != Some(message_id)
+                    !existing_ids.contains(&attachment.id)
                         && (attachment.deleted_at.is_some()
-                            || attachment.message_id.is_some()
+                            || linked_ids.contains(&attachment.id)
                             || attachment.uploader_uid != Some(uid))
                 })
             {
@@ -1267,24 +1276,11 @@ pub async fn patch_message(
                 message.sticker_id,
                 &requested,
             )?;
-            diesel::update(attachments::table.filter(a_dsl::message_id.eq(message_id)))
-                .set(a_dsl::message_id.eq::<Option<i64>>(None))
-                .execute(conn)?;
-            if !attachment_ids.is_empty() {
-                let attached = diesel::update(
-                    attachments::table
-                        .filter(a_dsl::id.eq_any(&attachment_ids))
-                        .filter(a_dsl::message_id.is_null()),
-                )
-                .set((
-                    a_dsl::message_id.eq(message_id),
-                    a_dsl::order.eq(attachment_position(&attachment_ids, a_dsl::id) - 1i16),
-                ))
-                .execute(conn)?;
-                if attached != attachment_ids.len() {
-                    return Err(AppError::BadRequest("Invalid attachment selection"));
-                }
-            }
+            diesel::delete(
+                message_attachments::table.filter(message_attachments::message_id.eq(message_id)),
+            )
+            .execute(conn)?;
+            insert_attachment_links(conn, message_id, &attachment_ids)?;
             let mut previews = crate::services::link_previews::prepare_edit(
                 &body.message,
                 body.metadata.as_ref(),

@@ -177,6 +177,7 @@ fn setup_fixture(conn: &mut PgConnection) {
         "CREATE TEMP TABLE group_membership (LIKE public.group_membership INCLUDING ALL);
          CREATE TEMP TABLE messages (LIKE public.messages INCLUDING ALL);
          CREATE TEMP TABLE attachments (LIKE public.attachments INCLUDING ALL);
+         CREATE TEMP TABLE message_attachments (LIKE public.message_attachments INCLUDING ALL);
          CREATE TEMP TABLE sticker_packs (LIKE public.sticker_packs INCLUDING ALL);
          CREATE TEMP TABLE stickers (LIKE public.stickers INCLUDING ALL);
          CREATE TEMP TABLE media (LIKE public.media INCLUDING ALL);
@@ -186,8 +187,9 @@ fn setup_fixture(conn: &mut PgConnection) {
          INSERT INTO messages(id, chat_id, sender_uid, message_type, client_generated_id,
                               created_at, is_published, has_attachments)
          VALUES (100, 10, 2, 'text', 'sticker-source', NOW(), true, true);
-         INSERT INTO attachments(id, message_id, uploader_uid, kind, external_reference, size, created_at)
-         VALUES (200, 100, 2, 'image/png', 'attachments/source.png', 10, NOW());",
+         INSERT INTO attachments(id, uploader_uid, kind, external_reference, size, created_at)
+         VALUES (200, 2, 'image/png', 'attachments/source.png', 10, NOW());
+         INSERT INTO message_attachments(message_id, attachment_id, position) VALUES (100, 200, 0);",
     ).unwrap();
 }
 
@@ -291,12 +293,12 @@ async fn media_io_releases_connections_and_commit_failures_cleanup() {
                     1
                 );
                 assert_eq!(
-                    attachments::table
-                        .find(200_i64)
-                        .select(attachments::message_id)
-                        .first::<Option<i64>>(&mut conn)
+                    message_attachments::table
+                        .find((100_i64, 0_i16))
+                        .select(message_attachments::attachment_id)
+                        .first::<i64>(&mut conn)
                         .unwrap(),
-                    Some(100)
+                    200
                 );
             }
             CommitOutcome::SourceDeleted | CommitOutcome::PoolExhausted => {
@@ -425,12 +427,14 @@ fn source_requires_membership_and_one_published_image_without_text() {
         "UPDATE messages SET message_type = 'file'",
         "UPDATE attachments SET kind = 'video/webm'",
         "UPDATE attachments SET deleted_at = NOW()",
-        "UPDATE attachments SET message_id = NULL",
+        "DELETE FROM message_attachments",
         "UPDATE attachments SET size = 10485761",
-        "INSERT INTO attachments(id, message_id, kind, external_reference, size, created_at)
-         VALUES (201, 100, 'image/png', 'second.png', 10, NOW())",
-        "INSERT INTO attachments(id, message_id, kind, external_reference, size, created_at, deleted_at)
-         VALUES (201, 100, 'image/png', 'unavailable.png', 10, NOW(), NOW())",
+        "INSERT INTO attachments(id, kind, external_reference, size, created_at)
+         VALUES (201, 'image/png', 'second.png', 10, NOW());
+         INSERT INTO message_attachments(message_id, attachment_id, position) VALUES (100, 201, 1)",
+        "INSERT INTO attachments(id, kind, external_reference, size, created_at, deleted_at)
+         VALUES (201, 'image/png', 'unavailable.png', 10, NOW(), NOW());
+         INSERT INTO message_attachments(message_id, attachment_id, position) VALUES (100, 201, 1)",
     ] {
         conn.test_transaction::<(), AppError, _>(|conn| {
             conn.batch_execute(mutation).unwrap();
@@ -505,12 +509,12 @@ fn insertion_rechecks_source_and_owner_and_preserves_message() {
         serde_json::to_value(after).unwrap()
     );
     assert_eq!(
-        attachments::table
-            .find(200_i64)
-            .select(attachments::message_id)
-            .first::<Option<i64>>(&mut conn)
+        message_attachments::table
+            .find((100_i64, 0_i16))
+            .select(message_attachments::attachment_id)
+            .first::<i64>(&mut conn)
             .unwrap(),
-        Some(100)
+        200
     );
     assert_eq!(
         sticker_pack_stickers::table
