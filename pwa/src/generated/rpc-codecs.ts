@@ -667,6 +667,19 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   ListServiceTokensResponse: {
     serviceTokens: ['ServiceTokenResponse'],
   },
+  ListSyncRemoval: {
+    chatId: 1,
+    threadId: 1,
+  },
+  ListSyncResponse: {
+    chatSettings: 'ChatSettings',
+    chats: ['ChatListItem'],
+    latestMessages: ['MessageResponse'],
+    notificationSettings: 'NotificationSettingsResponse',
+    removed: ['ListSyncRemoval'],
+    reset: 'ListSyncResetReason',
+    threads: ['ThreadListItem'],
+  },
   ListThreadParticipantsResponse: {
     participants: ['User'],
   },

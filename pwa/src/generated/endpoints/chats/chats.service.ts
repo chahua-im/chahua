@@ -23,12 +23,14 @@ import type {
   GetChatReactionsParams,
   GetChatReadReceiptParams,
   GetChatsParams,
+  GetDifferenceParams,
   GetMessagesParams,
   ListChatAttachmentsResponse,
   ListChatSavedMessagesParams,
   ListChatsResponse,
   ListMessagesResponse,
   ListSavedMessagesResponse,
+  ListSyncResponse,
   MarkAsReadBody,
   MarkAsUnreadBody as __MarkAsUnreadBody,
   MarkChatReadStateResponse,
@@ -183,6 +185,46 @@ export class ChatsService {
       });
     }
     return this.http.get<TData>(`${this.baseUrl}/chats`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+      params: filteredParams,
+    });
+  }
+  /**
+   * @summary GET /chats/difference — Synchronize the current user's conversation list.
+   */
+  getDifference<TData = ListSyncResponse>(
+    params?: GetDifferenceParams,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  getDifference<TData = ListSyncResponse>(
+    params?: GetDifferenceParams,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  getDifference<TData = ListSyncResponse>(
+    params?: GetDifferenceParams,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  getDifference<TData = ListSyncResponse>(
+    params?: GetDifferenceParams,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    const filteredParams = filterParams({ ...params, ...options?.params }, new Set<string>([]));
+    if (options?.observe === 'events') {
+      return this.http.get<TData>(`${this.baseUrl}/chats/difference`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+        params: filteredParams,
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.get<TData>(`${this.baseUrl}/chats/difference`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+        params: filteredParams,
+      });
+    }
+    return this.http.get<TData>(`${this.baseUrl}/chats/difference`, {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
       params: filteredParams,

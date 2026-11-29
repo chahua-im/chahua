@@ -28,6 +28,7 @@ import type { MessageSyncReset } from './messageSyncReset';
 import type { MessageSyncResumed } from './messageSyncResumed';
 import type { MessageSyncRevoked } from './messageSyncRevoked';
 import type { NotificationPayload } from './notificationPayload';
+import type { NotificationSettingsResponse } from './notificationSettingsResponse';
 import type { PinUpdatePayload } from './pinUpdatePayload';
 import type { PresenceSnapshotPayload } from './presenceSnapshotPayload';
 import type { PresenceUpdatePayload } from './presenceUpdatePayload';
@@ -37,7 +38,6 @@ import type { StickerPackOrderUpdatePayload } from './stickerPackOrderUpdatePayl
 import type { ThreadMembershipChangedPayload } from './threadMembershipChangedPayload';
 import type { ThreadUpdatePayload } from './threadUpdatePayload';
 import type { NotificationExceptionsCleared } from './users/notificationExceptionsCleared';
-import type { NotificationSettingsResponse } from './users/notificationSettingsResponse';
 
 export type ServerWsMessage =
   | {

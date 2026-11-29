@@ -60,6 +60,7 @@ export class ExternalSocialService {
   /**
    * Unknown user IDs are reported with empty facts; this endpoint deliberately
    * avoids profile hydration and existence checks.
+   * Empty lists return no relationships; entries equal to `uid` are ignored.
    * @summary Report stored relationship facts for arbitrary UID pairs.
    */
   postRelationships<TData = RelationshipQueryResponse>(

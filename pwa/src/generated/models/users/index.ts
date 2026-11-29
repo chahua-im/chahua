@@ -13,7 +13,6 @@ export * from './meResponse';
 export * from './notificationException';
 export * from './notificationExceptionsCleared';
 export * from './notificationExceptionsResponse';
-export * from './notificationSettingsResponse';
 export * from './searchUsersResponse';
 export * from './stickerPackOrderItem';
 export * from './updateChatSettings';

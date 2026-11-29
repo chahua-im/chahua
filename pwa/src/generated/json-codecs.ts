@@ -204,6 +204,16 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   ListServiceTokensResponse: {
     serviceTokens: ['ServiceTokenResponse'],
   },
+  ListSyncRemoval: {
+    chatId: 1,
+    threadId: 1,
+  },
+  ListSyncResponse: {
+    chats: ['ChatListItem'],
+    latestMessages: ['MessageResponse'],
+    removed: ['ListSyncRemoval'],
+    threads: ['ThreadListItem'],
+  },
   ListThreadsResponse: {
     threads: ['ThreadListItem'],
   },
@@ -497,6 +507,11 @@ export const jsonOperations: JsonOperationCodec[] = [
       chatId: 1,
       after: 1,
     },
+  },
+  {
+    method: 'GET',
+    path: '/chats/difference',
+    response: 'ListSyncResponse',
   },
   {
     method: 'GET',

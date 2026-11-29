@@ -5,10 +5,10 @@
  * Real-time chat application backend API supporting groups, messaging, threads, stickers, invites, and push notifications.
  * OpenAPI spec version: 0.1.0
  */
-import type { GroupKind } from '../groupKind';
-import type { MemberSummary } from '../memberSummary';
-import type { MessagePreview } from '../messagePreview';
-import type { SnowflakeID } from '../snowflakeID';
+import type { GroupKind } from './groupKind';
+import type { MemberSummary } from './memberSummary';
+import type { MessagePreview } from './messagePreview';
+import type { SnowflakeID } from './snowflakeID';
 
 export interface ThreadListItem {
   archived: boolean;

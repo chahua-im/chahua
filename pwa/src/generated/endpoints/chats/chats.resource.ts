@@ -13,12 +13,14 @@ import type {
   GetChatReactionsParams,
   GetChatReadReceiptParams,
   GetChatsParams,
+  GetDifferenceParams,
   GetMessagesParams,
   ListChatAttachmentsResponse,
   ListChatSavedMessagesParams,
   ListChatsResponse,
   ListMessagesResponse,
   ListSavedMessagesResponse,
+  ListSyncResponse,
   MarkChatReadStateResponse,
   MessageResponse,
   ReactionDetailResponse,
@@ -187,6 +189,32 @@ export function getChatsResource(
   return httpResource<ListChatsResponse>(() => {
     const request = {
       url: `${baseUrl}/chats`,
+      params: filterParams(params?.() ?? {}, new Set<string>([])),
+    };
+    return applyOrvalRequestExtension(request, options);
+  }, options);
+}
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function getDifferenceResource(
+  params: Signal<GetDifferenceParams> | undefined,
+  options: OrvalHttpResourceOptions<ListSyncResponse, unknown> & {
+    defaultValue: NoInfer<ListSyncResponse>;
+  },
+): HttpResourceRef<ListSyncResponse>;
+export function getDifferenceResource(
+  params?: Signal<GetDifferenceParams>,
+  options?: OrvalHttpResourceOptions<ListSyncResponse, unknown>,
+): HttpResourceRef<ListSyncResponse | undefined>;
+export function getDifferenceResource(
+  params?: Signal<GetDifferenceParams>,
+  options?: OrvalHttpResourceOptions<ListSyncResponse, unknown>,
+): HttpResourceRef<ListSyncResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<ListSyncResponse>(() => {
+    const request = {
+      url: `${baseUrl}/chats/difference`,
       params: filterParams(params?.() ?? {}, new Set<string>([])),
     };
     return applyOrvalRequestExtension(request, options);
@@ -559,6 +587,7 @@ export function getChatUnreadCountResource(
   );
 }
 export type GetChatsResourceResult = NonNullable<ListChatsResponse>;
+export type GetDifferenceResourceResult = NonNullable<ListSyncResponse>;
 export type GetUnreadCountResourceResult = NonNullable<UnreadCountResponse>;
 export type GetChatAttachmentsResourceResult = NonNullable<ListChatAttachmentsResponse>;
 export type GetChatMentionsResourceResult = NonNullable<UnreadMentionIdsResponse>;

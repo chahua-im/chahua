@@ -70,6 +70,8 @@ export * from './savedSenderSnapshot';
 export * from './savedStickerSnapshot';
 export * from './savedMessageResponse';
 export * from './listSavedMessagesResponse';
+export * from './notificationSettingsResponse';
+export * from './threadListItem';
 export * from './membershipMessagePolicyChanged';
 export * from './messageSyncChange';
 export * from './messageSyncBatch';

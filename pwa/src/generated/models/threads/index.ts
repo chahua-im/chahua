@@ -14,7 +14,6 @@ export * from './listThreadParticipantsResponse';
 export * from './listThreadsResponse';
 export * from './markThreadReadBody';
 export * from './markThreadReadResponse';
-export * from './threadListItem';
 export * from './threadOrder';
 export * from './threadReadStateResponse';
 export * from './threadSubscriptionStatusResponse';
