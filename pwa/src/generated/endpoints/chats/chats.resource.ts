@@ -21,10 +21,10 @@ import type {
   ListMessagesResponse,
   ListSavedMessagesResponse,
   ListSyncResponse,
-  MarkChatReadStateResponse,
   MessageResponse,
   ReactionDetailResponse,
   ReadReceiptResponse,
+  ReadStateResponse,
   SearchMessagesParams,
   SearchMessagesResponse,
   SnowflakeID,
@@ -568,20 +568,20 @@ export function listChatSavedMessagesResource(
  */
 export function getChatUnreadCountResource(
   chatId: Signal<SnowflakeID>,
-  options: OrvalHttpResourceOptions<MarkChatReadStateResponse, unknown> & {
-    defaultValue: NoInfer<MarkChatReadStateResponse>;
+  options: OrvalHttpResourceOptions<ReadStateResponse, unknown> & {
+    defaultValue: NoInfer<ReadStateResponse>;
   },
-): HttpResourceRef<MarkChatReadStateResponse>;
+): HttpResourceRef<ReadStateResponse>;
 export function getChatUnreadCountResource(
   chatId: Signal<SnowflakeID>,
-  options?: OrvalHttpResourceOptions<MarkChatReadStateResponse, unknown>,
-): HttpResourceRef<MarkChatReadStateResponse | undefined>;
+  options?: OrvalHttpResourceOptions<ReadStateResponse, unknown>,
+): HttpResourceRef<ReadStateResponse | undefined>;
 export function getChatUnreadCountResource(
   chatId: Signal<SnowflakeID>,
-  options?: OrvalHttpResourceOptions<MarkChatReadStateResponse, unknown>,
-): HttpResourceRef<MarkChatReadStateResponse | undefined> {
+  options?: OrvalHttpResourceOptions<ReadStateResponse, unknown>,
+): HttpResourceRef<ReadStateResponse | undefined> {
   const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
-  return httpResource<MarkChatReadStateResponse>(
+  return httpResource<ReadStateResponse>(
     () => applyOrvalRequestExtension(`${baseUrl}/chats/${decodeId(chatId())}/unread`, options),
     options,
   );
@@ -600,7 +600,7 @@ export type GetReactionDetailsResourceResult = NonNullable<ReactionDetailRespons
 export type GetChatReactionsResourceResult = NonNullable<UnreadReactionIdsResponse>;
 export type GetChatReadReceiptResourceResult = NonNullable<ReadReceiptResponse>;
 export type ListChatSavedMessagesResourceResult = NonNullable<ListSavedMessagesResponse>;
-export type GetChatUnreadCountResourceResult = NonNullable<MarkChatReadStateResponse>;
+export type GetChatUnreadCountResourceResult = NonNullable<ReadStateResponse>;
 /**
  * Utility type for httpResource results with status tracking.
  * Inspired by @angular-architects/ngrx-toolkit withResource pattern.

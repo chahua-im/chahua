@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     dto::{
-        attachments::AttachmentState, link_previews::MessageMetadataResponse,
+        attachments::AttachmentSnapshot, link_previews::MessageMetadataResponse,
         messages::MentionInfo, users::UserGroupTagInfo,
     },
     models::MessageType,
@@ -12,18 +12,9 @@ use crate::{
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedAttachmentSnapshot {
-    #[serde(with = "crate::serde_i64_string")]
-    #[schema(value_type = String)]
-    pub id: i64,
-    pub external_reference: String,
+    #[serde(flatten)]
+    pub attachment: AttachmentSnapshot,
     pub url: String,
-    #[serde(default)]
-    pub state: AttachmentState,
-    pub kind: String,
-    pub size: i64,
-    pub file_name: String,
-    pub width: Option<i32>,
-    pub height: Option<i32>,
     pub order: i16,
 }
 

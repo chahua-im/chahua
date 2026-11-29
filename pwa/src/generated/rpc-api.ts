@@ -290,12 +290,11 @@ export class RpcApi {
       this.#call<Shared.UnreadCountResponse>('chats.getTotalUnreadCount', params),
     archive: (params: ChatsArchiveParams) => this.#call<null>('chats.archive', params),
     unarchive: (params: ChatsUnarchiveParams) => this.#call<null>('chats.unarchive', params),
-    markAsRead: (params: ChatsMarkAsReadParams) =>
-      this.#call<Shared.MarkChatReadStateResponse>('chats.markAsRead', params),
+    markAsRead: (params: ChatsMarkAsReadParams) => this.#call<Shared.ReadStateResponse>('chats.markAsRead', params),
     markAsUnread: (params: ChatsMarkAsUnreadParams) =>
-      this.#call<Shared.MarkChatReadStateResponse>('chats.markAsUnread', params),
+      this.#call<Shared.ReadStateResponse>('chats.markAsUnread', params),
     getUnreadCount: (params: ChatsGetUnreadCountParams) =>
-      this.#call<Shared.MarkChatReadStateResponse>('chats.getUnreadCount', params),
+      this.#call<Shared.ReadStateResponse>('chats.getUnreadCount', params),
     getReadReceipt: (params: ChatsGetReadReceiptParams) =>
       this.#call<Shared.ReadReceiptResponse>('chats.getReadReceipt', params),
     listMentions: (params: ChatsListMentionsParams) =>
@@ -316,10 +315,9 @@ export class RpcApi {
       this.#call<Shared.ListChatThreadsResponse>('threads.listForChat', params),
     listParticipants: (params: ThreadsListParticipantsParams) =>
       this.#call<Shared.ListThreadParticipantsResponse>('threads.listParticipants', params),
-    markAsRead: (params: ThreadsMarkAsReadParams) =>
-      this.#call<Shared.MarkThreadReadResponse>('threads.markAsRead', params),
+    markAsRead: (params: ThreadsMarkAsReadParams) => this.#call<Shared.ReadStateResponse>('threads.markAsRead', params),
     getReadState: (params: ThreadsGetReadStateParams) =>
-      this.#call<Shared.ThreadReadStateResponse>('threads.getReadState', params),
+      this.#call<Shared.ReadStateResponse>('threads.getReadState', params),
     getSubscriptionStatus: (params: ThreadsGetSubscriptionStatusParams) =>
       this.#call<Shared.ThreadSubscriptionStatusResponse>('threads.getSubscriptionStatus', params),
     subscribe: (params: ThreadsSubscribeParams) => this.#call<null>('threads.subscribe', params),

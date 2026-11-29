@@ -116,19 +116,6 @@ pub struct ListThreadParticipantsResponse {
 
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct MarkThreadReadResponse {
-    #[serde(serialize_with = "crate::serde_i64_string::opt::serialize")]
-    #[schema(value_type = Option<String>)]
-    pub last_read_message_id: Option<i64>,
-    pub unread_count: i64,
-    #[schema(required = false)]
-    pub unread_mentions: i64,
-    #[schema(required = false)]
-    pub unread_reactions: i64,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct UnreadThreadCountResponse {
     pub unread_thread_count: i64,
     pub archived_unread_thread_count: i64,
@@ -141,15 +128,4 @@ pub struct UnreadThreadCountResponse {
 pub struct ThreadSubscriptionStatusResponse {
     pub subscribed: bool,
     pub archived: bool,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadReadStateResponse {
-    #[serde(serialize_with = "crate::serde_i64_string::opt::serialize")]
-    #[schema(value_type = Option<String>)]
-    pub last_read_message_id: Option<i64>,
-    pub unread_count: i64,
-    pub unread_mentions: i64,
-    pub unread_reactions: i64,
 }

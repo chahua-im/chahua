@@ -198,6 +198,10 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     id: 1,
     state: 'AttachmentState',
   },
+  AttachmentSnapshot: {
+    id: 1,
+    state: 'AttachmentState',
+  },
   AttachmentsCreateUploadUrlParams: {
     purpose: 'AttachmentUploadPurpose',
   },
@@ -404,7 +408,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     originalMessageId: 1,
     reply: 'ForwardedReplyResponse',
     sender: 'User',
-    sticker: 'MessageStickerResponse',
+    sticker: 'StickerSummary',
   },
   ForwardedMessagesPreviewResponse: {
     messages: ['ForwardedMessagePreviewResponse'],
@@ -702,14 +706,8 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   MarkAsUnreadBody: {
     messageId: 1,
   },
-  MarkChatReadStateResponse: {
-    lastReadMessageId: 1,
-  },
   MarkThreadReadBody: {
     messageId: 1,
-  },
-  MarkThreadReadResponse: {
-    lastReadMessageId: 1,
   },
   MeResponse: {
     stickerPackOrder: ['StickerPackOrderItem'],
@@ -773,17 +771,10 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     replyRootId: 1,
     replyToMessage: 'MessagePreview',
     sender: 'User',
-    sticker: 'MessageStickerResponse',
+    sticker: 'StickerSummary',
     systemKind: 'SystemMessageKind',
     systemLinks: 'SystemMessageLinks',
     threadInfo: 'ThreadInfo',
-  },
-  MessageStickerMediaResponse: {
-    id: 1,
-  },
-  MessageStickerResponse: {
-    id: 1,
-    media: 'MessageStickerMediaResponse',
   },
   MessageSyncBatch: {
     changes: ['MessageSyncChange'],
@@ -1041,6 +1032,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   ReadReceiptSettingsResponse: {
     visibility: 'ReadReceiptVisibility',
   },
+  ReadStateResponse: {
+    lastReadMessageId: 1,
+  },
   RedeemInviteResponse: {
     chat: 'GroupInfoResponse',
   },
@@ -1273,9 +1267,6 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     status: 'ThreadSubscriptionStatusResponse',
     threadRootId: 1,
-  },
-  ThreadReadStateResponse: {
-    lastReadMessageId: 1,
   },
   ThreadUpdatePayload: {
     chatId: 1,
@@ -1587,15 +1578,15 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   },
   'chats.markAsRead': {
     params: 'ChatsMarkAsReadParams',
-    result: 'MarkChatReadStateResponse',
+    result: 'ReadStateResponse',
   },
   'chats.markAsUnread': {
     params: 'ChatsMarkAsUnreadParams',
-    result: 'MarkChatReadStateResponse',
+    result: 'ReadStateResponse',
   },
   'chats.getUnreadCount': {
     params: 'ChatsGetUnreadCountParams',
-    result: 'MarkChatReadStateResponse',
+    result: 'ReadStateResponse',
   },
   'chats.getReadReceipt': {
     params: 'ChatsGetReadReceiptParams',
@@ -1635,11 +1626,11 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   },
   'threads.markAsRead': {
     params: 'ThreadsMarkAsReadParams',
-    result: 'MarkThreadReadResponse',
+    result: 'ReadStateResponse',
   },
   'threads.getReadState': {
     params: 'ThreadsGetReadStateParams',
-    result: 'ThreadReadStateResponse',
+    result: 'ReadStateResponse',
   },
   'threads.getSubscriptionStatus': {
     params: 'ThreadsGetSubscriptionStatusParams',

@@ -1,5 +1,18 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadStateResponse {
+    #[serde(serialize_with = "crate::serde_i64_string::opt::serialize")]
+    #[schema(value_type = Option<String>)]
+    pub last_read_message_id: Option<i64>,
+    pub unread_count: i64,
+    #[schema(required = false)]
+    pub unread_mentions: i64,
+    #[schema(required = false)]
+    pub unread_reactions: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ConversationCategory {

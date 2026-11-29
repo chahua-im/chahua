@@ -1,19 +1,14 @@
-/** Backend reason codes in the message field of a placeholder message. */
-export enum ForwardPlaceholder {
-  PendingAudio = 'pendingAudio',
-  NestedForward = 'nestedForward',
-  GroupInvite = 'groupInvite',
-}
+import type { ForwardPlaceholder } from '../../generated/rpc-models';
+
+const labels: Record<ForwardPlaceholder, string> = {
+  pendingAudio: 'messages.placeholder.pendingAudio',
+  nestedForward: 'messages.preview.forwarded',
+  groupInvite: 'messages.placeholder.groupInvite',
+};
 
 export function placeholderLabel(reason: string | undefined): string {
-  switch (reason) {
-    case ForwardPlaceholder.PendingAudio:
-      return 'messages.placeholder.pendingAudio';
-    case ForwardPlaceholder.NestedForward:
-      return 'messages.preview.forwarded';
-    case ForwardPlaceholder.GroupInvite:
-      return 'messages.placeholder.groupInvite';
-    default:
-      return 'messages.placeholder.unavailable';
-  }
+  return (
+    (reason !== undefined && Object.hasOwn(labels, reason) ? labels[reason as ForwardPlaceholder] : undefined) ??
+    'messages.placeholder.unavailable'
+  );
 }

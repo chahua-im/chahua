@@ -13,8 +13,8 @@ import type {
   ListChatThreadsResponse,
   ListThreadParticipantsResponse,
   ListThreadsResponse,
+  ReadStateResponse,
   SnowflakeID,
-  ThreadReadStateResponse,
   UnreadThreadCountResponse,
 } from '../../models';
 import { HttpHeaders, httpResource } from '@angular/common/http';
@@ -220,22 +220,22 @@ export function getThreadParticipantsResource(
 export function getThreadReadStateInChatResource(
   chatId: Signal<SnowflakeID>,
   threadRootId: Signal<SnowflakeID>,
-  options: OrvalHttpResourceOptions<ThreadReadStateResponse, unknown> & {
-    defaultValue: NoInfer<ThreadReadStateResponse>;
+  options: OrvalHttpResourceOptions<ReadStateResponse, unknown> & {
+    defaultValue: NoInfer<ReadStateResponse>;
   },
-): HttpResourceRef<ThreadReadStateResponse>;
+): HttpResourceRef<ReadStateResponse>;
 export function getThreadReadStateInChatResource(
   chatId: Signal<SnowflakeID>,
   threadRootId: Signal<SnowflakeID>,
-  options?: OrvalHttpResourceOptions<ThreadReadStateResponse, unknown>,
-): HttpResourceRef<ThreadReadStateResponse | undefined>;
+  options?: OrvalHttpResourceOptions<ReadStateResponse, unknown>,
+): HttpResourceRef<ReadStateResponse | undefined>;
 export function getThreadReadStateInChatResource(
   chatId: Signal<SnowflakeID>,
   threadRootId: Signal<SnowflakeID>,
-  options?: OrvalHttpResourceOptions<ThreadReadStateResponse, unknown>,
-): HttpResourceRef<ThreadReadStateResponse | undefined> {
+  options?: OrvalHttpResourceOptions<ReadStateResponse, unknown>,
+): HttpResourceRef<ReadStateResponse | undefined> {
   const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
-  return httpResource<ThreadReadStateResponse>(
+  return httpResource<ReadStateResponse>(
     () =>
       applyOrvalRequestExtension(
         `${baseUrl}/chats/${decodeId(chatId())}/threads/${decodeId(threadRootId())}/read-state`,
@@ -295,30 +295,30 @@ export function getUnreadThreadCountResource(
  */
 export function getThreadReadStateResource(
   threadRootId: Signal<SnowflakeID>,
-  options: OrvalHttpResourceOptions<ThreadReadStateResponse, unknown> & {
-    defaultValue: NoInfer<ThreadReadStateResponse>;
+  options: OrvalHttpResourceOptions<ReadStateResponse, unknown> & {
+    defaultValue: NoInfer<ReadStateResponse>;
   },
-): HttpResourceRef<ThreadReadStateResponse>;
+): HttpResourceRef<ReadStateResponse>;
 export function getThreadReadStateResource(
   threadRootId: Signal<SnowflakeID>,
-  options?: OrvalHttpResourceOptions<ThreadReadStateResponse, unknown>,
-): HttpResourceRef<ThreadReadStateResponse | undefined>;
+  options?: OrvalHttpResourceOptions<ReadStateResponse, unknown>,
+): HttpResourceRef<ReadStateResponse | undefined>;
 export function getThreadReadStateResource(
   threadRootId: Signal<SnowflakeID>,
-  options?: OrvalHttpResourceOptions<ThreadReadStateResponse, unknown>,
-): HttpResourceRef<ThreadReadStateResponse | undefined> {
+  options?: OrvalHttpResourceOptions<ReadStateResponse, unknown>,
+): HttpResourceRef<ReadStateResponse | undefined> {
   const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
-  return httpResource<ThreadReadStateResponse>(
+  return httpResource<ReadStateResponse>(
     () => applyOrvalRequestExtension(`${baseUrl}/threads/${decodeId(threadRootId())}/read-state`, options),
     options,
   );
 }
 export type GetChatThreadsResourceResult = NonNullable<ListChatThreadsResponse>;
 export type GetThreadParticipantsResourceResult = NonNullable<ListThreadParticipantsResponse>;
-export type GetThreadReadStateInChatResourceResult = NonNullable<ThreadReadStateResponse>;
+export type GetThreadReadStateInChatResourceResult = NonNullable<ReadStateResponse>;
 export type GetThreadsResourceResult = NonNullable<ListThreadsResponse>;
 export type GetUnreadThreadCountResourceResult = NonNullable<UnreadThreadCountResponse>;
-export type GetThreadReadStateResourceResult = NonNullable<ThreadReadStateResponse>;
+export type GetThreadReadStateResourceResult = NonNullable<ReadStateResponse>;
 /**
  * Utility type for httpResource results with status tracking.
  * Inspired by @angular-architects/ngrx-toolkit withResource pattern.

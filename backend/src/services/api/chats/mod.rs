@@ -11,10 +11,11 @@ use diesel::PgConnection;
 
 use crate::dto::chats::{
     AcknowledgeReactionsBody, ChatListItem, ListChatsQuery, ListChatsResponse, MarkAsReadBody,
-    MarkAsUnreadBody, MarkChatReadStateResponse, ReadReceiptQuery, UnreadCountResponse,
-    UnreadMentionIdsResponse, UnreadMentionsQuery, UnreadReactionIdsResponse,
-    UnreadReactionsAckResponse, UnreadReactionsQuery,
+    MarkAsUnreadBody, ReadReceiptQuery, UnreadCountResponse, UnreadMentionIdsResponse,
+    UnreadMentionsQuery, UnreadReactionIdsResponse, UnreadReactionsAckResponse,
+    UnreadReactionsQuery,
 };
+use crate::dto::conversations::ReadStateResponse;
 use crate::dto::read_receipts::ReadReceiptResponse;
 use crate::errors::AppError;
 use crate::models::GroupKind;
@@ -235,7 +236,7 @@ pub fn mark_as_read(
     conn: &mut PgConnection,
     unread_service: &UnreadService,
     ws_registry: &Arc<ConnectionRegistry>,
-) -> Result<MarkChatReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     check_membership(conn, chat_id, uid)?;
     crate::services::read_receipts::validate_chat_read_target(conn, chat_id, body.message_id)?;
 
@@ -270,7 +271,7 @@ pub fn mark_as_read(
     }
 
     ws_registry.invalidate_unread(&[uid]);
-    Ok(MarkChatReadStateResponse {
+    Ok(ReadStateResponse {
         last_read_message_id: read_state.last_read_message_id,
         unread_count: read_state.unread_count,
         unread_mentions,
@@ -315,7 +316,7 @@ pub fn mark_as_unread(
     conn: &mut PgConnection,
     unread_service: &UnreadService,
     ws_registry: &ConnectionRegistry,
-) -> Result<MarkChatReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     check_membership(conn, chat_id, uid)?;
 
     let explicit_id = body.and_then(|body| body.message_id);
@@ -383,7 +384,7 @@ pub fn mark_as_unread(
     let unread_reactions = unread_service.count_chat_unread_reactions(conn, uid, chat_id, None)?;
 
     ws_registry.invalidate_unread(&[uid]);
-    Ok(MarkChatReadStateResponse {
+    Ok(ReadStateResponse {
         last_read_message_id: new_read_id,
         unread_count,
         unread_mentions,
@@ -396,7 +397,7 @@ pub fn get_chat_unread_count(
     chat_id: i64,
     conn: &mut PgConnection,
     unread_service: &UnreadService,
-) -> Result<MarkChatReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     check_membership(conn, chat_id, uid)?;
 
     use crate::schema::group_membership::dsl as gm_dsl;
@@ -416,7 +417,7 @@ pub fn get_chat_unread_count(
     )?;
     let unread_reactions = unread_service.count_chat_unread_reactions(conn, uid, chat_id, None)?;
 
-    Ok(MarkChatReadStateResponse {
+    Ok(ReadStateResponse {
         last_read_message_id,
         unread_count,
         unread_mentions,

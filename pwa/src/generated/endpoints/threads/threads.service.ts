@@ -18,9 +18,8 @@ import type {
   ListThreadParticipantsResponse,
   ListThreadsResponse,
   MarkThreadReadBody,
-  MarkThreadReadResponse,
+  ReadStateResponse,
   SnowflakeID,
-  ThreadReadStateResponse,
   ThreadSubscriptionStatusResponse,
   UnreadThreadCountResponse,
 } from '../../models';
@@ -336,25 +335,25 @@ export class ThreadsService {
   /**
    * @summary POST /chats/:chat_id/threads/:thread_root_id/read — Mark a thread as read.
    */
-  markThreadReadInChat<TData = MarkThreadReadResponse>(
+  markThreadReadInChat<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     threadRootId: SnowflakeID,
     markThreadReadBody: MarkThreadReadBody,
     options?: HttpClientBodyOptions,
   ): Observable<TData>;
-  markThreadReadInChat<TData = MarkThreadReadResponse>(
+  markThreadReadInChat<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     threadRootId: SnowflakeID,
     markThreadReadBody: MarkThreadReadBody,
     options?: HttpClientEventOptions,
   ): Observable<HttpEvent<TData>>;
-  markThreadReadInChat<TData = MarkThreadReadResponse>(
+  markThreadReadInChat<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     threadRootId: SnowflakeID,
     markThreadReadBody: MarkThreadReadBody,
     options?: HttpClientResponseOptions,
   ): Observable<AngularHttpResponse<TData>>;
-  markThreadReadInChat<TData = MarkThreadReadResponse>(
+  markThreadReadInChat<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     threadRootId: SnowflakeID,
     markThreadReadBody: MarkThreadReadBody,
@@ -392,22 +391,22 @@ export class ThreadsService {
   /**
    * @summary GET /chats/:chat_id/threads/:thread_root_id/read-state — Read position in a thread.
    */
-  getThreadReadStateInChat<TData = ThreadReadStateResponse>(
+  getThreadReadStateInChat<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     threadRootId: SnowflakeID,
     options?: HttpClientBodyOptions,
   ): Observable<TData>;
-  getThreadReadStateInChat<TData = ThreadReadStateResponse>(
+  getThreadReadStateInChat<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     threadRootId: SnowflakeID,
     options?: HttpClientEventOptions,
   ): Observable<HttpEvent<TData>>;
-  getThreadReadStateInChat<TData = ThreadReadStateResponse>(
+  getThreadReadStateInChat<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     threadRootId: SnowflakeID,
     options?: HttpClientResponseOptions,
   ): Observable<AngularHttpResponse<TData>>;
-  getThreadReadStateInChat<TData = ThreadReadStateResponse>(
+  getThreadReadStateInChat<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     threadRootId: SnowflakeID,
     options?: HttpClientObserveOptions,
@@ -663,22 +662,22 @@ export class ThreadsService {
    * Retained so clients released before the chat-scoped route keep working.
    * @summary POST /threads/:thread_root_id/read — Mark a thread as read.
    */
-  markThreadRead<TData = MarkThreadReadResponse>(
+  markThreadRead<TData = ReadStateResponse>(
     threadRootId: SnowflakeID,
     markThreadReadBody: MarkThreadReadBody,
     options?: HttpClientBodyOptions,
   ): Observable<TData>;
-  markThreadRead<TData = MarkThreadReadResponse>(
+  markThreadRead<TData = ReadStateResponse>(
     threadRootId: SnowflakeID,
     markThreadReadBody: MarkThreadReadBody,
     options?: HttpClientEventOptions,
   ): Observable<HttpEvent<TData>>;
-  markThreadRead<TData = MarkThreadReadResponse>(
+  markThreadRead<TData = ReadStateResponse>(
     threadRootId: SnowflakeID,
     markThreadReadBody: MarkThreadReadBody,
     options?: HttpClientResponseOptions,
   ): Observable<AngularHttpResponse<TData>>;
-  markThreadRead<TData = MarkThreadReadResponse>(
+  markThreadRead<TData = ReadStateResponse>(
     threadRootId: SnowflakeID,
     markThreadReadBody: MarkThreadReadBody,
     options?: HttpClientObserveOptions,
@@ -705,19 +704,19 @@ export class ThreadsService {
    * Retained so clients released before the chat-scoped route keep working.
    * @summary GET /threads/:thread_root_id/read-state — Get the user's read position for a thread.
    */
-  getThreadReadState<TData = ThreadReadStateResponse>(
+  getThreadReadState<TData = ReadStateResponse>(
     threadRootId: SnowflakeID,
     options?: HttpClientBodyOptions,
   ): Observable<TData>;
-  getThreadReadState<TData = ThreadReadStateResponse>(
+  getThreadReadState<TData = ReadStateResponse>(
     threadRootId: SnowflakeID,
     options?: HttpClientEventOptions,
   ): Observable<HttpEvent<TData>>;
-  getThreadReadState<TData = ThreadReadStateResponse>(
+  getThreadReadState<TData = ReadStateResponse>(
     threadRootId: SnowflakeID,
     options?: HttpClientResponseOptions,
   ): Observable<AngularHttpResponse<TData>>;
-  getThreadReadState<TData = ThreadReadStateResponse>(
+  getThreadReadState<TData = ReadStateResponse>(
     threadRootId: SnowflakeID,
     options?: HttpClientObserveOptions,
   ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {

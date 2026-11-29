@@ -1,7 +1,8 @@
 use crate::dto::chats::{
-    ListChatsResponse, MarkChatReadStateResponse, UnreadCountResponse, UnreadMentionIdsResponse,
-    UnreadReactionIdsResponse, UnreadReactionsAckResponse,
+    ListChatsResponse, UnreadCountResponse, UnreadMentionIdsResponse, UnreadReactionIdsResponse,
+    UnreadReactionsAckResponse,
 };
+use crate::dto::conversations::ReadStateResponse;
 use crate::dto::read_receipts::ReadReceiptResponse;
 use crate::dto::rpc::chats::*;
 use crate::errors::AppError;
@@ -78,7 +79,7 @@ pub async fn mark_as_read(
     context: &RpcCallContext,
     services: &RpcServices,
     params: ChatsMarkAsReadParams,
-) -> Result<MarkChatReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
     crate::services::api::chats::mark_as_read(
@@ -95,7 +96,7 @@ pub async fn mark_as_unread(
     context: &RpcCallContext,
     services: &RpcServices,
     params: ChatsMarkAsUnreadParams,
-) -> Result<MarkChatReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
     crate::services::api::chats::mark_as_unread(
@@ -112,7 +113,7 @@ pub async fn get_unread_count(
     context: &RpcCallContext,
     services: &RpcServices,
     params: ChatsGetUnreadCountParams,
-) -> Result<MarkChatReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
     crate::services::api::chats::get_chat_unread_count(

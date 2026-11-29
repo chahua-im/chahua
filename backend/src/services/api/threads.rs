@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use diesel::prelude::*;
 
+use crate::dto::conversations::ReadStateResponse;
 use crate::dto::threads::{
     ListChatThreadsQuery, ListChatThreadsResponse, ListThreadParticipantsQuery,
     ListThreadParticipantsResponse, ListThreadsQuery, ListThreadsResponse, MarkThreadReadBody,
-    MarkThreadReadResponse, ThreadReadStateResponse, ThreadSubscriptionStatusResponse,
-    UnreadThreadCountResponse,
+    ThreadSubscriptionStatusResponse, UnreadThreadCountResponse,
 };
 use crate::errors::AppError;
 use crate::models::Message;
@@ -183,7 +183,7 @@ pub(crate) fn authorize_thread_in_chat(
 }
 
 struct AppliedThreadRead {
-    response: MarkThreadReadResponse,
+    response: ReadStateResponse,
     receipt_advanced: bool,
 }
 
@@ -193,10 +193,10 @@ fn load_thread_read_state(
     chat_id: i64,
     thread_root_id: i64,
     uid: i32,
-) -> Result<ThreadReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     let last_read_message_id =
         thread_svc::get_thread_last_read_message_id(conn, chat_id, thread_root_id, uid)?;
-    Ok(ThreadReadStateResponse {
+    Ok(ReadStateResponse {
         last_read_message_id,
         unread_count: thread_svc::get_thread_unread_count(
             conn,
@@ -237,7 +237,7 @@ fn apply_thread_read(
         let unread_reactions =
             unread_service.count_chat_unread_reactions(conn, uid, chat_id, Some(thread_root_id))?;
         return Ok(AppliedThreadRead {
-            response: MarkThreadReadResponse {
+            response: ReadStateResponse {
                 last_read_message_id: None,
                 unread_count: 0,
                 unread_mentions: 0,
@@ -266,7 +266,7 @@ fn apply_thread_read(
         unread_service.count_chat_unread_reactions(conn, uid, chat_id, Some(thread_root_id))?;
 
     Ok(AppliedThreadRead {
-        response: MarkThreadReadResponse {
+        response: ReadStateResponse {
             last_read_message_id: read_state.last_read_message_id,
             unread_count: read_state.unread_count,
             unread_mentions,
@@ -283,7 +283,7 @@ fn publish_thread_read(
     chat_id: i64,
     thread_root_id: i64,
     applied: AppliedThreadRead,
-) -> Result<MarkThreadReadResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     if applied.receipt_advanced {
         crate::services::read_receipts::broadcast_read_receipt_changed_if_dm(
             conn,
@@ -307,7 +307,7 @@ pub fn mark_thread_read(
     conn: &mut PgConnection,
     unread_service: &UnreadService,
     ws_registry: &Arc<ConnectionRegistry>,
-) -> Result<MarkThreadReadResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     let chat_id = resolve_chat_id_for_thread(conn, thread_root_id)?;
     check_membership(conn, chat_id, uid)?;
     let applied = apply_thread_read(
@@ -328,7 +328,7 @@ pub fn get_thread_read_state(
     thread_root_id: i64,
     conn: &mut PgConnection,
     unread_service: &UnreadService,
-) -> Result<ThreadReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     let chat_id = resolve_chat_id_for_thread(conn, thread_root_id)?;
     check_membership(conn, chat_id, uid)?;
     load_thread_read_state(conn, unread_service, chat_id, thread_root_id, uid)
@@ -355,7 +355,7 @@ pub fn mark_thread_read_in_chat(
     conn: &mut PgConnection,
     unread_service: &UnreadService,
     ws_registry: &Arc<ConnectionRegistry>,
-) -> Result<MarkThreadReadResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     authorize_thread_in_chat(conn, chat_id, thread_root_id, uid)?;
     let applied = apply_thread_read(
         conn,
@@ -374,7 +374,7 @@ pub fn get_thread_read_state_in_chat(
     thread_root_id: i64,
     conn: &mut PgConnection,
     unread_service: &UnreadService,
-) -> Result<ThreadReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     authorize_thread_in_chat(conn, chat_id, thread_root_id, uid)?;
     load_thread_read_state(conn, unread_service, chat_id, thread_root_id, uid)
 }
@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn thread_read_state_serializes_counters_without_losing_the_cursor() {
-        let response = ThreadReadStateResponse {
+        let response = ReadStateResponse {
             last_read_message_id: Some(9_007_199_254_740_993),
             unread_count: 3,
             unread_mentions: 1,

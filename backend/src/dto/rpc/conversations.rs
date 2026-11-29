@@ -3,7 +3,7 @@ use utoipa::ToSchema;
 
 use crate::dto::conversations::{ConversationRef, ConversationView};
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationsWatchUnreadParams {
     pub request_id: u32,
@@ -12,7 +12,7 @@ pub struct ConversationsWatchUnreadParams {
     pub app_badge: bool,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationsWatchStatesParams {
     pub request_id: u32,

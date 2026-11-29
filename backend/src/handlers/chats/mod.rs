@@ -14,10 +14,11 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::{
     dto::chats::{
         AcknowledgeReactionsBody, ListChatsQuery, ListChatsResponse, MarkAsReadBody,
-        MarkAsUnreadBody, MarkChatReadStateResponse, ReadReceiptQuery, UnreadCountResponse,
-        UnreadMentionIdsResponse, UnreadMentionsQuery, UnreadReactionIdsResponse,
-        UnreadReactionsAckResponse, UnreadReactionsQuery,
+        MarkAsUnreadBody, ReadReceiptQuery, UnreadCountResponse, UnreadMentionIdsResponse,
+        UnreadMentionsQuery, UnreadReactionIdsResponse, UnreadReactionsAckResponse,
+        UnreadReactionsQuery,
     },
+    dto::conversations::ReadStateResponse,
     dto::list_sync::{ListSyncQuery, ListSyncResponse},
     dto::read_receipts::ReadReceiptResponse,
     errors::AppError,
@@ -155,7 +156,7 @@ async fn get_difference(
     ),
     request_body = MarkAsReadBody,
     responses(
-        (status = 200, description = "Updated read state", body = MarkChatReadStateResponse),
+        (status = 200, description = "Updated read state", body = ReadStateResponse),
     ),
     security(("bearer_jwt" = [])),
 )]
@@ -164,7 +165,7 @@ async fn mark_as_read(
     State(state): State<AppState>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     Json(body): Json<MarkAsReadBody>,
-) -> Result<Json<MarkChatReadStateResponse>, AppError> {
+) -> Result<Json<ReadStateResponse>, AppError> {
     let response = tokio::task::spawn_blocking(move || -> Result<_, AppError> {
         let mut conn = state.db.get()?;
         crate::services::api::chats::mark_as_read(
@@ -223,7 +224,7 @@ async fn get_chat_read_receipt(
     ),
     request_body(content = Option<MarkAsUnreadBody>),
     responses(
-        (status = 200, description = "Updated read state", body = MarkChatReadStateResponse),
+        (status = 200, description = "Updated read state", body = ReadStateResponse),
     ),
     security(("bearer_jwt" = [])),
 )]
@@ -232,7 +233,7 @@ async fn mark_as_unread(
     State(state): State<AppState>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     body: Option<Json<MarkAsUnreadBody>>,
-) -> Result<Json<MarkChatReadStateResponse>, AppError> {
+) -> Result<Json<ReadStateResponse>, AppError> {
     let body = body.map(|Json(body)| body);
     let response = tokio::task::spawn_blocking(move || -> Result<_, AppError> {
         let mut conn = state.db.get()?;
@@ -263,7 +264,7 @@ async fn mark_as_unread(
         ("chat_id" = String, Path, description = "Chat ID"),
     ),
     responses(
-        (status = 200, description = "Capped chat unread count", body = MarkChatReadStateResponse),
+        (status = 200, description = "Capped chat unread count", body = ReadStateResponse),
     ),
     security(("bearer_jwt" = [])),
 )]
@@ -271,7 +272,7 @@ async fn get_chat_unread_count(
     CurrentUid(uid): CurrentUid,
     State(state): State<AppState>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
-) -> Result<Json<MarkChatReadStateResponse>, AppError> {
+) -> Result<Json<ReadStateResponse>, AppError> {
     let response = tokio::task::spawn_blocking(move || -> Result<_, AppError> {
         let mut conn = state.db.get()?;
         crate::services::api::chats::get_chat_unread_count(

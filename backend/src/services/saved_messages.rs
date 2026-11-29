@@ -10,7 +10,6 @@ use crate::{
             ListSavedMessagesResponse, SavedAttachmentSnapshot, SavedChatSnapshot,
             SavedMessageResponse, SavedSenderSnapshot, SavedStickerSnapshot,
         },
-        users::UserGroupTagInfo,
     },
     errors::AppError,
     models::{
@@ -39,29 +38,6 @@ struct SavedContentSnapshot {
 enum SavedContent {
     Envelope(SavedContentSnapshot),
     Legacy(Vec<SavedAttachmentSnapshot>),
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SavedMentionSnapshot {
-    uid: i32,
-    username: Option<String>,
-    avatar_url: Option<String>,
-    gender: i32,
-    #[serde(default)]
-    user_group: Option<UserGroupTagInfo>,
-}
-
-impl From<SavedMentionSnapshot> for MentionInfo {
-    fn from(snapshot: SavedMentionSnapshot) -> Self {
-        MentionInfo {
-            uid: snapshot.uid,
-            username: snapshot.username,
-            avatar_url: snapshot.avatar_url,
-            gender: snapshot.gender,
-            user_group: snapshot.user_group,
-        }
-    }
 }
 
 pub fn ensure_message_can_be_saved(message: &Message) -> Result<(), AppError> {
@@ -114,11 +90,7 @@ pub fn saved_message_row_to_response(
         .snapshot_sticker
         .map(|value| deserialize_snapshot::<SavedStickerSnapshot>(value, "sticker"))
         .transpose()?;
-    let mentions =
-        deserialize_snapshot::<Vec<SavedMentionSnapshot>>(row.snapshot_mentions, "mentions")?
-            .into_iter()
-            .map(Into::into)
-            .collect();
+    let mentions = deserialize_snapshot::<Vec<MentionInfo>>(row.snapshot_mentions, "mentions")?;
     let sender = deserialize_snapshot::<SavedSenderSnapshot>(row.snapshot_sender, "sender")?;
     let chat = deserialize_snapshot::<SavedChatSnapshot>(row.snapshot_chat, "chat")?;
 
@@ -246,16 +218,9 @@ fn load_attachment_snapshots(
     Ok(rows
         .into_iter()
         .map(|attachment| SavedAttachmentSnapshot {
-            id: attachment.id,
-            external_reference: attachment.external_reference.clone(),
-            url: media.public_url(&attachment.external_reference),
-            state: attachment.deleted_at.is_some().into(),
-            kind: attachment.kind,
-            size: attachment.size,
-            file_name: attachment.file_name,
-            width: attachment.width,
-            height: attachment.height,
             order: attachment.order,
+            url: media.public_url(&attachment.external_reference),
+            attachment: attachment.into(),
         })
         .collect())
 }
@@ -813,7 +778,7 @@ mod tests {
             assert_eq!(
                 snapshots
                     .iter()
-                    .map(|attachment| (attachment.id, attachment.state))
+                    .map(|attachment| (attachment.attachment.id, attachment.attachment.state))
                     .collect::<Vec<_>>(),
                 [
                     (1, crate::dto::attachments::AttachmentState::Unavailable),
@@ -821,7 +786,10 @@ mod tests {
                 ]
             );
             assert_eq!(
-                (snapshots[0].width, snapshots[0].height),
+                (
+                    snapshots[0].attachment.width,
+                    snapshots[0].attachment.height
+                ),
                 (Some(320), Some(240))
             );
             let mut row = saved_row();
@@ -829,19 +797,22 @@ mod tests {
             conn.batch_execute("UPDATE attachments SET deleted_at=now() WHERE id=2;")?;
             let response = saved_message_row_to_response(row.clone(), true, &media)?;
             assert_eq!(
-                response.attachments[0].state,
+                response.attachments[0].attachment.state,
                 crate::dto::attachments::AttachmentState::Unavailable
             );
             assert_eq!(
-                response.attachments[1].state,
+                response.attachments[1].attachment.state,
                 crate::dto::attachments::AttachmentState::Available
             );
             for attachment in row.snapshot_attachments.as_array_mut().unwrap() {
                 attachment.as_object_mut().unwrap().remove("state");
             }
             let legacy = saved_message_row_to_response(row, true, &media)?;
-            assert!(legacy.attachments.iter().all(|attachment| attachment.state
-                != crate::dto::attachments::AttachmentState::Unavailable));
+            assert!(legacy
+                .attachments
+                .iter()
+                .all(|attachment| attachment.attachment.state
+                    != crate::dto::attachments::AttachmentState::Unavailable));
             Ok(())
         });
     }

@@ -21,8 +21,7 @@ import {
   GroupKind,
   type ChatListItem,
   type GroupInfoResponse,
-  type MarkChatReadStateResponse,
-  type MarkThreadReadResponse,
+  type ReadStateResponse,
   type ReadReceiptChangedPayload,
   type MessagePreview,
   type MessageResponse,
@@ -57,9 +56,9 @@ type ThreadSummary = Omit<
   ThreadListItem,
   'unreadCount' | 'unreadMentions' | 'unreadReactions' | 'lastReadMessageId' | 'archived'
 >;
-type ThreadRead = { state: MarkThreadReadResponse; version: number; dirty: boolean };
+type ThreadRead = { state: ReadStateResponse; version: number; dirty: boolean };
 type ThreadReadRefresh = {
-  promise: Promise<MarkThreadReadResponse>;
+  promise: Promise<ReadStateResponse>;
   consumers: Set<(() => boolean) | undefined>;
 };
 type ThreadActivity = Pick<ThreadUpdatePayload, 'chatId' | 'replyCount' | 'lastReplyAt'>;
@@ -70,7 +69,7 @@ function sameThreadActivity(left: ThreadActivity, right: ThreadActivity) {
 }
 interface ChatReadOperation {
   version: number;
-  refresh?: Promise<MarkChatReadStateResponse>;
+  refresh?: Promise<ReadStateResponse>;
   read?: { messageId: SnowflakeID; promise: Promise<void>; sent: boolean };
   rewind?: Promise<void>;
 }
@@ -234,7 +233,7 @@ export class ChatStore {
     );
   }
   private readonly knownMentions = new Map<SnowflakeID, { mentioned: boolean; version: number }>();
-  private readonly scheduledReads = new Map<SnowflakeID, Promise<MarkChatReadStateResponse>>();
+  private readonly scheduledReads = new Map<SnowflakeID, Promise<ReadStateResponse>>();
   private readonly chatRowReads = new Map<SnowflakeID, Promise<void>>();
   private readonly threadRowReads = new Map<SnowflakeID, Promise<void>>();
   private readonly threadReadRefreshes = new Map<SnowflakeID, ThreadReadRefresh>();
@@ -252,7 +251,7 @@ export class ChatStore {
     return new Map<SnowflakeID, { value: Partial<ChatSummary>; previewVersion: number; stateVersion: number }>();
   });
   private readonly readStates = signal(
-    new Map<SnowflakeID, { state: MarkChatReadStateResponse; version: number; dirty: boolean }>(),
+    new Map<SnowflakeID, { state: ReadStateResponse; version: number; dirty: boolean }>(),
   );
   /** Peer receipts backing DM previews in the chat list, keyed by chat or thread root. */
   private readonly peerReads = signal(new Map<SnowflakeID, SnowflakeID | undefined>());
@@ -1244,7 +1243,7 @@ export class ChatStore {
       throw new EmptyError();
   }
 
-  scheduleReadState(chatId: SnowflakeID): Promise<MarkChatReadStateResponse> {
+  scheduleReadState(chatId: SnowflakeID): Promise<ReadStateResponse> {
     const cached = this.readStates().get(chatId);
     if (cached && this.stateWatch.ready({ chatId })) return Promise.resolve(cached.state);
     const pending = this.scheduledReads.get(chatId);
@@ -1347,7 +1346,7 @@ export class ChatStore {
     for (const [id, operation] of this.readOperations) if (!ids || ids.has(id)) operation.version++;
   }
 
-  private applyReadState(chatId: SnowflakeID, state: MarkChatReadStateResponse) {
+  private applyReadState(chatId: SnowflakeID, state: ReadStateResponse) {
     this.readStates.update((states) => new Map(states).set(chatId, { state, version: ++this.version, dirty: false }));
   }
 
@@ -1391,13 +1390,13 @@ export class ChatStore {
   private changed(kind: ChatChangeKind, chatId: SnowflakeID, threadId?: SnowflakeID, readThrough?: SnowflakeID) {
     this.changes.next({ kind, chatId, threadId, readThrough });
   }
-  getReadState(chatId: SnowflakeID): Promise<MarkChatReadStateResponse> {
+  getReadState(chatId: SnowflakeID): Promise<ReadStateResponse> {
     const current = this.readOperations.get(chatId)?.refresh;
     if (current) return current;
     const cached = this.cachedReadState(chatId);
     return cached ? Promise.resolve(cached) : this.refreshUnread(chatId);
   }
-  private refreshUnread(chatId: SnowflakeID): Promise<MarkChatReadStateResponse> {
+  private refreshUnread(chatId: SnowflakeID): Promise<ReadStateResponse> {
     const operation = this.readOperation(chatId);
     operation.version++;
     const current = operation.refresh;
@@ -1761,7 +1760,7 @@ export class ChatStore {
     chatId: SnowflakeID,
     rootId: SnowflakeID,
     { immediate = false, isNeeded }: { immediate?: boolean; isNeeded?: () => boolean } = {},
-  ): Promise<MarkThreadReadResponse> {
+  ): Promise<ReadStateResponse> {
     const pending = this.threadReadRefreshes.get(rootId);
     if (pending) {
       pending.consumers.add(isNeeded);

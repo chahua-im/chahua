@@ -6,6 +6,7 @@ use crate::{
     dto::{
         attachments::{AttachmentResponse, AttachmentSnapshot},
         link_previews::{MessageMetadataInput, MessageMetadataResponse, StoredMessageMetadata},
+        stickers::StickerSummary,
         users::User,
     },
     models::MessageType,
@@ -141,7 +142,7 @@ pub struct MessageResponse {
     pub metadata: Option<MessageMetadataResponse>,
     pub message_type: MessageType,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sticker: Option<MessageStickerResponse>,
+    pub sticker: Option<StickerSummary>,
     #[serde(with = "crate::serde_i64_string::opt")]
     #[schema(value_type = Option<String>)]
     pub reply_root_id: Option<i64>,
@@ -431,7 +432,7 @@ pub struct ForwardedMessageResponse {
     pub sender: User,
     pub original_created_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sticker: Option<MessageStickerResponse>,
+    pub sticker: Option<StickerSummary>,
     pub reply: Option<ForwardedReplyResponse>,
     pub attachments: Vec<AttachmentResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -555,34 +556,6 @@ pub struct MessagePreview {
     pub attachments: Vec<MessagePreviewAttachment>,
     pub is_deleted: bool,
     pub mentions: Vec<MentionInfo>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
-#[schema(as = MessageStickerMediaResponse)]
-#[serde(rename_all = "camelCase")]
-pub struct StickerMediaResponse {
-    #[serde(with = "crate::serde_i64_string")]
-    #[schema(value_type = String)]
-    pub id: i64,
-    pub url: String,
-    pub content_type: String,
-    pub size: i64,
-    pub width: Option<i32>,
-    pub height: Option<i32>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageStickerResponse {
-    #[serde(with = "crate::serde_i64_string")]
-    #[schema(value_type = String)]
-    pub id: i64,
-    pub emoji: String,
-    pub name: Option<String>,
-    pub description: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub is_favorited: bool,
-    pub media: StickerMediaResponse,
 }
 
 #[cfg(test)]

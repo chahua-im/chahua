@@ -33,10 +33,10 @@ import type {
   ListSyncResponse,
   MarkAsReadBody,
   MarkAsUnreadBody as __MarkAsUnreadBody,
-  MarkChatReadStateResponse,
   MessageResponse,
   ReactionDetailResponse,
   ReadReceiptResponse,
+  ReadStateResponse,
   SearchMessagesParams,
   SearchMessagesResponse,
   SnowflakeID,
@@ -1176,22 +1176,22 @@ export class ChatsService {
   /**
    * @summary POST /chats/:chat_id/read — Mark messages as read up to a specific message ID.
    */
-  markAsRead<TData = MarkChatReadStateResponse>(
+  markAsRead<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     markAsReadBody: MarkAsReadBody,
     options?: HttpClientBodyOptions,
   ): Observable<TData>;
-  markAsRead<TData = MarkChatReadStateResponse>(
+  markAsRead<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     markAsReadBody: MarkAsReadBody,
     options?: HttpClientEventOptions,
   ): Observable<HttpEvent<TData>>;
-  markAsRead<TData = MarkChatReadStateResponse>(
+  markAsRead<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     markAsReadBody: MarkAsReadBody,
     options?: HttpClientResponseOptions,
   ): Observable<AngularHttpResponse<TData>>;
-  markAsRead<TData = MarkChatReadStateResponse>(
+  markAsRead<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     markAsReadBody: MarkAsReadBody,
     options?: HttpClientObserveOptions,
@@ -1357,19 +1357,19 @@ export class ChatsService {
   /**
    * @summary GET /chats/:chat_id/unread — Get capped unread count for a single chat.
    */
-  getChatUnreadCount<TData = MarkChatReadStateResponse>(
+  getChatUnreadCount<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     options?: HttpClientBodyOptions,
   ): Observable<TData>;
-  getChatUnreadCount<TData = MarkChatReadStateResponse>(
+  getChatUnreadCount<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     options?: HttpClientEventOptions,
   ): Observable<HttpEvent<TData>>;
-  getChatUnreadCount<TData = MarkChatReadStateResponse>(
+  getChatUnreadCount<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     options?: HttpClientResponseOptions,
   ): Observable<AngularHttpResponse<TData>>;
-  getChatUnreadCount<TData = MarkChatReadStateResponse>(
+  getChatUnreadCount<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     options?: HttpClientObserveOptions,
   ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
@@ -1393,22 +1393,22 @@ export class ChatsService {
   /**
    * @summary POST /chats/:chat_id/unread — Mark a chat as unread by rewinding the read pointer.
    */
-  markAsUnread<TData = MarkChatReadStateResponse>(
+  markAsUnread<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     nullMarkAsUnreadBody?: null | __MarkAsUnreadBody,
     options?: HttpClientBodyOptions,
   ): Observable<TData>;
-  markAsUnread<TData = MarkChatReadStateResponse>(
+  markAsUnread<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     nullMarkAsUnreadBody?: null | __MarkAsUnreadBody,
     options?: HttpClientEventOptions,
   ): Observable<HttpEvent<TData>>;
-  markAsUnread<TData = MarkChatReadStateResponse>(
+  markAsUnread<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     nullMarkAsUnreadBody?: null | __MarkAsUnreadBody,
     options?: HttpClientResponseOptions,
   ): Observable<AngularHttpResponse<TData>>;
-  markAsUnread<TData = MarkChatReadStateResponse>(
+  markAsUnread<TData = ReadStateResponse>(
     chatId: SnowflakeID,
     nullMarkAsUnreadBody?: null | __MarkAsUnreadBody,
     options?: HttpClientObserveOptions,

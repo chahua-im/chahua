@@ -1,8 +1,8 @@
+use crate::dto::conversations::ReadStateResponse;
 use crate::dto::rpc::threads::*;
 use crate::dto::threads::{
     ListChatThreadsResponse, ListThreadParticipantsResponse, ListThreadsResponse,
-    MarkThreadReadResponse, ThreadReadStateResponse, ThreadSubscriptionStatusResponse,
-    UnreadThreadCountResponse,
+    ThreadSubscriptionStatusResponse, UnreadThreadCountResponse,
 };
 use crate::errors::AppError;
 use crate::rpc::{RpcCallContext, RpcServices};
@@ -72,7 +72,7 @@ pub async fn mark_as_read(
     context: &RpcCallContext,
     services: &RpcServices,
     params: ThreadsMarkAsReadParams,
-) -> Result<MarkThreadReadResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
     crate::services::api::threads::mark_thread_read_in_chat(
@@ -90,7 +90,7 @@ pub async fn get_read_state(
     context: &RpcCallContext,
     services: &RpcServices,
     params: ThreadsGetReadStateParams,
-) -> Result<ThreadReadStateResponse, AppError> {
+) -> Result<ReadStateResponse, AppError> {
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
     crate::services::api::threads::get_thread_read_state_in_chat(

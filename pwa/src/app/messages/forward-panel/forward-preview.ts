@@ -1,6 +1,6 @@
 import { LinkPreviewStatus, MessageType, type MessagePreview, type MessageResponse } from '../../../generated/models';
 import { decodeId } from '../../api/snowflake-id';
-import { ForwardPlaceholder } from '../forward-placeholder';
+import type { ForwardPlaceholder } from '../../../generated/rpc-models';
 import { showsForwardOrigin } from '../forwarding';
 import type { MessageContent } from '../message/message';
 
@@ -16,12 +16,11 @@ export function placeholderReasons(sources: readonly MessageResponse[], byId?: R
     const id = decodeId(source.id);
     if (byId) {
       const reason = byId[id];
-      if (reason === ForwardPlaceholder.PendingAudio || reason === ForwardPlaceholder.NestedForward)
-        reasons[id] = reason;
+      if (reason === 'pendingAudio' || reason === 'nestedForward') reasons[id] = reason;
     } else if (source.audioPending) {
-      reasons[id] = ForwardPlaceholder.PendingAudio;
+      reasons[id] = 'pendingAudio';
     } else if (sources.length > 1 && source.forwardedPreview?.containsForwardedMessages) {
-      reasons[id] = ForwardPlaceholder.NestedForward;
+      reasons[id] = 'nestedForward';
     }
   }
   return reasons;
@@ -60,7 +59,7 @@ function forwardQuote(quote: MessagePreview | undefined): MessagePreview | undef
   return {
     ...quote,
     messageType: MessageType.placeholder,
-    message: quote.isDeleted ? undefined : ForwardPlaceholder.GroupInvite,
+    message: quote.isDeleted ? undefined : 'groupInvite',
     metadata: undefined,
     sticker: undefined,
     attachments: [],
@@ -98,10 +97,7 @@ export function buildForwardPreview(
   }
   const items = sources
     .map((item) =>
-      previewItem(
-        item,
-        item.messageType === MessageType.invite ? ForwardPlaceholder.GroupInvite : reasons[decodeId(item.id)],
-      ),
+      previewItem(item, item.messageType === MessageType.invite ? 'groupInvite' : reasons[decodeId(item.id)]),
     )
     .sort((a, b) => a.id - b.id);
   const byId = new Map(items.map((item) => [item.id, item]));

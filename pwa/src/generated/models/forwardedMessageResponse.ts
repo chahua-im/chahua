@@ -10,9 +10,9 @@ import type { ForwardedMessagesPreviewResponse } from './forwardedMessagesPrevie
 import type { ForwardedReplyResponse } from './forwardedReplyResponse';
 import type { MentionInfo } from './mentionInfo';
 import type { MessageMetadataResponse } from './messageMetadataResponse';
-import type { MessageStickerResponse } from './messageStickerResponse';
 import type { MessageType } from './messageType';
 import type { SnowflakeID } from './snowflakeID';
+import type { StickerSummary } from './stickerSummary';
 import type { User } from './user';
 
 export interface ForwardedMessageResponse {
@@ -29,5 +29,5 @@ export interface ForwardedMessageResponse {
   originalMessageId: SnowflakeID;
   reply?: ForwardedReplyResponse;
   sender: User;
-  sticker?: MessageStickerResponse;
+  sticker?: StickerSummary;
 }

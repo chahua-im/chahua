@@ -934,24 +934,6 @@ pub struct Attachment {
     pub order: i16,
 }
 
-#[derive(Debug, Clone, Insertable)]
-#[diesel(table_name = schema::attachments)]
-pub struct NewAttachment {
-    pub id: i64,
-    pub message_id: Option<i64>,
-    pub uploader_uid: Option<i32>,
-
-    pub file_name: String,
-    pub kind: String,
-    pub external_reference: String,
-    pub size: i64,
-    pub created_at: DateTime<Utc>,
-    pub deleted_at: Option<DateTime<Utc>>,
-    pub width: Option<i32>,
-    pub height: Option<i32>,
-    pub order: i16,
-}
-
 #[derive(Debug, Clone, AsChangeset)]
 #[diesel(table_name = schema::groups)]
 pub struct UpdateGroup {

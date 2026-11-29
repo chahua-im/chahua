@@ -58,7 +58,7 @@ fn deserialize_visibility_update<'de, D: serde::Deserializer<'de>>(
     StickerPackVisibility::deserialize(deserializer).map(Some)
 }
 
-#[derive(Debug, Serialize, Clone, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
 #[schema(as = StickersStickerMediaResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct StickerMediaResponse {
@@ -72,7 +72,7 @@ pub struct StickerMediaResponse {
     pub height: Option<i32>,
 }
 
-#[derive(Debug, Serialize, Clone, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StickerSummary {
     #[serde(with = "crate::serde_i64_string")]

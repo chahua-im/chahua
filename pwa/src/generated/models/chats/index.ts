@@ -33,7 +33,6 @@ export * from './listSyncResetReason';
 export * from './listSyncResponse';
 export * from './markAsReadBody';
 export * from './markAsUnreadBody';
-export * from './markChatReadStateResponse';
 export * from './mentionBadges';
 export * from './messageIdConflictResponse';
 export * from './messageMetadataInput';

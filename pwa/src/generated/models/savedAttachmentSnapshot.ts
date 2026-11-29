@@ -5,18 +5,9 @@
  * Real-time chat application backend API supporting groups, messaging, threads, stickers, invites, and push notifications.
  * OpenAPI spec version: 0.1.0
  */
-import type { AttachmentState } from './attachmentState';
-import type { SnowflakeID } from './snowflakeID';
+import type { AttachmentSnapshot } from './attachmentSnapshot';
 
-export interface SavedAttachmentSnapshot {
-  externalReference: string;
-  fileName: string;
-  height?: number;
-  id: SnowflakeID;
-  kind: string;
+export type SavedAttachmentSnapshot = AttachmentSnapshot & {
   order: number;
-  size: number;
-  state?: AttachmentState;
   url: string;
-  width?: number;
-}
+};

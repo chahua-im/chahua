@@ -9,6 +9,11 @@ import type {
   MessageResponse,
   ServerWsMessage,
 } from '../../generated/models';
+import type {
+  ConversationsWatchStatesParams,
+  ConversationsWatchUnreadParams,
+  PresenceWatchParams,
+} from '../../generated/rpc-models';
 import { ServerWsMessageType } from '../../generated/models';
 import {
   isMessageChange,
@@ -24,7 +29,15 @@ import { RpcConnectionState, RpcTransport, type RpcNotification } from './rpc-tr
 import type { SnowflakeID } from './snowflake-id';
 import { RpcError, RpcErrorCode, RpcTransportError } from './rpc-error';
 
-type WatchMethod = 'presence.watch' | 'conversations.watchStates' | 'conversations.watchUnread';
+type WatchParams = {
+  'presence.watch': PresenceWatchParams;
+  'conversations.watchStates': ConversationsWatchStatesParams;
+  'conversations.watchUnread': ConversationsWatchUnreadParams;
+};
+type WatchMethod = keyof WatchParams;
+type ReadonlyArrays<T> = {
+  [K in keyof T]: NonNullable<T[K]> extends Array<infer U> ? readonly U[] | Extract<T[K], null | undefined> : T[K];
+};
 interface WatchRequest {
   wire: object;
   onError?: (error: unknown) => void;
@@ -188,7 +201,11 @@ export class Connection {
     for (const method of this.watches.keys()) this.clearWatch(method);
   }
 
-  private watch(method: WatchMethod, params: object, onError?: (error: unknown) => void) {
+  private watch<M extends WatchMethod>(
+    method: M,
+    params: ReadonlyArrays<WatchParams[M]>,
+    onError?: (error: unknown) => void,
+  ) {
     this.clearWatch(method);
     if (!this.connected()) return;
     const wire = decodeJsonIds(params, rpcMethods[method].params, rpcSchemas) as object;

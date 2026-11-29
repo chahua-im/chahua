@@ -534,7 +534,7 @@ async fn handle_socket(
                                     );
                                 }
                             }
-                            ClientWsMessage::WatchPresence { request_id, user_ids, chat_ids } => {
+                            ClientWsMessage::WatchPresence(crate::dto::rpc::presence::PresenceWatchParams { request_id, user_ids, chat_ids }) => {
                                 let Some(next_watch) = parse_legacy_presence_watch(request_id, user_ids, chat_ids) else {
                                     continue;
                                 };
@@ -549,7 +549,7 @@ async fn handle_socket(
                                     }
                                 }
                             }
-                            ClientWsMessage::WatchConversationUnread { request_id, views, app_badge } => {
+                            ClientWsMessage::WatchConversationUnread(crate::dto::rpc::conversations::ConversationsWatchUnreadParams { request_id, views, app_badge }) => {
                                 if crate::services::unread::validate_conversation_views(&views).is_err() {
                                     let error = ServerWsMessage::ConversationUnreadError(
                                         crate::dto::conversations::ConversationUnreadErrorPayload { request_id }
@@ -567,7 +567,7 @@ async fn handle_socket(
                                     })
                                 });
                             }
-                            ClientWsMessage::WatchConversationStates { request_id, conversations } => {
+                            ClientWsMessage::WatchConversationStates(crate::dto::rpc::conversations::ConversationsWatchStatesParams { request_id, conversations }) => {
                                 if !crate::services::unread::states::valid_scopes(&conversations) {
                                     let error = ServerWsMessage::ConversationStatesError(
                                         crate::dto::conversations::ConversationUnreadErrorPayload { request_id }

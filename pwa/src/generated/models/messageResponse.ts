@@ -11,10 +11,10 @@ import type { ForwardedMessagesPreviewResponse } from './forwardedMessagesPrevie
 import type { MentionInfo } from './mentionInfo';
 import type { MessageMetadataResponse } from './messageMetadataResponse';
 import type { MessagePreview } from './messagePreview';
-import type { MessageStickerResponse } from './messageStickerResponse';
 import type { MessageType } from './messageType';
 import type { ReactionSummary } from './reactionSummary';
 import type { SnowflakeID } from './snowflakeID';
+import type { StickerSummary } from './stickerSummary';
 import type { SystemMessageKind } from './systemMessageKind';
 import type { SystemMessageLinks } from './systemMessageLinks';
 import type { ThreadInfo } from './threadInfo';
@@ -46,7 +46,7 @@ export interface MessageResponse {
   replyRootId?: SnowflakeID;
   replyToMessage?: MessagePreview;
   sender: User;
-  sticker?: MessageStickerResponse;
+  sticker?: StickerSummary;
   systemKind?: SystemMessageKind;
   systemLinks?: SystemMessageLinks;
   /** Present only while at least one published, non-deleted, non-system reply exists. */

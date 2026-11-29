@@ -14,6 +14,9 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   AttachmentResponse: {
     id: 1,
   },
+  AttachmentSnapshot: {
+    id: 1,
+  },
   AvatarUploadUrlResponse: {
     imageId: 1,
   },
@@ -122,7 +125,7 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     originalChatId: 1,
     originalMessageId: 1,
     reply: 'ForwardedReplyResponse',
-    sticker: 'MessageStickerResponse',
+    sticker: 'StickerSummary',
   },
   ForwardedMessagesPreviewResponse: {
     messages: ['ForwardedMessagePreviewResponse'],
@@ -226,14 +229,8 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   MarkAsReadBody: {
     messageId: 1,
   },
-  MarkChatReadStateResponse: {
-    lastReadMessageId: 1,
-  },
   MarkThreadReadBody: {
     messageId: 1,
-  },
-  MarkThreadReadResponse: {
-    lastReadMessageId: 1,
   },
   MeResponse: {
     stickerPackOrder: ['StickerPackOrderItem'],
@@ -260,15 +257,8 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     id: 1,
     replyRootId: 1,
     replyToMessage: 'MessagePreview',
-    sticker: 'MessageStickerResponse',
+    sticker: 'StickerSummary',
     systemLinks: 'SystemMessageLinks',
-  },
-  MessageStickerMediaResponse: {
-    id: 1,
-  },
-  MessageStickerResponse: {
-    id: 1,
-    media: 'MessageStickerMediaResponse',
   },
   MessageSyncBatch: {
     changes: ['MessageSyncChange'],
@@ -332,6 +322,9 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     threadRootId: 1,
   },
   ReadReceiptResponse: {
+    lastReadMessageId: 1,
+  },
+  ReadStateResponse: {
     lastReadMessageId: 1,
   },
   RedeemInviteResponse: {
@@ -439,9 +432,6 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   ThreadMembershipChangedPayload: {
     chatId: 1,
     threadRootId: 1,
-  },
-  ThreadReadStateResponse: {
-    lastReadMessageId: 1,
   },
   ThreadUpdatePayload: {
     chatId: 1,
@@ -630,7 +620,7 @@ export const jsonOperations: JsonOperationCodec[] = [
     method: 'POST',
     path: '/chats/{chat_id}/read',
     body: 'MarkAsReadBody',
-    response: 'MarkChatReadStateResponse',
+    response: 'ReadStateResponse',
   },
   {
     method: 'GET',
@@ -682,12 +672,12 @@ export const jsonOperations: JsonOperationCodec[] = [
     method: 'POST',
     path: '/chats/{chat_id}/threads/{thread_root_id}/read',
     body: 'MarkThreadReadBody',
-    response: 'MarkThreadReadResponse',
+    response: 'ReadStateResponse',
   },
   {
     method: 'GET',
     path: '/chats/{chat_id}/threads/{thread_root_id}/read-state',
-    response: 'ThreadReadStateResponse',
+    response: 'ReadStateResponse',
   },
   {
     method: 'GET',
@@ -697,13 +687,13 @@ export const jsonOperations: JsonOperationCodec[] = [
   {
     method: 'GET',
     path: '/chats/{chat_id}/unread',
-    response: 'MarkChatReadStateResponse',
+    response: 'ReadStateResponse',
   },
   {
     method: 'POST',
     path: '/chats/{chat_id}/unread',
     body: 'MarkAsUnreadBody',
-    response: 'MarkChatReadStateResponse',
+    response: 'ReadStateResponse',
   },
   {
     method: 'POST',
@@ -1065,12 +1055,12 @@ export const jsonOperations: JsonOperationCodec[] = [
     method: 'POST',
     path: '/threads/{thread_root_id}/read',
     body: 'MarkThreadReadBody',
-    response: 'MarkThreadReadResponse',
+    response: 'ReadStateResponse',
   },
   {
     method: 'GET',
     path: '/threads/{thread_root_id}/read-state',
-    response: 'ThreadReadStateResponse',
+    response: 'ReadStateResponse',
   },
   {
     method: 'GET',

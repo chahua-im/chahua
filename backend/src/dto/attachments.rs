@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
-use crate::dto::users::User;
+use crate::{dto::users::User, models::Attachment};
 
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -104,6 +104,21 @@ pub struct AttachmentSnapshot {
     pub height: Option<i32>,
 }
 
+impl From<Attachment> for AttachmentSnapshot {
+    fn from(attachment: Attachment) -> Self {
+        Self {
+            id: attachment.id,
+            external_reference: attachment.external_reference,
+            state: attachment.deleted_at.is_some().into(),
+            kind: attachment.kind,
+            size: attachment.size,
+            file_name: attachment.file_name,
+            width: attachment.width,
+            height: attachment.height,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatAttachmentResponse {
@@ -186,7 +201,7 @@ mod tests {
         let saved: SavedAttachmentSnapshot = serde_json::from_value(tombstone).unwrap();
         assert_eq!(live.state, AttachmentState::Unavailable);
         assert_eq!(forwarded.state, AttachmentState::Unavailable);
-        assert_eq!(saved.state, AttachmentState::Unavailable);
+        assert_eq!(saved.attachment.state, AttachmentState::Unavailable);
         assert_eq!(live.url, "https://example.test/attachment");
         assert_eq!((live.width, live.height), (Some(320), Some(240)));
         assert_eq!(serde_json::to_value(live).unwrap()["state"], "unavailable");

@@ -1,7 +1,16 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::dto::{messages::ReactionSummary, pins::PinResponse, users::StickerPackOrderItem};
+use crate::dto::{
+    message_sync::{MessageSyncPageParams, MessageSyncResumeParams},
+    messages::ReactionSummary,
+    pins::PinResponse,
+    rpc::{
+        conversations::{ConversationsWatchStatesParams, ConversationsWatchUnreadParams},
+        presence::PresenceWatchParams,
+    },
+    users::StickerPackOrderItem,
+};
 
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -28,23 +37,11 @@ pub enum ClientWsMessage {
     AppState {
         state: Option<OnlineClientStatus>,
     },
-    WatchPresence {
-        request_id: Option<u64>,
-        user_ids: Option<Vec<i32>>,
-        chat_ids: Option<Vec<String>>,
-    },
-    WatchConversationUnread {
-        request_id: u32,
-        views: Vec<crate::dto::conversations::ConversationView>,
-        #[serde(default)]
-        app_badge: bool,
-    },
-    WatchConversationStates {
-        request_id: u32,
-        conversations: Vec<crate::dto::conversations::ConversationRef>,
-    },
-    MessageSyncResume(crate::dto::message_sync::MessageSyncResumeParams),
-    MessageSyncPage(crate::dto::message_sync::MessageSyncPageParams),
+    WatchPresence(PresenceWatchParams),
+    WatchConversationUnread(ConversationsWatchUnreadParams),
+    WatchConversationStates(ConversationsWatchStatesParams),
+    MessageSyncResume(MessageSyncResumeParams),
+    MessageSyncPage(MessageSyncPageParams),
     #[serde(other)]
     Unknown,
 }
@@ -388,11 +385,13 @@ mod tests {
     #[test]
     fn unread_watch_preserves_large_ids_and_accepts_explicit_cancellation() {
         let watch: ClientWsMessage = serde_json::from_str(r#"{"type":"watchConversationUnread","requestId":7,"views":[{"key":"custom","selector":{"include":[{"chatId":"9223372036854775807","threadId":"9007199254740993"}]}}],"appBadge":true}"#).unwrap();
-        let ClientWsMessage::WatchConversationUnread {
-            request_id,
-            views,
-            app_badge,
-        } = watch
+        let ClientWsMessage::WatchConversationUnread(
+            crate::dto::rpc::conversations::ConversationsWatchUnreadParams {
+                request_id,
+                views,
+                app_badge,
+            },
+        ) = watch
         else {
             panic!()
         };
@@ -408,10 +407,12 @@ mod tests {
                 r#"{"type":"watchConversationUnread","requestId":8,"views":[]}"#
             )
             .unwrap(),
-            ClientWsMessage::WatchConversationUnread {
-                app_badge: false,
-                ..
-            }
+            ClientWsMessage::WatchConversationUnread(
+                crate::dto::rpc::conversations::ConversationsWatchUnreadParams {
+                    app_badge: false,
+                    ..
+                }
+            )
         ));
     }
 
@@ -449,7 +450,7 @@ mod tests {
             serde_json::from_str::<ClientWsMessage>(
                 r#"{"type":"watchPresence","requestId":12,"userIds":[2],"chatIds":["9223372036854775807"]}"#
             ).unwrap(),
-            ClientWsMessage::WatchPresence { request_id: Some(12), user_ids: Some(users), chat_ids: Some(chats) }
+            ClientWsMessage::WatchPresence(crate::dto::rpc::presence::PresenceWatchParams { request_id: Some(12), user_ids: Some(users), chat_ids: Some(chats) })
                 if users == [2] && chats == ["9223372036854775807"]
         ));
     }
@@ -488,11 +489,11 @@ mod tests {
         ] {
             assert!(matches!(
                 serde_json::from_str::<ClientWsMessage>(message).unwrap(),
-                ClientWsMessage::WatchPresence {
+                ClientWsMessage::WatchPresence(crate::dto::rpc::presence::PresenceWatchParams {
                     request_id: Some(4),
                     user_ids: None,
                     chat_ids: None
-                }
+                })
             ));
         }
     }
@@ -505,7 +506,7 @@ mod tests {
         ] {
             assert!(matches!(
                 serde_json::from_str::<ClientWsMessage>(message).unwrap(),
-                ClientWsMessage::WatchPresence { request_id: None, user_ids: Some(users), .. }
+                ClientWsMessage::WatchPresence(crate::dto::rpc::presence::PresenceWatchParams { request_id: None, user_ids: Some(users), .. })
                     if users == [2]
             ));
         }
@@ -514,10 +515,10 @@ mod tests {
                 r#"{"type":"watchPresence","requestId":0,"userIds":[2]}"#
             )
             .unwrap(),
-            ClientWsMessage::WatchPresence {
+            ClientWsMessage::WatchPresence(crate::dto::rpc::presence::PresenceWatchParams {
                 request_id: Some(0),
                 ..
-            }
+            })
         ));
     }
 

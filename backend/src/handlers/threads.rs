@@ -6,11 +6,11 @@ use axum::{
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::{
+    dto::conversations::ReadStateResponse,
     dto::threads::{
         ListChatThreadsQuery, ListChatThreadsResponse, ListThreadParticipantsQuery,
         ListThreadParticipantsResponse, ListThreadsQuery, ListThreadsResponse, MarkThreadReadBody,
-        MarkThreadReadResponse, ThreadOrder, ThreadReadStateResponse,
-        ThreadSubscriptionStatusResponse, UnreadThreadCountResponse,
+        ThreadOrder, ThreadSubscriptionStatusResponse, UnreadThreadCountResponse,
     },
     errors::AppError,
     extractors::DbConn,
@@ -151,7 +151,7 @@ pub struct ThreadRootIdPath {
     ),
     request_body = MarkThreadReadBody,
     responses(
-        (status = OK, body = MarkThreadReadResponse),
+        (status = OK, body = ReadStateResponse),
     ),
     security(("bearer_jwt" = [])),
 )]
@@ -161,7 +161,7 @@ async fn mark_thread_read(
     Path(ThreadRootIdPath { thread_root_id }): Path<ThreadRootIdPath>,
     conn: DbConn,
     Json(body): Json<MarkThreadReadBody>,
-) -> Result<Json<MarkThreadReadResponse>, AppError> {
+) -> Result<Json<ReadStateResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(threads::mark_thread_read(
             uid,
@@ -187,7 +187,7 @@ async fn mark_thread_read(
         ("thread_root_id" = String, Path, description = "Thread root message ID"),
     ),
     responses(
-        (status = OK, body = ThreadReadStateResponse),
+        (status = OK, body = ReadStateResponse),
     ),
     security(("bearer_jwt" = [])),
 )]
@@ -196,7 +196,7 @@ async fn get_thread_read_state(
     State(state): State<AppState>,
     Path(ThreadRootIdPath { thread_root_id }): Path<ThreadRootIdPath>,
     conn: DbConn,
-) -> Result<Json<ThreadReadStateResponse>, AppError> {
+) -> Result<Json<ReadStateResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(threads::get_thread_read_state(
             uid,
@@ -246,7 +246,7 @@ pub struct ThreadSubscribePath {
     ),
     request_body = MarkThreadReadBody,
     responses(
-        (status = OK, body = MarkThreadReadResponse),
+        (status = OK, body = ReadStateResponse),
     ),
     security(("bearer_jwt" = [])),
 )]
@@ -259,7 +259,7 @@ async fn mark_thread_read_in_chat(
     }): Path<ThreadSubscribePath>,
     conn: DbConn,
     Json(body): Json<MarkThreadReadBody>,
-) -> Result<Json<MarkThreadReadResponse>, AppError> {
+) -> Result<Json<ReadStateResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(threads::mark_thread_read_in_chat(
             uid,
@@ -284,7 +284,7 @@ async fn mark_thread_read_in_chat(
         ("thread_root_id" = String, Path, description = "Thread root message ID"),
     ),
     responses(
-        (status = OK, body = ThreadReadStateResponse),
+        (status = OK, body = ReadStateResponse),
     ),
     security(("bearer_jwt" = [])),
 )]
@@ -296,7 +296,7 @@ async fn get_thread_read_state_in_chat(
         thread_root_id,
     }): Path<ThreadSubscribePath>,
     conn: DbConn,
-) -> Result<Json<ThreadReadStateResponse>, AppError> {
+) -> Result<Json<ReadStateResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(threads::get_thread_read_state_in_chat(
             uid,

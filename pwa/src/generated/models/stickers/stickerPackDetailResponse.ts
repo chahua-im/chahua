@@ -6,9 +6,9 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { SnowflakeID } from '../snowflakeID';
+import type { StickerSummary } from '../stickerSummary';
 import type { StickerPackPreviewSticker } from './stickerPackPreviewSticker';
 import type { StickerPackVisibility } from './stickerPackVisibility';
-import type { StickerSummary } from './stickerSummary';
 
 export type StickerPackDetailResponse = {
   createdAt: string;

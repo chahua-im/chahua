@@ -131,19 +131,6 @@ pub struct ListChatsResponse {
 
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct MarkChatReadStateResponse {
-    #[serde(serialize_with = "crate::serde_i64_string::opt::serialize")]
-    #[schema(value_type = Option<String>)]
-    pub last_read_message_id: Option<i64>,
-    pub unread_count: i64,
-    #[schema(required = false)]
-    pub unread_mentions: i64,
-    #[schema(required = false)]
-    pub unread_reactions: i64,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct UnreadCountResponse {
     /// Complete mention/reply presence for each active list category.
     #[schema(required = false)]

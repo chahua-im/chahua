@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::dto::ws::ServerWsMessage;
 use crate::errors::AppError;
-use crate::models::{Attachment, Message, MessageType, NewAttachment, TranscodeStatus};
+use crate::models::{Attachment, Message, MessageType, TranscodeStatus};
 use crate::schema::{attachments, messages};
 use crate::services::chat::recalculate_group_last_message;
 use crate::services::media::MediaStore;
@@ -568,7 +568,7 @@ fn is_canonical_attachment(attachment: &Attachment) -> bool {
 async fn transcode_attachment(
     media: &MediaStore,
     attachment: &Attachment,
-) -> Result<NewAttachment, String> {
+) -> Result<TranscodedAttachment, String> {
     let source_bytes = media
         .get_object(&attachment.external_reference)
         .await
@@ -588,19 +588,14 @@ async fn transcode_attachment(
         .await
         .map_err(|err| format!("upload canonical object: {err:?}"))?;
 
-    Ok(NewAttachment {
+    Ok(TranscodedAttachment {
         id: attachment.id,
-        message_id: attachment.message_id,
-        uploader_uid: attachment.uploader_uid,
         file_name: canonical_file_name,
         kind: "audio/ogg".to_string(),
         external_reference: storage_key,
         size: output_bytes.len() as i64,
-        created_at: attachment.created_at,
-        deleted_at: attachment.deleted_at,
         width: None,
         height: None,
-        order: attachment.order,
     })
 }
 
@@ -661,9 +656,19 @@ fn canonical_file_name(original_file_name: &str) -> String {
     format!("{stem}.ogg")
 }
 
+struct TranscodedAttachment {
+    id: i64,
+    file_name: String,
+    kind: String,
+    external_reference: String,
+    size: i64,
+    width: Option<i32>,
+    height: Option<i32>,
+}
+
 enum AudioPublishOutcome {
     Done {
-        swap_attachment: Option<NewAttachment>,
+        swap_attachment: Option<TranscodedAttachment>,
     },
     Failed,
 }

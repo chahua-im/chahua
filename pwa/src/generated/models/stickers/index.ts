@@ -19,6 +19,4 @@ export * from './stickerPackPreviewSticker';
 export * from './stickerPackSort';
 export * from './stickerPackSummary';
 export * from './stickerPackVisibility';
-export * from './stickersStickerMediaResponse';
-export * from './stickerSummary';
 export * from './updateStickerPackBody';

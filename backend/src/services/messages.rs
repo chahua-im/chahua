@@ -24,9 +24,9 @@ use crate::{
             ForwardedMessagesPreviewSnapshot, ForwardedMessagesResponse, ForwardedReplyResponse,
             ForwardedReplySnapshot, ForwardedStickerSnapshot, ForwardedStickerSnapshotDetails,
             MentionInfo, MessagePreview, MessagePreviewAttachment, MessagePreviewSticker,
-            MessageResponse, MessageStickerResponse, ReactionReactor, ReactionSummary,
-            StickerMediaResponse, ThreadInfo,
+            MessageResponse, ReactionReactor, ReactionSummary, ThreadInfo,
         },
+        stickers::{StickerMediaResponse, StickerSummary},
         users::User,
         ws::{NotificationPayload, NotificationType, ServerWsMessage},
     },
@@ -370,8 +370,8 @@ fn build_message_sticker_response(
     sticker: &Sticker,
     media_row: &Media,
     is_favorited: bool,
-) -> MessageStickerResponse {
-    MessageStickerResponse {
+) -> StickerSummary {
+    StickerSummary {
         id: sticker.id,
         emoji: sticker.emoji.clone(),
         name: sticker.name.clone(),
@@ -685,16 +685,7 @@ fn load_forwarded_attachment_snapshots(
         by_message_id
             .entry(message_id)
             .or_insert_with(Vec::new)
-            .push(AttachmentSnapshot {
-                id: attachment.id,
-                external_reference: attachment.external_reference,
-                state: attachment.deleted_at.is_some().into(),
-                kind: attachment.kind,
-                size: attachment.size,
-                file_name: attachment.file_name,
-                width: attachment.width,
-                height: attachment.height,
-            });
+            .push(attachment.into());
     }
     Ok(by_message_id)
 }
@@ -955,7 +946,7 @@ pub(super) fn capture_forwarded_bundle_items(
 
 fn preview_snapshot_from_item(
     item: &ForwardedBundlePayloadItem,
-    stickers: &HashMap<i64, MessageStickerResponse>,
+    stickers: &HashMap<i64, StickerSummary>,
 ) -> ForwardedMessagePreviewSnapshot {
     match item {
         ForwardedBundlePayloadItem::MessageSnapshot { snapshot } => {
@@ -1272,7 +1263,7 @@ fn forwarded_preview_item_response(
 fn forwarded_reply_response(
     reply: Option<&ForwardedReplySnapshot>,
     items_by_original_message_id: &std::collections::HashMap<i64, &ForwardedBundlePayloadItem>,
-    stickers: &HashMap<i64, MessageStickerResponse>,
+    stickers: &HashMap<i64, StickerSummary>,
     user_avatars: &std::collections::HashMap<i32, Option<String>>,
     user_profiles: &std::collections::HashMap<i32, UserProfile>,
 ) -> Option<ForwardedReplyResponse> {
@@ -1317,7 +1308,7 @@ fn forwarded_bundle_item_response(
     media: &crate::services::media::MediaStore,
     item: &ForwardedBundlePayloadItem,
     items_by_original_message_id: &std::collections::HashMap<i64, &ForwardedBundlePayloadItem>,
-    stickers: &HashMap<i64, MessageStickerResponse>,
+    stickers: &HashMap<i64, StickerSummary>,
     user_avatars: &std::collections::HashMap<i32, Option<String>>,
     user_profiles: &std::collections::HashMap<i32, UserProfile>,
 ) -> ForwardedMessageResponse {
@@ -3043,8 +3034,8 @@ mod tests {
         ForwardedMessageSnapshot, ForwardedReplyResponse, ForwardedReplySnapshot,
         ForwardedStickerSnapshot, ForwardedStickerSnapshotDetails, MentionInfo, MessagePreview,
         MessagePreviewAttachment, MessagePreviewInput, MessageResponse,
-        MessageSendAuthorizationError, MessageStickerResponse, PreparedMessageSend,
-        ReactionSummary, StickerMediaResponse,
+        MessageSendAuthorizationError, PreparedMessageSend, ReactionSummary, StickerMediaResponse,
+        StickerSummary,
     };
     use crate::{
         dto::{attachments::AttachmentResponse, users::User},
@@ -3308,8 +3299,8 @@ mod tests {
         }
     }
 
-    fn sticker_response() -> MessageStickerResponse {
-        MessageStickerResponse {
+    fn sticker_response() -> StickerSummary {
+        StickerSummary {
             id: 1,
             emoji: "🙂".to_string(),
             name: Some("smile".to_string()),

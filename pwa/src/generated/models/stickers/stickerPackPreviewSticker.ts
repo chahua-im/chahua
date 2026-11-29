@@ -6,7 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { SnowflakeID } from '../snowflakeID';
-import type { StickersStickerMediaResponse } from './stickersStickerMediaResponse';
+import type { StickersStickerMediaResponse } from '../stickersStickerMediaResponse';
 
 export interface StickerPackPreviewSticker {
   emoji: string;

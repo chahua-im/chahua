@@ -31,7 +31,7 @@ import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
 import { GroupKind, MessageType, type MentionInfo, type MessageResponse } from '../../../generated/models';
 import { RpcApi } from '../../../generated/rpc-api';
-import type { MessagesSendForwardParams } from '../../../generated/rpc-models';
+import type { ForwardPlaceholder, MessagesSendForwardParams } from '../../../generated/rpc-models';
 import { Connection } from '../../api/connection';
 import { RpcError, RpcErrorCode, RpcTransportError } from '../../api/rpc-error';
 import { ChatStore } from '../../chats/chat-store';
@@ -46,7 +46,6 @@ import { Message } from '../message/message';
 import { MessageComposer } from '../message-composer/message-composer';
 import { MessageOutbox } from '../message-outbox';
 import { MessagePreview } from '../message-preview/message-preview';
-import { ForwardPlaceholder } from '../forward-placeholder';
 import {
   ForwardSelectionError,
   MAX_FORWARD_MESSAGES,
@@ -73,8 +72,8 @@ function placeholderConfirmation(
   const reasons = Object.entries(required)
     .filter(([id, reason]) => confirmed?.[id] !== reason)
     .map(([, reason]) => reason);
-  const audio = reasons.includes(ForwardPlaceholder.PendingAudio);
-  const nested = reasons.includes(ForwardPlaceholder.NestedForward);
+  const audio = reasons.includes('pendingAudio');
+  const nested = reasons.includes('nestedForward');
   if (audio) return nested ? 'confirmBoth' : 'confirmPendingAudio';
   if (nested) return 'confirmNested';
   return;

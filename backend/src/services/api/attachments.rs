@@ -6,7 +6,7 @@ use crate::dto::attachments::{
     AttachmentConfigResponse, AttachmentUploadPurpose, UploadUrlRequest, UploadUrlResponse,
 };
 use crate::errors::AppError;
-use crate::models::NewAttachment;
+use crate::models::Attachment;
 use crate::schema::attachments;
 use crate::services::media::{attachment_content_disposition, MediaStore};
 use crate::utils::ids::{self, IdGen};
@@ -46,7 +46,7 @@ pub async fn post_upload_url(
         )
         .await?;
 
-    let new_attachment = NewAttachment {
+    let new_attachment = Attachment {
         id,
         message_id: None,
         uploader_uid: Some(uid),
