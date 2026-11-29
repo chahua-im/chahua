@@ -1,11 +1,9 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    dto::users::UserGroupTagInfo,
-    models::{GroupRole, SpeakingMode},
-    services::user::UserSearchMode,
-};
+use crate::dto::users::UserGroupTagInfo;
+use crate::infra::auth::user_provider::UserSearchMode;
+use crate::models::{GroupRole, SpeakingMode};
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]

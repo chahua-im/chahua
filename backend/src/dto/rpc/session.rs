@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::dto::ws::OnlineClientStatus;
-use crate::services::auth_token::VerifiedSession;
+use crate::infra::auth::tokens::VerifiedSession;
 
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

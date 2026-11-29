@@ -89,7 +89,7 @@ pub struct AppConfig {
     pub aws_region: Option<String>,
     pub node_id: u64,
     pub message_search_enabled: bool,
-    pub message_search: Option<crate::services::message_search::MessageSearchConfig>,
+    pub message_search: Option<crate::infra::search::MessageSearchConfig>,
     pub message_sync_retention_hours: u32,
     pub list_sync_retention_days: u32,
     pub push: Option<Arc<PushConfig>>,
@@ -388,13 +388,11 @@ impl AppConfig {
         let key = nonempty(env("MEILI_MASTER_KEY"));
         let search = match (url, key) {
             (Some(meili_url), Some(meili_master_key)) => {
-                Some(crate::services::message_search::MessageSearchConfig {
+                Some(crate::infra::search::MessageSearchConfig {
                     meili_url,
                     meili_master_key,
                     index_uid: nonempty(env("MESSAGE_SEARCH_INDEX").or(message_search.index_uid))
-                        .unwrap_or_else(|| {
-                            crate::services::message_search::DEFAULT_INDEX_UID.into()
-                        }),
+                        .unwrap_or_else(|| crate::infra::search::DEFAULT_INDEX_UID.into()),
                 })
             }
             _ if enabled => {

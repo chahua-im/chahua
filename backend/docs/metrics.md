@@ -6,7 +6,7 @@ The backend exposes Prometheus metrics from a **metrics-only** listener. It bind
 format. The metrics listener only exposes that route, separate from the API
 listener.
 
-The registry is explicitly constructed in `src/metrics/mod.rs`. On Linux it
+The registry is explicitly constructed in `src/infra/metrics/mod.rs`. On Linux it
 registers Prometheus's standard process collector; these process series are
 absent on other platforms. No Tokio runtime collector is registered.
 
@@ -249,7 +249,7 @@ preparation is not a completion.
 Read and mutation calls wait for execution capacity in a process-wide queue.
 Accounts take turns, with running limits per connection, per account, and per
 process. Session/control calls use a separate lane. The queue limits and maximum
-wait are defined in `src/rpc/session.rs` and its `admission` module.
+wait are defined in `src/transport/rpc/session.rs` and its `admission` module.
 
 | Family | Type / labels | Meaning and recording boundary | Buckets / cardinality |
 | --- | --- | --- | --- |

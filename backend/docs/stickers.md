@@ -163,8 +163,8 @@ selection uses a bounded lateral lookup on the existing
 subscription operations; an unfiltered ranking still aggregates qualifying
 subscriptions. Search does not read message history.
 
-The implementation lives in [the pack service](../src/services/stickers.rs),
-[order persistence](../src/services/sticker_order.rs), and
-[discovery queries](../src/services/sticker_discovery.rs).
+The implementation lives in [the pack queries](../src/features/stickers/queries.rs),
+[order persistence](../src/features/stickers/order.rs), and
+[discovery queries](../src/features/stickers/discovery.rs).
 Query measurements and indexing decisions are recorded in
 [query verification](sticker-pack-query-verification.md).

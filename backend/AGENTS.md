@@ -15,7 +15,7 @@ Parse server-wide configuration in `src/config.rs` (`AppConfig::from_env`), not 
 
 ## Auth
 
-Auth uses JWTs (`src/utils/auth.rs`), with authorization policy in `src/services/authz.rs`. User identity is currently sourced from Discuz tables (`src/services/user.rs`). A design plan for extracting a proper auth/user-provider boundary lives in `docs/auth-provider/` at the repo root — read it before making auth-related changes.
+Session tokens are verified in `src/infra/auth/tokens.rs`, with HTTP extractors in `src/transport/http/bearer.rs` and authorization policy in `src/infra/auth/authorization.rs`. User identity is currently sourced from Discuz tables (`src/infra/auth/user_provider.rs`). A design plan for extracting a proper auth/user-provider boundary lives in `docs/auth-provider/` at the repo root — read it before making auth-related changes.
 
 ## Design background
 
@@ -65,6 +65,6 @@ Keep Axum handlers grouped by feature, and move database logic into services or 
 
 ## Database Related
 
-- Use diesel DSL when ever possible. Raw SQL (`sql_query`) is an accepted fallback in performance-critical hot paths (e.g. `src/services/threads.rs`, unread counting) where the DSL can't express the query efficiently — but justify new raw SQL and keep it in services, not handlers
+- Use diesel DSL when ever possible. Raw SQL (`sql_query`) is an accepted fallback in performance-critical hot paths (e.g. `src/features/threads/queries.rs`, unread counting) where the DSL can't express the query efficiently — but justify new raw SQL and keep it in feature services, not transport adapters
 - Never manually create migration, new migration should always be generated via `diesel migration generate`
 - When writing queries make sure to verify that we do not trigger a table scan of too many rows

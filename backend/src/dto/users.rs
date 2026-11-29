@@ -83,7 +83,7 @@ pub struct ChatSettings {
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, ToSchema, diesel::AsChangeset)]
 #[serde(rename_all = "camelCase")]
-#[diesel(table_name = crate::schema::user_extra)]
+#[diesel(table_name = crate::db::schema::user_extra)]
 pub struct UpdateChatSettings {
     pub show_membership_messages: Option<bool>,
     pub show_unread_message_count: Option<bool>,
@@ -98,7 +98,7 @@ pub struct NotificationSettingsResponse {
 
 #[derive(Debug, Deserialize, ToSchema, diesel::AsChangeset)]
 #[serde(rename_all = "camelCase")]
-#[diesel(table_name = crate::schema::user_extra)]
+#[diesel(table_name = crate::db::schema::user_extra)]
 pub struct UpdateNotificationSettingsRequest {
     pub mute_group_chats_by_default: Option<bool>,
     pub mute_direct_chats_by_default: Option<bool>,

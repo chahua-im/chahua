@@ -1,3 +1,4 @@
+use crate::transport::http::bearer::{X_APP_VERSION, X_CLIENT_ID};
 use axum::body::{Body, Bytes};
 use axum::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
 use axum::http::{Method, Request};
@@ -16,12 +17,16 @@ use tower_http::LatencyUnit;
 use tower_http::ServiceBuilderExt;
 use tracing::{debug_span, info, Level};
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
-use utils::auth::{X_APP_VERSION, X_CLIENT_ID};
 
-use crate::{config, db_tracing, handlers, metrics, openapi, rpc, services, utils, AppState};
+use crate::db::tracing as db_tracing;
+use crate::infra::metrics;
+use crate::transport::http::openapi;
+use crate::transport::{http as handlers, rpc};
+use crate::{config, utils, AppState};
 
+use crate::app::AppServices;
 use crate::config::{AppConfig, LogFormat, PushConfig};
-use crate::state::{AppServices, DbPool};
+use crate::db::DbPool;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
@@ -82,23 +87,23 @@ pub(crate) async fn build_app_state(
     config: Arc<AppConfig>,
     metrics: Arc<metrics::Metrics>,
     push_config: Arc<PushConfig>,
-    message_search: Option<Arc<services::message_search::MessageSearchService>>,
+    message_search: Option<Arc<crate::infra::search::MessageSearchService>>,
 ) -> AppState {
-    let ws_registry = Arc::new(services::ws_registry::ConnectionRegistry::new(
+    let ws_registry = Arc::new(crate::infra::realtime::registry::ConnectionRegistry::new(
         metrics.ws.clone(),
     ));
-    let unread_service = Arc::new(services::unread::UnreadService::new());
-    let client_tracking = services::client_tracking::ClientTrackingService::start(
+    let unread_service = Arc::new(crate::features::chats::unread::UnreadService::new());
+    let client_tracking = crate::infra::realtime::clients::ClientTrackingService::start(
         db.clone(),
         metrics.client_tracking.clone(),
     );
     ws_registry.set_last_seen(client_tracking.last_seen.clone());
     let media = build_media_store(&config).await;
-    let avatars = Arc::new(services::avatars::AvatarService::new(
+    let avatars = Arc::new(crate::infra::avatars::AvatarService::new(
         config.avatars.clone(),
         metrics.avatars.clone(),
     ));
-    let link_previews = services::link_previews::LinkPreviewService::start(
+    let link_previews = crate::infra::link_previews::LinkPreviewService::start(
         db.clone(),
         media.clone(),
         avatars.clone(),
@@ -107,38 +112,40 @@ pub(crate) async fn build_app_state(
     );
 
     let id_gen = Arc::new(utils::ids::new_generator(config.node_id));
-    let authz_service = services::authz::AuthorizationService::start();
-    let presence_service = Arc::new(services::presence::PresenceSnapshotService::new(
-        db.clone(),
-        ws_registry.clone(),
-        metrics.presence.clone(),
-        client_tracking.last_seen.clone(),
-    ));
-    let push_service = services::push::PushService::start(
+    let authz_service = crate::infra::auth::authorization::AuthorizationService::start();
+    let presence_service = Arc::new(
+        crate::infra::realtime::presence::PresenceSnapshotService::new(
+            db.clone(),
+            ws_registry.clone(),
+            metrics.presence.clone(),
+            client_tracking.last_seen.clone(),
+        ),
+    );
+    let push_service = crate::infra::push::PushService::start(
         db.clone(),
         ws_registry.clone(),
         metrics.push.clone(),
         unread_service.clone(),
         push_config,
     );
-    let background_service = services::background::BackgroundService::start(
+    let background_service = crate::features::messages::background::BackgroundService::start(
         db.clone(),
         ws_registry.clone(),
         metrics.background.clone(),
         message_search.clone(),
     );
-    let auth_token_service = Arc::new(services::auth_token::AuthTokenService::new(
+    let auth_token_service = Arc::new(crate::infra::auth::tokens::AuthTokenService::new(
         &config.auth.jwt_signing_key,
     ));
-    let token_generation = services::token_generation::TokenGenerationService::start();
+    let token_generation = crate::infra::auth::token_generation::TokenGenerationService::start();
     let restricted_user_group_ids: Arc<[i32]> = config.restricted_user_group_ids.as_slice().into();
-    let message_writer = Arc::new(services::messages::MessageWriter::new(
+    let message_writer = Arc::new(crate::features::messages::MessageWriter::new(
         id_gen.clone(),
         media.clone(),
         avatars.clone(),
         metrics.clone(),
     ));
-    let social = Arc::new(services::social::SocialService::new(
+    let social = Arc::new(crate::features::social::graph::SocialService::new(
         message_writer.clone(),
         ws_registry.clone(),
         presence_service.clone(),
@@ -146,7 +153,7 @@ pub(crate) async fn build_app_state(
     ));
 
     AppState::new(AppServices {
-        messages: Arc::new(services::api::chats::messages::MessagesService::new(
+        messages: Arc::new(crate::features::messages::MessagesService::new(
             restricted_user_group_ids.clone(),
             message_writer.clone(),
             authz_service.clone(),
@@ -155,36 +162,40 @@ pub(crate) async fn build_app_state(
             message_search.clone(),
             link_previews.clone(),
         )),
-        friends: Arc::new(services::api::friends::FriendsService::new(
+        friends: Arc::new(crate::features::social::friends::FriendsService::new(
             authz_service.clone(),
             avatars.clone(),
             ws_registry.clone(),
             presence_service.clone(),
             social,
         )),
-        invites: Arc::new(services::api::invites::InvitesService::new(
-            restricted_user_group_ids.clone(),
-            message_writer.clone(),
-            ws_registry.clone(),
-            push_service.clone(),
-        )),
-        members: Arc::new(services::api::members::MembersService::new(
+        invites: Arc::new(
+            crate::features::groups::invites::service::InvitesService::new(
+                restricted_user_group_ids.clone(),
+                message_writer.clone(),
+                ws_registry.clone(),
+                push_service.clone(),
+            ),
+        ),
+        members: Arc::new(crate::features::groups::members::MembersService::new(
             message_writer.clone(),
             ws_registry.clone(),
             push_service.clone(),
             background_service.clone(),
         )),
-        pins: Arc::new(services::api::pins::PinsService::new(
+        pins: Arc::new(crate::features::chats::pins::PinsService::new(
             message_writer,
             ws_registry.clone(),
             push_service.clone(),
         )),
-        reactions: Arc::new(services::api::chats::reactions::ReactionsService::new(
-            restricted_user_group_ids,
-            avatars.clone(),
-            ws_registry.clone(),
-        )),
-        dev_sessions: Arc::new(services::api::auth::DevSessionsService::new(
+        reactions: Arc::new(
+            crate::features::messages::reactions::service::ReactionsService::new(
+                restricted_user_group_ids,
+                avatars.clone(),
+                ws_registry.clone(),
+            ),
+        ),
+        dev_sessions: Arc::new(crate::infra::auth::sessions::DevSessionsService::new(
             config.clone(),
             auth_token_service.clone(),
             token_generation.clone(),
@@ -255,21 +266,21 @@ pub async fn serve() {
     .await;
 
     let (activity_shutdown, shutdown_requested) = tokio::sync::oneshot::channel();
-    let activity_worker = tokio::spawn(services::client_tracking::run_activity_worker(
+    let activity_worker = tokio::spawn(crate::infra::realtime::clients::run_activity_worker(
         state.client_tracking.clone(),
         shutdown_requested,
     ));
 
-    services::audio_transcode::start(state.clone());
-    services::list_sync::start_pruning(pool.clone(), config.list_sync_retention_days);
-    services::message_sync::start_pruning(pool, config.message_sync_retention_hours);
+    crate::infra::media::audio_transcode::start(state.clone());
+    crate::features::chats::list_sync::start_pruning(pool.clone(), config.list_sync_retention_days);
+    crate::features::messages::sync::start_pruning(pool, config.message_sync_retention_hours);
 
     let registry = state.ws_registry.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             interval.tick().await;
-            registry.prune_stale(services::ws_registry::STALE_CONNECTION_TIMEOUT_SECS);
+            registry.prune_stale(crate::infra::realtime::registry::STALE_CONNECTION_TIMEOUT_SECS);
         }
     });
 
@@ -331,7 +342,7 @@ pub async fn serve() {
         )
         .layer(middleware::from_fn_with_state(
             client_tracking_state,
-            services::client_tracking::track_client_activity,
+            crate::infra::realtime::clients::track_client_activity,
         ))
         .with_state(state);
 
@@ -423,7 +434,7 @@ async fn shutdown_signal() {
         .expect("install interrupt signal handler");
 }
 
-pub(crate) async fn build_media_store(config: &AppConfig) -> services::media::MediaStore {
+pub(crate) async fn build_media_store(config: &AppConfig) -> crate::infra::media::MediaStore {
     let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest());
     if let Some(region) = config.aws_region.as_ref() {
         loader = loader.region(aws_config::Region::new(region.clone()));
@@ -437,7 +448,7 @@ pub(crate) async fn build_media_store(config: &AppConfig) -> services::media::Me
             .force_path_style(true);
     }
 
-    services::media::MediaStore::new(
+    crate::infra::media::MediaStore::new(
         aws_sdk_s3::Client::from_conf(s3_config_builder.build()),
         config.media.clone(),
     )
@@ -459,11 +470,11 @@ fn write_schema_file<T: serde::Serialize>(path: &Path, document: &T) -> std::io:
 }
 
 fn build_message_search_service(
-    config: Option<services::message_search::MessageSearchConfig>,
-    metrics: Arc<services::message_search::MessageSearchMetrics>,
+    config: Option<crate::infra::search::MessageSearchConfig>,
+    metrics: Arc<crate::infra::search::MessageSearchMetrics>,
 ) -> Result<
-    Option<Arc<services::message_search::MessageSearchService>>,
-    services::message_search::MessageSearchError,
+    Option<Arc<crate::infra::search::MessageSearchService>>,
+    crate::infra::search::MessageSearchError,
 > {
     let Some(config) = config else {
         info!("Message search disabled");
@@ -471,7 +482,7 @@ fn build_message_search_service(
     };
 
     let index_uid = config.index_uid.clone();
-    let service = Arc::new(services::message_search::MessageSearchService::new(
+    let service = Arc::new(crate::infra::search::MessageSearchService::new(
         config, metrics,
     )?);
     service.start_setup_best_effort();
@@ -484,14 +495,14 @@ fn build_message_search_service(
 
 async fn run_message_search_reindex(
     pool: DbPool,
-    metrics: Arc<services::message_search::MessageSearchMetrics>,
-    config: services::message_search::MessageSearchConfig,
-) -> Result<(), services::message_search::MessageSearchError> {
+    metrics: Arc<crate::infra::search::MessageSearchMetrics>,
+    config: crate::infra::search::MessageSearchConfig,
+) -> Result<(), crate::infra::search::MessageSearchError> {
     let index_uid = config.index_uid.clone();
-    let service = services::message_search::MessageSearchService::new(config, metrics)?;
+    let service = crate::infra::search::MessageSearchService::new(config, metrics)?;
     service.ensure_ready().await?;
     let indexed = service
-        .run_reindex(&pool, services::message_search::REINDEX_BATCH_SIZE)
+        .run_reindex(&pool, crate::infra::search::REINDEX_BATCH_SIZE)
         .await?;
     info!(index_uid, indexed, "message search reindex completed");
     Ok(())

@@ -1,22 +1,18 @@
 //! Backend application and protocol implementation.
 
+mod app;
 mod bootstrap;
 mod config;
 mod constants;
-mod db_tracing;
+mod db;
 mod dto;
 mod errors;
-mod extractors;
-mod handlers;
-mod metrics;
+mod features;
+mod infra;
 mod models;
-mod openapi;
-mod rpc;
-mod schema;
 mod serde_i64_string;
-mod services;
-mod state;
+mod transport;
 mod utils;
 
+pub(crate) use app::AppState;
 pub use bootstrap::{export_api_schemas, run_message_search_reindex_from_env, serve};
-pub(crate) use state::AppState;

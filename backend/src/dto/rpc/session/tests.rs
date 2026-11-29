@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::auth_token::TokenVersion;
+use crate::infra::auth::tokens::TokenVersion;
 use serde_json::{json, Value};
 
 #[test]

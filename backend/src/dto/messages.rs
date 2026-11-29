@@ -1,4 +1,4 @@
-use crate::services::message_search::MessageSearchSort;
+use crate::infra::search::MessageSearchSort;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
