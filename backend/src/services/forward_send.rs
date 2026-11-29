@@ -457,7 +457,8 @@ mod tests {
             &services.avatars,
             1,
         )
-        .await;
+        .await
+        .unwrap();
         assert_placeholder(hydrated.pop().unwrap());
     }
 

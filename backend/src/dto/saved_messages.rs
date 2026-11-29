@@ -3,20 +3,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     dto::{
-        attachments::AttachmentSnapshot, link_previews::MessageMetadataResponse,
+        attachments::AttachmentResponse, link_previews::MessageMetadataResponse,
         messages::MentionInfo, users::UserGroupTagInfo,
     },
     models::MessageType,
 };
-
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedAttachmentSnapshot {
-    #[serde(flatten)]
-    pub attachment: AttachmentSnapshot,
-    pub url: String,
-    pub order: i16,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +68,7 @@ pub struct SavedMessageResponse {
     #[serde(with = "crate::serde_i64_string::opt")]
     #[schema(value_type = Option<String>)]
     pub forwarded_bundle_id: Option<i64>,
-    pub attachments: Vec<SavedAttachmentSnapshot>,
+    pub attachments: Vec<AttachmentResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<MessageMetadataResponse>,
     pub sticker: Option<SavedStickerSnapshot>,

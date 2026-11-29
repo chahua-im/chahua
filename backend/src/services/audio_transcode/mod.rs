@@ -423,7 +423,7 @@ async fn process_message(state: AppState, message_id: i64) -> Result<(), AppErro
         &state.avatars,
         message.sender_uid,
     )
-    .await
+    .await?
     .into_iter()
     .next()
     .ok_or(AppError::Internal("Failed to build message response"))?;
@@ -475,7 +475,7 @@ async fn process_message(state: AppState, message_id: i64) -> Result<(), AppErro
                 &state.avatars,
                 message.sender_uid,
             )
-            .await
+            .await?
             .into_iter()
             .next()
             .ok_or(AppError::Internal("Failed to build thread root response"))?;

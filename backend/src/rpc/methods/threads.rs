@@ -203,6 +203,6 @@ pub async fn list_topic_forward_sources(
         None,
         crate::services::messages::HydrationMode::ForwardSources,
     )
-    .await;
+    .await?;
     Ok(crate::dto::rpc::threads::ThreadsListForwardSourcesResponse { messages })
 }

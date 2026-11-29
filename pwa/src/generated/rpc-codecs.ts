@@ -198,10 +198,6 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     id: 1,
     state: 'AttachmentState',
   },
-  AttachmentSnapshot: {
-    id: 1,
-    state: 'AttachmentState',
-  },
   AttachmentsCreateUploadUrlParams: {
     purpose: 'AttachmentUploadPurpose',
   },
@@ -1052,15 +1048,11 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   RotateServiceTokenResponse: {
     serviceToken: 'ServiceTokenResponse',
   },
-  SavedAttachmentSnapshot: {
-    id: 1,
-    state: 'AttachmentState',
-  },
   SavedChatSnapshot: {
     id: 1,
   },
   SavedMessageResponse: {
-    attachments: ['SavedAttachmentSnapshot'],
+    attachments: ['AttachmentResponse'],
     chat: 'SavedChatSnapshot',
     forwardedBundleId: 1,
     id: 1,

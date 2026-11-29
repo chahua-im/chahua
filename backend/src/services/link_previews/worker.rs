@@ -345,13 +345,23 @@ async fn run_job<B: PreviewBackend>(context: &Context<B>, job: LinkPreviewJob) {
             };
             if message.is_published {
                 let uid = message.sender_uid;
-                let response = runtime.block_on(attach_metadata(
+                let response = match runtime.block_on(attach_metadata(
                     &mut conn,
                     vec![message.clone()],
                     &media,
                     &media_avatars,
                     uid,
-                ));
+                )) {
+                    Ok(response) => response,
+                    Err(error) => {
+                        tracing::warn!(
+                            message_id = job.message_id,
+                            ?error,
+                            "failed to hydrate link preview for broadcast"
+                        );
+                        return true;
+                    }
+                };
                 let recipients = group_membership::table
                     .filter(group_membership::chat_id.eq(job.chat_id))
                     .select(group_membership::uid)

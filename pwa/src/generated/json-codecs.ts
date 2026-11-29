@@ -14,9 +14,6 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   AttachmentResponse: {
     id: 1,
   },
-  AttachmentSnapshot: {
-    id: 1,
-  },
   AvatarUploadUrlResponse: {
     imageId: 1,
   },
@@ -343,14 +340,11 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   RotateServiceTokenResponse: {
     serviceToken: 'ServiceTokenResponse',
   },
-  SavedAttachmentSnapshot: {
-    id: 1,
-  },
   SavedChatSnapshot: {
     id: 1,
   },
   SavedMessageResponse: {
-    attachments: ['SavedAttachmentSnapshot'],
+    attachments: ['AttachmentResponse'],
     chat: 'SavedChatSnapshot',
     forwardedBundleId: 1,
     id: 1,

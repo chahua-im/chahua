@@ -60,9 +60,7 @@ pub fn get_saved_forwarded_messages(
     let bundle_id = saved_messages::load_saved_forwarded_bundle_id(conn, uid, saved_message_id)?;
     let bundle = load_forwarded_bundle(conn, bundle_id)?;
     let (total, items) = deserialize_forwarded_bundle_payload(bundle)?;
-    Ok(forwarded_messages_response_from_items(
-        conn, media, avatars, uid, total, items,
-    ))
+    forwarded_messages_response_from_items(conn, media, avatars, uid, total, items)
 }
 
 pub fn get_saved_forwarded_bundle_messages(
@@ -77,7 +75,5 @@ pub fn get_saved_forwarded_bundle_messages(
         saved_messages::load_saved_forwarded_bundle_id(conn, uid, saved_message_id)?;
     let bundle = load_target_forwarded_bundle_from_root(conn, root_bundle_id, bundle_id)?;
     let (total, items) = deserialize_forwarded_bundle_payload(bundle)?;
-    Ok(forwarded_messages_response_from_items(
-        conn, media, avatars, uid, total, items,
-    ))
+    forwarded_messages_response_from_items(conn, media, avatars, uid, total, items)
 }

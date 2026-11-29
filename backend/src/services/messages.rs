@@ -662,7 +662,7 @@ fn load_forwarded_sticker_snapshots(
 fn load_forwarded_attachment_snapshots(
     conn: &mut PgConnection,
     source_messages: &[&Message],
-) -> Result<std::collections::HashMap<i64, Vec<AttachmentSnapshot>>, AppError> {
+) -> Result<std::collections::HashMap<i64, Vec<Attachment>>, AppError> {
     let message_ids: Vec<i64> = source_messages
         .iter()
         .filter(|m| m.has_attachments)
@@ -687,7 +687,7 @@ fn load_forwarded_attachment_snapshots(
         by_message_id
             .entry(message_id)
             .or_insert_with(Vec::new)
-            .push(attachment.into());
+            .push(attachment);
     }
     Ok(by_message_id)
 }
@@ -759,14 +759,14 @@ pub(super) fn capture_forwarded_thread_reply_counts(
 
 fn build_forwarded_message_snapshot(
     source_message: &Message,
-    attachments: Vec<AttachmentSnapshot>,
+    attachments: Vec<Attachment>,
     sticker_snapshots: &HashMap<i64, ForwardedStickerSnapshot>,
     reply: Option<ForwardedReplySnapshot>,
     forwarded_thread_reply_count: Option<i64>,
 ) -> Result<ForwardedMessageSnapshot, AppError> {
     if attachments
         .iter()
-        .any(|attachment| attachment.state == crate::dto::attachments::AttachmentState::Unavailable)
+        .any(|attachment| attachment.deleted_at.is_some())
     {
         return Err(AppError::BadRequest(
             "Messages with unavailable attachments cannot be forwarded",
@@ -792,7 +792,10 @@ fn build_forwarded_message_snapshot(
         original_created_at: source_message.created_at,
         sticker,
         reply,
-        attachments,
+        attachments: attachments
+            .into_iter()
+            .map(|attachment| AttachmentSnapshot { id: attachment.id })
+            .collect(),
         metadata: snapshot_link_metadata(source_message),
         mention_uids: source_message
             .message
@@ -840,7 +843,13 @@ pub(super) fn capture_forwarded_bundle_items(
     conn: &mut PgConnection,
     sources: super::forwarding::ForwardSources,
     permits: impl Fn(i64, ForwardPlaceholder) -> bool,
-) -> Result<Vec<ForwardedBundlePayloadItem>, AppError> {
+) -> Result<
+    (
+        Vec<ForwardedBundlePayloadItem>,
+        Vec<ForwardedMessagePreviewSnapshot>,
+    ),
+    AppError,
+> {
     use crate::errors::ForwardPlaceholderConsent;
     let source_messages = sources.selected.as_slice();
     let referenced_bundle_ids: Vec<i64> = source_messages
@@ -893,11 +902,18 @@ pub(super) fn capture_forwarded_bundle_items(
         .filter(|message| !placeholders.contains_key(&message.id))
         .collect();
     let mut attachment_snapshots = load_forwarded_attachment_snapshots(conn, &stable_sources)?;
+    let preview_kinds: HashMap<i64, String> = source_messages
+        .iter()
+        .take(FORWARDED_PREVIEW_LIMIT)
+        .filter_map(|message| attachment_snapshots.get(&message.id))
+        .flatten()
+        .map(|attachment| (attachment.id, attachment.kind.clone()))
+        .collect();
     let sticker_snapshots = load_forwarded_sticker_snapshots(conn, &stable_sources)?;
     let thread_reply_counts = capture_forwarded_thread_reply_counts(conn, source_messages)?;
     let mut replies = capture_forwarded_replies(conn, source_messages, sources.external_replies);
 
-    source_messages
+    let items: Vec<_> = source_messages
         .iter()
         .map(|source_message| {
             let forwarded_thread_reply_count = thread_reply_counts.get(&source_message.id).copied();
@@ -943,12 +959,15 @@ pub(super) fn capture_forwarded_bundle_items(
                 })
             }
         })
-        .collect()
+        .collect::<Result<_, AppError>>()?;
+    let preview = build_forwarded_preview_items(&items, &preview_kinds);
+    Ok((items, preview))
 }
 
 fn preview_snapshot_from_item(
     item: &ForwardedBundlePayloadItem,
     stickers: &HashMap<i64, StickerSummary>,
+    attachment_preview: &impl Fn(i64) -> Option<MessagePreviewAttachment>,
 ) -> ForwardedMessagePreviewSnapshot {
     match item {
         ForwardedBundlePayloadItem::MessageSnapshot { snapshot } => {
@@ -967,9 +986,7 @@ fn preview_snapshot_from_item(
                 attachments: snapshot
                     .attachments
                     .iter()
-                    .map(|attachment| MessagePreviewAttachment {
-                        kind: attachment.kind.clone(),
-                    })
+                    .filter_map(|attachment| attachment_preview(attachment.id))
                     .collect(),
                 sticker: snapshot.sticker.as_ref().and_then(|sticker| {
                     let emoji = stickers
@@ -1001,14 +1018,21 @@ fn preview_snapshot_from_item(
     }
 }
 
-pub(crate) fn build_forwarded_preview_items(
+fn build_forwarded_preview_items(
     items: &[ForwardedBundlePayloadItem],
+    attachment_kinds: &HashMap<i64, String>,
 ) -> Vec<ForwardedMessagePreviewSnapshot> {
     let stickers = HashMap::new();
     items
         .iter()
         .take(FORWARDED_PREVIEW_LIMIT)
-        .map(|item| preview_snapshot_from_item(item, &stickers))
+        .map(|item| {
+            preview_snapshot_from_item(item, &stickers, &|id| {
+                attachment_kinds
+                    .get(&id)
+                    .map(|kind| MessagePreviewAttachment { kind: kind.clone() })
+            })
+        })
         .collect()
 }
 
@@ -1147,7 +1171,15 @@ pub fn forwarded_messages_response_from_items(
     current_user_uid: i32,
     total: usize,
     items: Vec<ForwardedBundlePayloadItem>,
-) -> ForwardedMessagesResponse {
+) -> Result<ForwardedMessagesResponse, AppError> {
+    let mut attachment_ids = HashSet::new();
+    for item in &items {
+        if let ForwardedBundlePayloadItem::MessageSnapshot { snapshot } = item {
+            attachment_ids.extend(snapshot.attachments.iter().map(|attachment| attachment.id));
+        }
+    }
+    let attachments =
+        super::attachment_snapshots::load_attachment_responses(conn, media, attachment_ids)?;
     let mut forwarded_uids = std::collections::HashSet::new();
     collect_forwarded_bundle_item_uids(&items, &mut forwarded_uids);
     let forwarded_uids: Vec<i32> = forwarded_uids.into_iter().collect();
@@ -1189,11 +1221,12 @@ pub fn forwarded_messages_response_from_items(
                 &stickers,
                 &user_avatars,
                 &user_profiles,
+                &attachments,
             )
         })
         .collect();
 
-    ForwardedMessagesResponse { total, messages }
+    Ok(ForwardedMessagesResponse { total, messages })
 }
 
 fn collect_forwarded_bundle_item_uids(
@@ -1268,6 +1301,7 @@ fn forwarded_reply_response(
     stickers: &HashMap<i64, StickerSummary>,
     user_avatars: &std::collections::HashMap<i32, Option<String>>,
     user_profiles: &std::collections::HashMap<i32, UserProfile>,
+    attachments: &HashMap<i64, AttachmentResponse>,
 ) -> Option<ForwardedReplyResponse> {
     reply.map(|reply| match reply {
         ForwardedReplySnapshot::External { preview } => ForwardedReplyResponse::External {
@@ -1280,7 +1314,13 @@ fn forwarded_reply_response(
             .map(|target| ForwardedReplyResponse::Internal {
                 original_message_id: *original_message_id,
                 preview: Box::new(forwarded_preview_item_response(
-                    &preview_snapshot_from_item(target, stickers),
+                    &preview_snapshot_from_item(target, stickers, &|id| {
+                        attachments
+                            .get(&id)
+                            .map(|attachment| MessagePreviewAttachment {
+                                kind: attachment.kind.clone(),
+                            })
+                    }),
                     user_avatars,
                     user_profiles,
                 )),
@@ -1313,6 +1353,7 @@ fn forwarded_bundle_item_response(
     stickers: &HashMap<i64, StickerSummary>,
     user_avatars: &std::collections::HashMap<i32, Option<String>>,
     user_profiles: &std::collections::HashMap<i32, UserProfile>,
+    attachments: &HashMap<i64, AttachmentResponse>,
 ) -> ForwardedMessageResponse {
     match item {
         ForwardedBundlePayloadItem::MessageSnapshot { snapshot } => ForwardedMessageResponse {
@@ -1334,20 +1375,12 @@ fn forwarded_bundle_item_response(
                 stickers,
                 user_avatars,
                 user_profiles,
+                attachments,
             ),
             attachments: snapshot
                 .attachments
                 .iter()
-                .map(|attachment| AttachmentResponse {
-                    id: attachment.id,
-                    url: media.public_url(&attachment.external_reference),
-                    state: attachment.state,
-                    kind: attachment.kind.clone(),
-                    size: attachment.size,
-                    file_name: attachment.file_name.clone(),
-                    width: attachment.width,
-                    height: attachment.height,
-                })
+                .filter_map(|attachment| attachments.get(&attachment.id).cloned())
                 .collect(),
             metadata: snapshot.metadata.clone().map(|metadata| {
                 crate::services::link_previews::project_stored_metadata(metadata, media, Utc::now())
@@ -1376,6 +1409,7 @@ fn forwarded_bundle_item_response(
                 stickers,
                 user_avatars,
                 user_profiles,
+                attachments,
             ),
             attachments: Vec::new(),
             metadata: None,
@@ -2219,7 +2253,7 @@ async fn write_prepared_message_inner(
             prepared.forwarded_bundle_id.zip(prepared.forwarded_preview),
             HydrationMode::Conversation,
         )
-        .await
+        .await?
         .into_iter()
         .next()
         .ok_or(AppError::Internal("Failed to build message response"))?;
@@ -2266,7 +2300,7 @@ async fn write_prepared_message_inner(
             origin: prepared.forward_origin,
         },
     )
-    .await
+    .await?
     .into_iter()
     .next()
     .ok_or(AppError::Internal("Failed to build message response"))?;
@@ -2393,7 +2427,8 @@ pub(crate) async fn project_message_id_conflict(
     }
     attach_metadata(conn, vec![existing], media, avatars, uid)
         .await
-        .pop()
+        .ok()
+        .and_then(|mut responses| responses.pop())
         .filter(|response| {
             response.is_deleted
                 || response.message_type != MessageType::Forwarded
@@ -2562,7 +2597,7 @@ pub async fn attach_metadata(
     media: &crate::services::media::MediaStore,
     avatars: &crate::services::avatars::AvatarService,
     current_user_uid: i32,
-) -> Vec<MessageResponse> {
+) -> Result<Vec<MessageResponse>, AppError> {
     hydrate_messages(
         conn,
         messages_to_process,
@@ -2594,7 +2629,7 @@ pub(crate) async fn hydrate_messages(
     current_user_uid: i32,
     bundle_preview: Option<(i64, ForwardedMessagesPreviewSnapshot)>,
     mode: HydrationMode,
-) -> Vec<MessageResponse> {
+) -> Result<Vec<MessageResponse>, AppError> {
     let mut reply_target_contexts: std::collections::HashMap<
         i64,
         std::collections::HashSet<(i64, Option<i64>)>,
@@ -2675,17 +2710,7 @@ pub(crate) async fn hydrate_messages(
         .collect();
     // Forwarded-list metadata needs only immutable preview JSON, not bundle payloads.
     let mut forwarded_bundle_previews =
-        match load_forwarded_bundle_previews(conn, &forwarded_bundle_ids) {
-            Ok(previews) => previews,
-            Err(error) => {
-                tracing::error!(
-                    error = ?error,
-                    bundle_ids = ?forwarded_bundle_ids,
-                    "attach_metadata: failed to load forwarded bundle previews"
-                );
-                std::collections::HashMap::new()
-            }
-        };
+        load_forwarded_bundle_previews(conn, &forwarded_bundle_ids)?;
 
     forwarded_bundle_previews.extend(bundle_preview);
 
@@ -3018,7 +3043,7 @@ pub(crate) async fn hydrate_messages(
         redact_deleted_message_response(&mut response);
         responses.push(response);
     }
-    responses
+    Ok(responses)
 }
 
 // ---------------------------------------------------------------------------
@@ -3080,8 +3105,36 @@ mod tests {
             super::insert_attachment_links(conn, -87401, &[-87410, -87411])?;
             assert_eq!(super::load_message_attachment_ids(conn, -87401)?, [-87410, -87411]);
             assert_eq!(super::load_message_attachment_ids(conn, -87402)?, [-87411, -87410]);
+            conn.batch_execute("UPDATE attachments SET deleted_at = NOW(), width = 320, height = 240 WHERE id = -87410")?;
+            let rows = super::super::attachment_snapshots::load_attachment_responses(
+                conn, &media_store("https://media.example"), [-87410, -87411, -87410, -87999],
+            )?;
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[&-87410].state, crate::dto::attachments::AttachmentState::Unavailable);
+            assert_eq!((rows[&-87410].width, rows[&-87410].height), (Some(320), Some(240)));
+            assert!(!rows.contains_key(&-87999));
             Ok(())
         });
+    }
+
+    #[test]
+    fn attachment_snapshot_loader_propagates_database_errors() {
+        use diesel::{connection::SimpleConnection, Connection};
+
+        let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+            return;
+        };
+        let mut conn = diesel::PgConnection::establish(&url).unwrap();
+        conn.batch_execute("CREATE TEMP TABLE attachments (id bigint PRIMARY KEY)")
+            .unwrap();
+        assert!(
+            super::super::attachment_snapshots::load_attachment_responses(
+                &mut conn,
+                &media_store("https://media.example"),
+                [1],
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -3372,16 +3425,9 @@ mod tests {
 
     #[test]
     fn unavailable_forwarded_snapshots_project_tombstones_without_source_lookup() {
-        let attachment = crate::dto::attachments::AttachmentSnapshot {
-            id: 3,
-            external_reference: "attachments/old.png".into(),
-            state: crate::dto::attachments::AttachmentState::Unavailable,
-            kind: "image/png".into(),
-            size: 42,
-            file_name: "old.png".into(),
-            width: Some(320),
-            height: Some(240),
-        };
+        let mut attachment = attachment("image/png");
+        attachment.id = 3;
+        attachment.deleted_at = Some(Utc::now());
         let source = message(10, |_| {});
         assert!(matches!(
             build_forwarded_message_snapshot(
@@ -3398,10 +3444,27 @@ mod tests {
         let mut snapshot =
             build_forwarded_message_snapshot(&source, Vec::new(), &HashMap::new(), None, None)
                 .unwrap();
-        snapshot.attachments.push(attachment);
+        snapshot.attachments = vec![
+            crate::dto::attachments::AttachmentSnapshot { id: 3 },
+            crate::dto::attachments::AttachmentSnapshot { id: 999 },
+            crate::dto::attachments::AttachmentSnapshot { id: 3 },
+        ];
         let item = ForwardedBundlePayloadItem::MessageSnapshot { snapshot };
-        let preview = super::preview_snapshot_from_item(&item, &HashMap::new());
-        assert_eq!(preview.attachments[0].kind, "image/png");
+        let preview = super::preview_snapshot_from_item(&item, &HashMap::new(), &|id| {
+            (id == 3).then(|| MessagePreviewAttachment {
+                kind: "image/png".to_owned(),
+            })
+        });
+        assert_eq!(
+            serde_json::to_value(&preview.attachments).unwrap(),
+            json!([{"kind": "image/png"}, {"kind": "image/png"}])
+        );
+        let mut projected = attachment_response();
+        projected.id = 3;
+        projected.state = crate::dto::attachments::AttachmentState::Unavailable;
+        projected.url = "https://media.example/attachments/old.png".into();
+        projected.width = Some(320);
+        projected.height = Some(240);
         let response = super::forwarded_bundle_item_response(
             &media_store("https://media.example"),
             &item,
@@ -3409,8 +3472,9 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::from([(3, projected)]),
         );
-        assert_eq!(response.attachments.len(), 1);
+        assert_eq!(response.attachments.len(), 2);
         assert_eq!(
             response.attachments[0].state,
             crate::dto::attachments::AttachmentState::Unavailable
@@ -3437,16 +3501,7 @@ mod tests {
         });
         let snapshot = build_forwarded_message_snapshot(
             &source,
-            vec![crate::dto::attachments::AttachmentSnapshot {
-                id: 3,
-                external_reference: "attachments/private.png".to_string(),
-                state: crate::dto::attachments::AttachmentState::Available,
-                kind: "image/png".to_string(),
-                size: 42,
-                file_name: "private.png".to_string(),
-                width: None,
-                height: None,
-            }],
+            vec![attachment("image/png")],
             &HashMap::from([(1, forwarded_sticker_snapshot())]),
             None,
             None,
@@ -3483,13 +3538,11 @@ mod tests {
         let preview = super::preview_snapshot_from_item(
             &ForwardedBundlePayloadItem::MessageSnapshot { snapshot: restored },
             &HashMap::from([(1, current)]),
+            &|_| None,
         );
         assert_eq!(preview.sticker.unwrap().emoji, "🎉");
         assert!(value["reply"].is_null());
-        assert_eq!(
-            value["attachments"][0]["externalReference"],
-            "attachments/private.png"
-        );
+        assert_eq!(value["attachments"], json!([{"id": "1"}]));
     }
 
     #[test]
@@ -3514,6 +3567,7 @@ mod tests {
         let response = super::forwarded_bundle_item_response(
             &media_store("https://new.example"),
             &item,
+            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -3583,7 +3637,10 @@ mod tests {
                 original_created_at: Utc::now(),
                 sticker: None,
                 reply: None,
-                attachments: Vec::new(),
+                attachments: vec![
+                    crate::dto::attachments::AttachmentSnapshot { id: 3 },
+                    crate::dto::attachments::AttachmentSnapshot { id: 999 },
+                ],
                 metadata: None,
                 mention_uids: Vec::new(),
             },
@@ -3593,6 +3650,8 @@ mod tests {
             .iter()
             .map(|item| (super::forwarded_bundle_item_original_message_id(item), item))
             .collect();
+        let mut attachment = attachment_response();
+        attachment.id = 3;
         let reply = match &items[0] {
             ForwardedBundlePayloadItem::MessageSnapshot { snapshot } => forwarded_reply_response(
                 snapshot.reply.as_ref(),
@@ -3600,6 +3659,7 @@ mod tests {
                 &HashMap::new(),
                 &HashMap::new(),
                 &HashMap::new(),
+                &HashMap::from([(3, attachment)]),
             ),
             ForwardedBundlePayloadItem::ForwardedBundleRef { .. } => unreachable!(),
         };
@@ -3610,6 +3670,8 @@ mod tests {
                 original_message_id: 2,
                 preview,
             }) if preview.message.as_deref() == Some("captured target")
+                && preview.attachments.len() == 1
+                && preview.attachments[0].kind == "image/png"
         ));
     }
 
@@ -3627,16 +3689,7 @@ mod tests {
                     original_created_at: Utc::now(),
                     sticker: Some(forwarded_sticker_snapshot()),
                     reply,
-                    attachments: vec![crate::dto::attachments::AttachmentSnapshot {
-                        id: id * 10,
-                        external_reference: "private/storage-key".to_string(),
-                        state: crate::dto::attachments::AttachmentState::Available,
-                        kind: "image/png".to_string(),
-                        size: 42,
-                        file_name: "private.png".to_string(),
-                        width: None,
-                        height: None,
-                    }],
+                    attachments: vec![crate::dto::attachments::AttachmentSnapshot { id: id * 10 }],
                     metadata: None,
                     mention_uids,
                 },
@@ -3655,7 +3708,8 @@ mod tests {
             item(4, 12, Vec::new(), None),
         ];
 
-        let preview_items = build_forwarded_preview_items(&items);
+        let preview_items =
+            build_forwarded_preview_items(&items, &HashMap::from([(10, "image/png".to_owned())]));
         let preview =
             build_forwarded_preview_payload(&preview_items).expect("preview serialization");
         assert_eq!(
@@ -3666,6 +3720,9 @@ mod tests {
         assert_eq!(preview[0]["forwardedThreadReplyCount"], json!(12));
         assert!(preview[1].get("forwardedThreadReplyCount").is_none());
         assert_eq!(preview[0]["attachments"], json!([{ "kind": "image/png" }]));
+        let restored: Vec<super::ForwardedMessagePreviewSnapshot> =
+            serde_json::from_value(preview.clone()).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), preview);
         assert_eq!(preview[0]["sticker"], json!({ "emoji": "🙂" }));
         assert!(preview[0].get("reply").is_none());
         assert!(!preview.to_string().contains("private/storage-key"));

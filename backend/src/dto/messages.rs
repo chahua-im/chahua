@@ -251,10 +251,6 @@ pub struct ForwardedMessagesPreviewSnapshot {
 }
 
 /// Compact immutable data needed to render a forwarded-bundle preview.
-///
-/// The complete payload keeps durable attachment and sticker metadata. Previews
-/// deliberately retain only display data so bundle summaries do not duplicate
-/// storage keys, file details, favorite state, or reply relationships.
 #[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ForwardedMessagePreviewSnapshot {

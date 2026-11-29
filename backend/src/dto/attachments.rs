@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
-use crate::{dto::users::User, models::Attachment};
+use crate::dto::users::User;
 
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -93,29 +93,6 @@ pub struct AttachmentSnapshot {
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub id: i64,
-    pub external_reference: String,
-    #[serde(default)]
-    pub state: AttachmentState,
-    pub kind: String,
-    pub size: i64,
-    pub file_name: String,
-    pub width: Option<i32>,
-    pub height: Option<i32>,
-}
-
-impl From<Attachment> for AttachmentSnapshot {
-    fn from(attachment: Attachment) -> Self {
-        Self {
-            id: attachment.id,
-            external_reference: attachment.external_reference,
-            state: attachment.deleted_at.is_some().into(),
-            kind: attachment.kind,
-            size: attachment.size,
-            file_name: attachment.file_name,
-            width: attachment.width,
-            height: attachment.height,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -167,7 +144,7 @@ pub struct UploadUrlResponse {
 #[cfg(test)]
 mod tests {
     use super::{AttachmentResponse, AttachmentSnapshot, AttachmentState};
-    use crate::dto::{messages::MessagePreviewAttachment, saved_messages::SavedAttachmentSnapshot};
+    use crate::dto::messages::MessagePreviewAttachment;
     use serde_json::json;
 
     #[test]
@@ -179,16 +156,10 @@ mod tests {
         });
         let live: AttachmentResponse = serde_json::from_value(legacy.clone()).unwrap();
         let forwarded: AttachmentSnapshot = serde_json::from_value(legacy.clone()).unwrap();
-        let saved: SavedAttachmentSnapshot = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(forwarded).unwrap(), json!({"id": "1"}));
         let preview: MessagePreviewAttachment =
             serde_json::from_value(json!({"kind": "image/png"})).unwrap();
-        for value in [
-            serde_json::to_value(live).unwrap(),
-            serde_json::to_value(forwarded).unwrap(),
-            serde_json::to_value(saved).unwrap(),
-        ] {
-            assert_eq!(value["state"], "available");
-        }
+        assert_eq!(serde_json::to_value(live).unwrap()["state"], "available");
         assert_eq!(
             serde_json::to_value(preview).unwrap(),
             json!({"kind": "image/png"})
@@ -196,11 +167,7 @@ mod tests {
         let mut tombstone = legacy;
         tombstone["state"] = json!("unavailable");
         let live: AttachmentResponse = serde_json::from_value(tombstone.clone()).unwrap();
-        let forwarded: AttachmentSnapshot = serde_json::from_value(tombstone.clone()).unwrap();
-        let saved: SavedAttachmentSnapshot = serde_json::from_value(tombstone).unwrap();
         assert_eq!(live.state, AttachmentState::Unavailable);
-        assert_eq!(forwarded.state, AttachmentState::Unavailable);
-        assert_eq!(saved.attachment.state, AttachmentState::Unavailable);
         assert_eq!(live.url, "https://example.test/attachment");
         assert_eq!((live.width, live.height), (Some(320), Some(240)));
         assert_eq!(serde_json::to_value(live).unwrap()["state"], "unavailable");

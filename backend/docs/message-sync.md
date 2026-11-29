@@ -61,9 +61,14 @@ attachment. Editing one message changes only its links and positions. A single
 forward references the same attachment rows; media availability applies to every
 linked message. Unlinked media is not automatically deleted.
 
-Saved and forwarded snapshots have independent lifecycles; reading them never
-looks up the source attachment's current availability. Saving a new snapshot
-preserves unavailable slots. Creating a new single or merged forward from a
+Saved message and full forwarded bundle snapshots retain only attachment IDs
+in capture order. Reads resolve current attachment metadata and availability in
+a batch, without consulting the original message's links or requiring access to
+its chat. Unavailable rows retain their display slots; missing rows are omitted.
+Legacy full attachment snapshots remain readable by ID. Compact forwarded
+bundle previews retain the captured attachment kind, so they may still say
+image after the media becomes unavailable. Saving a new snapshot preserves
+unavailable slots. Creating a new single or merged forward from a
 live message with an unavailable attachment fails with a bad-request error
 rather than dropping or reviving it. An edit may retain an unavailable
 attachment already linked to that message, but cannot reattach one after

@@ -220,7 +220,7 @@ pub async fn get_messages(
                 }
             }
         }
-        let messages_vec = attach_metadata(conn, combined, media, avatars, uid).await;
+        let messages_vec = attach_metadata(conn, combined, media, avatars, uid).await?;
 
         return Ok(ListMessagesResponse {
             membership_message_policy,
@@ -247,7 +247,7 @@ pub async fn get_messages(
         let newer_cursor = has_more
             .then(|| messages_to_process.last().map(|m| m.id))
             .flatten();
-        let messages_vec = attach_metadata(conn, messages_to_process, media, avatars, uid).await;
+        let messages_vec = attach_metadata(conn, messages_to_process, media, avatars, uid).await?;
 
         return Ok(ListMessagesResponse {
             membership_message_policy,
@@ -283,7 +283,7 @@ pub async fn get_messages(
 
     // Reverse to return ASC (oldest first)
     let messages_to_process: Vec<Message> = messages_to_process.into_iter().rev().collect();
-    let messages_vec = attach_metadata(conn, messages_to_process, media, avatars, uid).await;
+    let messages_vec = attach_metadata(conn, messages_to_process, media, avatars, uid).await?;
 
     Ok(ListMessagesResponse {
         membership_message_policy,
@@ -390,7 +390,15 @@ pub async fn search_messages(
     let authoritative_hits =
         filter_authoritative_hits_with_counts(chat_id, &candidate_page.candidates, rows);
     record_search_candidate_drops(&metrics.message_search, authoritative_hits.drops);
-    let messages = attach_metadata(conn, authoritative_hits.messages, media, avatars, uid).await;
+    let messages = match attach_metadata(conn, authoritative_hits.messages, media, avatars, uid)
+        .await
+    {
+        Ok(messages) => messages,
+        Err(error) => {
+            record_search_query_metrics(&metrics.message_search, sort_label, "failure", started_at);
+            return Err(error);
+        }
+    };
     metrics
         .message_search
         .observe_results(sort_label, messages.len());
@@ -448,7 +456,7 @@ pub async fn get_message(
     {
         return Err(AppError::NotFound("Message not found"));
     }
-    let messages_vec = attach_metadata(conn, vec![message], media, avatars, uid).await;
+    let messages_vec = attach_metadata(conn, vec![message], media, avatars, uid).await?;
     let response = messages_vec.into_iter().next().unwrap();
 
     Ok(response)
@@ -515,9 +523,7 @@ pub fn get_forwarded_messages(
     let bundle_id = load_chat_forwarded_bundle_id(conn, chat_id, message_id, uid)?;
     let bundle = load_forwarded_bundle(conn, bundle_id)?;
     let (total, items) = deserialize_forwarded_bundle_payload(bundle)?;
-    Ok(forwarded_messages_response_from_items(
-        conn, media, avatars, uid, total, items,
-    ))
+    forwarded_messages_response_from_items(conn, media, avatars, uid, total, items)
 }
 
 pub fn get_forwarded_bundle_messages(
@@ -536,9 +542,7 @@ pub fn get_forwarded_bundle_messages(
     let root_bundle_id = load_chat_forwarded_bundle_id(conn, chat_id, message_id, uid)?;
     let bundle = load_target_forwarded_bundle_from_root(conn, root_bundle_id, bundle_id)?;
     let (total, items) = deserialize_forwarded_bundle_payload(bundle)?;
-    Ok(forwarded_messages_response_from_items(
-        conn, media, avatars, uid, total, items,
-    ))
+    forwarded_messages_response_from_items(conn, media, avatars, uid, total, items)
 }
 
 const SYSTEM_MESSAGE_TYPE_FORBIDDEN: &str = "System messages cannot be sent by clients";
@@ -864,7 +868,7 @@ pub async fn forward_message(
                 PreparedSingleForward::Existing(existing) => {
                     let response =
                         attach_metadata(conn, vec![*existing], deps.media, deps.avatars, uid)
-                            .await
+                            .await?
                             .into_iter()
                             .next()
                             .ok_or(AppError::Internal("Failed to build message response"))?;
@@ -1167,16 +1171,21 @@ pub(crate) async fn broadcast_thread_send_updates(
         .first::<Message>(conn)
         .ok();
     if let Some(root) = root {
-        if let Some(root_response) =
-            attach_metadata(conn, vec![root], deps.media, deps.avatars, uid)
-                .await
-                .into_iter()
-                .next()
-        {
-            deps.ws_registry.broadcast_to_uids(
-                member_uids,
-                Arc::new(ServerWsMessage::MessageUpdated(root_response)),
-            );
+        match attach_metadata(conn, vec![root], deps.media, deps.avatars, uid).await {
+            Ok(responses) => {
+                if let Some(root_response) = responses.into_iter().next() {
+                    deps.ws_registry.broadcast_to_uids(
+                        member_uids,
+                        Arc::new(ServerWsMessage::MessageUpdated(root_response)),
+                    );
+                }
+            }
+            Err(error) => tracing::warn!(
+                chat_id,
+                thread_id,
+                ?error,
+                "failed to hydrate thread root for broadcast"
+            ),
         }
     }
     if let Err(error) = crate::services::threads::broadcast_thread_update_to_subscribers(
@@ -1309,7 +1318,7 @@ pub async fn patch_message(
     let preview_job = (!previews.work.is_empty())
         .then(|| LinkPreviewJob::new(&updated_message, previews.expires_at, previews.work));
     let response = attach_metadata(conn, vec![updated_message], deps.media, deps.avatars, uid)
-        .await
+        .await?
         .into_iter()
         .next()
         .unwrap();
@@ -1438,7 +1447,7 @@ pub async fn delete_message(
         .system_kind
         .is_some_and(|kind| kind.is_membership());
     let response = attach_metadata(conn, vec![deleted_message], deps.media, deps.avatars, uid)
-        .await
+        .await?
         .into_iter()
         .next()
         .unwrap();
@@ -1483,7 +1492,7 @@ pub async fn delete_message(
         if let Some(root_msg) = root_msg_updated {
             let root_response =
                 attach_metadata(conn, vec![root_msg], deps.media, deps.avatars, uid)
-                    .await
+                    .await?
                     .into_iter()
                     .next();
             if let Some(root_response) = root_response {
@@ -1551,7 +1560,7 @@ pub async fn bulk_delete_messages(
             );
         }
     }
-    for root in attach_metadata(conn, deletion.roots, deps.media, deps.avatars, uid).await {
+    for root in attach_metadata(conn, deletion.roots, deps.media, deps.avatars, uid).await? {
         deps.ws_registry.broadcast_to_uids(
             &deletion.member_uids,
             Arc::new(ServerWsMessage::MessageUpdated(root)),

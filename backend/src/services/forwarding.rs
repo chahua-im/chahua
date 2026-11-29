@@ -12,9 +12,9 @@ use crate::{
     },
     schema::{forwarded_bundles, group_membership, messages, messages::dsl},
     services::messages::{
-        build_forwarded_preview_items, build_forwarded_preview_payload,
-        capture_forwarded_bundle_items, deserialize_forwarded_bundle_payload,
-        load_forwarded_bundle, PreparedMessageSend, MESSAGE_ID_CONFLICT,
+        build_forwarded_preview_payload, capture_forwarded_bundle_items,
+        deserialize_forwarded_bundle_payload, load_forwarded_bundle, PreparedMessageSend,
+        MESSAGE_ID_CONFLICT,
     },
     utils::ids::{self, IdGen},
 };
@@ -344,11 +344,10 @@ pub(super) async fn capture_forward_message(
     source_messages: ForwardSources,
     permits: impl Fn(i64, ForwardPlaceholder) -> bool,
 ) -> Result<(PreparedMessageSend, NewForwardedBundle), AppError> {
-    let items = capture_forwarded_bundle_items(conn, source_messages, permits)?;
+    let (items, preview_items) = capture_forwarded_bundle_items(conn, source_messages, permits)?;
     let message_count = items.len();
     let child_bundle_ids = direct_child_bundle_ids(&items);
     let contains_forwarded_messages = !child_bundle_ids.is_empty();
-    let preview_items = build_forwarded_preview_items(&items);
     let payload = serde_json::to_value(&items)
         .map_err(|_| AppError::Internal("Failed to serialize forwarded messages"))?;
     let preview = build_forwarded_preview_payload(&preview_items)?;

@@ -49,8 +49,6 @@ describe('savedMessageContent rendered by Message', () => {
       attachments: [
         {
           id: encodeId('300'),
-          externalReference: 'saved.jpg',
-          order: 0,
           kind: 'image/jpeg',
           url: '/unavailable-saved.jpg',
           fileName: 'saved.jpg',
@@ -83,8 +81,6 @@ describe('savedMessageContent rendered by Message', () => {
       attachments: [
         {
           id: encodeId('300'),
-          externalReference: 'snapshot-file',
-          order: 0,
           fileName: '记录.pdf',
           kind: 'application/pdf',
           size: 2048,

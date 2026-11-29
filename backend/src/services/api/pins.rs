@@ -208,7 +208,7 @@ async fn list_pins_in_scope(
         .filter(messages::is_published.eq(true))
         .load(conn)?;
 
-    let enriched = attach_metadata(conn, msgs, media, avatars, uid).await;
+    let enriched = attach_metadata(conn, msgs, media, avatars, uid).await?;
 
     let mut msg_map: std::collections::HashMap<i64, MessageResponse> =
         enriched.into_iter().map(|m| (m.id, m)).collect();
@@ -341,7 +341,7 @@ async fn create_pin_in_scope(
             AppError::Internal("Database error")
         })?;
 
-    let enriched = attach_metadata(conn, vec![msg], deps.media, deps.avatars, uid).await;
+    let enriched = attach_metadata(conn, vec![msg], deps.media, deps.avatars, uid).await?;
     let msg_response = enriched
         .into_iter()
         .next()

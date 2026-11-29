@@ -1,24 +1,23 @@
 use chrono::Utc;
 use diesel::{prelude::*, PgConnection};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     dto::{
+        attachments::{AttachmentResponse, AttachmentSnapshot},
         messages::MentionInfo,
         saved_messages::{
-            ListSavedMessagesResponse, SavedAttachmentSnapshot, SavedChatSnapshot,
-            SavedMessageResponse, SavedSenderSnapshot, SavedStickerSnapshot,
+            ListSavedMessagesResponse, SavedChatSnapshot, SavedMessageResponse,
+            SavedSenderSnapshot, SavedStickerSnapshot,
         },
     },
     errors::AppError,
-    models::{
-        Attachment, Group, Media, Message, MessageType, NewSavedMessage, SavedMessage, Sticker,
-    },
+    models::{Group, Media, Message, MessageType, NewSavedMessage, SavedMessage, Sticker},
     schema::{
-        attachments, group_membership, groups, media, message_attachments, messages,
-        saved_messages, stickers,
+        group_membership, groups, media, message_attachments, messages, saved_messages, stickers,
     },
+    services::attachment_snapshots::load_attachment_responses,
     services::messages::{build_mention_info, extract_mention_uids},
     services::{avatars::AvatarService, media::MediaStore, user::lookup_user_profiles},
     utils::{ids, ids::IdGen, pagination::validate_limit},
@@ -31,7 +30,7 @@ const INVALID_SAVED_MESSAGE_SNAPSHOT: &str = "Saved message snapshot is invalid"
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedContentSnapshot {
-    attachments: Vec<SavedAttachmentSnapshot>,
+    attachments: Vec<AttachmentSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     metadata: Option<crate::dto::link_previews::StoredMessageMetadata>,
 }
@@ -40,7 +39,7 @@ struct SavedContentSnapshot {
 #[serde(untagged)]
 enum SavedContent {
     Envelope(SavedContentSnapshot),
-    Legacy(Vec<SavedAttachmentSnapshot>),
+    Legacy(Vec<AttachmentSnapshot>),
 }
 
 pub fn ensure_message_can_be_saved(message: &Message) -> Result<(), AppError> {
@@ -76,16 +75,44 @@ where
     (page, next_cursor)
 }
 
-pub fn saved_message_row_to_response(
+#[derive(Debug)]
+struct ParsedSavedMessage {
     row: SavedMessage,
-    can_locate_context: bool,
-    media: &MediaStore,
-) -> Result<SavedMessageResponse, AppError> {
-    let content = deserialize_snapshot::<SavedContent>(row.snapshot_attachments, "attachments")?;
+    attachments: Vec<AttachmentSnapshot>,
+    metadata: Option<crate::dto::link_previews::StoredMessageMetadata>,
+}
+
+fn parse_saved_message(mut row: SavedMessage) -> Result<ParsedSavedMessage, AppError> {
+    let content = deserialize_snapshot::<SavedContent>(
+        std::mem::take(&mut row.snapshot_attachments),
+        "attachments",
+    )?;
     let (attachments, metadata) = match content {
         SavedContent::Envelope(content) => (content.attachments, content.metadata),
         SavedContent::Legacy(attachments) => (attachments, None),
     };
+    Ok(ParsedSavedMessage {
+        row,
+        attachments,
+        metadata,
+    })
+}
+
+fn saved_message_row_to_response(
+    parsed: ParsedSavedMessage,
+    can_locate_context: bool,
+    media: &MediaStore,
+    attachment_responses: &HashMap<i64, AttachmentResponse>,
+) -> Result<SavedMessageResponse, AppError> {
+    let ParsedSavedMessage {
+        row,
+        attachments,
+        metadata,
+    } = parsed;
+    let attachments = attachments
+        .into_iter()
+        .filter_map(|snapshot| attachment_responses.get(&snapshot.id).cloned())
+        .collect();
     let metadata = metadata.map(|metadata| {
         crate::services::link_previews::project_stored_metadata(metadata, media, Utc::now())
     });
@@ -117,6 +144,21 @@ pub fn saved_message_row_to_response(
         chat,
         can_locate_context,
     })
+}
+
+fn load_saved_message_response(
+    conn: &mut PgConnection,
+    row: SavedMessage,
+    can_locate_context: bool,
+    media: &MediaStore,
+) -> Result<SavedMessageResponse, AppError> {
+    let parsed = parse_saved_message(row)?;
+    let attachments = load_attachment_responses(
+        conn,
+        media,
+        parsed.attachments.iter().map(|snapshot| snapshot.id),
+    )?;
+    saved_message_row_to_response(parsed, can_locate_context, media, &attachments)
 }
 
 fn deserialize_snapshot<T: DeserializeOwned>(
@@ -205,27 +247,21 @@ pub fn load_saved_forwarded_bundle_id(
 
 fn load_attachment_snapshots(
     conn: &mut PgConnection,
-    media: &MediaStore,
     message: &Message,
-) -> Result<Vec<SavedAttachmentSnapshot>, AppError> {
+) -> Result<Vec<AttachmentSnapshot>, AppError> {
     if !message.has_attachments {
         return Ok(Vec::new());
     }
 
-    let rows = message_attachments::table
-        .inner_join(attachments::table.on(attachments::id.eq(message_attachments::attachment_id)))
+    let ids = message_attachments::table
         .filter(message_attachments::message_id.eq(message.id))
         .order(message_attachments::position.asc())
-        .select((message_attachments::position, Attachment::as_select()))
-        .load::<(i16, Attachment)>(conn)?;
+        .select(message_attachments::attachment_id)
+        .load::<i64>(conn)?;
 
-    Ok(rows
+    Ok(ids
         .into_iter()
-        .map(|(position, attachment)| SavedAttachmentSnapshot {
-            order: position,
-            url: media.public_url(&attachment.external_reference),
-            attachment: attachment.into(),
-        })
+        .map(|id| AttachmentSnapshot { id })
         .collect())
 }
 
@@ -323,7 +359,7 @@ fn load_sticker_snapshot(
 }
 
 struct SavedMessageSnapshotParts {
-    attachments: Vec<SavedAttachmentSnapshot>,
+    attachments: Vec<AttachmentSnapshot>,
     sticker: Option<SavedStickerSnapshot>,
     mentions: Vec<MentionInfo>,
     sender: SavedSenderSnapshot,
@@ -421,16 +457,16 @@ pub async fn save_message_snapshot(
     ensure_current_chat_membership(conn, message.chat_id, uid)?;
 
     if let Some(existing) = load_existing_saved_message(conn, uid, message_id)? {
-        return saved_message_row_to_response(existing, true, media);
+        return load_saved_message_response(conn, existing, true, media);
     }
 
-    let attachments = load_attachment_snapshots(conn, media, &message)?;
+    let attachments = load_attachment_snapshots(conn, &message)?;
     let sticker = load_sticker_snapshot(conn, media, message.sticker_id)?;
     let (sender, mentions) = load_sender_and_mentions_snapshots(conn, avatars, &message)?;
     let chat = load_chat_snapshot(conn, media, message.chat_id)?;
 
     if let Some(existing) = load_existing_saved_message(conn, uid, message_id)? {
-        return saved_message_row_to_response(existing, true, media);
+        return load_saved_message_response(conn, existing, true, media);
     }
 
     let id = match ids::next_message_id(id_gen).await {
@@ -438,7 +474,7 @@ pub async fn save_message_snapshot(
         Err(err) => {
             tracing::error!(error = ?err, "failed to generate saved message id");
             if let Some(existing) = load_existing_saved_message(conn, uid, message_id)? {
-                return saved_message_row_to_response(existing, true, media);
+                return load_saved_message_response(conn, existing, true, media);
             }
             return Err(AppError::Internal("ID generation failed"));
         }
@@ -471,7 +507,7 @@ pub async fn save_message_snapshot(
             .ok_or(AppError::Internal("Saved message insert failed"))?,
     };
 
-    saved_message_row_to_response(row, true, media)
+    load_saved_message_response(conn, row, true, media)
 }
 
 pub fn delete_saved_message_by_original(
@@ -544,11 +580,22 @@ pub fn list_saved_messages(
     } else {
         load_locatable_chat_ids(conn, uid, &page_rows)?
     };
-    let saved_messages = page_rows
+    let parsed_rows = page_rows
+        .into_iter()
+        .map(parse_saved_message)
+        .collect::<Result<Vec<_>, _>>()?;
+    let attachments = load_attachment_responses(
+        conn,
+        media,
+        parsed_rows
+            .iter()
+            .flat_map(|row| row.attachments.iter().map(|snapshot| snapshot.id)),
+    )?;
+    let saved_messages = parsed_rows
         .into_iter()
         .map(|row| {
-            let can_locate_context = locatable_chat_ids.contains(&row.original_chat_id);
-            saved_message_row_to_response(row, can_locate_context, media)
+            let can_locate_context = locatable_chat_ids.contains(&row.row.original_chat_id);
+            saved_message_row_to_response(row, can_locate_context, media, &attachments)
         })
         .collect::<Result<Vec<_>, _>>()?;
 
@@ -743,8 +790,13 @@ mod tests {
         source.message = None;
         let mut row = old;
         row.snapshot_attachments = captured.snapshot_attachments;
-        let response =
-            saved_message_row_to_response(row, true, &media_store("https://new.example")).unwrap();
+        let response = saved_message_row_to_response(
+            super::parse_saved_message(row).unwrap(),
+            true,
+            &media_store("https://new.example"),
+            &Default::default(),
+        )
+        .unwrap();
         let metadata = response.metadata.unwrap();
         assert_eq!(metadata.link_previews.len(), 1);
         assert_eq!(metadata.link_previews[0].title.as_deref(), Some("Original"));
@@ -753,15 +805,19 @@ mod tests {
             "https://new.example/link-previews/image.webp"
         );
         assert!(metadata.link_previews[0].expires_at.is_none());
-        let legacy =
-            saved_message_row_to_response(saved_row(), true, &media_store("https://new.example"))
-                .unwrap();
+        let legacy = saved_message_row_to_response(
+            super::parse_saved_message(saved_row()).unwrap(),
+            true,
+            &media_store("https://new.example"),
+            &Default::default(),
+        )
+        .unwrap();
         assert!(legacy.metadata.is_none());
         assert!(legacy.attachments.is_empty());
     }
 
     #[test]
-    fn saved_attachment_snapshots_preserve_unavailable_slots_and_legacy_defaults() {
+    fn saved_attachment_snapshots_resolve_current_rows_in_capture_order() {
         use diesel::{connection::SimpleConnection, prelude::*, PgConnection};
         let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
             return;
@@ -781,45 +837,40 @@ mod tests {
             let mut source = message_for_save();
             source.has_attachments = true;
             let media = media_store("https://media.example");
-            let snapshots = super::load_attachment_snapshots(conn, &media, &source)?;
-            assert_eq!(
-                snapshots
-                    .iter()
-                    .map(|attachment| (attachment.attachment.id, attachment.attachment.state))
-                    .collect::<Vec<_>>(),
-                [
-                    (1, crate::dto::attachments::AttachmentState::Unavailable),
-                    (2, crate::dto::attachments::AttachmentState::Available)
-                ]
-            );
-            assert_eq!(
-                (
-                    snapshots[0].attachment.width,
-                    snapshots[0].attachment.height
-                ),
-                (Some(320), Some(240))
-            );
+            let snapshots = super::load_attachment_snapshots(conn, &source)?;
+            assert_eq!(serde_json::to_value(&snapshots).unwrap(), json!([{"id":"1"}, {"id":"2"}]));
             let mut row = saved_row();
             row.snapshot_attachments = serde_json::to_value(&snapshots).unwrap();
-            conn.batch_execute("UPDATE attachments SET deleted_at=now() WHERE id=2;")?;
-            let response = saved_message_row_to_response(row.clone(), true, &media)?;
-            assert_eq!(
-                response.attachments[0].attachment.state,
-                crate::dto::attachments::AttachmentState::Unavailable
-            );
-            assert_eq!(
-                response.attachments[1].attachment.state,
-                crate::dto::attachments::AttachmentState::Available
-            );
-            for attachment in row.snapshot_attachments.as_array_mut().unwrap() {
-                attachment.as_object_mut().unwrap().remove("state");
-            }
-            let legacy = saved_message_row_to_response(row, true, &media)?;
-            assert!(legacy
-                .attachments
-                .iter()
-                .all(|attachment| attachment.attachment.state
-                    != crate::dto::attachments::AttachmentState::Unavailable));
+            conn.batch_execute(
+                "DELETE FROM message_attachments WHERE message_id=10;
+                 UPDATE attachments SET deleted_at=now() WHERE id=2;",
+            )?;
+            let response = super::load_saved_message_response(conn, row.clone(), false, &media)?;
+            assert_eq!(response.attachments.iter().map(|a| a.id).collect::<Vec<_>>(), [1, 2]);
+            assert!(response.attachments.iter().all(|a|
+                a.state == crate::dto::attachments::AttachmentState::Unavailable));
+            assert_eq!((response.attachments[0].width, response.attachments[0].height), (Some(320), Some(240)));
+            assert_eq!(response.attachments[0].file_name, "first.png");
+            assert!(!serde_json::to_string(&response).unwrap().contains("externalReference"));
+
+            row.snapshot_attachments = json!({"attachments": [
+                {"id":"2", "externalReference":"old-key", "order":1},
+                {"id":"999", "kind":"image/png"},
+                {"id":"1", "url":"old-url"}
+            ]});
+            let legacy = super::load_saved_message_response(conn, row.clone(), false, &media)?;
+            assert_eq!(legacy.attachments.iter().map(|a| a.id).collect::<Vec<_>>(), [2, 1]);
+            assert!(legacy.attachments.iter().all(|a|
+                a.state == crate::dto::attachments::AttachmentState::Unavailable));
+            row.snapshot_attachments = json!([
+                {"id":"1", "externalReference":"old-key", "url":"old-url", "order":0}
+            ]);
+            let legacy = super::load_saved_message_response(conn, row.clone(), false, &media)?;
+            assert_eq!(legacy.attachments[0].id, 1);
+            assert_eq!(legacy.attachments[0].state, crate::dto::attachments::AttachmentState::Unavailable);
+
+            conn.batch_execute("ALTER TABLE attachments RENAME COLUMN kind TO hidden_kind;")?;
+            assert!(super::load_saved_message_response(conn, row, false, &media).is_err());
             Ok(())
         });
     }
@@ -829,8 +880,8 @@ mod tests {
         let mut row = saved_row();
         row.snapshot_attachments = json!({"not": "a list"});
 
-        let err = saved_message_row_to_response(row, true, &media_store("https://media.example"))
-            .expect_err("malformed JSON returns controlled error");
+        let err =
+            super::parse_saved_message(row).expect_err("malformed JSON returns controlled error");
 
         assert!(matches!(
             err,

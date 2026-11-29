@@ -273,7 +273,7 @@ async fn capture_forward_origin(
         None,
         super::messages::HydrationMode::ForwardOrigin,
     )
-    .await
+    .await?
     .into_iter()
     .next()
     .ok_or(AppError::Internal("Failed to capture forward origin"))?;

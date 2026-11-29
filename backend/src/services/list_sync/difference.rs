@@ -333,7 +333,7 @@ impl Reader<'_> {
                 self.media,
                 self.avatars,
                 uid,
-            ));
+            ))?;
         }
         let visible: HashSet<Key> = response
             .chats

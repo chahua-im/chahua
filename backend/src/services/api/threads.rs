@@ -88,7 +88,7 @@ pub async fn get_chat_threads(
     roots.truncate(limit as usize);
     let next_cursor = has_more.then(|| roots.last().unwrap().id.to_string());
     let threads =
-        crate::services::messages::attach_metadata(conn, roots, media, avatars, uid).await;
+        crate::services::messages::attach_metadata(conn, roots, media, avatars, uid).await?;
     Ok(ListChatThreadsResponse {
         threads,
         next_cursor,

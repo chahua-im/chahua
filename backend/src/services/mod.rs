@@ -1,4 +1,5 @@
 pub mod api;
+pub(crate) mod attachment_snapshots;
 pub mod audio_transcode;
 pub mod auth_token;
 pub mod authentication;

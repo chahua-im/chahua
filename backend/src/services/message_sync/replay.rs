@@ -183,7 +183,7 @@ impl ReplayService {
                 &self.media,
                 &self.avatars,
                 uid,
-            ));
+            ))?;
             check_projection(conn)?;
             changes.extend(
                 projected
