@@ -19,10 +19,17 @@
         [style.height.px]="frame?.height"
         [style.aspect-ratio]="frame ? null : item.width + ' / ' + item.height">
         <span class="media-skeleton skeleton-block"></span>
-        @if (fill() && item.kind === MediaKind.Image && !failed().has(item.id ?? item.url)) {
+        @if (
+          item.state !== AttachmentState.unavailable &&
+          fill() &&
+          item.kind === MediaKind.Image &&
+          !failed().has(item.id ?? item.url)
+        ) {
           <div class="backdrop" [style.background-image]="'url(' + item.url + ')'"></div>
         }
-        @if (failed().has(item.id ?? item.url)) {
+        @if (item.state === AttachmentState.unavailable) {
+          <div class="media-error unavailable">{{ 'messages.media.unavailable' | transloco }}</div>
+        } @else if (failed().has(item.id ?? item.url)) {
           <div class="media-error">
             <span>
               {{
@@ -68,6 +75,7 @@
             class="album-more"
             [class.with-failures]="hiddenUploadFailures()"
             type="button"
+            [disabled]="!availableViewerItems().length && !hiddenUploadFailures()"
             (pointerdown)="$event.stopPropagation()"
             (click)="more(item.id ?? item.url, $event)">
             @if (hiddenUploadFailures()) {
@@ -94,7 +102,9 @@
       </div>
     } @else if (item.kind === MediaKind.Audio) {
       <div class="audio-frame">
-        @if (staticPreview()) {
+        @if (item.state === AttachmentState.unavailable) {
+          <span class="unavailable">{{ 'messages.media.unavailable' | transloco }}</span>
+        } @else if (staticPreview()) {
           <span class="voice-preview">
             <ion-icon [icon]="voiceIcon" />
             {{ 'messages.preview.audio' | transloco }}
@@ -127,32 +137,53 @@
       @let canPreview = item.previewKind === MediaKind.Image || item.previewKind === MediaKind.Video;
       <div class="file-frame">
         <div class="file">
-          <a
-            class="file-open"
-            [href]="item.url"
-            [attr.download]="canPreview ? null : item.fileName"
-            target="_blank"
-            rel="noopener"
-            (click)="canPreview ? view(item.id ?? item.url, $event) : $event.stopPropagation()">
-            <ion-icon [icon]="fileIcon"></ion-icon>
-            <span class="file-info">
-              <span class="file-name" [title]="item.fileName">{{ item.fileName }}</span>
-              @if (item.size != null) {
-                <small>
-                  @if (item.size < 1024) {
-                    {{ item.size }} B
-                  } @else if (item.size < 1024 * 1024) {
-                    {{ (item.size / 1024).toFixed(1) }} KB
-                  } @else {
-                    {{ (item.size / (1024 * 1024)).toFixed(1) }} MB
-                  }
-                </small>
-              }
-            </span>
-          </a>
+          @if (item.state === AttachmentState.unavailable) {
+            <div class="file-open unavailable">
+              <ion-icon [icon]="fileIcon" />
+              <span class="file-info">
+                <span class="file-name" [title]="item.fileName">{{ item.fileName }}</span>
+                @if (item.size != null) {
+                  <small>
+                    @if (item.size < 1024) {
+                      {{ item.size }} B
+                    } @else if (item.size < 1024 * 1024) {
+                      {{ (item.size / 1024).toFixed(1) }} KB
+                    } @else {
+                      {{ (item.size / (1024 * 1024)).toFixed(1) }} MB
+                    }
+                  </small>
+                }
+                <small>{{ 'messages.media.unavailable' | transloco }}</small>
+              </span>
+            </div>
+          } @else {
+            <a
+              class="file-open"
+              [href]="item.url"
+              [attr.download]="canPreview ? null : item.fileName"
+              target="_blank"
+              rel="noopener"
+              (click)="canPreview ? view(item.id ?? item.url, $event) : $event.stopPropagation()">
+              <ion-icon [icon]="fileIcon"></ion-icon>
+              <span class="file-info">
+                <span class="file-name" [title]="item.fileName">{{ item.fileName }}</span>
+                @if (item.size != null) {
+                  <small>
+                    @if (item.size < 1024) {
+                      {{ item.size }} B
+                    } @else if (item.size < 1024 * 1024) {
+                      {{ (item.size / 1024).toFixed(1) }} KB
+                    } @else {
+                      {{ (item.size / (1024 * 1024)).toFixed(1) }} MB
+                    }
+                  </small>
+                }
+              </span>
+            </a>
+          }
           @if (item.pendingUpload; as state) {
             <app-upload-progress [value]="state.progress" [processing]="state.status === Status.Processing" />
-          } @else {
+          } @else if (item.state !== AttachmentState.unavailable) {
             <a
               class="file-download"
               [href]="item.url"
@@ -192,7 +223,9 @@
         <div class="upload-grid">
           @for (item of items(); track item.id ?? item.url) {
             <div class="upload-tile">
-              @if (item.kind === MediaKind.Image) {
+              @if (item.state === AttachmentState.unavailable) {
+                <div class="media-error unavailable">{{ 'messages.media.unavailable' | transloco }}</div>
+              } @else if (item.kind === MediaKind.Image) {
                 <img [src]="item.url" />
               } @else {
                 <video [src]="item.url" muted playsinline preload="metadata"></video>

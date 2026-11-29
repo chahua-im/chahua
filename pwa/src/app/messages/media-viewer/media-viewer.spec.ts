@@ -1,8 +1,9 @@
+import { AttachmentState } from '../../../generated/models';
 import { TestBed } from '@angular/core/testing';
 import { afterAll, beforeAll, vi } from 'vitest';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { MediaKind } from '../message-attachments/media-kind';
-import { MediaViewer } from './media-viewer';
+import { MediaViewer, type ViewerMedia } from './media-viewer';
 
 const scrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
 const scrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
@@ -43,7 +44,7 @@ describe('MediaViewer', () => {
     dismiss.mockClear();
   });
   afterEach(() => vi.unstubAllGlobals());
-  function open(media = album, initial = 0) {
+  function open(media: readonly ViewerMedia[] = album, initial = 0) {
     const fixture = TestBed.createComponent(MediaViewer);
     fixture.componentRef.setInput('media', media);
     fixture.componentRef.setInput('initial', initial);
@@ -74,6 +75,29 @@ describe('MediaViewer', () => {
     fixture.detectChanges();
     return { fixture, viewport, image };
   }
+
+  it('preserves unavailable album slots without loading their resources and allows navigation', () => {
+    const unavailable = { ...album[0], state: AttachmentState.unavailable };
+    const fixture = open([unavailable, album[1]], 1);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelectorAll('.thumbnail')).toHaveLength(2);
+    expect(element.querySelector('.thumbnail-unavailable')).not.toBeNull();
+    expect(element.querySelector(`[src="${unavailable.url}"]`)).toBeNull();
+    (element.querySelectorAll('.thumbnail')[0] as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(element.querySelector('.counter')?.textContent).toBe('1 / 2');
+    expect(element.querySelector('.canvas .load-error')).not.toBeNull();
+    expect(element.querySelector('.canvas img, .canvas video, .tools a, .media-loading')).toBeNull();
+    expect(element.querySelector(`[src="${unavailable.url}"]`)).toBeNull();
+    element.querySelector('.canvas')!.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+    expect(fixture.componentInstance['zoom']()).toBe(false);
+    (element.querySelector('.next') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(element.querySelector('.canvas video')).not.toBeNull();
+    expect(element.querySelector('.tools a')).not.toBeNull();
+    fixture.destroy();
+  });
+
   it.each([
     [1080, 20000, 390, (20000 * 390) / 1080],
     [20000, 1080, (20000 * 700) / 1080, 700],

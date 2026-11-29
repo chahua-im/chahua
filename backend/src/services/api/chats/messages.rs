@@ -1253,10 +1253,10 @@ pub async fn patch_message(
                 .load::<crate::models::Attachment>(conn)?;
             if requested.len() != attachment_ids.len()
                 || requested.iter().any(|attachment| {
-                    attachment.deleted_at.is_some()
-                        || (attachment.message_id != Some(message_id)
-                            && (attachment.message_id.is_some()
-                                || attachment.uploader_uid != Some(uid)))
+                    attachment.message_id != Some(message_id)
+                        && (attachment.deleted_at.is_some()
+                            || attachment.message_id.is_some()
+                            || attachment.uploader_uid != Some(uid))
                 })
             {
                 return Err(AppError::BadRequest("Invalid attachment selection"));

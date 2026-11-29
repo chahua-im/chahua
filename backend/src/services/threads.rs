@@ -12,7 +12,7 @@ use crate::dto::{
     users::{MemberSummary, User},
     ws::{ServerWsMessage, ThreadMembershipChangedPayload, ThreadUpdatePayload},
 };
-use crate::models::{Attachment, GroupKind, Message};
+use crate::models::{GroupKind, Message};
 use crate::schema::{attachments, messages, stickers, thread_meta, thread_user_states};
 use crate::services::avatars::AvatarService;
 use crate::services::media::MediaStore;
@@ -873,13 +873,15 @@ pub fn get_unread_summary_counts(
 
 // --- Thread list enrichment types and logic ---
 
-fn attachment_preview_map(atts: Vec<Attachment>) -> HashMap<i64, Vec<MessagePreviewAttachment>> {
+fn attachment_preview_map(
+    atts: Vec<(Option<i64>, String)>,
+) -> HashMap<i64, Vec<MessagePreviewAttachment>> {
     let mut map: HashMap<i64, Vec<MessagePreviewAttachment>> = HashMap::new();
-    for att in atts {
-        if let Some(msg_id) = att.message_id {
+    for (message_id, kind) in atts {
+        if let Some(msg_id) = message_id {
             map.entry(msg_id)
                 .or_default()
-                .push(MessagePreviewAttachment { kind: att.kind });
+                .push(MessagePreviewAttachment { kind });
         }
     }
     map
@@ -1121,15 +1123,14 @@ pub fn enrich_thread_list(
     ) = if attachment_msg_ids.is_empty() {
         (HashMap::new(), HashMap::new())
     } else {
-        let atts: Vec<Attachment> = attachments::table
+        let atts: Vec<(Option<i64>, String)> = attachments::table
             .filter(attachments::message_id.eq_any(&attachment_msg_ids))
-            .filter(attachments::deleted_at.is_null())
             .order((
                 attachments::message_id.asc(),
                 attachments::order.asc(),
                 attachments::id.asc(),
             ))
-            .select(Attachment::as_select())
+            .select((attachments::message_id, attachments::kind))
             .load(conn)
             .unwrap_or_default();
         let preview_map = attachment_preview_map(atts);
@@ -1314,8 +1315,6 @@ pub fn unarchive_thread(
 mod tests {
     use super::attachment_preview_map;
     use crate::dto::messages::MessagePreviewAttachment;
-    use crate::models::Attachment;
-    use chrono::Utc;
 
     #[test]
     fn thread_reply_count_excludes_system_events() {
@@ -1429,30 +1428,13 @@ mod tests {
         ));
     }
 
-    fn attachment(id: i64, message_id: i64, kind: &str, order: i16) -> Attachment {
-        Attachment {
-            id,
-            message_id: Some(message_id),
-            uploader_uid: Some(1),
-            file_name: format!("{id}.bin"),
-            kind: kind.to_string(),
-            external_reference: format!("attachments/{id}.bin"),
-            size: 123,
-            created_at: Utc::now(),
-            deleted_at: None,
-            width: None,
-            height: None,
-            order,
-        }
-    }
-
     #[test]
     fn attachment_preview_map_returns_all_attachments_per_message() {
         let map = attachment_preview_map(vec![
-            attachment(2, 10, "image/png", 1),
-            attachment(1, 10, "video/mp4", 0),
-            attachment(4, 20, "audio/webm", 1),
-            attachment(3, 20, "image/jpeg", 0),
+            (Some(10), "image/png".to_string()),
+            (Some(10), "video/mp4".to_string()),
+            (Some(20), "audio/webm".to_string()),
+            (Some(20), "image/jpeg".to_string()),
         ]);
 
         let msg10 = map.get(&10).unwrap();
@@ -1461,10 +1443,10 @@ mod tests {
             msg10,
             &[
                 MessagePreviewAttachment {
-                    kind: "image/png".to_string()
+                    kind: "image/png".to_string(),
                 },
                 MessagePreviewAttachment {
-                    kind: "video/mp4".to_string()
+                    kind: "video/mp4".to_string(),
                 },
             ]
         );
@@ -1475,10 +1457,10 @@ mod tests {
             msg20,
             &[
                 MessagePreviewAttachment {
-                    kind: "audio/webm".to_string()
+                    kind: "audio/webm".to_string(),
                 },
                 MessagePreviewAttachment {
-                    kind: "image/jpeg".to_string()
+                    kind: "image/jpeg".to_string(),
                 },
             ]
         );

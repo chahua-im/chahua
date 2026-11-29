@@ -54,6 +54,24 @@ pub struct ListChatAttachmentsQuery {
     pub after: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AttachmentState {
+    #[default]
+    Available,
+    Unavailable,
+}
+
+impl From<bool> for AttachmentState {
+    fn from(deleted: bool) -> Self {
+        if deleted {
+            Self::Unavailable
+        } else {
+            Self::Available
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentResponse {
@@ -61,6 +79,8 @@ pub struct AttachmentResponse {
     #[schema(value_type = String)]
     pub id: i64,
     pub url: String,
+    #[serde(default)]
+    pub state: AttachmentState,
     pub kind: String,
     pub size: i64,
     pub file_name: String,
@@ -75,6 +95,8 @@ pub struct AttachmentSnapshot {
     #[schema(value_type = String)]
     pub id: i64,
     pub external_reference: String,
+    #[serde(default)]
+    pub state: AttachmentState,
     pub kind: String,
     pub size: i64,
     pub file_name: String,
@@ -126,4 +148,47 @@ pub struct UploadUrlResponse {
     pub attachment_id: String,
     pub upload_url: String,
     pub upload_headers: BTreeMap<String, String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AttachmentResponse, AttachmentSnapshot, AttachmentState};
+    use crate::dto::{messages::MessagePreviewAttachment, saved_messages::SavedAttachmentSnapshot};
+    use serde_json::json;
+
+    #[test]
+    fn state_is_always_emitted_and_defaults_available_for_legacy_payloads() {
+        let legacy = json!({
+            "id": "1", "url": "https://example.test/attachment",
+            "externalReference": "attachment", "kind": "image/png", "size": 123,
+            "fileName": "image.png", "width": 320, "height": 240, "order": 0
+        });
+        let live: AttachmentResponse = serde_json::from_value(legacy.clone()).unwrap();
+        let forwarded: AttachmentSnapshot = serde_json::from_value(legacy.clone()).unwrap();
+        let saved: SavedAttachmentSnapshot = serde_json::from_value(legacy.clone()).unwrap();
+        let preview: MessagePreviewAttachment =
+            serde_json::from_value(json!({"kind": "image/png"})).unwrap();
+        for value in [
+            serde_json::to_value(live).unwrap(),
+            serde_json::to_value(forwarded).unwrap(),
+            serde_json::to_value(saved).unwrap(),
+        ] {
+            assert_eq!(value["state"], "available");
+        }
+        assert_eq!(
+            serde_json::to_value(preview).unwrap(),
+            json!({"kind": "image/png"})
+        );
+        let mut tombstone = legacy;
+        tombstone["state"] = json!("unavailable");
+        let live: AttachmentResponse = serde_json::from_value(tombstone.clone()).unwrap();
+        let forwarded: AttachmentSnapshot = serde_json::from_value(tombstone.clone()).unwrap();
+        let saved: SavedAttachmentSnapshot = serde_json::from_value(tombstone).unwrap();
+        assert_eq!(live.state, AttachmentState::Unavailable);
+        assert_eq!(forwarded.state, AttachmentState::Unavailable);
+        assert_eq!(saved.state, AttachmentState::Unavailable);
+        assert_eq!(live.url, "https://example.test/attachment");
+        assert_eq!((live.width, live.height), (Some(320), Some(240)));
+        assert_eq!(serde_json::to_value(live).unwrap()["state"], "unavailable");
+    }
 }

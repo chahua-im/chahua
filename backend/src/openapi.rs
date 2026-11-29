@@ -1,4 +1,4 @@
-use crate::dto::attachments::ChatAttachmentKindFilter;
+use crate::dto::attachments::{AttachmentState, ChatAttachmentKindFilter};
 use crate::dto::conversations::ConversationView;
 use crate::dto::groups::{GroupSearchMode, GroupSelectorScope};
 use crate::dto::threads::ThreadOrder;
@@ -25,6 +25,7 @@ use utoipa::OpenApi;
         schemas(
             crate::dto::friends::PrivacyExceptionKind,
             ChatAttachmentKindFilter,
+            AttachmentState,
             ConversationView,
             MessageSearchSort,
             crate::dto::stickers::StickerPackSort,

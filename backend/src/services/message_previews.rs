@@ -74,7 +74,6 @@ pub(crate) fn load_message_previews(
     if !message_ids.is_empty() {
         let rows = attachments::table
             .filter(attachments::message_id.eq_any(&message_ids))
-            .filter(attachments::deleted_at.is_null())
             .order((
                 attachments::message_id.asc(),
                 attachments::order.asc(),

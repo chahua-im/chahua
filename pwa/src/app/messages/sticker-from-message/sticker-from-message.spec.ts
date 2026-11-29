@@ -1,3 +1,4 @@
+import { AttachmentState } from '../../../generated/models';
 import { RpcError, RpcErrorCode, RpcTransportError } from '../../api/rpc-error';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -58,6 +59,7 @@ describe('message image eligibility', () => {
     { isDeleted: true },
     { message: 'caption' },
     { attachments: [] },
+    { attachments: [{ ...image, state: AttachmentState.unavailable }] },
     { attachments: [image, image] },
     { messageType: MessageType.file },
     { messageType: MessageType.sticker },

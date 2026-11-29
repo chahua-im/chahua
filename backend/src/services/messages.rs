@@ -673,7 +673,6 @@ fn load_forwarded_attachment_snapshots(
     use crate::schema::attachments::dsl as a_dsl;
     let attachments: Vec<Attachment> = attachments::table
         .filter(a_dsl::message_id.eq_any(message_ids))
-        .filter(a_dsl::deleted_at.is_null())
         .order((a_dsl::message_id.asc(), a_dsl::order.asc(), a_dsl::id.asc()))
         .select(Attachment::as_select())
         .load(conn)?;
@@ -689,6 +688,7 @@ fn load_forwarded_attachment_snapshots(
             .push(AttachmentSnapshot {
                 id: attachment.id,
                 external_reference: attachment.external_reference,
+                state: attachment.deleted_at.is_some().into(),
                 kind: attachment.kind,
                 size: attachment.size,
                 file_name: attachment.file_name,
@@ -771,6 +771,14 @@ fn build_forwarded_message_snapshot(
     reply: Option<ForwardedReplySnapshot>,
     forwarded_thread_reply_count: Option<i64>,
 ) -> Result<ForwardedMessageSnapshot, AppError> {
+    if attachments
+        .iter()
+        .any(|attachment| attachment.state == crate::dto::attachments::AttachmentState::Unavailable)
+    {
+        return Err(AppError::BadRequest(
+            "Messages with unavailable attachments cannot be forwarded",
+        ));
+    }
     let sticker = source_message
         .sticker_id
         .map(|sticker_id| {
@@ -1340,6 +1348,7 @@ fn forwarded_bundle_item_response(
                 .map(|attachment| AttachmentResponse {
                     id: attachment.id,
                     url: media.public_url(&attachment.external_reference),
+                    state: attachment.state,
                     kind: attachment.kind.clone(),
                     size: attachment.size,
                     file_name: attachment.file_name.clone(),
@@ -2414,7 +2423,6 @@ fn load_message_attachment_ids(conn: &mut PgConnection, message_id: i64) -> Quer
     use crate::schema::attachments::dsl as a_dsl;
     attachments::table
         .filter(a_dsl::message_id.eq(message_id))
-        .filter(a_dsl::deleted_at.is_null())
         .select(a_dsl::id)
         .order((a_dsl::order.asc(), a_dsl::id.asc()))
         .load::<i64>(conn)
@@ -2772,7 +2780,6 @@ pub(crate) async fn hydrate_messages(
         use crate::schema::attachments::dsl as a_dsl;
         let attachments: Vec<Attachment> = match attachments::table
             .filter(a_dsl::message_id.eq_any(&attachment_message_ids))
-            .filter(a_dsl::deleted_at.is_null())
             .order((a_dsl::message_id.asc(), a_dsl::order.asc(), a_dsl::id.asc()))
             .select(Attachment::as_select())
             .load(conn)
@@ -2914,6 +2921,7 @@ pub(crate) async fn hydrate_messages(
                     attachments.push(AttachmentResponse {
                         id: att.id,
                         url: media.public_url(&att.external_reference),
+                        state: att.deleted_at.is_some().into(),
                         kind: att.kind.clone(),
                         size: att.size,
                         file_name: att.file_name.clone(),
@@ -3291,6 +3299,7 @@ mod tests {
         AttachmentResponse {
             id: 1,
             url: "https://example.com/secret.png".to_string(),
+            state: crate::dto::attachments::AttachmentState::Available,
             kind: "image/png".to_string(),
             size: 123,
             file_name: "secret.png".to_string(),
@@ -3337,6 +3346,64 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_forwarded_snapshots_project_tombstones_without_source_lookup() {
+        let attachment = crate::dto::attachments::AttachmentSnapshot {
+            id: 3,
+            external_reference: "attachments/old.png".into(),
+            state: crate::dto::attachments::AttachmentState::Unavailable,
+            kind: "image/png".into(),
+            size: 42,
+            file_name: "old.png".into(),
+            width: Some(320),
+            height: Some(240),
+        };
+        let source = message(10, |_| {});
+        assert!(matches!(
+            build_forwarded_message_snapshot(
+                &source,
+                vec![attachment.clone()],
+                &HashMap::new(),
+                None,
+                None,
+            ),
+            Err(AppError::BadRequest(
+                "Messages with unavailable attachments cannot be forwarded"
+            ))
+        ));
+        let mut snapshot =
+            build_forwarded_message_snapshot(&source, Vec::new(), &HashMap::new(), None, None)
+                .unwrap();
+        snapshot.attachments.push(attachment);
+        let item = ForwardedBundlePayloadItem::MessageSnapshot { snapshot };
+        let preview = super::preview_snapshot_from_item(&item, &HashMap::new());
+        assert_eq!(preview.attachments[0].kind, "image/png");
+        let response = super::forwarded_bundle_item_response(
+            &media_store("https://media.example"),
+            &item,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(response.attachments.len(), 1);
+        assert_eq!(
+            response.attachments[0].state,
+            crate::dto::attachments::AttachmentState::Unavailable
+        );
+        assert_eq!(
+            response.attachments[0].url,
+            "https://media.example/attachments/old.png"
+        );
+        assert_eq!(
+            (
+                response.attachments[0].width,
+                response.attachments[0].height
+            ),
+            (Some(320), Some(240))
+        );
+    }
+
+    #[test]
     fn forwarded_sticker_writes_the_legacy_shape_and_reads_id_only_records() {
         let source = message(10, |message| {
             message.message_type = MessageType::Sticker;
@@ -3348,6 +3415,7 @@ mod tests {
             vec![crate::dto::attachments::AttachmentSnapshot {
                 id: 3,
                 external_reference: "attachments/private.png".to_string(),
+                state: crate::dto::attachments::AttachmentState::Available,
                 kind: "image/png".to_string(),
                 size: 42,
                 file_name: "private.png".to_string(),
@@ -3537,6 +3605,7 @@ mod tests {
                     attachments: vec![crate::dto::attachments::AttachmentSnapshot {
                         id: id * 10,
                         external_reference: "private/storage-key".to_string(),
+                        state: crate::dto::attachments::AttachmentState::Available,
                         kind: "image/png".to_string(),
                         size: 42,
                         file_name: "private.png".to_string(),

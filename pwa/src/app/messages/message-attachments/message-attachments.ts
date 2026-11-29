@@ -18,7 +18,7 @@ import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import { IonBadge, IonIcon, IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent } from '@ionic/angular';
 import { alertCircleOutline, documentAttachOutline, downloadOutline, micOutline, playCircle } from 'ionicons/icons';
-import { type MessageResponse, MessageType } from '../../../generated/models';
+import { AttachmentState, type MessageResponse, MessageType } from '../../../generated/models';
 import type { SnowflakeID } from '../../api/snowflake-id';
 import { openMediaViewer } from '../media-viewer/media-viewer';
 import { MessageDelivery } from '../message-delivery';
@@ -39,7 +39,7 @@ type Sticker = NonNullable<MessageResponse['sticker']>;
 export type MessageAttachmentSource = Pick<MessageResponse, 'messageType' | 'createdAt' | 'sender' | 'chatId'> & {
   id?: SnowflakeID;
   attachments: readonly (Pick<Attachment, 'url' | 'kind' | 'fileName' | 'size' | 'width' | 'height'> &
-    Partial<Pick<Attachment, 'id'>>)[];
+    Partial<Pick<Attachment, 'id' | 'state'>>)[];
   sticker?: Pick<Sticker, 'id' | 'emoji' | 'name'> & {
     media: Pick<Sticker['media'], 'url' | 'contentType' | 'width' | 'height'> & Partial<Pick<Sticker['media'], 'size'>>;
   };
@@ -84,13 +84,20 @@ export class MessageAttachments {
     event.preventDefault();
     if (this.message().messageType === MessageType.sticker) return;
     event.stopPropagation();
-    const media = this.items().filter(
-      (item) => item.previewKind === MediaKind.Image || item.previewKind === MediaKind.Video,
-    );
+    const media = this.viewerItems();
+    const initial = media.findIndex((item) => (item.id ?? item.url) === key);
+    if (initial < 0 || media[initial].state === AttachmentState.unavailable) return;
     await openMediaViewer(
       this.router,
-      media.map(({ url, previewKind: kind, fileName, width, height }) => ({ url, kind, fileName, width, height })),
-      media.findIndex((item) => (item.id ?? item.url) === key),
+      media.map(({ url, previewKind: kind, fileName, width, height, state }) => ({
+        url,
+        kind,
+        fileName,
+        width,
+        height,
+        state,
+      })),
+      initial,
     );
   }
   readonly message = input.required<MessageAttachmentSource>();
@@ -114,11 +121,22 @@ export class MessageAttachments {
       .some((item) => !!item.upload?.state().error),
   );
   protected readonly failureIcon = alertCircleOutline;
+  protected readonly viewerItems = computed(() =>
+    this.items().filter((item) => item.previewKind === MediaKind.Image || item.previewKind === MediaKind.Video),
+  );
+  protected readonly availableViewerItems = computed(() =>
+    this.viewerItems().filter((item) => item.state !== AttachmentState.unavailable),
+  );
   protected async closeUploads() {
     await this.uploadsModal()?.dismiss();
   }
   protected async more(key: SnowflakeID | string, event: Event): Promise<void> {
-    if (!this.hiddenUploadFailures()) return this.view(key, event);
+    if (!this.hiddenUploadFailures()) {
+      const available = this.availableViewerItems();
+      const selected = available.find((item) => (item.id ?? item.url) === key) ?? available[0];
+      if (selected) return this.view(selected.id ?? selected.url, event);
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     this.showUploads.set(true);
@@ -131,6 +149,7 @@ export class MessageAttachments {
       : undefined;
   });
   protected readonly MediaKind = MediaKind;
+  protected readonly AttachmentState = AttachmentState;
   protected readonly Status = UploadStatus;
   protected readonly items = computed(() => {
     const message = this.message();
@@ -141,12 +160,16 @@ export class MessageAttachments {
             ...sticker.media,
             id: sticker.id,
             kind: sticker.media.contentType,
+            state: AttachmentState.available,
             fileName: sticker.name || sticker.emoji,
           },
         ]
       : message.attachments;
     return attachments.map((attachment) => {
-      const upload = this.uploads().find((upload) => upload.url === attachment.url);
+      const upload =
+        attachment.state === AttachmentState.unavailable
+          ? undefined
+          : this.uploads().find((upload) => upload.url === attachment.url);
       const state = upload?.state();
       const width = state?.width ?? attachment.width;
       const height = state?.height ?? attachment.height;

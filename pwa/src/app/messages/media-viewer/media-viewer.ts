@@ -22,6 +22,7 @@ import {
   play,
   scanOutline,
 } from 'ionicons/icons';
+import { AttachmentState } from '../../../generated/models';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ModalButton } from '../../ui/modal-button';
@@ -31,6 +32,7 @@ export interface ViewerMedia {
   url: string;
   kind: MediaKind;
   fileName?: string;
+  state?: AttachmentState;
 }
 
 @Component({
@@ -44,7 +46,8 @@ export class MediaViewer {
   readonly media = input.required<readonly ViewerMedia[]>();
   readonly initial = input(0);
   protected readonly index = linkedSignal(() => this.initial());
-  protected readonly current = computed(() => this.media()[this.index()]);
+  protected readonly current = computed(() => this.media()[this.index()]!);
+  protected readonly AttachmentState = AttachmentState;
   protected readonly scale = signal(1);
   protected readonly zoom = computed(() => this.scale() > 1);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -104,7 +107,7 @@ export class MediaViewer {
     this.select(this.index() + delta);
   }
   protected toggleZoom(event?: MouseEvent) {
-    if (this.current().kind !== MediaKind.Image) return;
+    if (this.current().kind !== MediaKind.Image || this.current().state === AttachmentState.unavailable) return;
     const fit = this.fitImage();
     const target = fit?.reading ?? 2;
     this.resize(this.zoom() ? 1 : target, event?.clientX, event?.clientY);
@@ -176,7 +179,7 @@ export class MediaViewer {
     viewport.scrollTop = top;
   }
   protected wheel(event: WheelEvent) {
-    if (this.current().kind !== MediaKind.Image) return;
+    if (this.current().kind !== MediaKind.Image || this.current().state === AttachmentState.unavailable) return;
     event.preventDefault();
     this.resize(this.scale() * Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY);
   }
@@ -207,7 +210,7 @@ export class MediaViewer {
     }
   }
   protected touchMove(event: TouchEvent) {
-    if (this.current().kind !== MediaKind.Image) return;
+    if (this.current().kind !== MediaKind.Image || this.current().state === AttachmentState.unavailable) return;
     event.preventDefault();
     if (
       this.touch &&
@@ -257,6 +260,8 @@ export class MediaViewer {
 }
 
 export function openMediaViewer(router: Router, media: readonly ViewerMedia[], initial: number) {
-  // History state keeps the whole album available on Back/Forward and reload without putting signed file URLs in the address.
-  return router.navigate(['/media'], { state: { media, initial: Math.max(0, initial) } });
+  // History retains the album without putting signed file URLs in the address.
+  return router.navigate(['/media'], {
+    state: { media, initial },
+  });
 }

@@ -1,3 +1,4 @@
+import { AttachmentState } from '../../../generated/models';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -104,6 +105,71 @@ describe('MessageAttachments', () => {
     fixture.detectChanges();
     return fixture;
   }
+  it.each(['image/jpeg', 'video/mp4', 'audio/ogg', 'application/pdf'])(
+    'keeps unavailable %s metadata without requesting or opening resources',
+    async (kind) => {
+      const fetch = vi.fn();
+      vi.stubGlobal('fetch', fetch);
+      const fixture = await render({ attachments: [{ ...image, kind, state: AttachmentState.unavailable }] });
+      const element: HTMLElement = fixture.nativeElement;
+      expect(element.textContent).toContain('附件已不可用');
+      expect(element.querySelector('img, video, audio, app-voice-player, a[href], .video-open')).toBeNull();
+      expect(element.querySelector('.backdrop')).toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+      if (kind === 'application/pdf') {
+        expect(element.textContent).toContain(image.fileName);
+        expect(element.textContent).toContain('2.0 KB');
+      }
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      await fixture.componentInstance['view'](image.id, new MouseEvent('click'));
+      expect(navigate).not.toHaveBeenCalled();
+      fixture.destroy();
+    },
+  );
+
+  it('preserves mixed album slots and maps a visible available tile to its viewer index', async () => {
+    const available = { ...image, id: encodeId('9007199254741102'), url: '/available.jpg' };
+    const fixture = await render({ attachments: [{ ...image, state: AttachmentState.unavailable }, available] });
+    const element: HTMLElement = fixture.nativeElement;
+    const frames = element.querySelectorAll<HTMLElement>('.media-frame');
+    expect(frames).toHaveLength(2);
+    expect(frames[0].querySelector('img, video, a')).toBeNull();
+    expect(frames[1].querySelector('img')?.getAttribute('src')).toBe(available.url);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    frames[1].querySelector('a')!.click();
+    await fixture.whenStable();
+    expect(navigate).toHaveBeenCalledWith(['/media'], {
+      state: {
+        media: [
+          expect.objectContaining({ url: image.url, state: AttachmentState.unavailable }),
+          expect.objectContaining({ url: available.url }),
+        ],
+        initial: 1,
+      },
+    });
+    fixture.destroy();
+  });
+  it('opens available media from an overflow badge whose own album tile is unavailable', async () => {
+    const attachments = Array.from({ length: 10 }, (_, index) => ({
+      ...image,
+      id: encodeId(String(100 + index)),
+      url: `/album-${index}.jpg`,
+      state: index === 8 ? AttachmentState.unavailable : AttachmentState.available,
+    }));
+    const fixture = await render({ attachments });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    fixture.nativeElement.querySelector('.album-more').click();
+    await fixture.whenStable();
+    expect(navigate).toHaveBeenCalledWith(['/media'], {
+      state: {
+        media: attachments.map((attachment) =>
+          expect.objectContaining({ url: attachment.url, state: attachment.state }),
+        ),
+        initial: 0,
+      },
+    });
+    fixture.destroy();
+  });
 
   it('recomputes album height on viewport resize without changing album width', async () => {
     vi.stubGlobal('innerWidth', 360);
@@ -750,10 +816,10 @@ describe('MessageAttachments', () => {
     expect(create).toHaveBeenCalledWith(
       ['/media'],
       expect.objectContaining({
-        state: {
+        state: expect.objectContaining({
           media: [expect.objectContaining({ url: 'blob:first' }), expect.objectContaining({ url: 'blob:second' })],
           initial: 1,
-        },
+        }),
       }),
     );
     create.mockRestore();
@@ -773,13 +839,13 @@ describe('MessageAttachments', () => {
     expect(create).toHaveBeenCalledWith(
       ['/media'],
       expect.objectContaining({
-        state: {
+        state: expect.objectContaining({
           media: [
             expect.objectContaining({ kind: MediaKind.Image }),
             expect.objectContaining({ kind: MediaKind.Video }),
           ],
           initial: 1,
-        },
+        }),
       }),
     );
     create.mockRestore();

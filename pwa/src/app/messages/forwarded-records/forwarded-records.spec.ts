@@ -1,3 +1,4 @@
+import { AttachmentState } from '../../../generated/models';
 import { Location } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
@@ -135,6 +136,47 @@ describe('ForwardedRecords', () => {
     expect(element.querySelector('button.thread-entry')).toBeNull();
     expect(element.textContent).toContain('[加入群聊邀请]');
     expect(element.querySelector('app-invite-card')).toBeNull();
+  });
+  it('renders unavailable forwarded attachments alongside available snapshot media', async () => {
+    const { fixture, peer } = create({ id: wireChat.id, messageId: wireMessage.id });
+    peer.expect('messages.listForwardedMessages', { chatId: wireChat.id, messageId: wireMessage.id }).flush({
+      total: 1,
+      messages: [
+        {
+          ...record,
+          message: undefined,
+          attachments: [
+            {
+              id: '300',
+              kind: 'image/jpeg',
+              url: '/forwarded-gone.jpg',
+              fileName: 'gone.jpg',
+              size: 1,
+              width: 1200,
+              height: 800,
+              state: AttachmentState.unavailable,
+            },
+            {
+              id: '301',
+              kind: 'image/jpeg',
+              url: '/forwarded-available.jpg',
+              fileName: 'available.jpg',
+              size: 1,
+              width: 1200,
+              height: 800,
+            },
+          ],
+        },
+      ],
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const attachments: HTMLElement = fixture.nativeElement.querySelector('app-message-attachments');
+    expect(attachments.querySelectorAll('.media-frame')).toHaveLength(2);
+    expect(attachments.textContent).toContain('附件已不可用');
+    expect(attachments.querySelector('[src="/forwarded-gone.jpg"]')).toBeNull();
+    expect(attachments.querySelector('[src="/forwarded-available.jpg"]')).not.toBeNull();
+    fixture.destroy();
   });
 
   it('keeps a text placeholder for the sticky record avatar while loading or on failure', async () => {

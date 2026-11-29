@@ -664,6 +664,7 @@
       "original": "原始檔案"
     },
     "media": {
+      "unavailable": "附件已無法使用",
       "openOriginal": "開啟原始檔案",
       "imageLoadFailed": "圖片載入失敗",
       "videoLoadFailed": "影片載入失敗"

@@ -8,6 +8,7 @@
 
 export * from './snowflakeID';
 export * from './groupRole';
+export * from './attachmentState';
 export * from './attachmentResponse';
 export * from './authTokenResponse';
 export * from './userGroupTagInfo';

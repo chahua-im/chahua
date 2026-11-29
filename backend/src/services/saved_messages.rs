@@ -238,11 +238,7 @@ fn load_attachment_snapshots(
     }
 
     let rows = attachments::table
-        .filter(
-            attachments::message_id
-                .eq(message.id)
-                .and(attachments::deleted_at.is_null()),
-        )
+        .filter(attachments::message_id.eq(message.id))
         .order((attachments::order.asc(), attachments::id.asc()))
         .select(Attachment::as_select())
         .load::<Attachment>(conn)?;
@@ -253,6 +249,7 @@ fn load_attachment_snapshots(
             id: attachment.id,
             external_reference: attachment.external_reference.clone(),
             url: media.public_url(&attachment.external_reference),
+            state: attachment.deleted_at.is_some().into(),
             kind: attachment.kind,
             size: attachment.size,
             file_name: attachment.file_name,
@@ -792,6 +789,61 @@ mod tests {
                 .unwrap();
         assert!(legacy.metadata.is_none());
         assert!(legacy.attachments.is_empty());
+    }
+
+    #[test]
+    fn saved_attachment_snapshots_preserve_unavailable_slots_and_legacy_defaults() {
+        use diesel::{connection::SimpleConnection, prelude::*, PgConnection};
+        let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+            return;
+        };
+        let mut conn = PgConnection::establish(&url).unwrap();
+        conn.test_transaction::<_, AppError, _>(|conn| {
+            conn.batch_execute(
+                "CREATE TEMP TABLE attachments (LIKE public.attachments INCLUDING ALL);
+                 INSERT INTO attachments(id, message_id, kind, external_reference, file_name,
+                    size, width, height, \"order\", deleted_at, created_at) VALUES
+                 (1, 10, 'image/png', 'first', 'first.png', 123, 320, 240, 0, now(), now()),
+                 (2, 10, 'image/jpeg', 'second', 'second.jpg', 456, 640, 480, 1, NULL, now());",
+            )?;
+            let mut source = message_for_save();
+            source.has_attachments = true;
+            let media = media_store("https://media.example");
+            let snapshots = super::load_attachment_snapshots(conn, &media, &source)?;
+            assert_eq!(
+                snapshots
+                    .iter()
+                    .map(|attachment| (attachment.id, attachment.state))
+                    .collect::<Vec<_>>(),
+                [
+                    (1, crate::dto::attachments::AttachmentState::Unavailable),
+                    (2, crate::dto::attachments::AttachmentState::Available)
+                ]
+            );
+            assert_eq!(
+                (snapshots[0].width, snapshots[0].height),
+                (Some(320), Some(240))
+            );
+            let mut row = saved_row();
+            row.snapshot_attachments = serde_json::to_value(&snapshots).unwrap();
+            conn.batch_execute("UPDATE attachments SET deleted_at=now() WHERE id=2;")?;
+            let response = saved_message_row_to_response(row.clone(), true, &media)?;
+            assert_eq!(
+                response.attachments[0].state,
+                crate::dto::attachments::AttachmentState::Unavailable
+            );
+            assert_eq!(
+                response.attachments[1].state,
+                crate::dto::attachments::AttachmentState::Available
+            );
+            for attachment in row.snapshot_attachments.as_array_mut().unwrap() {
+                attachment.as_object_mut().unwrap().remove("state");
+            }
+            let legacy = saved_message_row_to_response(row, true, &media)?;
+            assert!(legacy.attachments.iter().all(|attachment| attachment.state
+                != crate::dto::attachments::AttachmentState::Unavailable));
+            Ok(())
+        });
     }
 
     #[test]

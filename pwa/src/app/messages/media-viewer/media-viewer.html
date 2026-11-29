@@ -1,95 +1,110 @@
-<div class="viewer-controls">
-  @if (media().length > 1) {
-    <span class="counter">{{ index() + 1 }} / {{ media().length }}</span>
-  }
-  <div class="tools">
-    <a class="icon-button" [href]="current().url" [attr.download]="current().fileName" target="_blank" rel="noopener">
-      <ion-icon [icon]="icons.downloadOutline" />
-    </a>
-    @if (current().kind === Kind.Image) {
-      <button class="icon-button" type="button" (click)="toggleZoom()">
-        <ion-icon [icon]="zoom() ? icons.contractOutline : icons.expandOutline" />
-      </button>
+@if (current()) {
+  <div class="viewer-controls">
+    @if (media().length > 1) {
+      <span class="counter">{{ index() + 1 }} / {{ media().length }}</span>
     }
-    @if (canFullscreen) {
-      <button class="icon-button" type="button" (click)="fullscreen()"><ion-icon [icon]="icons.scanOutline" /></button>
-    }
-    <app-modal-button class="close" (pressed)="panels.back()" />
-  </div>
-</div>
-<div class="stage">
-  <div #viewport [appScrollbars]="zoom()" class="viewport" [class.zoom]="zoom()">
-    <div
-      class="canvas"
-      (click)="background($event)"
-      (wheel)="wheel($event)"
-      (pointerdown)="drag($event)"
-      (pointermove)="dragging($event)"
-      (pointerup)="stopDrag()"
-      (pointercancel)="stopDrag()"
-      (lostpointercapture)="stopDrag()"
-      (touchmove)="touchMove($event)"
-      (touchstart)="start($event)"
-      (touchend)="end($event)"
-      (touchcancel)="end($event)">
-      @for (item of [current()]; track item.url) {
-        @if (failed()) {
-          <div class="load-error">
-            <span>
-              {{
-                (item.kind === Kind.Video ? 'messages.media.videoLoadFailed' : 'messages.media.imageLoadFailed')
-                  | transloco
-              }}
-            </span>
-            <a [href]="item.url" target="_blank" rel="noopener">{{ 'messages.media.openOriginal' | transloco }}</a>
-          </div>
-        } @else if (item.kind === Kind.Video) {
-          <video
-            #video
-            [src]="item.url"
-            controls
-            autoplay
-            playsinline
-            preload="metadata"
-            (loadedmetadata)="loading.set(false)"
-            (error)="failed.set(true)"></video>
-        } @else {
-          <img
-            #image
-            [src]="item.url"
-            draggable="false"
-            (dblclick)="toggleZoom($event)"
-            (load)="imageLoaded()"
-            (error)="failed.set(true)" />
+    <div class="tools">
+      @if (current().state !== AttachmentState.unavailable) {
+        <a
+          class="icon-button"
+          [href]="current().url"
+          [attr.download]="current().fileName"
+          target="_blank"
+          rel="noopener">
+          <ion-icon [icon]="icons.downloadOutline" />
+        </a>
+        @if (current().kind === Kind.Image) {
+          <button class="icon-button" type="button" (click)="toggleZoom()">
+            <ion-icon [icon]="zoom() ? icons.contractOutline : icons.expandOutline" />
+          </button>
         }
       }
-    </div>
-  </div>
-  @if (loading() && !failed()) {
-    <ion-spinner class="media-loading" />
-  }
-  @if (media().length > 1) {
-    <button class="icon-button previous" type="button" [disabled]="index() === 0" (click)="move(-1)">
-      <ion-icon [icon]="icons.chevronBackOutline" />
-    </button>
-    <button class="icon-button next" type="button" [disabled]="index() === media().length - 1" (click)="move(1)">
-      <ion-icon [icon]="icons.chevronForwardOutline" />
-    </button>
-  }
-</div>
-@if (media().length > 1) {
-  <div appScrollbars class="gallery-viewport">
-    <div #gallery class="gallery">
-      @for (item of media(); track $index; let index = $index) {
-        <button class="thumbnail" [class.selected]="index === this.index()" type="button" (click)="select(index)">
-          @if (item.kind === Kind.Video) {
-            <video [src]="item.url" muted playsinline preload="metadata"></video>
-            <ion-icon [icon]="icons.play" />
-          } @else {
-            <img [src]="item.url" loading="lazy" draggable="false" />
-          }
+      @if (canFullscreen) {
+        <button class="icon-button" type="button" (click)="fullscreen()">
+          <ion-icon [icon]="icons.scanOutline" />
         </button>
       }
+      <app-modal-button class="close" (pressed)="panels.back()" />
     </div>
   </div>
+  <div class="stage">
+    <div #viewport [appScrollbars]="zoom()" class="viewport" [class.zoom]="zoom()">
+      <div
+        class="canvas"
+        (click)="background($event)"
+        (wheel)="wheel($event)"
+        (pointerdown)="drag($event)"
+        (pointermove)="dragging($event)"
+        (pointerup)="stopDrag()"
+        (pointercancel)="stopDrag()"
+        (lostpointercapture)="stopDrag()"
+        (touchmove)="touchMove($event)"
+        (touchstart)="start($event)"
+        (touchend)="end($event)"
+        (touchcancel)="end($event)">
+        @for (item of [current()]; track item.url) {
+          @if (item.state === AttachmentState.unavailable) {
+            <div class="load-error">{{ 'messages.media.unavailable' | transloco }}</div>
+          } @else if (failed()) {
+            <div class="load-error">
+              <span>
+                {{
+                  (item.kind === Kind.Video ? 'messages.media.videoLoadFailed' : 'messages.media.imageLoadFailed')
+                    | transloco
+                }}
+              </span>
+              <a [href]="item.url" target="_blank" rel="noopener">{{ 'messages.media.openOriginal' | transloco }}</a>
+            </div>
+          } @else if (item.kind === Kind.Video) {
+            <video
+              #video
+              [src]="item.url"
+              controls
+              autoplay
+              playsinline
+              preload="metadata"
+              (loadedmetadata)="loading.set(false)"
+              (error)="failed.set(true)"></video>
+          } @else {
+            <img
+              #image
+              [src]="item.url"
+              draggable="false"
+              (dblclick)="toggleZoom($event)"
+              (load)="imageLoaded()"
+              (error)="failed.set(true)" />
+          }
+        }
+      </div>
+    </div>
+    @if (current().state !== AttachmentState.unavailable && loading() && !failed()) {
+      <ion-spinner class="media-loading" />
+    }
+    @if (media().length > 1) {
+      <button class="icon-button previous" type="button" [disabled]="index() === 0" (click)="move(-1)">
+        <ion-icon [icon]="icons.chevronBackOutline" />
+      </button>
+      <button class="icon-button next" type="button" [disabled]="index() === media().length - 1" (click)="move(1)">
+        <ion-icon [icon]="icons.chevronForwardOutline" />
+      </button>
+    }
+  </div>
+  @if (media().length > 1) {
+    <div appScrollbars class="gallery-viewport">
+      <div #gallery class="gallery">
+        @for (item of media(); track $index; let index = $index) {
+          <button class="thumbnail" [class.selected]="index === this.index()" type="button" (click)="select(index)">
+            @if (item.state === AttachmentState.unavailable) {
+              <span class="thumbnail-unavailable">{{ 'messages.media.unavailable' | transloco }}</span>
+            } @else if (item.kind === Kind.Video) {
+              <video [src]="item.url" muted playsinline preload="metadata"></video>
+              <ion-icon [icon]="icons.play" />
+            } @else {
+              <img [src]="item.url" loading="lazy" draggable="false" />
+            }
+          </button>
+        }
+      </div>
+    </div>
+  }
 }

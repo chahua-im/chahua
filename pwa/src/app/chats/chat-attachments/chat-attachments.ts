@@ -14,7 +14,12 @@ import {
 } from '@ionic/angular';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
-import { ChatAttachmentKindFilter, type ChatAttachmentResponse, type SnowflakeID } from '../../../generated/models';
+import {
+  AttachmentState,
+  ChatAttachmentKindFilter,
+  type ChatAttachmentResponse,
+  type SnowflakeID,
+} from '../../../generated/models';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
 import { mediaKind, MediaKind } from '../../messages/message-attachments/media-kind';
@@ -111,14 +116,21 @@ export class ChatAttachments {
       if (this.destroy.destroyed || this.chatId() !== chatId || this.kind() !== kind) return;
       const media = message.attachments
         .map((attachment) => ({ ...attachment, kind: mediaKind(attachment.kind) }))
-        .filter((item) => item.kind === MediaKind.Image || item.kind === MediaKind.Video);
-      // A stale media summary can outlive a recalled message; its original file still opens.
-      if (!media.length) media.push({ ...item, kind: mediaKind(item.kind) });
-      await openMediaViewer(
-        this.router,
-        media,
-        media.findIndex((attachment) => attachment.id === item.id),
-      );
+        .filter((attachment) => attachment.kind === MediaKind.Image || attachment.kind === MediaKind.Video);
+      const initial = media.findIndex((attachment) => attachment.id === item.id);
+      if (
+        message.attachments.some(
+          (attachment) => attachment.id === item.id && attachment.state === AttachmentState.unavailable,
+        )
+      ) {
+        this.items.update((items) => items.filter((attachment) => attachment.id !== item.id));
+      } else if (message.isDeleted) {
+        await openMediaViewer(this.router, [{ ...item, kind: mediaKind(item.kind) }], 0);
+      } else if (initial < 0) {
+        this.items.update((items) => items.filter((attachment) => attachment.id !== item.id));
+      } else {
+        await openMediaViewer(this.router, media, initial);
+      }
     } catch {
       if (!this.destroy.destroyed && this.chatId() === chatId && this.kind() === kind) this.openFailed.set(true);
     } finally {

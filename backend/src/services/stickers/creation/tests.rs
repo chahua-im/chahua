@@ -429,6 +429,8 @@ fn source_requires_membership_and_one_published_image_without_text() {
         "UPDATE attachments SET size = 10485761",
         "INSERT INTO attachments(id, message_id, kind, external_reference, size, created_at)
          VALUES (201, 100, 'image/png', 'second.png', 10, NOW())",
+        "INSERT INTO attachments(id, message_id, kind, external_reference, size, created_at, deleted_at)
+         VALUES (201, 100, 'image/png', 'unavailable.png', 10, NOW(), NOW())",
     ] {
         conn.test_transaction::<(), AppError, _>(|conn| {
             conn.batch_execute(mutation).unwrap();

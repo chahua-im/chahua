@@ -185,13 +185,21 @@ pub(super) async fn capture_single_forward(
     let source_attachments = if source.has_attachments {
         attachments::table
             .filter(attachments::message_id.eq(source.id))
-            .filter(attachments::deleted_at.is_null())
             .order((attachments::order.asc(), attachments::id.asc()))
             .select(Attachment::as_select())
+            .for_share()
             .load::<Attachment>(conn)?
     } else {
         Vec::new()
     };
+    if source_attachments
+        .iter()
+        .any(|attachment| attachment.deleted_at.is_some())
+    {
+        return Err(AppError::BadRequest(
+            "Messages with unavailable attachments cannot be forwarded",
+        ));
+    }
     let mut copies = source_attachments;
     for row in &mut copies {
         row.id = ids::next_id(deps.id_gen).await.map_err(|error| {
@@ -781,6 +789,43 @@ mod tests {
             client_generated_id: "single-forward-retry-test".into(),
             thread_id: None,
         };
+        assert!(matches!(
+            prepare_single_forward(
+                &mut conn,
+                deps,
+                76000,
+                -76000,
+                GroupKind::Group,
+                -76001,
+                &body,
+            )
+            .await,
+            Err(AppError::BadRequest(
+                "Messages with unavailable attachments cannot be forwarded"
+            ))
+        ));
+        let source = messages::table
+            .find(-76001_i64)
+            .select(Message::as_select())
+            .first::<Message>(&mut conn)
+            .unwrap();
+        assert!(matches!(
+            crate::services::messages::capture_forwarded_bundle_items(
+                &mut conn,
+                super::super::forwarding::ForwardSources {
+                    selected: vec![source],
+                    external_replies: Vec::new(),
+                },
+                |_, _| true,
+            ),
+            Err(AppError::BadRequest(
+                "Messages with unavailable attachments cannot be forwarded"
+            ))
+        ));
+        // Removing a tombstone from the source permits forwarding the remaining
+        // available attachments, without resurrecting the removed upload.
+        conn.batch_execute("UPDATE attachments SET message_id=NULL WHERE id=-76004;")
+            .unwrap();
         let PreparedSingleForward::New(prepared) = prepare_single_forward(
             &mut conn,
             deps,

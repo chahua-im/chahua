@@ -1,3 +1,4 @@
+import { AttachmentState } from '../../../generated/models';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { ChatAttachmentKindFilter } from '../../../generated/models';
@@ -78,6 +79,24 @@ describe('ChatAttachments media viewer', () => {
     );
     expect(fixture.componentInstance['opening']()).toBeUndefined();
   });
+  it('preserves unavailable siblings and the clicked item index in the viewer album', async () => {
+    const fixture = await open();
+    const operation = fixture.componentInstance['view'](fixture.componentInstance['items']()[0]);
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id }).flush({
+      ...wireMessage,
+      attachments: [{ ...photo, state: AttachmentState.unavailable }, second],
+    });
+    await operation;
+    expect(create).toHaveBeenCalledWith(['/media'], {
+      state: {
+        media: [
+          expect.objectContaining({ url: photo.url, state: AttachmentState.unavailable }),
+          expect.objectContaining({ url: second.url }),
+        ],
+        initial: 1,
+      },
+    });
+  });
   it('offers a retry on the clicked tile if its message cannot be read', async () => {
     const fixture = await open();
     const item = fixture.componentInstance['items']()[0];
@@ -95,6 +114,42 @@ describe('ChatAttachments media viewer', () => {
     expect(create).toHaveBeenCalledOnce();
     expect(fixture.componentInstance['openFailed']()).toBe(false);
   });
+  it('does not fall back to a cached URL when the fetched attachment is unavailable', async () => {
+    const fixture = await open();
+    const operation = fixture.componentInstance['view'](fixture.componentInstance['items']()[0]);
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id }).flush({
+      ...wireMessage,
+      attachments: [{ ...second, state: AttachmentState.unavailable }, photo],
+    });
+    await operation;
+    expect(create).not.toHaveBeenCalled();
+    expect(fixture.componentInstance['items']().some((item) => item.url === second.url)).toBe(false);
+  });
+  it('opens the cached attachment when the message was recalled', async () => {
+    const fixture = await open();
+    const operation = fixture.componentInstance['view'](fixture.componentInstance['items']()[0]);
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id }).flush({
+      ...wireMessage,
+      isDeleted: true,
+      attachments: [],
+    });
+    await operation;
+    expect(create).toHaveBeenCalledWith(['/media'], {
+      state: { media: [expect.objectContaining({ url: second.url })], initial: 0 },
+    });
+  });
+  it('never opens an unavailable attachment even on a recalled message', async () => {
+    const fixture = await open();
+    const operation = fixture.componentInstance['view'](fixture.componentInstance['items']()[0]);
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id }).flush({
+      ...wireMessage,
+      isDeleted: true,
+      attachments: [{ ...second, state: AttachmentState.unavailable }],
+    });
+    await operation;
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('does not navigate from a stale attachment after switching media tabs', async () => {
     const fixture = await open();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);

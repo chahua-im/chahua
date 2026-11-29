@@ -2,7 +2,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    dto::{link_previews::MessageMetadataResponse, messages::MentionInfo, users::UserGroupTagInfo},
+    dto::{
+        attachments::AttachmentState, link_previews::MessageMetadataResponse,
+        messages::MentionInfo, users::UserGroupTagInfo,
+    },
     models::MessageType,
 };
 
@@ -14,6 +17,8 @@ pub struct SavedAttachmentSnapshot {
     pub id: i64,
     pub external_reference: String,
     pub url: String,
+    #[serde(default)]
+    pub state: AttachmentState,
     pub kind: String,
     pub size: i64,
     pub file_name: String,

@@ -1,3 +1,4 @@
+import { AttachmentState } from '../../../generated/models';
 import { LinkPreviewStatus, SystemMessageKind } from '../../../generated/models';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TranslocoService } from '@jsverse/transloco';
@@ -326,6 +327,18 @@ describe('MessagePreview', () => {
     expect(fixture.nativeElement.classList.contains('action')).toBe(false);
     expect(render({ isDeleted: true })).toBe('消息已删除');
     expect(fixture.nativeElement.classList.contains('action')).toBe(true);
+  });
+  it('uses generic attachment labels regardless of attachment availability', () => {
+    const attachment = {
+      id: testMessage.id,
+      kind: 'image/jpeg',
+      url: '/gone',
+      size: 1,
+      fileName: 'photo',
+      state: AttachmentState.unavailable,
+    };
+    expect(render({ message: undefined, attachments: [attachment] })).toBe('[图片]');
+    expect(render({ message: '图片说明', attachments: [attachment] })).toContain('图片说明');
   });
   it('keeps attachment types alongside a caption and resolves mentions in the caption', () => {
     const attachment = { id: testMessage.id, url: '/local-media', size: 1, fileName: '附件' };

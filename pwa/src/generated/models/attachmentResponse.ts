@@ -5,6 +5,7 @@
  * Real-time chat application backend API supporting groups, messaging, threads, stickers, invites, and push notifications.
  * OpenAPI spec version: 0.1.0
  */
+import type { AttachmentState } from './attachmentState';
 import type { SnowflakeID } from './snowflakeID';
 
 export interface AttachmentResponse {
@@ -13,6 +14,7 @@ export interface AttachmentResponse {
   id: SnowflakeID;
   kind: string;
   size: number;
+  state?: AttachmentState;
   url: string;
   width?: number;
 }

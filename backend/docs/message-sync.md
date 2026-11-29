@@ -44,6 +44,25 @@ PostgreSQL triggers capture every writer, including an older backend binary
 after rollback. At commit, the triggers allocate one log position per changed
 chat per transaction. The main timeline and threads share the chat's log.
 
+On the next read, a soft-deleted live attachment retains its metadata, required
+URL, dimensions and album position, and has `state: "unavailable"`; available
+attachments emit `"available"`. Reply and list previews expose only attachment
+kind. Missing state in older payloads decodes as `"available"`. A deleted
+message still redacts every attachment. Attachment browsing remains available-only.
+
+Attachment expiration alone does not produce a message-sync update or invalidate
+cached messages. A client with an older cached URL may receive a 404. When a
+read reports an attachment unavailable, message bubbles and the media viewer
+should render a placeholder instead of offering media actions.
+
+Saved and forwarded snapshots have independent lifecycles; reading them never
+looks up the source attachment's current availability. Saving a new snapshot
+preserves unavailable slots. Creating a new single or merged forward from a
+live message with an unavailable attachment fails with a bad-request error
+rather than dropping or reviving it. An edit may retain an unavailable
+attachment already linked to that message, but cannot reattach one after
+removal or attach a deleted upload.
+
 The log retains changes for 72 hours by default. Set `[message_sync].retention_hours`
 or override it with `MESSAGE_SYNC_RETENTION_HOURS`. Replay returns `tooLarge`
 above 1,024 positions or 1,024 distinct message IDs in one chat.

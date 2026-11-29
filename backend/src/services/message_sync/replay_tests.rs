@@ -169,3 +169,66 @@ async fn replay_distinguishes_cursor_fences_and_retention_boundaries() {
         Ok(())
     });
 }
+
+#[tokio::test]
+async fn edits_retain_linked_tombstones_but_never_reattach_deleted_uploads() {
+    use crate::{
+        dto::messages::UpdateMessageBody,
+        services::{
+            api::chats::messages::{patch_message, PatchMessageDeps},
+            link_previews::LinkPreviewService,
+            ws_registry::ConnectionRegistry,
+        },
+    };
+    let Some(service) = service().await else {
+        return;
+    };
+    let config = AppConfig::from_env(ConfigFile::from_env());
+    let registry = Arc::new(ConnectionRegistry::new(Metrics::new().ws.clone()));
+    let previews = LinkPreviewService::start(
+        service.pool.clone(),
+        service.media.clone(),
+        service.avatars.clone(),
+        registry.clone(),
+        config.link_previews,
+    );
+    let mut conn = service.pool.get().unwrap();
+    conn.test_transaction::<_, crate::errors::AppError, _>(|conn| {
+        setup(conn)?;
+        conn.batch_execute(
+            "INSERT INTO messages(id, message_type, client_generated_id, sender_uid,
+                chat_id, created_at, has_attachments, message)
+             VALUES (9876750001, 'text', 'edit-unavailable', 4000305, 9876750000, now(), true, 'before');
+             INSERT INTO attachments(id, message_id, uploader_uid, kind, external_reference,
+                \"order\", deleted_at, size, file_name, created_at) VALUES
+             (9876750011, 9876750001, 4000305, 'image/png', 'gone', 0, now(), 12, 'gone.png', now()),
+             (9876750012, NULL, 4000305, 'image/png', 'new', 0, NULL, 12, 'new.png', now()),
+             (9876750013, NULL, 4000305, 'image/png', 'deleted-upload', 0, now(), 12, 'deleted.png', now());",
+        )?;
+        let edit = |conn: &mut diesel::PgConnection, ids: Vec<String>| {
+            futures::executor::block_on(patch_message(
+                AUTHOR, CHAT, CHAT + 1,
+                UpdateMessageBody { message: "edited caption".into(), attachment_ids: ids, metadata: None },
+                conn, PatchMessageDeps {
+                    restricted_user_group_ids: &[], media: &service.media, avatars: &service.avatars,
+                    ws_registry: &registry, message_search: &None, link_previews: &previews,
+                },
+            ))
+        };
+        let response = edit(conn, vec![(CHAT + 11).to_string(), (CHAT + 12).to_string()])?;
+        assert_eq!(response.attachments.len(), 2);
+        assert_eq!(response.attachments[0].state, crate::dto::attachments::AttachmentState::Unavailable);
+        assert_eq!(response.attachments[1].state, crate::dto::attachments::AttachmentState::Available);
+        assert!(response.is_edited);
+        assert!(edit(conn, vec![(CHAT + 13).to_string()]).is_err());
+        let response = edit(conn, vec![(CHAT + 12).to_string()])?;
+        assert_eq!(response.attachments.len(), 1);
+        assert!(edit(conn, vec![(CHAT + 11).to_string(), (CHAT + 12).to_string()]).is_err());
+        use crate::schema::attachments;
+        let removed = attachments::table.find(CHAT + 11)
+            .select((attachments::message_id, attachments::deleted_at))
+            .first::<(Option<i64>, Option<chrono::DateTime<chrono::Utc>>)>(conn)?;
+        assert!(removed.0.is_none() && removed.1.is_some());
+        Ok(())
+    });
+}

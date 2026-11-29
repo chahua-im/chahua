@@ -1,3 +1,4 @@
+import { AttachmentState } from '../../../generated/models';
 import { TestBed } from '@angular/core/testing';
 import { LinkPreviewStatus, MessageType, type SavedMessageResponse } from '../../../generated/models';
 import { encodeId } from '../../api/snowflake-id';
@@ -41,6 +42,31 @@ describe('savedMessageContent rendered by Message', () => {
     fixture.detectChanges();
     return fixture;
   }
+  it('renders saved attachment tombstones without resource elements or download links', async () => {
+    const fixture = await render({
+      ...snapshot,
+      message: undefined,
+      attachments: [
+        {
+          id: encodeId('300'),
+          externalReference: 'saved.jpg',
+          order: 0,
+          kind: 'image/jpeg',
+          url: '/unavailable-saved.jpg',
+          fileName: 'saved.jpg',
+          size: 100,
+          width: 1200,
+          height: 800,
+          state: AttachmentState.unavailable,
+        },
+      ],
+    });
+    const attachments: HTMLElement = fixture.nativeElement.querySelector('app-message-attachments');
+    expect(attachments.textContent).toContain('附件已不可用');
+    expect(attachments.querySelector('img, video, audio, a[href]')).toBeNull();
+    expect(attachments.querySelector('.media-frame')).not.toBeNull();
+    fixture.destroy();
+  });
 
   it('maps saved preview metadata without consulting the original message', () => {
     const metadata = {

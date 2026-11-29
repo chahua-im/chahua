@@ -105,13 +105,12 @@ fn load_message_image(
         // The message_id index bounds the lookup; two rows suffice to reject an album.
         let mut rows = attachments::table
             .filter(attachments::message_id.eq(message_id))
-            .filter(attachments::deleted_at.is_null())
             .order(attachments::id.asc())
             .limit(2)
             .select(Attachment::as_select())
             .for_share()
             .load::<Attachment>(conn)?;
-        if rows.len() != 1 || !rows[0].kind.starts_with("image/") {
+        if rows.len() != 1 || rows[0].deleted_at.is_some() || !rows[0].kind.starts_with("image/") {
             return Err(AppError::BadRequest(
                 "Message must contain only one image and no text",
             ));

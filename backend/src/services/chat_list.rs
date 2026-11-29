@@ -199,7 +199,7 @@ mod tests {
             assert_eq!(text.mentions.iter().map(|mention| (mention.uid, mention.username.as_deref())).collect::<Vec<_>>(),
                        [(987665901, Some("preview-mention"))]);
             assert_eq!(text.attachments.iter().map(|attachment| attachment.kind.as_str()).collect::<Vec<_>>(),
-                       ["image/jpeg", "image/png"]);
+                       ["image/jpeg", "image/gif", "image/png"]);
             let sticker = &previews[&11];
             assert_eq!(sticker.sticker.as_ref().unwrap().emoji, "🙂");
             assert!(sticker.forwarded_from_name.is_none());

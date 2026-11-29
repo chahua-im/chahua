@@ -171,6 +171,10 @@
 .audio-frame app-voice-player {
   width: 100%;
 }
+.audio-frame .unavailable {
+  padding-inline: 12px;
+  font-size: var(--app-font-caption);
+}
 // The clock text sits on the player's own time line, clear of the bottom-aligned bars.
 .audio-frame .media-time {
   bottom: 2px;

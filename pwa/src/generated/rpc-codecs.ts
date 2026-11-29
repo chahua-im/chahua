@@ -196,6 +196,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   AttachmentResponse: {
     id: 1,
+    state: 'AttachmentState',
   },
   AttachmentsCreateUploadUrlParams: {
     purpose: 'AttachmentUploadPurpose',
@@ -1059,6 +1060,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   SavedAttachmentSnapshot: {
     id: 1,
+    state: 'AttachmentState',
   },
   SavedChatSnapshot: {
     id: 1,

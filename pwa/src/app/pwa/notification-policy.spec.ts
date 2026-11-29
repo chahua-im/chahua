@@ -1,3 +1,4 @@
+import { AttachmentState } from '../../generated/models';
 import { GroupKind, MessageType } from '../../generated/models';
 import { encodeId } from '../api/snowflake-id';
 import { testMessage, testUser } from '../api/testing';
@@ -118,6 +119,20 @@ describe('notification policy', () => {
   it('describes an invitation without exposing the protocol code and preserves ordinary captions', () => {
     expect(notificationText({ ...message, messageType: MessageType.invite, message: 'abcdefghij' }, t)).toBe('[邀请]');
     expect(notificationText({ ...message, messageType: MessageType.file, message: '文件说明' }, t)).toBe('文件说明');
+  });
+  it('uses the generic media label regardless of attachment availability', () => {
+    const attachments = [
+      {
+        id: message.id,
+        kind: 'image/jpeg',
+        url: '/gone',
+        fileName: 'gone.jpg',
+        size: 1,
+        state: AttachmentState.unavailable,
+      },
+    ];
+    expect(notificationText({ ...message, message: '', attachments }, t)).toBe('[图片]');
+    expect(notificationText({ ...message, message: '说明', attachments }, t)).toBe('说明');
   });
   it('expands mentions and describes media when the system notification has no text', () => {
     expect(notificationText({ ...mention, message: '你好 @[uid:1]' }, t)).toBe('你好 @我');
