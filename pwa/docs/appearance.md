@@ -94,7 +94,7 @@ iOS 根布局保留 Ionic 默认 body 样式，不根据 VisualViewport 的 resi
 - 布局对照基准固定到上述 commit；`telegram-album-fixtures.json` 的标准坐标由 `scripts/telegram-album-reference.py` 从该版本 Java 原始表达式生成，测试逐项精确比较行列、整数宽度及 float 高度，不以移植实现自身生成期望值。
 - 发送气泡保留应用蓝色与白色文字。媒体预览从顶部开始，按钮悬浮，底部为同消息 gallery。媒体查看器弹层打开和关闭均使用 180ms 淡入淡出，画布与背景同步变化，不做位移或缩放。
 - 媒体查看器以图片实际缩放尺寸扩展滚动区域，未超出视口的轴居中，不同比例的留白不随倍率扩展。高宽比至少 3 的图片使用适宽阅读尺寸，宽高比至少 3 的图片使用适高阅读尺寸；其他图片的阅读尺寸取原始尺寸与初始显示尺寸两倍中的较大者。
-- 背景色与 main 对齐：会话消息区与完整置顶列表使用 Ionic 默认页面背景（浅色 #fff、深色 #000），接收气泡用 `--ion-background-color-step-100`（浅色 #f0f0f0、深色 #1a1a1a），发送气泡用 `--ion-color-primary`；创建/加入/加好友页（StartChat）、收藏页与资料类页面一样通过 IonContent 的 `color="light"` 设置背景。
+- 会话消息区与完整置顶列表使用全局页面背景（浅色 `#f5f5f5`、深色 `#000`）。接收气泡用 `--ion-background-color-step-100`（浅色 #f0f0f0、深色 #1a1a1a），发送气泡用 `--ion-color-primary`。创建/加入/加好友页（StartChat）、收藏页与资料类页面一样通过 IonContent 的 `color="light"` 设置背景。
 
 引用形状、气泡内边距和消息分组参考 [TG iOS 引用布局](https://github.com/TelegramMessenger/Telegram-iOS/blob/6ad963e5b62d354da79040f388ae2b9132fb17b8/submodules/TelegramUI/Components/Chat/ChatMessageReplyInfoNode/Sources/ChatMessageReplyInfoNode.swift)与[消息布局常量](https://github.com/TelegramMessenger/Telegram-iOS/blob/6ad963e5b62d354da79040f388ae2b9132fb17b8/submodules/TelegramUI/Components/Chat/ChatMessageItemCommon/Sources/ChatMessageItemCommon.swift)。参数表达应用的外观选择，不意味着在所有主题和系统字体设置下与 TG 逐像素一致。
 

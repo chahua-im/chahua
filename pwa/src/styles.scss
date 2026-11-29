@@ -13,6 +13,11 @@
 
 @import '@ionic/angular/css/palettes/dark.class.css';
 
+:root:not(.ion-palette-dark) {
+  --ion-background-color: #f5f5f5;
+  --ion-background-color-rgb: 245, 245, 245;
+}
+
 :root {
   --app-sidebar-width: 360px;
   --app-conversation-background: var(--ion-background-color, #fff);
