@@ -116,17 +116,14 @@ export class Connection {
     return repeated;
   }
 
-  redactKnownRecallPreview(preview: MessagePreview): MessagePreview;
-  redactKnownRecallPreview(preview: MessagePreview | undefined): MessagePreview | undefined;
-  redactKnownRecallPreview(preview: MessagePreview | undefined): MessagePreview | undefined {
+  redactKnownRecallPreview(preview: MessagePreview | undefined) {
     return redactRecalledPreview(preview, this.recalledIds);
   }
 
-  /** Reconcile a delayed snapshot with recalls already confirmed for this account. */
+  /** Redact recalls already delivered to this connection from an incoming snapshot. */
   redactKnownRecalls(message: MessageResponse): MessageResponse {
-    return !message.isDeleted && this.recalledIds.has(message.id)
-      ? redactDeletedMessage(message)
-      : redactRecalledCitations(message, this.recalledIds);
+    if (!message.isDeleted && this.recalledIds.has(message.id)) return redactDeletedMessage(message);
+    return redactRecalledCitations(message, this.recalledIds);
   }
 
   /** Replaces this connection's server-side presence watch scope when authenticated. */

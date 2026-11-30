@@ -52,7 +52,7 @@
       <div class="target-name">
         <strong>{{ target().name }}</strong>
         @if (target().preview; as preview) {
-          <app-message-preview [message]="preview" [chatId]="target().chatId" />
+          <app-message-preview [message]="preview" />
         }
       </div>
       <div class="target-actions">

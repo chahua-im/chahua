@@ -24,6 +24,7 @@ import {
   redactRemovedMessage,
   replaceEditedMessage,
   replaceMessageCitation,
+  replacePinTarget,
   toMessagePreview,
   type MessageChange,
 } from '../messages/message-change';
@@ -133,7 +134,11 @@ export class ConversationStore {
     this.sync.resets$.pipe(takeUntilDestroyed()).subscribe((reset) => this.receiveReset(reset));
     this.sync.accountResets$.pipe(takeUntilDestroyed()).subscribe(() => this.reset());
     this.realtime.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
-      if (reason === ResyncReason.Connected && !this.sync.active()) this.alignedGeneration = undefined;
+      if (reason === ResyncReason.Connected && !this.sync.active()) {
+        this.alignedGeneration = undefined;
+        // Legacy connections cannot replay edits that happened while disconnected.
+        if (this.items().some((row) => row.pinTargetPreview)) this.needsWindow = true;
+      }
     });
     this.realtime.events$.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event.type === ServerWsMessageType.threadUpdate && !this.sync.active()) this.updateThread(event.payload);
@@ -556,7 +561,11 @@ export class ConversationStore {
       case ServerWsMessageType.messageDeleted: {
         const message =
           event.type === ServerWsMessageType.messageDeleted ? { ...event.payload, isDeleted: true } : event.payload;
-        if (!this.accepts(message)) break;
+        if (!this.accepts(message)) {
+          // A chat-wide pin may point into a thread whose messages are outside this timeline.
+          if (this.context?.chatId === message.chatId) this.patchPage(messageChangePatch(event));
+          break;
+        }
         if (event.type === ServerWsMessageType.messageDeleted && event.fromRecallRpc) {
           this.deletedIds.add(message.id);
           this.patch(message.id, messageChangePatch(event));
@@ -613,9 +622,11 @@ export class ConversationStore {
     if (message.isDeleted) {
       this.deletedIds.add(message.id);
       message = redactDeletedMessage(message);
-    } else this.editedPreviews.set(message.id, toMessagePreview(message));
+    }
+    const preview = message.isDeleted ? undefined : toMessagePreview(message);
+    if (preview) this.editedPreviews.set(message.id, preview);
     const known = this.items().find((item) => item.id === message.id);
-    this.patch(message.id, (current) => replaceEditedMessage(known ?? current, message));
+    this.patch(message.id, (current) => replaceEditedMessage(known ?? current, message), preview);
     if (restoreToTimeline && (!known || this.loading())) this.receive(message);
   }
 
@@ -641,10 +652,13 @@ export class ConversationStore {
     }));
   }
 
-  private patch(messageId: SnowflakeID, update: MessageUpdate) {
+  private patch(messageId: SnowflakeID, update: MessageUpdate, pinTarget?: MessagePreview) {
     // A response already in flight may contain the pre-event snapshot, including messages not loaded yet.
     if (this.loading() || this.paging()) this.queuePatch(messageId, update);
-    this.patchPage((message) => this.refreshCitation(message.id === messageId ? update(message) : message));
+    this.patchPage((message) => {
+      const updated = this.refreshCitation(message.id === messageId ? update(message) : message);
+      return pinTarget ? replacePinTarget(updated, pinTarget) : updated;
+    });
   }
 
   private queuePatch(messageId: SnowflakeID, update: MessageUpdate) {
@@ -780,6 +794,12 @@ export class ConversationStore {
       if (this.loading()) return;
       const window = this.syncWindow(true);
       if (!(await this.open(window?.around, false, this.hideMembershipMessages, window))) return;
+      // A fresh tail covers the disconnect. An arrival during the read can leave a newer edge.
+      if (window?.around == null && this.page()?.newerCursor) {
+        this.retryNewer = true;
+        await this.load(PageDirection.Newer);
+      }
+      return;
     }
     this.needsResync = true;
     if (this.retryNewer) {

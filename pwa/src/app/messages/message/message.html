@@ -8,8 +8,7 @@
     <app-message-preview
       [class.pin-notice]="isPinNotice(message().systemKind)"
       [message]="message()"
-      [interactive]="canInteract()"
-      [freezePinTarget]="record()"></app-message-preview>
+      [interactive]="canInteract()"></app-message-preview>
   </p>
 } @else {
   @if (selecting()) {

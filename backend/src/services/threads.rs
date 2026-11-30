@@ -1141,42 +1141,46 @@ pub fn enrich_thread_list(
         (kind_map, preview_map)
     };
 
+    let mut pin_targets = super::message_previews::load_pin_targets(
+        conn,
+        root_messages.iter().chain(&latest_reply_rows),
+    )?;
+
     // 7. Build latest reply map
     let mut latest_reply_map: HashMap<i64, MessagePreview> = HashMap::new();
     for lr in latest_reply_rows {
         let Some(thread_root_id) = lr.reply_root_id else {
             continue;
         };
-        latest_reply_map.insert(
-            thread_root_id,
-            build_message_preview(
-                MessagePreviewInput {
-                    metadata: lr
-                        .metadata
-                        .as_ref()
-                        .and_then(super::link_previews::preview_metadata),
-                    system_kind: lr.system_kind,
-                    forwarded_from_name: forward_origins.name_for(&lr, &user_profiles),
-                    id: lr.id,
-                    client_generated_id: lr.client_generated_id,
-                    created_at: lr.created_at,
-                    sender: make_sender(lr.sender_uid),
-                    message: lr.message,
-                    message_type: lr.message_type,
-                    sticker_id: lr.sticker_id,
-                    attachments: attachment_preview_all_map
-                        .get(&lr.id)
-                        .cloned()
-                        .unwrap_or_default(),
-                    deleted_at: None,
-                    mention_source: None,
-                    mention_uids: mention_uids_per_reply.get(&lr.id).cloned(),
-                },
-                &sticker_emoji_map,
-                &user_avatars,
-                &user_profiles,
-            ),
+        let mut preview = build_message_preview(
+            MessagePreviewInput {
+                metadata: lr
+                    .metadata
+                    .as_ref()
+                    .and_then(super::link_previews::preview_metadata),
+                system_kind: lr.system_kind,
+                forwarded_from_name: forward_origins.name_for(&lr, &user_profiles),
+                id: lr.id,
+                client_generated_id: lr.client_generated_id,
+                created_at: lr.created_at,
+                sender: make_sender(lr.sender_uid),
+                message: lr.message,
+                message_type: lr.message_type,
+                sticker_id: lr.sticker_id,
+                attachments: attachment_preview_all_map
+                    .get(&lr.id)
+                    .cloned()
+                    .unwrap_or_default(),
+                deleted_at: None,
+                mention_source: None,
+                mention_uids: mention_uids_per_reply.get(&lr.id).cloned(),
+            },
+            &sticker_emoji_map,
+            &user_avatars,
+            &user_profiles,
         );
+        preview.pin_target_preview = pin_targets.remove(&lr.id).map(Box::new);
+        latest_reply_map.insert(thread_root_id, preview);
     }
 
     // 7. Assemble final response
@@ -1195,7 +1199,7 @@ pub fn enrich_thread_list(
         .into_iter()
         .filter_map(|row| {
             let root_msg = root_msg_map.get(&row.thread_root_id)?;
-            let root_preview = build_message_preview(
+            let mut root_preview = build_message_preview(
                 MessagePreviewInput {
                     metadata: root_msg
                         .metadata
@@ -1226,6 +1230,7 @@ pub fn enrich_thread_list(
                 &user_avatars,
                 &user_profiles,
             );
+            root_preview.pin_target_preview = pin_targets.remove(&root_msg.id).map(Box::new);
             Some(ThreadListItem {
                 chat_id: row.chat_id,
                 chat_kind: row.chat_kind,

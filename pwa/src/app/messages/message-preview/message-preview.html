@@ -43,7 +43,7 @@
           <ng-container>{{ system.target }}</ng-container>
         }
       } @else {
-        @let preview = pinTarget() | async;
+        @let preview = message().pinTargetPreview;
         <ng-template #targetLabel>
           @if (preview) {
             <app-message-preview [message]="preview" [emptyText]="'messages.preview.system.message' | transloco" />

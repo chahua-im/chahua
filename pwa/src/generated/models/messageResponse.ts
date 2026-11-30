@@ -42,6 +42,8 @@ export interface MessageResponse {
   message?: string;
   messageType: MessageType;
   metadata?: MessageMetadataResponse;
+  /** Current target of a pin or unpin notice, expanded one level. */
+  pinTargetPreview?: MessagePreview;
   reactions: ReactionSummary[];
   replyRootId?: SnowflakeID;
   replyToMessage?: MessagePreview;

@@ -12,7 +12,7 @@
           <div class="conversation-name">
             @if (threadId()) {
               @if (threadRoot(); as root) {
-                <app-message-preview [message]="root" [chatId]="id()" />
+                <app-message-preview [message]="root" />
               } @else {
                 {{ 'conversation.thread' | transloco }}
               }

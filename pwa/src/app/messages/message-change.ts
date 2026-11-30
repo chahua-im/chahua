@@ -56,6 +56,7 @@ export function redactDeletedMessage(message: MessageResponse): MessageResponse 
   return {
     ...message,
     isDeleted: true,
+    pinTargetPreview: undefined,
     forwardedFrom: undefined,
     canJumpToOriginalReply: undefined,
     forwardedPreview: undefined,
@@ -93,6 +94,7 @@ function redactDeletedPreview<T extends ReplyPreview>(quote: T): T {
   return {
     ...quote,
     isDeleted: true,
+    pinTargetPreview: undefined,
     message: undefined,
     metadata: undefined,
     systemLinks: undefined,
@@ -113,17 +115,35 @@ export function redactRecalledReply<T extends { replyToMessage?: ReplyPreview }>
 }
 
 export function redactRecalledPreview<T extends ReplyPreview>(quote: T | undefined, recalledIds: MessageIdLookup) {
-  return quote && !quote.isDeleted && recalledIds.has(quote.id) ? redactDeletedPreview(quote) : quote;
+  if (!quote || quote.isDeleted) return quote;
+  return recalledIds.has(quote.id) ? redactDeletedPreview(quote) : redactPinTarget(quote, recalledIds);
 }
 
 export function redactRecalledCitations(message: MessageResponse, recalledIds: MessageIdLookup): MessageResponse {
   if (!recalledIds.size) return message;
-  const updated = redactRecalledReply(message, recalledIds);
+  const updated = redactRecalledReply(redactPinTarget(message, recalledIds), recalledIds);
   const originalReply = updated.forwardedFrom?.originalReplyTo;
   // A forwarded quote is a snapshot. The recall only invalidates its live jump target.
   return updated.canJumpToOriginalReply && originalReply && recalledIds.has(originalReply.id)
     ? { ...updated, canJumpToOriginalReply: undefined }
     : updated;
+}
+
+function redactPinTarget<T extends { pinTargetPreview?: MessagePreview }>(message: T, ids: MessageIdLookup): T {
+  return message.pinTargetPreview && ids.has(message.pinTargetPreview.id)
+    ? { ...message, pinTargetPreview: undefined }
+    : message;
+}
+
+/** Only replace an authorized, embedded target. A fresh server notice supplies its initial content. */
+export function replacePinTarget<T extends { pinTargetPreview?: MessagePreview }>(
+  message: T,
+  target: MessagePreview,
+): T {
+  const current = message.pinTargetPreview;
+  return current?.id === target.id && current !== target
+    ? { ...message, pinTargetPreview: target.pinTargetPreview ? { ...target, pinTargetPreview: undefined } : target }
+    : message;
 }
 
 export function replaceMessageCitation(message: MessageResponse, preview: MessagePreview): MessageResponse {
@@ -136,6 +156,7 @@ export function replaceMessageCitation(message: MessageResponse, preview: Messag
 /** Mirrors the server's MessagePreview shape embedded as replyToMessage. */
 export function toMessagePreview(message: MessageResponse): MessagePreview {
   return {
+    pinTargetPreview: message.pinTargetPreview,
     metadata: message.metadata,
     id: message.id,
     clientGeneratedId: message.clientGeneratedId,
@@ -177,8 +198,9 @@ export function messageChangePatch(
       let preview: MessagePreview | undefined;
       return (message) => {
         if (message.id === next.id) return replaceEditedMessage(message, next);
-        if (message.replyToMessage?.id !== next.id) return message;
-        return replaceMessageCitation(message, (preview ??= toMessagePreview(next)));
+        if (message.replyToMessage?.id !== next.id && message.pinTargetPreview?.id !== next.id) return message;
+        preview ??= toMessagePreview(next);
+        return replaceMessageCitation(replacePinTarget(message, preview), preview);
       };
     }
     case ServerWsMessageType.messagesBulkDeleted: {

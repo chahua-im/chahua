@@ -28,7 +28,7 @@ interface PinCreation {
 
 function affectedByEdit(message: MessageResponse, id: SnowflakeID) {
   const quote = message.replyToMessage;
-  return message.id === id || (quote?.id === id && !quote.isDeleted);
+  return message.id === id || message.pinTargetPreview?.id === id || (quote?.id === id && !quote.isDeleted);
 }
 
 function patchPinnedMessages(pins: PinResponse[], update: MessagePatch) {
