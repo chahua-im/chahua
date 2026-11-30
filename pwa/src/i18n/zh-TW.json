@@ -161,8 +161,8 @@
     "friendVerification": {
       "title": "加我好友時的驗證方式",
       "loadFailed": "好友驗證設定載入失敗",
-      "allowAnyone": "允許任何人",
-      "needMessage": "需要驗證訊息",
+      "requireApproval": "需要我確認",
+      "needMessage": "需要驗證訊息並由我確認",
       "needQuestion": "需要回答問題並由我確認",
       "forbid": "禁止加我為好友",
       "questionLabel": "設定問題",
@@ -233,7 +233,6 @@
       "blockedUsers": "已封鎖的使用者",
       "none": "無",
       "friendVerification": "加我為好友時的驗證方式",
-      "allowAnyone": "允許任何人",
       "presence": "誰能查看我的活動狀態",
       "loadFailed": "載入失敗，點擊重試",
       "blocksLoadFailed": "封鎖使用者清單載入失敗"

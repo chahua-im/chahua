@@ -81,7 +81,7 @@ describe('Privacy settings', () => {
     await settle(fixture);
     expect(Array.from(page.querySelectorAll('ion-note')).map((note) => note.textContent?.trim())).toEqual([
       '无',
-      '允许任何人',
+      '需要我确认',
       '所有人',
       '开启',
     ]);

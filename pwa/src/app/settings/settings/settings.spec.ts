@@ -250,7 +250,7 @@ describe('Settings', () => {
     expect(page.querySelectorAll('ion-toggle')).toHaveLength(0);
     expect(page.querySelector('ion-radio-group')).toBeNull();
     expect(page.textContent).not.toContain('在“消息”标签页中显示话题');
-    expect(page.textContent).not.toContain('允许任何人');
+    expect(page.textContent).not.toContain('需要我确认');
     peer.expectNone('friends.getSettings');
     peer.expectNone('privacy.getPresenceSettings');
   });
