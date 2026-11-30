@@ -305,7 +305,7 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('ion-content').classList.contains('overview-covered')).toBe(true);
     expect(fixture.nativeElement.querySelector('app-chat-threads')).toBe(threads);
-    expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('群管理');
+    expect(fixture.nativeElement.querySelector('.detail-page ion-title').textContent).toContain('群管理');
     component['back']();
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('ion-content').classList.contains('overview-covered')).toBe(false);
@@ -399,7 +399,7 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('ion-segment')).toHaveLength(1);
     expect(fixture.nativeElement.querySelector('app-chat-threads')).toBe(threads);
-    expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('视频');
+    expect(fixture.nativeElement.querySelector('.detail-page ion-title').textContent).toContain('视频');
     component['back']();
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('app-chat-threads')).toBe(threads);
@@ -432,7 +432,7 @@ describe('ChatDetails', () => {
     expect(first.params?.['kind']).toBe(kind);
     first.error(RpcErrorCode.Unavailable);
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('ion-title').textContent.trim()).toBe(title);
+    expect(fixture.nativeElement.querySelector('.detail-page ion-title').textContent.trim()).toBe(title);
     expect(fixture.nativeElement.querySelector('app-chat-members')).toBe(members);
     await vi.waitFor(() => {
       fixture.detectChanges();
@@ -465,7 +465,7 @@ describe('ChatDetails', () => {
     prior.flush({ attachments: [{ id: 'stale' }] });
     current.flush({ attachments: [] });
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('ion-title').textContent.trim()).toBe('文件');
+    expect(fixture.nativeElement.querySelector('.detail-page ion-title').textContent.trim()).toBe('文件');
     expect(fixture.nativeElement.querySelector('app-chat-attachments app-load-error')).toBeNull();
   });
 
@@ -888,7 +888,12 @@ describe('ChatDetails', () => {
     const fixture = await open();
     fixture.detectChanges();
     const dismiss = vi.spyOn(TestBed.inject(PanelNavigation), 'close').mockResolvedValue(true);
-    (fixture.nativeElement.querySelector('.close-button button') as HTMLButtonElement).click();
+    const overview = fixture.nativeElement.querySelector('ion-content');
+    const header = overview.previousElementSibling;
+    expect(header.tagName).toBe('ION-HEADER');
+    expect(header.querySelector('ion-title').textContent.trim()).toBe('聊天信息');
+    expect(overview.querySelector('app-modal-button[slot="fixed"]')).toBeNull();
+    (header.querySelector('ion-buttons[slot="end"] button') as HTMLButtonElement).click();
     expect(dismiss).toHaveBeenCalledTimes(1);
   });
 
@@ -897,11 +902,13 @@ describe('ChatDetails', () => {
     const paths = signal<string[]>([]);
     vi.spyOn(panels, 'paths').mockImplementation(paths);
     const fixture = await open();
-    expect(fixture.nativeElement.querySelector('.back-button')).toBeNull();
+    expect(fixture.nativeElement.querySelector(':scope > ion-header app-modal-button[back]')).toBeNull();
     paths.set(['/settings', '/profile/2']);
     fixture.detectChanges();
     const close = vi.spyOn(panels, 'close');
-    (fixture.nativeElement.querySelector('.back-button button') as HTMLButtonElement).click();
+    (
+      fixture.nativeElement.querySelector(':scope > ion-header ion-buttons[slot="start"] button') as HTMLButtonElement
+    ).click();
     expect(panels.back).toHaveBeenCalledOnce();
     expect(close).not.toHaveBeenCalled();
   });

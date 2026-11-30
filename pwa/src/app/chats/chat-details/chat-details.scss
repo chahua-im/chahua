@@ -7,6 +7,13 @@ ion-content {
   --padding-top: var(--ion-safe-area-top, 0px);
   --padding-bottom: var(--ion-safe-area-bottom, 0px);
 }
+// Detail pages slide over both the overview toolbar and its scrolling content.
+:host > ion-header {
+  z-index: 0;
+}
+:host > ion-header + ion-content {
+  --padding-top: 0;
+}
 .close-button,
 .back-button {
   top: calc(var(--ion-safe-area-top, 0px) + 4px);
