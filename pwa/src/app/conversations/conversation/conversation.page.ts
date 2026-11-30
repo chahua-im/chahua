@@ -141,7 +141,7 @@ import type { MessageRange } from '../conversation-window';
 import { ConversationViewportHeader } from '../conversation-viewport-header';
 import { ReactionVisibility } from '../reaction-visibility';
 import { DraftStore } from '../draft-store';
-import { messageRows } from '../message-rows';
+import { messageRows, showMessageDetails, stickyAvatarOffset, viewportBottomRow } from '../message-rows';
 import { MessageListSkeleton } from './message-list-skeleton';
 import { SelectionRangeButton } from './selection-range-button';
 import { findSelectionInterval, selectionDirectionAfterScroll, type SelectionEdges } from './selection-range';
@@ -790,8 +790,8 @@ export class ConversationPage implements OnDestroy {
       avatar: conversationAvatar(chat, this.threadRoot(), !!this.threadId()),
     };
   });
-  protected readonly showMessageDetails = computed(
-    () => this.chatInfo.get(this.id())?.kind !== GroupKind.dm || this.preferences.showDmDetails(),
+  protected readonly showMessageDetails = computed(() =>
+    showMessageDetails(this.chatInfo.get(this.id())?.kind, this.preferences),
   );
   protected readonly mentionsEnabled = computed(() => this.chatInfo.get(this.id())?.kind === GroupKind.group);
   protected readonly stickyAvatarsEnabled = computed(
@@ -2497,13 +2497,7 @@ export class ConversationPage implements OnDestroy {
     if (loading) return bounds;
 
     bounds.measured = true;
-    let bottomLow = 0,
-      bottomHigh = allElements.length;
-    while (bottomLow < bottomHigh) {
-      const middle = (bottomLow + bottomHigh) >>> 1;
-      if (allElements[middle].nativeElement.getBoundingClientRect().bottom < viewport.bottom) bottomLow = middle + 1;
-      else bottomHigh = middle;
-    }
+    const bottomLow = viewportBottomRow(allElements, viewport.bottom);
     this.updateStickyAvatar(bottomLow, viewport.bottom);
     const currentTop = Math.min(maxTop, bounds.above);
     if (provisional) {
@@ -2541,19 +2535,14 @@ export class ConversationPage implements OnDestroy {
 
   private updateStickyAvatar(index: number, viewportBottom: number) {
     const row = this.rows()[index];
-    const element = this.messageElements()[index]?.nativeElement;
-    const bubble = element?.querySelector('.bubble, .sticker-content')?.getBoundingClientRect();
-    const avatar = element?.querySelector('.avatar')?.getBoundingClientRect();
-    const sticky =
-      this.stickyAvatarsEnabled() &&
-      row &&
-      bubble &&
-      bubble.top < viewportBottom &&
-      (!avatar || avatar.bottom > viewportBottom);
+    const offset =
+      this.stickyAvatarsEnabled() && row
+        ? stickyAvatarOffset(this.messageElements()[index]?.nativeElement, viewportBottom, row.first)
+        : undefined;
     // Retain the hidden avatar so reappearing within the same group reuses its loaded image.
-    if (sticky) this.stickySender.set(row.message.sender);
-    this.stickyRow.set(sticky ? index : undefined);
-    this.stickyOffset.set(sticky && row.first ? Math.max(0, bubble.top + 34 - viewportBottom) : 0);
+    if (offset != null) this.stickySender.set(row.message.sender);
+    this.stickyRow.set(offset != null ? index : undefined);
+    this.stickyOffset.set(offset ?? 0);
   }
 
   private rememberViewportPositions(first: number, viewportTop: number, firstBottom?: number) {

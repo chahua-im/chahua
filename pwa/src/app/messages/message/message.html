@@ -42,7 +42,7 @@
             [avatarMention]="canMention() && !preview() && !selecting() && !record()"
             (mentionRequested)="mention.emit(message().sender)"
             (click)="profile()"
-            class="avatar"
+            class="avatar outlined"
             [style.visibility]="stickyAvatar() ? 'hidden' : null"
             [size]="34"
             [textLength]="2"

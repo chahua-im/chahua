@@ -1,3 +1,5 @@
+import { NgTemplateOutlet } from '@angular/common';
+import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import {
   Component,
   DestroyRef,
@@ -12,7 +14,7 @@ import {
   Injector,
   untracked,
 } from '@angular/core';
-import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent, IonSpinner } from '@ionic/angular';
+import { IonContent, IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonSpinner } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { first, map, of, type Observable, type Subscription } from 'rxjs';
 import { RpcError, RpcErrorCode } from '../../api/rpc-error';
@@ -20,14 +22,10 @@ import { RpcApi } from '../../../generated/rpc-api';
 import type { SnowflakeID } from '../../../generated/models';
 import type { ChatPickerTarget } from '../../chats/chat-picker/chat-picker';
 import { ChatStore } from '../../chats/chat-store';
-import { SessionStore } from '../../session/session-store';
-import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { LoadError } from '../../ui/load-error/load-error';
 import { ModalButton } from '../../ui/modal-button';
-import { messageRows } from '../../conversations/message-rows';
+import { RecordMessageList, type RecordMessage } from '../forwarded-records/record-message-list';
 import { forwardedRecordContents } from '../forwarded-records/forwarded-record-content';
-import { Message, type MessageContent } from '../message/message';
-import { MessageDatePipe } from '../message-date.pipe';
 
 import type { ForwardPreview } from './forward-preview';
 
@@ -36,9 +34,8 @@ interface RecordLocation {
   bundleId?: SnowflakeID;
 }
 
-type BrowsedMessage = MessageContent & { redacted?: boolean };
 interface Frame {
-  messages: BrowsedMessage[];
+  messages: RecordMessage[];
   scrollTop: number;
   location?: RecordLocation;
 }
@@ -46,17 +43,17 @@ interface Frame {
 @Component({
   selector: 'app-forward-details',
   imports: [
+    IonContent,
     IonModal,
     IonHeader,
     IonToolbar,
     IonTitle,
     IonButtons,
-    IonContent,
     IonSpinner,
     TranslocoPipe,
-    Message,
-    MessageDatePipe,
+    RecordMessageList,
     ContentScrollbars,
+    NgTemplateOutlet,
     LoadError,
     ModalButton,
   ],
@@ -86,7 +83,17 @@ interface Frame {
             </ion-buttons>
           </ion-toolbar>
         </ion-header>
-        <ion-content appScrollbars>
+        <ion-content appScrollbars [scrollEvents]="true">
+          <app-record-message-list
+            #records
+            [messages]="frames().at(-1)?.messages ?? []"
+            [recentChatKind]="forwardPreview() ? undefined : target().kind"
+            [preview]="true"
+            [active]="open()"
+            [hideMessages]="loading() || failed()"
+            (bundleOpened)="child($event)"
+          />
+          <ng-container [ngTemplateOutlet]="records.fixed()" />
           @if (loading()) {
             <div class="page-loading"><ion-spinner /></div>
           }
@@ -99,45 +106,17 @@ interface Frame {
               (retry)="load(pendingLocation)"
             />
           }
-          <div class="message-list" [hidden]="loading() || failed()">
-            @for (row of rows(); track row.message.id) {
-              @if (row.dateBreak) {
-                <p class="message-date">
-                  <span>{{ row.message.createdAt | messageDate }}</span>
-                </p>
-              }
-              @if (row.message.redacted) {
-                <p class="ion-padding-horizontal">{{ 'messages.forward.redacted' | transloco }}</p>
-              }
-              <app-message
-                [message]="row.message"
-                [own]="row.message.sender.uid === session.user()?.uid"
-                [first]="row.first"
-                [last]="row.last"
-                [record]="true"
-                [preview]="true"
-                [allowPreviewBundle]="!!forwardPreview()"
-                [interactive]="false"
-                [canReply]="false"
-                (bundleOpened)="child(row.message)"
-              />
-            } @empty {
-              @if (!loading() && !failed()) {
-                <p class="ion-text-center ion-padding">{{ 'messages.empty' | transloco }}</p>
-              }
-            }
-          </div>
         </ion-content>
       </ng-template>
     </ion-modal>
   `,
   styles: `
+    ion-content {
+      --background: var(--app-conversation-background);
+    }
     ion-modal {
       --width: min(760px, 100vw);
       --height: min(820px, 90dvh);
-    }
-    ion-content {
-      --background: var(--app-conversation-background);
     }
     @media (max-width: 767px) {
       ion-modal {
@@ -158,11 +137,9 @@ export class ForwardDetails {
   private readonly injector = inject(Injector);
   private readonly modal = viewChild(IonModal);
   private readonly destroyRef = inject(DestroyRef);
-  protected readonly session = inject(SessionStore);
   private readonly content = viewChild(IonContent);
   protected readonly open = signal(true);
   protected readonly frames = signal<Frame[]>([]);
-  protected readonly rows = computed(() => messageRows(this.frames().at(-1)?.messages ?? []));
   protected readonly loading = signal(false);
   protected readonly failed = signal(false);
   protected readonly unavailable = signal(false);
@@ -215,7 +192,7 @@ export class ForwardDetails {
 
     const preview = this.forwardPreview();
     let loadedLocation = location;
-    let records: Observable<BrowsedMessage[]>;
+    let records: Observable<RecordMessage[]>;
     if (preview?.records && !location) {
       records = of(preview.records);
     } else if (preview) {
@@ -252,7 +229,7 @@ export class ForwardDetails {
       },
     });
   }
-  protected async child(message: BrowsedMessage) {
+  protected async child(message: RecordMessage) {
     const frame = this.frames().at(-1);
     const parent = frame?.location;
     if (!this.forwardPreview() || this.loading() || message.forwardedBundleId == null || message.id == null) return;
