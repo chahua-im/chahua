@@ -13,63 +13,14 @@
     </ion-title>
   </ion-toolbar>
 </ion-header>
-<ion-content
-  [class.load-error-page]="failed() && !data()"
-  appScrollbars
-  [scrollEvents]="true"
-  (ionScroll)="trackScroll()"
-  (ionScrollStart)="scrolling.scrollStart()"
-  (ionScrollEnd)="scrolling.scrollEnd()">
-  <div slot="fixed" class="sticky-avatar-container" [class.sent]="stickySender()?.uid === session.user()?.uid">
-    @if (stickySender(); as sender) {
-      <div
-        class="sticky-avatar"
-        [style.visibility]="preferences.showAllAvatars() || stickyRow() == null ? 'hidden' : null"
-        [style.transform]="'translateY(' + stickyOffset() + 'px)'">
-        <app-chat-avatar
-          [size]="34"
-          [textLength]="2"
-          [entry]="{ avatar: sender.avatarUrl, avatarName: sender.name ?? sender.uid.toString() }" />
-      </div>
-    }
-  </div>
-  <span
-    slot="fixed"
-    #floatingDate
-    class="floating-date"
-    [class.scrolling]="scrolling.moving() && visibleDate()"
-    [class.colliding]="dateColliding() || !visibleDate()">
-    {{ visibleDate() | messageDate }}
-  </span>
-  <div #messageList class="message-list">
-    @for (row of rows(); track row.message.id) {
-      @if (row.dateBreak) {
-        <p
-          #dateSeparator
-          class="message-date"
-          [style.visibility]="
-            scrolling.moving() && !dateColliding() && hiddenDateRow() === $index ? 'hidden' : 'visible'
-          ">
-          <span>{{ row.message.createdAt | messageDate }}</span>
-        </p>
-      }
-      @if (row.message.redacted) {
-        <p class="redacted">{{ 'messages.forward.redacted' | transloco }}</p>
-      }
-      <app-message
-        [message]="row.message"
-        [own]="row.message.sender.uid === session.user()?.uid"
-        [first]="row.first"
-        [last]="row.last"
-        [showAllAvatars]="preferences.showAllAvatars()"
-        [stickyAvatar]="!preferences.showAllAvatars() && stickyRow() === $index"
-        [record]="true"
-        [canReply]="false"
-        [jumpDisabled]="!row.message.internalReply"
-        (jump)="jump($event)"
-        (bundleOpened)="child(row.message.forwardedBundleId!)" />
-    }
-  </div>
+<ion-content appScrollbars [scrollEvents]="true" [class.load-error-page]="failed() && !data()">
+  <app-record-message-list
+    #records
+    [messages]="messages()"
+    [active]="active()"
+    (jump)="jump($event)"
+    (bundleOpened)="child($event.forwardedBundleId!)" />
+  <ng-container [ngTemplateOutlet]="records.fixed()" />
   @if (loading() && !data()) {
     <div class="page-loading"><ion-spinner /></div>
   }

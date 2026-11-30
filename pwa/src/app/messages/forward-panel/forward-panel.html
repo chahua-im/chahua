@@ -48,7 +48,7 @@
   <section>
     <h3 class="section-label">{{ 'messages.forward.to' | transloco }}</h3>
     <div class="target">
-      <app-chat-avatar [entry]="target().avatar" [size]="40" />
+      <app-chat-avatar class="outlined" [entry]="target().avatar" [size]="40" />
       <div class="target-name">
         <strong>{{ target().name }}</strong>
         @if (target().preview; as preview) {

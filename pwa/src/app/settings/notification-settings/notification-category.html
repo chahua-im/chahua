@@ -58,7 +58,7 @@
         [detail]="false"
         [disabled]="editing() != null || clearing()"
         (click)="edit(row.chatId)">
-        <app-chat-avatar slot="start" [entry]="avatar(row)" [size]="44" />
+        <app-chat-avatar class="outlined" slot="start" [entry]="avatar(row)" [size]="44" />
         <ion-label>
           <h3>{{ row.kind === Kind.dm ? (row.peer?.username ?? row.peer?.uid) : row.name }}</h3>
           <p>

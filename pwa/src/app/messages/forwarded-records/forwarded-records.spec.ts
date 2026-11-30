@@ -1,8 +1,11 @@
-import { AttachmentState } from '../../../generated/models';
-import { Location } from '@angular/common';
+import { AttachmentState, GroupKind } from '../../../generated/models';
+import { Location, NgTemplateOutlet } from '@angular/common';
+import { encodeId } from '../../api/snowflake-id';
+import { By } from '@angular/platform-browser';
+import { RecordMessageList } from './record-message-list';
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
-import { IonContent, IonRouterOutlet, NavController } from '@ionic/angular';
+import { Component, input, signal } from '@angular/core';
+import { IonContent, IonRouterOutlet, iosTransitionAnimation, NavController } from '@ionic/angular';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 import { provideChahuaBaseUrl } from '../../../generated/endpoints/chahua.base-url';
@@ -26,10 +29,26 @@ const record = {
   attachments: [],
 };
 
+@Component({
+  imports: [IonContent, RecordMessageList, NgTemplateOutlet],
+  template: `
+    <ion-content>
+      <app-record-message-list #records [messages]="messages" [preview]="true" [recentChatKind]="recentChatKind()" />
+      <ng-container [ngTemplateOutlet]="records.fixed()" />
+    </ion-content>
+  `,
+})
+class RecentRecordsHost {
+  readonly messages = [testMessage, { ...testMessage, id: encodeId('991') }];
+  readonly recentChatKind = input<GroupKind>();
+}
+
 describe('ForwardedRecords', () => {
   let events: Subject<ServerWsMessage>;
   let resync: Subject<ResyncReason>;
   let changes: Subject<{ kind: ChatChangeKind; chatId: typeof testChat.id; threadId?: typeof testChat.id }>;
+  const allAvatars = signal(false);
+  const dmDetails = signal(false);
   const release = vi.fn();
   let peer: RpcTestPeer | undefined;
   const watchReadStates = vi.fn(() => release);
@@ -38,6 +57,8 @@ describe('ForwardedRecords', () => {
     events = new Subject();
     resync = new Subject();
     changes = new Subject();
+    allAvatars.set(false);
+    dmDetails.set(false);
     release.mockClear();
     watchReadStates.mockClear();
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
@@ -52,7 +73,7 @@ describe('ForwardedRecords', () => {
       providers: [
         provideChahuaBaseUrl('/_api'),
         provideRpcTesting(),
-        { provide: Preferences, useValue: { showAllAvatars: signal(false), showDmDetails: signal(false) } },
+        { provide: Preferences, useValue: { showAllAvatars: allAvatars, showDmDetails: dmDetails } },
         { provide: Connection, useValue: mockRealtime({ events$: events, resync$: resync }) },
         { provide: ChatStore, useValue: { changes$: changes, watchReadStates } },
         { provide: IonRouterOutlet, useValue: { canGoBack: vi.fn(() => true), pop: vi.fn() } },
@@ -106,7 +127,32 @@ describe('ForwardedRecords', () => {
     peer.expect(method, params).flush({ total: 1, messages: [record] });
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('captured content');
+    const content = fixture.nativeElement.querySelector(':scope > ion-content');
+    expect(content.textContent).toContain('captured content');
+    expect(content.querySelector(':scope > .floating-date[slot="fixed"]')).not.toBeNull();
+  });
+
+  it.each(['forward', 'back'] as const)('includes the record content in the %s iOS transition', (direction) => {
+    const { fixture, peer } = create({ savedId: '123' });
+    peer.expect('savedMessages.listForwardedMessages', { savedMessageId: '123' }).flush({ total: 0, messages: [] });
+    const page: HTMLElement = fixture.nativeElement;
+    const other = document.createElement('div');
+    const animation = iosTransitionAnimation(other, {
+      baseEl: other,
+      enteringEl: direction === 'forward' ? page : other,
+      leavingEl: direction === 'back' ? page : other,
+      direction,
+    });
+    const parts = [animation];
+    for (const part of parts) parts.push(...part.childAnimations);
+    const content = page.querySelector('ion-content')!;
+    expect(
+      parts
+        .find((part) => part.elements.includes(content))
+        ?.getKeyframes()
+        .some((frame) => frame['transform']),
+    ).toBe(true);
+    animation.destroy();
   });
 
   it('renders captured link metadata, topic counts and localized invite placeholders', async () => {
@@ -179,14 +225,37 @@ describe('ForwardedRecords', () => {
     fixture.destroy();
   });
 
+  it('applies the target chat preferences to recent messages and keeps authors visible in merged records', () => {
+    const fixture = TestBed.createComponent(RecentRecordsHost);
+    fixture.componentRef.setInput('recentChatKind', GroupKind.dm);
+    const avatarCount = () => {
+      fixture.detectChanges();
+      return fixture.nativeElement.querySelectorAll('app-message .avatar').length;
+    };
+    expect(avatarCount()).toBe(0);
+    dmDetails.set(true);
+    expect(avatarCount()).toBe(1);
+    allAvatars.set(true);
+    expect(avatarCount()).toBe(2);
+    dmDetails.set(false);
+    expect(avatarCount()).toBe(0);
+    fixture.componentRef.setInput('recentChatKind', GroupKind.group);
+    expect(avatarCount()).toBe(2);
+    fixture.componentRef.setInput('recentChatKind', undefined);
+    expect(avatarCount()).toBe(2);
+    allAvatars.set(false);
+    expect(avatarCount()).toBe(1);
+  });
+
   it('keeps a text placeholder for the sticky record avatar while loading or on failure', async () => {
     const { fixture, peer } = create({ id: wireChat.id, messageId: wireMessage.id });
     peer
       .expect('messages.listForwardedMessages', { chatId: wireChat.id, messageId: wireMessage.id })
       .flush({ total: 1, messages: [record] });
     await fixture.whenStable();
-    fixture.componentInstance['stickySender'].set({ ...testMessage.sender, name: '小茶', avatarUrl: '/record.png' });
-    fixture.componentInstance['stickyRow'].set(0);
+    const list = fixture.debugElement.query(By.directive(RecordMessageList)).injector.get(RecordMessageList);
+    list['stickySender'].set({ ...testMessage.sender, name: '小茶', avatarUrl: '/record.png' });
+    list['stickyRow'].set(0);
     fixture.detectChanges();
     const avatar = fixture.nativeElement.querySelector('.sticky-avatar ion-avatar') as HTMLElement;
     expect(avatar.textContent?.trim()).toBe('小茶');
@@ -217,7 +286,8 @@ describe('ForwardedRecords', () => {
     vi.spyOn(message.querySelector('.avatar')!, 'getBoundingClientRect').mockImplementation(
       () => new DOMRect(7, top + 112, 34, 34),
     );
-    await fixture.componentInstance['trackScroll']();
+    const list = fixture.debugElement.query(By.directive(RecordMessageList)).injector.get(RecordMessageList);
+    await list['trackScroll']();
     fixture.detectChanges();
     const avatar = fixture.nativeElement.querySelector('.sticky-avatar') as HTMLElement;
     const image = avatar.querySelector('img')!;
@@ -225,7 +295,7 @@ describe('ForwardedRecords', () => {
     fixture.detectChanges();
     for (const next of [210, 100]) {
       top = next;
-      await fixture.componentInstance['trackScroll']();
+      await list['trackScroll']();
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('.sticky-avatar img')).toBe(image);
       expect(image.classList.contains('loaded')).toBe(true);

@@ -28,6 +28,15 @@ ion-avatar img {
   }
 }
 
+:host(.outlined) > ion-avatar:first-child::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid light-dark(rgb(0 0 0 / 16%), rgb(255 255 255 / 22%));
+  border-radius: 50%;
+  pointer-events: none;
+}
+
 .image-loaded {
   visibility: hidden;
 }

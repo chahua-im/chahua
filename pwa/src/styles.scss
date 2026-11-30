@@ -320,12 +320,12 @@ ion-content.load-error-page::part(scroll) {
   font-size: var(--app-font-caption);
   line-height: var(--app-line-caption);
   font-weight: 500;
-  color: var(--ion-color-medium);
+  color: var(--ion-background-color, #fff);
 
   > span {
     border-radius: 12px;
     padding: 4px 12px;
-    background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.08);
+    background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.75);
     white-space: nowrap;
   }
 }
@@ -335,8 +335,8 @@ ion-content.load-error-page::part(scroll) {
   left: 50%;
   border-radius: 12px;
   padding: 4px 12px;
-  color: var(--ion-color-medium);
-  background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.08);
+  color: var(--ion-background-color, #fff);
+  background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.75);
   font-size: var(--app-font-caption);
   line-height: var(--app-line-caption);
   font-weight: 500;

@@ -7,6 +7,7 @@
   @for (row of rows(); track row.user.uid) {
     <ion-item [button]="true" [detail]="false" [disabled]="busy()" (click)="choose(row.user, row.share)">
       <app-chat-avatar
+        class="outlined"
         slot="start"
         [size]="40"
         [entry]="{ title: row.user.username ?? '' + row.user.uid, avatar: row.user.avatarUrl }" />
@@ -75,6 +76,7 @@
             [disabled]="busy() || existing().has(user.uid)"
             (click)="choose(user)">
             <app-chat-avatar
+              class="outlined"
               slot="start"
               [size]="40"
               [entry]="{ title: user.username ?? '' + user.uid, avatar: user.avatarUrl }" />

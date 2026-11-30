@@ -25,6 +25,7 @@
         <ion-buttons slot="start">
           <ion-button (click)="profileMenu.present($event)">
             <app-chat-avatar
+              class="outlined"
               [size]="26"
               [entry]="{
                 avatar: session.user()?.avatarUrl,

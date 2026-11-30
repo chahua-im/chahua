@@ -129,6 +129,7 @@
         [style.transform]="'translateY(' + stickyOffset() + 'px)'"
         [routerLink]="['/profile', sender.uid]">
         <app-chat-avatar
+          class="outlined"
           [size]="34"
           [textLength]="2"
           [entry]="{ avatar: sender.avatarUrl, avatarName: sender.name ?? sender.uid.toString() }" />
