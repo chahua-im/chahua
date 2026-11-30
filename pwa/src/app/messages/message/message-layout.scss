@@ -65,7 +65,7 @@
   isolation: isolate;
   min-width: 0;
   min-height: calc(var(--app-line-body) + 2 * var(--message-padding-block));
-  --bubble-background: var(--ion-background-color-step-100, #f0f0f0);
+  --bubble-background: var(--app-received-bubble-background);
   --bubble-top-left: 16px;
   --bubble-top-right: 16px;
   --bubble-bottom-right: 16px;
