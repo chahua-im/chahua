@@ -5,7 +5,7 @@ import { TranslocoService } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
 import { encodeId } from '../../api/snowflake-id';
 import { provideRouter, Router } from '@angular/router';
-import { MessageType, type MessageResponse } from '../../../generated/models';
+import { MessageType, type MessagePreview as ApiMessagePreview, type MessageResponse } from '../../../generated/models';
 import { testMessage } from '../../api/testing';
 import { MessagePreview } from './message-preview';
 
@@ -22,7 +22,7 @@ describe('MessagePreview', () => {
     });
     fixture = TestBed.createComponent(MessagePreview);
   });
-  function render(message: Partial<MessageResponse>) {
+  function render(message: Partial<MessageResponse | ApiMessagePreview>) {
     fixture.componentRef.setInput('message', { ...testMessage, ...message });
     fixture.detectChanges();
     return fixture.nativeElement.textContent.replace(/\s+/g, ' ').trim();
@@ -339,6 +339,14 @@ describe('MessagePreview', () => {
     };
     expect(render({ message: undefined, attachments: [attachment] })).toBe('[图片]');
     expect(render({ message: '图片说明', attachments: [attachment] })).toContain('图片说明');
+  });
+  it('appends the full sticker emoji to the localized label when available', () => {
+    const preview = { messageType: MessageType.sticker, message: undefined };
+    const sticker = { emoji: '🧑🏽‍🚀🌙' };
+    expect(render({ ...preview, sticker })).toBe('[贴纸] 🧑🏽‍🚀🌙');
+    expect(render(preview)).toBe('[贴纸]');
+    expect(render({ ...preview, sticker: { emoji: '' } })).toBe('[贴纸]');
+    expect(render({ ...preview, sticker, isDeleted: true })).toBe('消息已删除');
   });
   it('keeps attachment types alongside a caption and resolves mentions in the caption', () => {
     const attachment = { id: testMessage.id, url: '/local-media', size: 1, fileName: '附件' };
