@@ -44,6 +44,7 @@ export type MessageContent = MessageAttachmentSource &
       | 'isEdited'
       | 'mentions'
       | 'metadata'
+      | 'pinTargetPreview'
       | 'systemKind'
       | 'systemLinks'
       | 'isDeleted'

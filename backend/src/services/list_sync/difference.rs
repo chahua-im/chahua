@@ -14,8 +14,7 @@ use crate::{
     },
     errors::AppError,
     metrics::ApiStages,
-    models::Message,
-    schema::{list_sync_account as account, list_sync_meta as meta, messages},
+    schema::{list_sync_account as account, list_sync_meta as meta},
     services::{
         api::{chats::build_chat_list_items, threads::build_thread_list_items},
         avatars::AvatarService,
@@ -301,14 +300,30 @@ impl Reader<'_> {
             }
         }
         let rows = load_chat_rows_by_ids(conn, uid, &chat_ids, !settings.show_membership_messages)?;
-        // Keep the selected visible IDs before preview construction consumes the
-        // rows. Never independently choose a newer, possibly hidden tail.
-        let latest_ids: Vec<i64> = rows
+        // Both representations use the same visible tail from this snapshot.
+        let latest = rows
             .iter()
-            .filter_map(|row| row.last_message.as_ref().map(|message| message.id))
+            .filter_map(|row| row.last_message.clone())
+            .collect::<Vec<_>>();
+        if !latest.is_empty() {
+            response.latest_messages = futures::executor::block_on(attach_metadata(
+                conn,
+                latest,
+                self.media,
+                self.avatars,
+                uid,
+            ))?;
+        }
+        let pin_targets = response
+            .latest_messages
+            .iter()
+            .filter_map(|message| {
+                Some((message.id, message.pin_target_preview.as_deref()?.clone()))
+            })
             .collect();
         response.chats = build_chat_list_items(
             rows,
+            pin_targets,
             uid,
             settings,
             defaults,
@@ -322,19 +337,6 @@ impl Reader<'_> {
         let rows = load_thread_rows_by_roots(conn, uid, &root_ids)?;
         response.threads =
             build_thread_list_items(conn, rows, false, uid, self.media, self.avatars)?.threads;
-        if !latest_ids.is_empty() {
-            let messages = messages::table
-                .filter(messages::id.eq_any(latest_ids))
-                .select(Message::as_select())
-                .load(conn)?;
-            response.latest_messages = futures::executor::block_on(attach_metadata(
-                conn,
-                messages,
-                self.media,
-                self.avatars,
-                uid,
-            ))?;
-        }
         let visible: HashSet<Key> = response
             .chats
             .iter()

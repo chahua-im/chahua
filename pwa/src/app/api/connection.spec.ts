@@ -2,7 +2,7 @@ import { RpcErrorCode } from './rpc-error';
 import { TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { provideChahuaBaseUrl } from '../../generated/endpoints/chahua.base-url';
-import { LinkPreviewStatus, ServerWsMessageType } from '../../generated/models';
+import { LinkPreviewStatus, MessageType, SystemMessageKind, ServerWsMessageType } from '../../generated/models';
 import { RpcTestPeer, provideRpcTesting } from './rpc-testing';
 import { Connection, ResyncReason } from './connection';
 import { testChat, testMessage, wireChat, wireMessage } from './testing';
@@ -27,6 +27,28 @@ describe('Connection', () => {
       vi.useRealTimers();
       vi.restoreAllMocks();
     }
+  });
+
+  it('uses the delivered pin summary and clears it for a target already recalled, without a lookup', () => {
+    const messages = vi.fn();
+    connection.messages$.subscribe(messages);
+    peer.authenticate();
+    const target = { ...wireMessage, id: '101', replyRootId: '100', mentions: [] };
+    const notice = {
+      ...wireMessage,
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.message_pinned,
+      systemLinks: { messageId: target.id },
+    };
+    const pin = (id: string) =>
+      peer.notify('events.message', { ...notice, id, pinTargetPreview: { ...target, message: '周五' } });
+    peer.notify('events.messageUpdated', { ...target, message: '周六' });
+    pin('102');
+    expect(messages.mock.lastCall?.[0].pinTargetPreview.message).toBe('周五');
+    peer.notify('events.messagesBulkDeleted', { chatId: wireChat.id, messageIds: [target.id] });
+    pin('103');
+    expect(messages.mock.lastCall?.[0].pinTargetPreview).toBeUndefined();
+    peer.expectNone('messages.get');
   });
 
   it('translates decoded RPC notifications and acknowledges typed watch scopes', () => {

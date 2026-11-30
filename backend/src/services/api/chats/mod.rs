@@ -3,7 +3,8 @@ pub mod messages;
 pub mod reactions;
 pub mod saved_messages;
 
-use std::sync::Arc;
+use crate::dto::messages::MessagePreview;
+use std::{collections::HashMap, sync::Arc};
 
 use chrono::Utc;
 use diesel::prelude::*;
@@ -65,8 +66,15 @@ pub async fn get_chats(
     drop(phase);
     let has_more = rows.len() as i64 > limit;
     let items_to_process: Vec<_> = rows.into_iter().take(limit as usize).collect();
+    let pin_targets = crate::services::message_previews::load_pin_targets(
+        conn,
+        items_to_process
+            .iter()
+            .filter_map(|row| row.last_message.as_ref()),
+    )?;
     let chats = build_chat_list_items(
         items_to_process,
+        pin_targets,
         uid,
         chat_settings,
         defaults,
@@ -89,6 +97,7 @@ pub async fn get_chats(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_chat_list_items(
     mut items_to_process: Vec<crate::services::chat_list::ChatListRow>,
+    mut pin_targets: HashMap<i64, MessagePreview>,
     uid: i32,
     chat_settings: crate::dto::users::ChatSettings,
     defaults: crate::services::notification_preferences::NotificationDefaults,
@@ -130,7 +139,7 @@ pub(crate) fn build_chat_list_items(
     drop(phase);
     let phase = stages.start("message_previews");
 
-    let messages_to_process = items_to_process
+    let messages_to_process: Vec<_> = items_to_process
         .iter_mut()
         .filter_map(|row| row.last_message.take())
         .collect();
@@ -140,6 +149,9 @@ pub(crate) fn build_chat_list_items(
         Some(avatars),
         |message| message.chat_id,
     );
+    for preview in message_previews.values_mut() {
+        preview.pin_target_preview = pin_targets.remove(&preview.id).map(Box::new);
+    }
     drop(phase);
     let phase = stages.start("dm_peers");
 

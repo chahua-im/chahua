@@ -7,6 +7,7 @@
  */
 import type { MentionInfo } from './mentionInfo';
 import type { MessageMetadataResponse } from './messageMetadataResponse';
+import type { MessagePreview as __MessagePreview } from './messagePreview';
 import type { MessagePreviewAttachment } from './messagePreviewAttachment';
 import type { MessagePreviewSticker } from './messagePreviewSticker';
 import type { MessageType } from './messageType';
@@ -26,6 +27,8 @@ export interface MessagePreview {
   message?: string;
   messageType: MessageType;
   metadata?: MessageMetadataResponse;
+  /** Current target of a pin or unpin notice, expanded one level. */
+  pinTargetPreview?: __MessagePreview;
   sender: User;
   sticker?: MessagePreviewSticker;
   systemKind?: SystemMessageKind;

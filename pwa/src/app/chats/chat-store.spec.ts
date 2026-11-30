@@ -107,6 +107,7 @@ describe('ChatStore', () => {
       messageType: MessageType.system,
       systemKind: SystemMessageKind.message_pinned,
       systemLinks: { messageId: target.id },
+      pinTargetPreview: target,
     };
     const thread = {
       chatId: testChat.id,
@@ -124,6 +125,8 @@ describe('ChatStore', () => {
     store.acceptThreads([{ ...thread, lastReply: threadPin }], store.snapshot(), store.subscriptionSnapshot());
     const version = store.snapshot();
     events.next({ type: ServerWsMessageType.messageUpdated, payload: { ...target, message: 'Edited' } });
+    expect(store.chat(testChat.id).lastMessage?.pinTargetPreview?.message).toBe('Edited');
+    expect(store.thread(root.id)?.lastReply?.pinTargetPreview?.message).toBe('Edited');
     const latest = { ...root, id: encodeId('200') };
     const reply = { ...target, id: encodeId('201') };
     store.acceptChats([{ ...testChat, lastMessage: latest }], version);

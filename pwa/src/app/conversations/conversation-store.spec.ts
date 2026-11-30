@@ -11,7 +11,8 @@ import {
 } from '../../generated/models';
 import { ChatChangeKind, ChatStore } from '../chats/chat-store';
 import { ChatListStore } from '../chats/chat-list-store';
-import { Connection } from '../api/connection';
+import { Connection, ResyncReason } from '../api/connection';
+import { Subject } from 'rxjs';
 import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTransport } from '../api/rpc-transport';
 import { RpcTestPeer, provideRpcTesting, type RpcTestRequest } from '../api/rpc-testing';
@@ -28,11 +29,17 @@ const wire = (id: string) => ({ ...wireMessage, id });
 describe('ConversationStore', () => {
   let timeline: ConversationStore;
   let peer: RpcTestPeer;
+  let resync: Subject<ResyncReason>;
   const messages = (params: Record<string, unknown> = {}) =>
     peer.expect('messages.list', { chatId: decodeId(testChat.id), max: 50, ...params });
   beforeEach(() => {
+    resync = new Subject<ResyncReason>();
     TestBed.configureTestingModule({
-      providers: [ConversationStore, { provide: Connection, useValue: mockRealtime() }, provideRpcTesting()],
+      providers: [
+        ConversationStore,
+        { provide: Connection, useValue: mockRealtime({ resync$: resync }) },
+        provideRpcTesting(),
+      ],
     });
     peer = TestBed.inject(RpcTestPeer);
     peer.authenticate();
@@ -1517,6 +1524,91 @@ describe('ConversationStore', () => {
     expect(timeline.items()[1].replyToMessage).toBe(recalled.replyToMessage);
   });
 
+  it.each([false, true])(
+    'only catches up after replacing the legacy tail when an arrival leaves a gap (%s)',
+    async (arrival) => {
+      const notice = {
+        ...wire('102'),
+        messageType: MessageType.system,
+        systemKind: SystemMessageKind.message_pinned,
+        systemLinks: { messageId: '99' },
+        pinTargetPreview: { ...wire('99'), mentions: [] },
+      };
+      const range = { chatSettings: { showMembershipMessages: true }, messages: [notice] };
+      const opening = timeline.open();
+      messages().flush(range);
+      await opening;
+      resync.next(ResyncReason.Connected);
+      const reconnect = timeline.reconnect();
+      if (arrival) timeline.receive(message('103'));
+      messages().flush(range);
+      if (arrival) {
+        const after = await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, after: '102' });
+        after.flush({ ...range, messages: [wire('103')] });
+      }
+      await reconnect;
+      expect(timeline.items().at(-1)?.id).toBe(encodeId(arrival ? '103' : '102'));
+      peer.expectNone('messages.list');
+    },
+  );
+
+  it('replaces the visible pin preview after a legacy reconnect at a historical anchor', async () => {
+    const notice = {
+      ...wire('102'),
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.message_pinned,
+      systemLinks: { messageId: '99' },
+    };
+    const range = { chatSettings: { showMembershipMessages: true }, newerCursor: '102' };
+    const opening = timeline.open(encodeId('102'));
+    messages({ around: '102' }).flush({
+      ...range,
+      messages: [{ ...notice, pinTargetPreview: { ...wire('99'), mentions: [] } }],
+    });
+    await opening;
+    resync.next(ResyncReason.Connected);
+    const reconnect = timeline.reconnect();
+    expect(timeline.items()[0].pinTargetPreview?.id).toBe(encodeId('99'));
+    messages({ around: '102' }).flush({ ...range, messages: [notice] });
+    await reconnect;
+    expect(timeline.items()[0].id).toBe(encodeId('102'));
+    expect(timeline.items()[0].pinTargetPreview).toBeUndefined();
+  });
+
+  it.each([undefined, encodeId('100')])(
+    'updates a loaded pin notice after editing its target and clears it on recall (target thread: %s)',
+    async (replyRootId) => {
+      const opening = timeline.open();
+      const connection = TestBed.inject(Connection);
+      const target = { ...message('101'), replyRootId, message: '编辑后的消息' };
+      const notice = {
+        ...wire('102'),
+        messageType: MessageType.system,
+        systemKind: SystemMessageKind.message_pinned,
+        systemLinks: { messageId: '101' },
+        pinTargetPreview: { ...wire('101'), mentions: [] },
+      };
+      messages().flush({ chatSettings: { showMembershipMessages: true }, messages: [notice], olderCursor: '102' });
+      await opening;
+      connection.acceptChange({ type: ServerWsMessageType.messageUpdated, payload: target });
+      expect(timeline.items()[0].pinTargetPreview?.message).toBe(target.message);
+      const older = timeline.load(PageDirection.Older);
+      connection.acceptChange({
+        type: ServerWsMessageType.messagesBulkDeleted,
+        payload: { chatId: testChat.id, messageIds: [target.id] },
+      });
+      expect(timeline.items()[0].pinTargetPreview).toBeUndefined();
+      messages({ before: '102' }).flush({
+        chatSettings: { showMembershipMessages: true },
+        messages: [{ ...notice, id: '99' }],
+      });
+      await older;
+      expect(timeline.items()[0].id).toBe(encodeId('99'));
+      expect(timeline.items()[0].pinTargetPreview).toBeUndefined();
+      expect(timeline.items().at(-1)?.id).toBe(encodeId('102'));
+    },
+  );
+
   it('refreshes quote snapshots when the cited message is edited', async () => {
     const opening = timeline.open(encodeId('100'));
     messages({ around: '100' }).flush({
@@ -1899,6 +1991,65 @@ describe('ConversationStore with message sync', () => {
     for (const request of peer.match('conversations.watchStates')) request.flush({});
     peer.expectNone('chats.list');
   });
+
+  it.each(['tooLarge', 'expired'])(
+    'refreshes only affected pin rows after %s, including a late first page',
+    async (reason) => {
+      vi.spyOn(TestBed.inject(Connection), 'watchConversationStates').mockImplementation(() => {});
+      const lists = TestBed.inject(ChatListStore);
+      const chats = lists.chats(false);
+      const threads = lists.threads(false);
+      const leaveChats = chats.activate();
+      const leaveThreads = threads.activate();
+      const pin = {
+        ...wire('102'),
+        messageType: MessageType.system,
+        systemKind: SystemMessageKind.message_pinned,
+        systemLinks: { messageId: '99' },
+        pinTargetPreview: { ...wire('99'), mentions: [] },
+        mentions: [],
+      };
+      const thread = {
+        chatId,
+        chatKind: GroupKind.group,
+        threadRootMessage: { ...wire('20'), mentions: [] },
+        lastReply: pin,
+        subscribedAt: pin.createdAt,
+        lastReplyAt: pin.createdAt,
+        replyCount: 1,
+        unreadCount: 0,
+        archived: false,
+      };
+      const firstThread = await peer.expectAsync('threads.list', { limit: 20, archived: false });
+      (await peer.expectAsync('chats.list', { limit: 50 })).flush({
+        chats: [
+          { ...wireChat, lastMessage: pin },
+          { ...wireChat, id: '42', lastMessage: { ...pin, id: '200' } },
+        ],
+        chatSettings: settings,
+      });
+      const row = () => chats.items().find((item) => item.id === testChat.id);
+      await vi.waitFor(() => expect(row()?.lastMessage?.pinTargetPreview).toBeDefined());
+      reset('gap', reason);
+      expect(row()?.lastMessage?.pinTargetPreview).toBeUndefined();
+      expect(chats.items().find((item) => item.id === encodeId('42'))?.lastMessage?.pinTargetPreview).toBeDefined();
+      firstThread.flush({ threads: [thread] });
+      const freshThread = await peer.expectAsync('threads.list', { limit: 1, rootId: '20', archived: false });
+      expect(threads.items()[0].lastReply?.pinTargetPreview).toBeUndefined();
+      const freshChat = await peer.expectAsync('chats.list', { limit: 1, chatId, archived: false });
+      const edited = { ...pin, pinTargetPreview: { ...pin.pinTargetPreview, message: 'fresh' } };
+      freshChat.flush({
+        chats: [{ ...wireChat, lastMessage: { ...pin, pinTargetPreview: undefined } }],
+        chatSettings: settings,
+      });
+      freshThread.flush({ threads: [{ ...thread, lastReply: edited }] });
+      await vi.waitFor(() => expect(threads.items()[0].lastReply?.pinTargetPreview?.message).toBe('fresh'));
+      expect(row()?.lastMessage?.id).toBe(encodeId('102'));
+      expect(row()?.lastMessage?.pinTargetPreview).toBeUndefined();
+      leaveChats();
+      leaveThreads();
+    },
+  );
 
   it('calibrates a recalled chat preview without using the expired conversation range', async () => {
     const chatSettings = { ...settings, showMembershipMessages: false };

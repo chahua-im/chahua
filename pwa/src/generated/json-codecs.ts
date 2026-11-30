@@ -243,6 +243,7 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   },
   MessagePreview: {
     id: 1,
+    pinTargetPreview: 'MessagePreview',
     systemLinks: 'SystemMessageLinks',
   },
   MessageResponse: {
@@ -252,6 +253,7 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     forwardedFrom: 'ForwardedFromInfo',
     forwardedPreview: 'ForwardedMessagesPreviewResponse',
     id: 1,
+    pinTargetPreview: 'MessagePreview',
     replyRootId: 1,
     replyToMessage: 'MessagePreview',
     sticker: 'StickerSummary',

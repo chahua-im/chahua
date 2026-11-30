@@ -122,6 +122,9 @@ pub struct SystemMessageLinks {
 #[derive(Debug, Serialize, Clone, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageResponse {
+    /// Current target of a pin or unpin notice, expanded one level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_target_preview: Option<Box<MessagePreview>>,
     /// Audio still awaiting a final transcode result.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub audio_pending: bool,
@@ -531,6 +534,10 @@ pub struct MessagePreviewAttachment {
 #[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePreview {
+    /// Current target of a pin or unpin notice, expanded one level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(no_recursion)]
+    pub pin_target_preview: Option<Box<MessagePreview>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<MessageMetadataResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

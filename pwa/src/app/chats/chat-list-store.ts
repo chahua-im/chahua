@@ -287,6 +287,10 @@ export class ChatListStore {
         else this.queueUnread(chatId);
         return;
       }
+      if (kind === ChatChangeKind.PinPreviewStale) {
+        this.queueRow(chatId, threadId, { supersede: false, listedOnly: true });
+        return;
+      }
       if (kind === ChatChangeKind.PreviewRecalled) {
         this.queueRow(chatId, threadId, { supersede: false });
         return;
@@ -497,6 +501,7 @@ export class ChatListStore {
     if (mode === ListFetch.Load) query.loading.set(true);
     if (mode === ListFetch.More) query.loadingMore.set(true);
     query.listError.set(undefined);
+    const finishPreviewRead = this.chatInfo.trackListPreviewRead();
     const promise = (async () => {
       try {
         while (true) {
@@ -538,6 +543,7 @@ export class ChatListStore {
           if (mode === ListFetch.Recent) query.dirty.set(true);
         }
       } finally {
+        finishPreviewRead();
         if (generation === query.generation) {
           query.requests.delete(mode);
           if (mode === ListFetch.Load) query.loading.set(false);
@@ -815,6 +821,7 @@ export class ChatListStore {
     for (const id of query.pendingRows.keys()) {
       if (query.rowRequests.has(id)) continue;
       let revision: number | undefined;
+      const finishPreviewRead = this.chatInfo.trackListPreviewRead();
       const request = (async () => {
         await Promise.resolve();
         while (!this.destroyRef.destroyed && visible() && query.pendingRows.has(id)) {
@@ -893,6 +900,7 @@ export class ChatListStore {
             query.rowErrors.update((errors) => new Set(errors).add(id));
         })
         .finally(() => {
+          finishPreviewRead();
           query.rowRequests.delete(id);
           const pending = query.pendingRows.get(id);
           // Accepting a stale preview can queue a new revision before this request settles.
@@ -1145,6 +1153,7 @@ export class ChatListStore {
     current.loading.set(!before);
     current.loadingMore.set(!!before);
     current.listError.set(undefined);
+    const finishPreviewRead = this.chatInfo.trackListPreviewRead();
     operation.promise = (async () => {
       await Promise.resolve();
       while (!this.destroyRef.destroyed && current.request === operation) {
@@ -1242,6 +1251,7 @@ export class ChatListStore {
         current.loadingMore.set(false);
       }
     })().finally(() => {
+      finishPreviewRead();
       if (current.request !== operation) return;
       current.request = undefined;
       current.loading.set(false);

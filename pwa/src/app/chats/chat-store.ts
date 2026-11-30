@@ -37,7 +37,14 @@ import { conversationStates } from './conversation-states';
 import type { ConversationRef, ConversationState } from '../../generated/models';
 import { activeQuery } from '../api/query';
 import type { SnowflakeID } from '../api/snowflake-id';
-import { isMessageChange, toMessagePreview, type MessageChange } from '../messages/message-change';
+import {
+  isMessageChange,
+  recalledMessageIds,
+  redactRecalledPreview,
+  replacePinTarget,
+  toMessagePreview,
+  type MessageChange,
+} from '../messages/message-change';
 import { isMembershipMessage } from '../messages/system-message';
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { ChatPins } from './chat-pins';
@@ -84,6 +91,7 @@ export enum ChatChangeKind {
   Restored,
   Removed,
   PreviewRecalled,
+  PinPreviewStale,
 }
 
 @Service()
@@ -233,6 +241,53 @@ export class ChatStore {
       ) <= version
     );
   }
+  // Fence chat and thread list responses that were already in flight when sync reset.
+  private listReads = 0;
+  private readonly pinResetVersions = new Map<SnowflakeID, number>();
+
+  trackListPreviewRead() {
+    this.listReads++;
+    return () => {
+      if (--this.listReads === 0) this.pinResetVersions.clear();
+    };
+  }
+
+  private listPreview(
+    preview: MessagePreview,
+    version: number,
+    chatId: SnowflakeID,
+    threadId?: SnowflakeID,
+  ): MessagePreview;
+  private listPreview(
+    preview: MessagePreview | undefined,
+    version: number,
+    chatId: SnowflakeID,
+    threadId?: SnowflakeID,
+  ): MessagePreview | undefined;
+  private listPreview(
+    preview: MessagePreview | undefined,
+    version: number,
+    chatId: SnowflakeID,
+    threadId?: SnowflakeID,
+  ) {
+    const current = this.realtime.redactKnownRecallPreview(preview);
+    if (current?.pinTargetPreview && version < (this.pinResetVersions.get(chatId) ?? 0)) {
+      // The row may be entering a list for the first time. Wait for its ID to be installed.
+      const redacted = { ...current, pinTargetPreview: undefined };
+      queueMicrotask(() => {
+        if (this.destroyRef.destroyed) return;
+        const thread = threadId == null ? undefined : this.threadSummaries().get(threadId)?.value;
+        const accepted =
+          threadId == null
+            ? this.summaries().get(chatId)?.value.lastMessage === redacted
+            : thread?.threadRootMessage === redacted || thread?.lastReply === redacted;
+        if (accepted) this.changed(ChatChangeKind.PinPreviewStale, chatId, threadId);
+      });
+      return redacted;
+    }
+    return current;
+  }
+
   private readonly knownMentions = new Map<SnowflakeID, { mentioned: boolean; version: number }>();
   private readonly scheduledReads = new Map<SnowflakeID, Promise<ReadStateResponse>>();
   private readonly chatRowReads = new Map<SnowflakeID, Promise<void>>();
@@ -315,6 +370,44 @@ export class ChatStore {
       }
       return next;
     });
+  }
+
+  private invalidatePinPreviews(chatId: SnowflakeID) {
+    if (this.listReads) this.pinResetVersions.set(chatId, this.snapshot());
+    const entry = this.summaries().get(chatId);
+    const last = entry?.value.lastMessage;
+    if (entry && last?.pinTargetPreview) {
+      this.summaries.update((rows) =>
+        new Map(rows).set(chatId, {
+          ...entry,
+          value: { ...entry.value, lastMessage: { ...last, pinTargetPreview: undefined } },
+        }),
+      );
+      this.changed(ChatChangeKind.PinPreviewStale, chatId);
+    }
+    const threads = new Map(this.threadSummaries());
+    const dirty: SnowflakeID[] = [];
+    for (const [rootId, entry] of threads) {
+      const { threadRootMessage, lastReply } = entry.value;
+      if (entry.value.chatId !== chatId || !(threadRootMessage.pinTargetPreview || lastReply?.pinTargetPreview))
+        continue;
+      const next = {
+        ...entry,
+        value: {
+          ...entry.value,
+          threadRootMessage: threadRootMessage.pinTargetPreview
+            ? { ...threadRootMessage, pinTargetPreview: undefined }
+            : threadRootMessage,
+          lastReply: lastReply?.pinTargetPreview ? { ...lastReply, pinTargetPreview: undefined } : lastReply,
+        },
+      };
+      const activity = this.threadActivityUpdates.get(entry);
+      if (activity) this.threadActivityUpdates.set(next, activity);
+      threads.set(rootId, next);
+      dirty.push(rootId);
+    }
+    if (dirty.length) this.threadSummaries.set(threads);
+    for (const rootId of dirty) this.changed(ChatChangeKind.PinPreviewStale, chatId, rootId);
   }
 
   private purgeMessages(chatId: SnowflakeID) {
@@ -544,6 +637,8 @@ export class ChatStore {
         this.changed(ChatChangeKind.Restored, chatId);
       }
       if (requiresMessagePurge(reason)) this.purgeMessages(chatId);
+      else if (reason === MessageSyncResetReason.expired || reason === MessageSyncResetReason.tooLarge)
+        this.invalidatePinPreviews(chatId);
     });
     effect((onCleanup) => {
       this.muteTime();
@@ -566,6 +661,7 @@ export class ChatStore {
     effect(() => {
       this.mentionAccount();
       this.knownMentions.clear();
+      this.pinResetVersions.clear();
     });
     this.realtime.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
       if (reason === ResyncReason.Connected) {
@@ -961,7 +1057,7 @@ export class ChatStore {
     const reads = new Map(this.readStates());
     for (const chat of chats) {
       const current = summaries.get(chat.id);
-      const lastMessage = this.realtime.redactKnownRecallPreview(chat.lastMessage);
+      const lastMessage = this.listPreview(chat.lastMessage, version, chat.id);
       if (lastMessage) this.rememberMentions([lastMessage], version);
       // A newer arrival only wins if it is still visible under this response's policy.
       const previewRevoked =
@@ -970,7 +1066,7 @@ export class ChatStore {
         isMembershipMessage(current.value.lastMessage);
       const acceptPreview = !current || current.previewVersion <= version || previewRevoked;
       let previewVersion = Math.max(current?.previewVersion ?? 0, version);
-      if (acceptPreview && lastMessage && lastMessage !== chat.lastMessage) {
+      if (acceptPreview && lastMessage?.isDeleted && lastMessage !== chat.lastMessage) {
         const known = current?.value.lastMessage;
         if (known?.id !== lastMessage.id || !known.isDeleted) {
           previewVersion = ++this.version;
@@ -1130,22 +1226,35 @@ export class ChatStore {
 
   private receiveChange(change: MessageChange) {
     if (change.type === ServerWsMessageType.reactionUpdated) return;
-    const update = (message: MessageResponse | MessagePreview) =>
-      change.type === ServerWsMessageType.messagesBulkDeleted
-        ? change.payload.messageIds.includes(message.id)
-          ? { ...message, isDeleted: true, message: undefined, attachments: [], mentions: [], sticker: undefined }
-          : message
-        : message.id === change.payload.id
-          ? { ...change.payload, mentions: change.payload.mentions ?? [] }
-          : message;
     const { chatId } = change.payload;
-    const latest = this.summaries().get(chatId)?.value.lastMessage;
-    if (latest && (change.type === ServerWsMessageType.messagesBulkDeleted || !change.payload.replyRootId)) {
+    const incoming =
+      change.type === ServerWsMessageType.messagesBulkDeleted ? undefined : toMessagePreview(change.payload);
+    const deleted = new Set(recalledMessageIds(change));
+    const edited = deleted.size ? undefined : incoming;
+    const directlyChanged = (id: SnowflakeID) => id === incoming?.id || deleted.has(id);
+    const update = (message: MessagePreview): MessagePreview => {
+      if (incoming && message.id === incoming.id) return incoming;
+      if (edited) return replacePinTarget(message, edited);
+      return redactRecalledPreview(message, deleted)!;
+    };
+    const current = this.summaries().get(chatId);
+    const latest = current?.value.lastMessage;
+    if (latest) {
       const next = update(latest);
       if (next !== latest && !(latest.isDeleted && next.isDeleted)) {
-        this.updatePreview(chatId, { ...next, mentions: next.mentions ?? [] });
-        if (change.type === ServerWsMessageType.messageUpdated && next.isDeleted)
-          this.checkRecalledPreview(chatId, next.id);
+        if (directlyChanged(latest.id)) {
+          this.updatePreview(chatId, next);
+          if (change.type === ServerWsMessageType.messageUpdated && next.isDeleted)
+            this.checkRecalledPreview(chatId, next.id);
+        } else {
+          // Changing the embedded target says nothing about which message is latest.
+          this.summaries.update((entries) =>
+            new Map(entries).set(chatId, {
+              ...current,
+              value: { ...current.value, lastMessage: next },
+            }),
+          );
+        }
       }
     }
     this.threadSummaries.update(
@@ -1153,19 +1262,20 @@ export class ChatStore {
         new Map(
           [...entries].map(([id, entry]) => {
             if (entry.value.chatId !== chatId) return [id, entry];
-            const root = update(entry.value.threadRootMessage) as MessagePreview;
-            const last = entry.value.lastReply && (update(entry.value.lastReply) as MessagePreview);
+            const root = update(entry.value.threadRootMessage);
+            const last = entry.value.lastReply && update(entry.value.lastReply);
             if (root === entry.value.threadRootMessage && last === entry.value.lastReply) return [id, entry];
+            const rootChanged = root !== entry.value.threadRootMessage && directlyChanged(root.id);
+            const lastChanged = last && last !== entry.value.lastReply && directlyChanged(last.id);
             const next = {
               value: { ...entry.value, threadRootMessage: root, lastReply: last },
-              version: ++this.version,
+              version: rootChanged || lastChanged ? ++this.version : entry.version,
             };
-            // A separate root update must not invalidate matching reply metadata.
-            if (last === entry.value.lastReply)
-              this.threadActivityUpdates.set(
-                next,
-                this.threadActivityUpdates.get(entry) ?? { previousVersion: entry.version },
-              );
+            if (!lastChanged) {
+              const activity =
+                this.threadActivityUpdates.get(entry) ?? (rootChanged ? { previousVersion: entry.version } : undefined);
+              if (activity) this.threadActivityUpdates.set(next, activity);
+            }
             return [id, next];
           }),
         ),
@@ -1639,14 +1749,15 @@ export class ChatStore {
     for (const thread of threads) {
       const { archived, unreadCount, unreadMentions, unreadReactions, lastReadMessageId, ...summary } = thread;
       const rootId = summary.threadRootMessage.id;
-      const threadRootMessage = this.realtime.redactKnownRecallPreview(summary.threadRootMessage);
-      const lastReply = this.realtime.redactKnownRecallPreview(summary.lastReply);
+      const threadRootMessage = this.listPreview(summary.threadRootMessage, version, thread.chatId, rootId);
+      const lastReply = this.listPreview(summary.lastReply, version, thread.chatId, rootId);
       this.rememberMentions(lastReply ? [threadRootMessage, lastReply] : [threadRootMessage], version);
       const current = summaries.get(rootId);
-      const rowActivity = rootId === refreshedRoot && lastReply === summary.lastReply ? summary : undefined;
+      const rowActivity =
+        rootId === refreshedRoot && !(lastReply?.isDeleted && lastReply !== summary.lastReply) ? summary : undefined;
       let summaryVersion = this.threadSnapshotVersion(current, version, rowActivity);
       if (summaryVersion != null) {
-        if (lastReply && lastReply !== summary.lastReply) {
+        if (lastReply?.isDeleted && lastReply !== summary.lastReply) {
           const known = current?.value.lastReply;
           if (known?.id !== lastReply.id || !known.isDeleted) {
             summaryVersion = ++this.version;

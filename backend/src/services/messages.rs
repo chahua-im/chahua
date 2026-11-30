@@ -481,6 +481,7 @@ pub fn build_message_preview(
     let sticker_emoji = sticker_id.and_then(|sid| sticker_emoji_map.get(&sid).cloned());
     let (message, system_links) = super::system_messages::decode(&message_type, message);
     MessagePreview {
+        pin_target_preview: None,
         metadata: metadata.filter(|_| !is_deleted),
         system_kind,
         system_links: system_links.filter(|_| !is_deleted),
@@ -547,6 +548,7 @@ pub fn redact_deleted_message_response(response: &mut MessageResponse) {
     response.message = None;
     response.metadata = None;
     response.system_links = None;
+    response.pin_target_preview = None;
     response.sticker = None;
     response.has_attachments = false;
     response.attachments.clear();
@@ -2803,6 +2805,12 @@ pub(crate) async fn hydrate_messages(
             })
         })
     });
+    let pin_targets = super::message_previews::load_pin_targets(
+        conn,
+        messages_to_process
+            .iter()
+            .chain(reply_messages_map.values()),
+    )?;
     let origin_only = matches!(mode, HydrationMode::ForwardOrigin);
     let interactive = !matches!(
         mode,
@@ -3040,7 +3048,7 @@ pub(crate) async fn hydrate_messages(
                     );
                 }
 
-                let preview = build_message_preview(
+                let mut preview = build_message_preview(
                     MessagePreviewInput {
                         metadata: reply_msg.metadata.as_ref().and_then(super::link_previews::preview_metadata),
                         system_kind: reply_msg.system_kind,
@@ -3061,6 +3069,7 @@ pub(crate) async fn hydrate_messages(
                     &user_avatars,
                     &user_profiles,
                 );
+                preview.pin_target_preview = pin_targets.get(&reply_msg.id).cloned().map(Box::new);
                 Box::new(preview)
             });
 
@@ -3128,6 +3137,7 @@ pub(crate) async fn hydrate_messages(
         let audio_pending = !is_deleted && m.audio_pending();
         let (message, system_links) = super::system_messages::decode(&m.message_type, m.message);
         let mut response = MessageResponse {
+            pin_target_preview: pin_targets.get(&m.id).cloned().map(Box::new),
             system_kind: m.system_kind,
             system_links,
             forwarded_from,
@@ -4491,6 +4501,7 @@ mod tests {
     #[test]
     fn build_push_preview_bundle_uses_typed_invite_preview() {
         let response = super::MessageResponse {
+            pin_target_preview: None,
             audio_pending: false,
             system_kind: None,
             system_links: None,
@@ -4531,9 +4542,9 @@ mod tests {
         assert_eq!(preview.message_preview.message, None);
     }
 
-    #[test]
-    fn serializes_reply_to_message_type_and_camel_case_keys() {
-        let reply = MessagePreview {
+    fn audio_preview() -> MessagePreview {
+        MessagePreview {
+            pin_target_preview: None,
             metadata: None,
             system_kind: None,
             system_links: None,
@@ -4556,9 +4567,12 @@ mod tests {
             }],
             is_deleted: false,
             mentions: Vec::new(),
-        };
+        }
+    }
 
-        let value = serde_json::to_value(reply).expect("serialize reply_to_message");
+    #[test]
+    fn serializes_reply_to_message_type_and_camel_case_keys() {
+        let value = serde_json::to_value(audio_preview()).expect("serialize reply_to_message");
         assert_eq!(value["clientGeneratedId"], json!("cgid"));
         assert_eq!(value["messageType"], json!("audio"));
         assert_eq!(value["isDeleted"], json!(false));
@@ -4596,6 +4610,7 @@ mod tests {
     #[test]
     fn deleted_message_response_redaction_preserves_metadata_only() {
         let mut response = MessageResponse {
+            pin_target_preview: Some(Box::new(audio_preview())),
             audio_pending: false,
             system_kind: None,
             system_links: Some(crate::dto::messages::SystemMessageLinks {
@@ -4663,6 +4678,7 @@ mod tests {
         assert_eq!(response.message, None);
         assert!(response.metadata.is_none());
         assert!(response.system_links.is_none());
+        assert!(response.pin_target_preview.is_none());
         assert!(response.sticker.is_none());
         assert!(!response.has_attachments);
         assert!(response.attachments.is_empty());

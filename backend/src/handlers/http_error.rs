@@ -184,6 +184,7 @@ mod tests {
     async fn outbox_conflict_uses_the_same_detail_for_http_and_rpc() {
         use crate::dto::{messages::MessageResponse, users::User};
         let existing = MessageResponse {
+            pin_target_preview: None,
             audio_pending: false,
             system_kind: None,
             system_links: None,

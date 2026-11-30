@@ -458,6 +458,20 @@ async fn list_sync_projection_matches_legacy_and_history_with_hidden_tail_and_mi
     assert!(threads
         .iter()
         .all(|thread| thread["unreadCount"].as_i64().unwrap() > 0));
+
+    conn.batch_execute(r#"BEGIN;
+        INSERT INTO messages(id,chat_id,sender_uid,message_type,system_kind,message,client_generated_id,created_at)
+        VALUES (112,10,4305,'system','message_pinned','{"text":"pinned","links":{"messageId":"103"}}','pin',now());
+        UPDATE groups SET last_message_id = 112 WHERE id = 10;
+        COMMIT;"#).unwrap();
+    let delta = deps.page(&mut conn, UID, Some(cursor(&page)), 100);
+    let target = &array(&delta, "latestMessages")[0]["pinTargetPreview"];
+    assert_eq!(target["id"], "103");
+    assert_eq!(target["message"], "reply one");
+    assert_eq!(
+        array(&delta, "chats")[0]["lastMessage"]["pinTargetPreview"],
+        *target
+    );
 }
 
 #[tokio::test]
