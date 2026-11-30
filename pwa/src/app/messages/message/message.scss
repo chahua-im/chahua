@@ -252,6 +252,11 @@
   color: var(--ion-color-medium);
 }
 
+.system-message:has(> .pin-notice) {
+  max-width: 60%;
+  margin-inline: auto;
+}
+
 .chat-row:hover .reply-button {
   opacity: 1;
 }

@@ -22,6 +22,7 @@ import { MessageReactions } from '../message-reactions/message-reactions';
 import { MessageStatus } from '../message-status/message-status';
 import { MessageText } from '../message-text/message-text';
 import { MessageThread } from '../message-thread/message-thread';
+import { isPinNotice } from '../system-message';
 import { UploadStatus, type AttachmentUpload } from '../upload';
 import { userColors } from '../user-colors';
 import { AvatarMention } from '../avatar-mention';
@@ -43,6 +44,8 @@ export type MessageContent = MessageAttachmentSource &
       | 'isEdited'
       | 'mentions'
       | 'metadata'
+      | 'systemKind'
+      | 'systemLinks'
       | 'isDeleted'
       | 'reactions'
       | 'replyRootId'
@@ -109,6 +112,7 @@ export class Message<T extends MessageContent = MessageResponse> {
   });
   readonly message = input.required<T>();
   protected readonly system = MessageType.system;
+  protected readonly isPinNotice = isPinNotice;
   protected readonly Type = MessageType;
   protected async invite(event: Event) {
     event.stopPropagation();

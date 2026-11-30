@@ -12,7 +12,7 @@
           <span class="profile-title">
             @if (threadId()) {
               @if (threadRoot(); as root) {
-                <app-message-preview [message]="root" />
+                <app-message-preview [message]="root" [chatId]="chatId" />
               } @else {
                 {{ 'chats.details.topic' | transloco }}
               }

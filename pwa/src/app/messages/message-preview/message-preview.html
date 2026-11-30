@@ -5,47 +5,62 @@
 } @else if (message().messageType === MessageType.forwarded) {
   {{ 'messages.preview.forwarded' | transloco }}
 } @else if (message().messageType === MessageType.system) {
-  @if (message().sender; as sender) {
-    @let name = sender.name ?? ('chats.content.userWithUid' | transloco: { uid: sender.uid });
-    @if (interactive()) {
-      <a [routerLink]="['/profile', sender.uid]" (click)="$event.stopPropagation()">{{ name }}</a>
-    } @else {
-      <ng-container>{{ name }}</ng-container>
+  @let system = systemMessage();
+  <!-- Translations surround the actor and optional target with text. Insert both names as literal nodes. -->
+  @let parts =
+    system
+      ? (
+          'messages.preview.system.' + system.kind | transloco: { actor: '\uFFFC', target: '\uFFFC', message: '\uFFFC' }
+        ).split('\uFFFC')
+      : ['', ' ' + (message().message ?? '')];
+  <span class="notice-prefix">
+    @if (parts[0]) {
+      <span class="notice-action">{{ parts[0] }}</span>
     }
-  } @else {
-    <ng-container>{{ 'messages.preview.someone' | transloco }}</ng-container>
-  }
-  @if (systemMessage(); as system) {
-    <ng-container>{{ ' ' }}</ng-container>
-    <!-- Split the translated sentence before inserting names, so names stay literal and word order stays localizable. -->
-    @let parts =
-      ('messages.preview.system.' + system.kind | transloco: { target: '\uFFFC', message: '\uFFFC' }).split('\uFFFC');
-    @for (part of parts; track $index) {
-      @if ($index > 0) {
-        @if (system.target != null) {
-          @if (interactive() && message().systemLinks?.uid != null) {
-            <a
-              [routerLink]="['/profile', message().systemLinks!.uid]"
-              (click)="$event.stopPropagation()"
-              [textContent]="system.target"></a>
-          } @else {
-            <ng-container>{{ system.target }}</ng-container>
-          }
+    <span class="notice-actor">
+      @if (message().sender; as sender) {
+        @let name = sender.name ?? ('chats.content.userWithUid' | transloco: { uid: sender.uid });
+        @if (interactive()) {
+          <a [routerLink]="['/profile', sender.uid]" (click)="$event.stopPropagation()">{{ name }}</a>
         } @else {
-          @if (interactive() && message().systemLinks?.messageId != null && messageRoute()) {
-            <a
-              [routerLink]="messageRoute()"
-              (click)="$event.stopPropagation()"
-              [textContent]="'messages.preview.system.message' | transloco"></a>
+          <ng-container>{{ name }}</ng-container>
+        }
+      } @else {
+        <ng-container>{{ 'messages.preview.someone' | transloco }}</ng-container>
+      }
+    </span>
+    <span class="notice-action">{{ parts[1] }}</span>
+  </span>
+  @if (system && parts.length > 2) {
+    <span class="notice-target">
+      @if (system.target != null) {
+        @if (interactive() && message().systemLinks?.uid != null) {
+          <a
+            [routerLink]="['/profile', message().systemLinks!.uid]"
+            (click)="$event.stopPropagation()"
+            [textContent]="system.target"></a>
+        } @else {
+          <ng-container>{{ system.target }}</ng-container>
+        }
+      } @else {
+        @let preview = pinTarget() | async;
+        <ng-template #targetLabel>
+          @if (preview) {
+            <app-message-preview [message]="preview" [emptyText]="'messages.preview.system.message' | transloco" />
           } @else {
             <ng-container>{{ 'messages.preview.system.message' | transloco }}</ng-container>
           }
+        </ng-template>
+        @if (interactive() && messageRoute(); as route) {
+          <a [routerLink]="route" (click)="$event.stopPropagation()">
+            <ng-container [ngTemplateOutlet]="targetLabel" />
+          </a>
+        } @else {
+          <ng-container [ngTemplateOutlet]="targetLabel" />
         }
       }
-      <ng-container>{{ part }}</ng-container>
-    }
-  } @else {
-    {{ message().message }}
+      <ng-container>{{ parts[2] }}</ng-container>
+    </span>
   }
 } @else if (message().messageType === MessageType.invite) {
   <ng-container>{{ 'messages.preview.invite' | transloco }}</ng-container>
@@ -74,7 +89,10 @@
     }
   }
   @if (message().message?.trim()) {
-    <app-markdown-summary [text]="linkSummary()?.url ?? message().message!" [mentions]="message().mentions ?? []" />
+    <app-markdown-summary
+      [text]="linkSummary()?.url ?? message().message!"
+      [mentions]="message().mentions ?? []"
+      [emptyText]="media().length ? '' : emptyText()" />
   } @else if (!media().length) {
     @switch (message().messageType) {
       @case (MessageType.audio) {

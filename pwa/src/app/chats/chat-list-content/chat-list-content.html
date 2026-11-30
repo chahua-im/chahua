@@ -136,7 +136,10 @@
                 (selected)="
                   navigation.goTo(row.thread.chatId, { type: latestTarget }, row.thread.threadRootMessage.id)
                 ">
-                <app-message-preview slot="title" [message]="row.thread.threadRootMessage"></app-message-preview>
+                <app-message-preview
+                  slot="title"
+                  [message]="row.thread.threadRootMessage"
+                  [chatId]="row.thread.chatId"></app-message-preview>
                 <span slot="preview">
                   @if (row.draft) {
                     <ion-text color="danger">{{ 'chats.content.draft' | transloco }}</ion-text>
@@ -144,7 +147,10 @@
                       <app-markdown-summary [text]="row.draft.text" />
                     }
                   } @else if (row.preview; as last) {
-                    <app-message-preview [message]="last"></app-message-preview>
+                    <app-message-preview
+                      [message]="last"
+                      [chatId]="row.thread.chatId"
+                      [threadId]="row.thread.threadRootMessage.id"></app-message-preview>
                   } @else {
                     {{ 'chats.content.noReplies' | transloco }}
                   }
@@ -201,7 +207,7 @@
                       <app-markdown-summary [text]="row.draft.text" />
                     }
                   } @else if (row.preview; as last) {
-                    <app-message-preview [message]="last"></app-message-preview>
+                    <app-message-preview [message]="last" [chatId]="row.chat.id"></app-message-preview>
                   } @else {
                     {{ 'chats.content.noMessages' | transloco }}
                   }
