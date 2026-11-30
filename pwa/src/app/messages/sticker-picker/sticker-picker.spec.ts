@@ -818,6 +818,91 @@ describe('StickerPicker selection during requests', () => {
     expect(fixture.componentInstance['packs']().find((item) => item.id === newPack.id)?.stickerCount).toBe(1);
   });
 
+  function dragGrid(target: HTMLElement, points: [number, number][], end = 'pointerup') {
+    const pointer = (type: string, [clientX, clientY]: [number, number]) =>
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          pointerId: 1,
+          isPrimary: true,
+          pointerType: 'touch',
+          clientX,
+          clientY,
+        }),
+      );
+    pointer('pointerdown', points[0]);
+    for (const point of points.slice(1)) pointer('pointermove', point);
+    pointer(end, points.at(-1)!);
+  }
+
+  it('swipes through favorites and adjacent tabs while a pack loads, stopping at both ends', async () => {
+    api.getMySubscribedPacks.mockReturnValueOnce(of({ packs: [pack, secondPack] }));
+    const { fixture, selected } = await render();
+    const grid: HTMLElement = fixture.nativeElement.querySelector('.sticker-library');
+    const bar: HTMLElement = fixture.nativeElement.querySelector('.pack-tabs');
+    const tabs = bar.querySelectorAll('button');
+    const capture = vi.fn();
+    grid.setPointerCapture = capture;
+    vi.spyOn(bar, 'clientWidth', 'get').mockReturnValue(90);
+    vi.spyOn(tabs[2], 'offsetLeft', 'get').mockReturnValue(96);
+    vi.spyOn(tabs[2], 'offsetWidth', 'get').mockReturnValue(44);
+    const pending = new Subject<StickerPackDetailResponse>();
+    api.getPack.mockReturnValueOnce(pending).mockReturnValueOnce(of(secondPack));
+    const swipeTo = (direction: number, tab: number) => {
+      dragGrid(grid.querySelector('.sticker-item') ?? grid, [
+        [100, 50],
+        [100 + direction * 65, 54],
+      ]);
+      fixture.detectChanges();
+      expect(bar.querySelector('.selected')).toBe(tabs[tab]);
+    };
+    swipeTo(1, 0);
+    swipeTo(-1, 1);
+    expect(grid.querySelector('.sticker-skeleton')).not.toBeNull();
+    swipeTo(-1, 2);
+    expect(bar.scrollLeft).toBe(50);
+    pending.next(pack);
+    await fixture.whenStable();
+    swipeTo(-1, 2);
+    expect(api.getPack).toHaveBeenCalledTimes(2);
+    swipeTo(1, 1);
+    swipeTo(1, 0);
+    expect(bar.scrollLeft).toBe(0);
+    expect(capture).toHaveBeenCalledTimes(6);
+    expect(selected).not.toHaveBeenCalled();
+  });
+
+  it('keeps vertical drags, short drags and cancelled swipes in the current pack and allows the next tap', async () => {
+    const { fixture, button, pointer, selected } = await render();
+    const grid: HTMLElement = fixture.nativeElement.querySelector('.sticker-library');
+    const capture = vi.fn();
+    grid.setPointerCapture = capture;
+    dragGrid(button, [
+      [100, 50],
+      [96, 72],
+      [35, 80],
+    ]);
+    expect(capture).not.toHaveBeenCalled();
+    dragGrid(button, [
+      [100, 50],
+      [76, 53],
+    ]);
+    dragGrid(
+      button,
+      [
+        [100, 50],
+        [32, 54],
+      ],
+      'pointercancel',
+    );
+    expect(api.getPack).not.toHaveBeenCalled();
+    expect(selected).not.toHaveBeenCalled();
+    pointer('pointerdown');
+    pointer('pointerup');
+    button.click();
+    expect(selected).toHaveBeenCalledExactlyOnceWith(sticker);
+  });
+
   it('scrolls the pack strip horizontally with vertical wheels in pixel, line and page units', async () => {
     const { fixture } = await render();
     const strip = fixture.nativeElement.querySelector('.pack-tabs') as HTMLElement;
