@@ -1009,9 +1009,11 @@ describe('Message', () => {
     fixture.componentRef.setInput('delivery', MessageDelivery.Sending);
     fixture.detectChanges();
     expect(icon()).toBe(timeOutline);
+    const sendingIcon = element.querySelector('time app-message-status ion-icon');
     fixture.componentRef.setInput('delivery', MessageDelivery.Sent);
     fixture.detectChanges();
     expect(icon()).toBe(checkmarkOutline);
+    expect(element.querySelector('time app-message-status ion-icon')).toBe(sendingIcon);
     fixture.componentRef.setInput('own', false);
     fixture.detectChanges();
     expect(icon()).toBeUndefined();
