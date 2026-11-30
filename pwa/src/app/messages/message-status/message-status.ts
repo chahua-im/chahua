@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { Component, computed, input } from '@angular/core';
 import { IonIcon } from '@ionic/angular';
 import { checkmarkDoneOutline, checkmarkOutline, cloudUploadOutline, timeOutline } from 'ionicons/icons';
 
@@ -8,39 +8,36 @@ import { MessageDelivery } from '../message-delivery';
   selector: 'app-message-status',
   imports: [IonIcon],
   template: `
-    @switch (delivery()) {
-      @case (Delivery.Uploading) {
-        <ion-icon [icon]="icons.cloudUploadOutline" />
-      }
-      @case (Delivery.Sending) {
-        <ion-icon [icon]="icons.timeOutline" />
-      }
-      @case (Delivery.Sent) {
-        <ion-icon [icon]="read() ? icons.checkmarkDoneOutline : icons.checkmarkOutline" />
-      }
+    @if (icon(); as statusIcon) {
+      <ion-icon [icon]="statusIcon" />
     }
   `,
   styles: `
     :host {
       display: inline-flex;
       vertical-align: middle;
+      font-size: 13px;
+      width: 1em;
+      height: 1em;
     }
     :host:empty {
       display: none;
-    }
-    ion-icon {
-      font-size: 13px;
     }
   `,
 })
 export class MessageStatus {
   readonly delivery = input<MessageDelivery>();
   readonly read = input(false);
-  protected readonly Delivery = MessageDelivery;
-  protected readonly icons = {
-    cloudUploadOutline,
-    timeOutline,
-    checkmarkOutline,
-    checkmarkDoneOutline,
-  };
+  protected readonly icon = computed(() => {
+    switch (this.delivery()) {
+      case MessageDelivery.Uploading:
+        return cloudUploadOutline;
+      case MessageDelivery.Sending:
+        return timeOutline;
+      case MessageDelivery.Sent:
+        return this.read() ? checkmarkDoneOutline : checkmarkOutline;
+      default:
+        return undefined;
+    }
+  });
 }
