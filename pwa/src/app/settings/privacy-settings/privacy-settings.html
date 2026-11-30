@@ -38,7 +38,7 @@
           <ion-note class="ion-text-wrap">
             @switch (verification.value().mode) {
               @case (Mode.direct) {
-                {{ 'settings.privacy.allowAnyone' | transloco }}
+                {{ 'settings.friendVerification.requireApproval' | transloco }}
               }
               @case (Mode.need_message) {
                 {{ 'settings.friendVerification.needMessage' | transloco }}

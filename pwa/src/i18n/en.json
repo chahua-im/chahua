@@ -161,9 +161,9 @@
     "friendVerification": {
       "title": "Friend Verification",
       "loadFailed": "Could not load friend verification settings",
-      "allowAnyone": "Allow anyone to add me",
-      "needMessage": "Require a verification message",
-      "needQuestion": "Require an answer to a question",
+      "requireApproval": "Require my approval",
+      "needMessage": "Require a verification message and my approval",
+      "needQuestion": "Require an answer to a question and my approval",
       "forbid": "Reject all friend requests",
       "questionLabel": "Question",
       "questionPlaceholder": "Enter the question the requester must answer",
@@ -233,7 +233,6 @@
       "blockedUsers": "Blocked users",
       "none": "None",
       "friendVerification": "Who can add me as a friend",
-      "allowAnyone": "Allow anyone",
       "presence": "Who can see my last seen and online status",
       "loadFailed": "Failed to load. Click to retry",
       "blocksLoadFailed": "Could not load blocked users"

@@ -161,8 +161,8 @@
     "friendVerification": {
       "title": "加我好友时的验证方式",
       "loadFailed": "好友验证设置加载失败",
-      "allowAnyone": "允许任何人",
-      "needMessage": "需要验证消息",
+      "requireApproval": "需要我确认",
+      "needMessage": "需要验证消息并由我确认",
       "needQuestion": "需要回答问题并由我确认",
       "forbid": "禁止加我为好友",
       "questionLabel": "设置问题",
@@ -233,7 +233,6 @@
       "blockedUsers": "已拉黑用户",
       "none": "无",
       "friendVerification": "加我好友时的验证方式",
-      "allowAnyone": "允许任何人",
       "presence": "谁能查看我的活动状态",
       "loadFailed": "加载失败，点击重试",
       "blocksLoadFailed": "拉黑用户列表加载失败"
