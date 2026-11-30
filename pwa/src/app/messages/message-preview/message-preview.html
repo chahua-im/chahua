@@ -49,6 +49,11 @@
   }
 } @else if (message().messageType === MessageType.invite) {
   <ng-container>{{ 'messages.preview.invite' | transloco }}</ng-container>
+} @else if (message().messageType === MessageType.sticker) {
+  <ng-container>{{ 'messages.preview.sticker' | transloco }}</ng-container>
+  @if (message().sticker?.emoji?.trim(); as emoji) {
+    <ng-container>{{ ' ' + emoji }}</ng-container>
+  }
 } @else if (linkSummary()?.title; as title) {
   <ng-container>{{ 'messages.preview.share' | transloco }}{{ title }}</ng-container>
 } @else {
@@ -72,9 +77,6 @@
     <app-markdown-summary [text]="linkSummary()?.url ?? message().message!" [mentions]="message().mentions ?? []" />
   } @else if (!media().length) {
     @switch (message().messageType) {
-      @case (MessageType.sticker) {
-        <ng-container>{{ 'messages.preview.sticker' | transloco }}</ng-container>
-      }
       @case (MessageType.audio) {
         <ng-container>{{ 'messages.preview.audio' | transloco }}</ng-container>
       }
