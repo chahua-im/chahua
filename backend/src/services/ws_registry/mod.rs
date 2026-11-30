@@ -518,12 +518,12 @@ impl ConnectionRegistry {
         presence.state(now, &entries)
     }
 
-    /// Counts online users in a unique membership UID list using one liveness timestamp.
+    /// Counts active or away users in a unique membership UID list using one liveness timestamp.
     pub fn count_online(&self, member_uids: &[i32]) -> u32 {
         let now = now_secs();
         member_uids
             .iter()
-            .filter(|uid| self.is_online_at(**uid, now))
+            .filter(|uid| self.personal_presence_at(**uid, now).is_some())
             .count() as u32
     }
 
@@ -1125,12 +1125,23 @@ mod tests {
         _closed.update_ping(AppPresenceState::Active);
         drop(closed_rx);
 
-        assert_eq!(registry.count_online(&[7, 8, 9, 10]), 1);
+        let (away, away_rx) = registry.register(11, "away".into());
+        away.update_ping(AppPresenceState::Active);
+        away.update_app_state(AppPresenceState::Inactive);
+        let (inactive, _inactive_rx) = registry.register(12, "inactive".into());
+        inactive.update_app_state(AppPresenceState::Inactive);
+        let members = [7, 8, 9, 10, 11, 12];
+
+        assert_eq!(registry.count_online(&members), 2);
 
         registry.remove_connection(7, first.conn_id);
-        assert_eq!(registry.count_online(&[7, 8, 9, 10]), 1);
+        second.update_app_state(AppPresenceState::Inactive);
+        assert_eq!(registry.count_online(&members), 2);
 
         drop(second_rx);
-        assert_eq!(registry.count_online(&[7, 8, 9, 10]), 0);
+        assert_eq!(registry.count_online(&members), 1);
+
+        drop(away_rx);
+        assert_eq!(registry.count_online(&members), 0);
     }
 }

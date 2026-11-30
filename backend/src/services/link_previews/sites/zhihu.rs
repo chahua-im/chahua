@@ -242,7 +242,12 @@ impl Profile {
         plain[..93].copy_from_slice(record);
         let mut ciphertext = [0u8; 96];
         let mut previous = self.iv;
-        for (input, output) in plain.chunks_exact(16).zip(ciphertext.chunks_exact_mut(16)) {
+        for (input, output) in plain
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .zip(ciphertext.as_chunks_mut::<16>().0.iter_mut())
+        {
             let block = std::array::from_fn(|i| input[i] ^ previous[i] ^ self.mask);
             previous = cipher(block, &self.keys, false);
             output.copy_from_slice(&previous);
