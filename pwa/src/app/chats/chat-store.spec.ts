@@ -98,6 +98,40 @@ describe('ChatStore', () => {
     }
   });
 
+  it('accepts newer chat and thread previews after the target of a cached pin notice is edited', () => {
+    const root = { ...testMessage, id: encodeId('100'), mentions: [] };
+    const target = { ...root, id: encodeId('101'), replyRootId: root.id };
+    const notice = {
+      ...root,
+      id: encodeId('102'),
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.message_pinned,
+      systemLinks: { messageId: target.id },
+    };
+    const thread = {
+      chatId: testChat.id,
+      chatKind: testChat.kind,
+      chatName: '测试群',
+      threadRootMessage: root,
+      replyCount: 1,
+      lastReplyAt: root.createdAt,
+      subscribedAt: root.createdAt,
+      archived: false,
+      unreadCount: 0,
+    };
+    const threadPin = { ...notice, id: encodeId('103'), systemKind: SystemMessageKind.thread_message_pinned };
+    store.acceptChats([{ ...testChat, lastMessage: notice }], store.snapshot());
+    store.acceptThreads([{ ...thread, lastReply: threadPin }], store.snapshot(), store.subscriptionSnapshot());
+    const version = store.snapshot();
+    events.next({ type: ServerWsMessageType.messageUpdated, payload: { ...target, message: 'Edited' } });
+    const latest = { ...root, id: encodeId('200') };
+    const reply = { ...target, id: encodeId('201') };
+    store.acceptChats([{ ...testChat, lastMessage: latest }], version);
+    store.acceptThreads([{ ...thread, lastReply: reply }], version, store.subscriptionSnapshot());
+    expect(store.chat(testChat.id).lastMessage?.id).toBe(latest.id);
+    expect(store.thread(root.id)?.lastReply?.id).toBe(reply.id);
+  });
+
   it('restores a sync-revoked chat only after a fresh legacy access snapshot', () => {
     const sync = TestBed.inject(MessageSync);
     const active = vi.spyOn(sync, 'active').mockReturnValue(true);

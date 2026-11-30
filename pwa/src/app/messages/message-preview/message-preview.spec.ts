@@ -1,19 +1,58 @@
 import { AttachmentState } from '../../../generated/models';
-import { LinkPreviewStatus, SystemMessageKind } from '../../../generated/models';
+import {
+  LinkPreviewStatus,
+  MessageSyncResetReason,
+  SystemMessageKind,
+  type MessageSyncReset,
+  type SnowflakeID,
+} from '../../../generated/models';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TranslocoService } from '@jsverse/transloco';
-import { firstValueFrom } from 'rxjs';
+import { signal } from '@angular/core';
+import { firstValueFrom, Subject } from 'rxjs';
+import { RpcApi } from '../../../generated/rpc-api';
+import { Connection, ResyncReason } from '../../api/connection';
+import { ChatStore } from '../../chats/chat-store';
+import { SessionStore } from '../../session/session-store';
+import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { encodeId } from '../../api/snowflake-id';
 import { provideRouter, Router } from '@angular/router';
 import { MessageType, type MessagePreview as ApiMessagePreview, type MessageResponse } from '../../../generated/models';
-import { testMessage } from '../../api/testing';
+import { MessageSync } from '../message-sync';
+import { mockRealtime, testMessage } from '../../api/testing';
 import { MessagePreview } from './message-preview';
 
 describe('MessagePreview', () => {
   let fixture: ComponentFixture<MessagePreview>;
+  let reads: Subject<MessageResponse>[];
+  const get = vi.fn(() => {
+    const read = new Subject<MessageResponse>();
+    reads.push(read);
+    return read.asObservable();
+  });
+  const resets = new Subject<MessageSyncReset>();
+  const reconnect = new Subject<ResyncReason>();
+  const realtime = mockRealtime({ resync$: reconnect });
+  const inaccessible = signal(new Set<SnowflakeID>());
+  const user = signal({ uid: 1 });
   beforeEach(() => {
+    reads = [];
+    get.mockClear();
+    inaccessible.set(new Set());
+    user.set({ uid: 1 });
     TestBed.configureTestingModule({
       providers: [
+        { provide: Connection, useValue: realtime },
+        { provide: MessageSync, useValue: { resets$: resets } },
+        { provide: RpcApi, useValue: { messages: { get } } },
+        {
+          provide: ChatStore,
+          useValue: {
+            isAccessible: (chat: SnowflakeID, thread?: SnowflakeID) =>
+              !inaccessible().has(chat) && (thread == null || !inaccessible().has(thread)),
+          },
+        },
+        { provide: SessionStore, useValue: { user } },
         provideRouter([
           { path: 'profile/:uid', children: [] },
           { path: 'm/:encoded', children: [] },
@@ -151,6 +190,144 @@ describe('MessagePreview', () => {
   });
 
   it.each([
+    [SystemMessageKind.message_pinned, '置顶了'],
+    [SystemMessageKind.message_unpinned, '取消置顶了'],
+    [SystemMessageKind.thread_message_pinned, '在本话题中置顶了'],
+    [SystemMessageKind.thread_message_unpinned, '在本话题中取消置顶了'],
+  ] as const)('renders the linked target preview for %s', (systemKind, action) => {
+    const target = { ...testMessage, message: '**今天**吃什么', mentions: [] };
+    const notice = { messageType: MessageType.system, systemKind, systemLinks: { messageId: target.id } };
+    fixture.componentRef.setInput('interactive', true);
+    expect(render(notice)).toBe(`测试用户 ${action}消息`);
+    expect(get).toHaveBeenCalledWith({ chatId: testMessage.chatId, messageId: target.id });
+    reads[0].next(target);
+    expect(render(notice)).toBe(`测试用户 ${action}今天吃什么`);
+    const link = fixture.nativeElement.querySelectorAll('a')[1];
+    expect(link.getAttribute('href')).toBe('/m/ACAAAAAAAAEAIAAAAAAACw');
+    expect(link.querySelector('strong').textContent).toBe('今天');
+    realtime.acceptChange({ type: 'messageDeleted', payload: target });
+    expect(render(notice)).toBe(`测试用户 ${action}消息`);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  const pin = {
+    messageType: MessageType.system,
+    systemKind: SystemMessageKind.message_pinned,
+    systemLinks: { messageId: testMessage.id },
+  };
+
+  it.each([
+    ['```\n```', undefined, '消息'],
+    ['https://example.com/article', undefined, 'https://example.com/article'],
+    ['[文章](https://example.com/article)', undefined, '文章'],
+    ['https://example.com/article', '文章标题', '[分享]文章标题'],
+  ] as const)('opens the pinned message when its label renders as %s (%s)', async (message, title, expected) => {
+    fixture.componentRef.setInput('interactive', true);
+    render(pin);
+    const metadata = title ? { linkPreviews: [{ url: message, status: LinkPreviewStatus.ready, title }] } : undefined;
+    reads[0].next({ ...testMessage, message, metadata });
+    render(pin);
+    const label: HTMLElement = fixture.nativeElement.querySelector('.notice-target');
+    expect(label.textContent.trim()).toBe(expected);
+    expect(label.querySelectorAll('a')).toHaveLength(1);
+    const link = label.querySelector('a')!;
+    expect(link.getAttribute('href')).toBe('/m/ACAAAAAAAAEAIAAAAAAACw');
+    (link.querySelector<HTMLElement>('app-message-preview') ?? link).click();
+    await fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/m/ACAAAAAAAAEAIAAAAAAACw');
+  });
+
+  it('shares a target read with a list preview and keeps edits and recalls ahead of late reads', () => {
+    render(pin);
+    const list = TestBed.createComponent(MessagePreview);
+    list.componentRef.setInput('chatId', testMessage.chatId);
+    list.componentRef.setInput('message', { ...testMessage, ...pin, chatId: undefined });
+    list.detectChanges();
+    expect(get).toHaveBeenCalledTimes(1);
+    realtime.acceptChange({ type: 'messageUpdated', payload: { ...testMessage, message: '编辑' } });
+    reads[0].next(testMessage);
+    expect(render(pin)).toContain('编辑');
+    list.detectChanges();
+    expect(list.nativeElement.textContent).toContain('编辑');
+    reconnect.next(ResyncReason.Connected);
+    expect(get).toHaveBeenCalledTimes(2);
+    realtime.acceptChange({
+      type: 'messagesBulkDeleted',
+      payload: { chatId: testMessage.chatId, messageIds: [testMessage.id] },
+    });
+    reads[1].next(testMessage);
+    expect(render(pin)).toBe('测试用户 置顶了消息');
+    list.destroy();
+  });
+
+  it('keeps the displayed pin and its subscription when another chat loses or regains access', () => {
+    render(pin);
+    reads[0].next(testMessage);
+    expect(render(pin)).toContain(testMessage.message);
+    inaccessible.set(new Set([encodeId('42')]));
+    expect(render(pin)).toContain(testMessage.message);
+    inaccessible.set(new Set());
+    expect(render(pin)).toContain(testMessage.message);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['chat', 'thread'] as const)('hides the pin when its %s loses access despite a late read', (scope) => {
+    const threadId = encodeId('41');
+    const target = { ...testMessage, replyRootId: threadId };
+    fixture.componentRef.setInput('threadId', threadId);
+    render(pin);
+    reads[0].next(target);
+    expect(render(pin)).toContain(target.message);
+    reconnect.next(ResyncReason.Connected);
+    inaccessible.set(new Set([scope === 'chat' ? target.chatId : threadId]));
+    expect(render(pin)).toBe('测试用户 置顶了消息');
+    reads[1].next(target);
+    expect(render(pin)).toBe('测试用户 置顶了消息');
+    expect(get).toHaveBeenCalledTimes(2);
+    inaccessible.set(new Set());
+    render(pin);
+    reads[2].next(target);
+    expect(render(pin)).toContain(target.message);
+  });
+
+  it('uses the generic label for inaccessible, missing and out-of-thread targets', () => {
+    const root = encodeId('41');
+    fixture.componentRef.setInput('threadId', root);
+    render(pin);
+    reads[0].next({ ...testMessage, replyRootId: encodeId('42') });
+    expect(render(pin)).toBe('测试用户 置顶了消息');
+    reconnect.next(ResyncReason.Connected);
+    reads[1].next({ ...testMessage, replyRootId: root });
+    expect(render(pin)).toContain(testMessage.message);
+    resets.next({ chatId: testMessage.chatId, cursor: 'reset', reason: MessageSyncResetReason.expired });
+    reads[2].error(new RpcError(RpcErrorCode.NotFound, 'missing'));
+    expect(render(pin)).toBe('测试用户 置顶了消息');
+    inaccessible.set(new Set([testMessage.chatId]));
+    render(pin);
+    reconnect.next(ResyncReason.Connected);
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it('drops a pending lookup on account change and preserves a read-only record snapshot', () => {
+    render(pin);
+    user.set({ uid: 2 });
+    render(pin);
+    reads[0].next(testMessage);
+    expect(render(pin)).toBe('测试用户 置顶了消息');
+    fixture.componentRef.setInput('freezePinTarget', true);
+    render(pin);
+    reads.at(-1)!.next({ ...testMessage, message: '快照' });
+    expect(render(pin)).toContain('快照');
+    realtime.acceptChange({ type: 'messageDeleted', payload: testMessage });
+    reconnect.next(ResyncReason.Connected);
+    expect(render(pin)).toContain('快照');
+    inaccessible.set(new Set([testMessage.chatId]));
+    expect(render(pin)).toContain('快照');
+    user.set({ uid: 3 });
+    expect(render(pin)).toBe('测试用户 置顶了消息');
+  });
+
+  it.each([
     [SystemMessageKind.member_added, 'added 小花'],
     [SystemMessageKind.friend_request_accepted, "accepted 小花's friend request"],
     [SystemMessageKind.thread_message_pinned, 'pinned a message in this thread'],
@@ -171,7 +348,7 @@ describe('MessagePreview', () => {
     };
     for (const [locale, accepted, pinned] of [
       ['zh-CN', '测试用户 接受了 小花 的好友申请', '测试用户 在本话题中置顶了消息'],
-      ['en', "测试用户 accepted 小花's friend request", '测试用户 pinned a message in this thread'],
+      ['en', "测试用户 accepted 小花's friend request", 'In this thread, 测试用户 pinned a message'],
       ['zh-TW', '测试用户 接受了 小花 的好友申請', '测试用户 在本話題中置頂了訊息'],
     ]) {
       await firstValueFrom(transloco.load(locale));
@@ -187,6 +364,14 @@ describe('MessagePreview', () => {
         }),
       ).toBe(pinned);
       expect(fixture.nativeElement.querySelectorAll('a')[1].getAttribute('href')).toBe('/m/ACAAAAAAAAEAIAAAAAAACw');
+      if (locale === 'en') {
+        render({ ...pin, systemKind: SystemMessageKind.thread_message_unpinned });
+        expect(fixture.nativeElement.querySelector('.notice-prefix').textContent.trim()).toBe(
+          'In this thread, 测试用户 unpinned',
+        );
+        expect(fixture.nativeElement.querySelector('.notice-actor a').textContent).toBe('测试用户');
+        expect(fixture.nativeElement.querySelector('.notice-target').textContent.trim()).toBe('a message');
+      }
     }
   });
 

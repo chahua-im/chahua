@@ -47,3 +47,12 @@ export function isMembershipMessage(message: Pick<MessageResponse, 'messageType'
       return false;
   }
 }
+
+export function isPinNotice(kind: MessageResponse['systemKind']) {
+  return (
+    kind === SystemMessageKind.message_pinned ||
+    kind === SystemMessageKind.message_unpinned ||
+    kind === SystemMessageKind.thread_message_pinned ||
+    kind === SystemMessageKind.thread_message_unpinned
+  );
+}

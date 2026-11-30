@@ -7,6 +7,19 @@ import { renderMarkdownPreview } from '../../markdown/preview';
 import type { MarkdownNode } from '../../markdown/nodes';
 import { messageParts } from '../message-text/message-text';
 
+function hasVisibleText(node: MarkdownNode): boolean {
+  switch (node.type) {
+    case 'text':
+      return !!node.text.trim();
+    case 'element':
+      return node.children.some(hasVisibleText);
+    case 'widget':
+      return hasVisibleText(node.node);
+    case 'mention':
+      return true;
+  }
+}
+
 /**
  * Single-line summary for chat-list / thread / reply / pin previews. Markdown
  * text renders inline-flattened; plain text replaces line breaks with spaces.
@@ -27,6 +40,7 @@ import { messageParts } from '../message-text/message-text';
 export class MarkdownSummary {
   readonly text = input.required<string>();
   readonly mentions = input<readonly MentionInfo[]>([]);
+  readonly emptyText = input('');
 
   protected readonly plainText = computed(() =>
     messageParts(this.text(), this.mentions())
@@ -39,7 +53,7 @@ export class MarkdownSummary {
     const { body, widgets } = extractMentionWidgets(this.text());
     if (!messageHasMarkdown(body)) return undefined;
     const names = new Map(this.mentions().map((mention) => [mention.uid, mention.username]));
-    return renderMarkdownPreview(body, {
+    const nodes = renderMarkdownPreview(body, {
       onPlaceholder: (index) => {
         const widget = widgets[index];
         if (!widget) return undefined;
@@ -47,5 +61,7 @@ export class MarkdownSummary {
       },
       renderLink: (_href, label) => ({ type: 'element', tag: 'span', children: label }),
     });
+    const fallback = this.emptyText();
+    return fallback && !nodes.some(hasVisibleText) ? [{ type: 'text', text: fallback }] : nodes;
   });
 }
