@@ -1,9 +1,27 @@
 @let chatId = id()!;
+@let chatOverview = this.chatId() != null;
+@if (chatOverview) {
+  <ion-header [inert]="page() !== View.Info">
+    <ion-toolbar>
+      @if (hasParentPanel()) {
+        <ion-buttons slot="start">
+          <app-modal-button back [disabled]="busy()" (pressed)="back()" />
+        </ion-buttons>
+      }
+      <ion-title>{{ 'conversation.actions.info' | transloco }}</ion-title>
+      <ion-buttons slot="end">
+        <app-modal-button [disabled]="busy()" (pressed)="close()" />
+      </ion-buttons>
+    </ion-toolbar>
+  </ion-header>
+}
 <ion-content #overview appScrollbars color="light" [class.overview-covered]="page() !== View.Info">
-  @if (hasParentPanel()) {
-    <app-modal-button back class="back-button" slot="fixed" [disabled]="busy()" (pressed)="back()" />
+  @if (!chatOverview) {
+    @if (hasParentPanel()) {
+      <app-modal-button back class="back-button" slot="fixed" [disabled]="busy()" (pressed)="back()" />
+    }
+    <app-modal-button class="close-button" slot="fixed" [disabled]="busy()" (pressed)="close()" />
   }
-  <app-modal-button class="close-button" slot="fixed" [disabled]="busy()" (pressed)="close()" />
   @if (overviewVisited() || page() === View.Info) {
     @if (chat() || person()) {
       <div class="profile ion-text-center ion-padding">
