@@ -14,7 +14,7 @@
 
 ion-button {
   margin: 0;
-  --background: var(--ion-background-color-step-100, #f0f0f0);
+  --background: var(--app-received-bubble-background);
   --background-hover: var(--ion-background-color-step-150, var(--ion-color-light-shade));
   --background-focused: var(--background-hover);
   --background-activated: var(--ion-background-color-step-200, var(--ion-color-light-shade));

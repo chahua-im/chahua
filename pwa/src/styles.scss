@@ -21,6 +21,7 @@
 :root {
   --app-sidebar-width: 360px;
   --app-conversation-background: var(--ion-background-color, #fff);
+  --app-received-bubble-background: light-dark(#fff, var(--ion-background-color-step-100, #1a1a1a));
   --ion-color-primary: #2b7acd;
   --ion-color-primary-rgb: 43, 122, 205;
   --ion-color-primary-contrast: #ffffff;
