@@ -127,6 +127,7 @@ export class StickerPicker {
   private readonly baseUrl = inject(CHAHUA_BASE_URL);
   protected readonly menu = signal<{ sticker: StickerSummary; event: Event } | undefined>(undefined);
   private hold?: { timer: ReturnType<typeof setTimeout>; x: number; y: number };
+  private swipe?: { id: number; x: number; y: number; horizontal: boolean };
   private longPressed = false;
   readonly packId = input<SnowflakeID>();
   readonly stickerId = input<SnowflakeID>();
@@ -158,6 +159,10 @@ export class StickerPicker {
   private readonly packTabViewport = viewChild<ElementRef<HTMLElement>>('packTabViewport');
   protected readonly packTabWidth = signal<number | undefined>(undefined);
   private readonly packTabs = viewChildren<ElementRef<HTMLElement>>('packTab');
+  private readonly tabIds = computed(() => {
+    const ids = this.packs().map((pack) => pack.id);
+    return this.selectable() ? [undefined, ...ids] : ids;
+  });
   protected readonly groups = computed<StickerGroup[]>(() => {
     if (!this.grouped())
       return [
@@ -228,6 +233,7 @@ export class StickerPicker {
     viewport: this.libraryScroll,
     sections: this.groupElements,
     tabs: this.packTabs,
+    tabIds: this.tabIds,
     select: (id) => {
       if (id !== this.activeId()) this.beginSelection();
       this.activeId.set(id);
@@ -777,9 +783,45 @@ export class StickerPicker {
     if (event.pointerType !== 'touch' || !event.isPrimary) return;
     this.hold = { x: event.clientX, y: event.clientY, timer: setTimeout(() => this.showMenu(sticker, event), 400) };
   }
+  protected startPackSwipe(event: PointerEvent) {
+    this.swipe =
+      this.embedded() && !this.grouped() && this.selectable() && event.pointerType === 'touch' && event.isPrimary
+        ? { id: event.pointerId, x: event.clientX, y: event.clientY, horizontal: false }
+        : undefined;
+  }
   protected move(event: PointerEvent) {
     if (this.hold && (Math.abs(event.clientX - this.hold.x) > 10 || Math.abs(event.clientY - this.hold.y) > 10))
       this.cancelHold();
+    const swipe = this.swipe;
+    if (!swipe || swipe.id !== event.pointerId || swipe.horizontal) return;
+    const dx = Math.abs(event.clientX - swipe.x);
+    const dy = Math.abs(event.clientY - swipe.y);
+    if (Math.max(dx, dy) <= 10) return;
+    if (dy >= dx) {
+      this.swipe = undefined;
+      return;
+    }
+    swipe.horizontal = true;
+    // Capture on the grid so the click following a drag cannot activate a tile, even at the first or last tab.
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  }
+  protected endPackSwipe(event: PointerEvent) {
+    const swipe = this.swipe;
+    this.cancelGesture();
+    if (!swipe?.horizontal || swipe.id !== event.pointerId || this.grouped() || this.busy()) return;
+    const dx = event.clientX - swipe.x;
+    if (Math.abs(dx) < 48) return;
+    const ids = this.tabIds();
+    const index = ids.indexOf(this.activeId());
+    const next = index + (dx < 0 ? 1 : -1);
+    if (index < 0 || next < 0 || next >= ids.length) return;
+    const id = ids[next];
+    if (id == null) void this.selectFavorites();
+    else void this.selectPack(id);
+  }
+  protected cancelGesture() {
+    this.swipe = undefined;
+    this.cancelHold();
   }
   protected cancelHold() {
     clearTimeout(this.hold?.timer);
@@ -788,7 +830,7 @@ export class StickerPicker {
   protected showMenu(sticker: StickerSummary, event: Event) {
     event.preventDefault();
     if (!this.selectable()) return;
-    this.cancelHold();
+    this.cancelGesture();
     this.longPressed = true;
     this.menu.set({ sticker, event });
   }

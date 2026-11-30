@@ -11,6 +11,7 @@ interface StickerLibraryView {
   viewport: Signal<ElementRef<HTMLElement> | undefined>;
   sections: Signal<readonly ElementRef<HTMLElement>[]>;
   tabs: Signal<readonly ElementRef<HTMLElement>[]>;
+  tabIds: Signal<readonly (SnowflakeID | undefined)[]>;
   select: (id?: SnowflakeID) => void;
   approach: (id: SnowflakeID) => void;
 }
@@ -91,8 +92,8 @@ export class StickerLibraryScroll {
     afterRenderEffect(() => {
       const id = this.view.activeId();
       const tabs = this.view.tabs();
-      if (!this.view.grouped()) return;
-      const index = untracked(this.view.groups).findIndex((group) => group.id === id);
+      if (!this.view.embedded()) return;
+      const index = this.view.tabIds().indexOf(id);
       const tab = tabs[index]?.nativeElement;
       const bar = tab?.parentElement;
       if (!tab || !bar) return;

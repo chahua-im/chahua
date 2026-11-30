@@ -19,6 +19,9 @@
   overflow-y: auto;
   overflow-anchor: none;
   position: relative;
+  &:not(.grouped) {
+    touch-action: pan-y;
+  }
 }
 .sticker-item {
   position: relative;

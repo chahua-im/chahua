@@ -63,6 +63,10 @@
     [appScrollbars]="embedded()"
     class="sticker-library"
     [class.grouped]="grouped()"
+    (pointerdown)="startPackSwipe($event)"
+    (pointermove)="move($event)"
+    (pointerup)="endPackSwipe($event)"
+    (pointercancel)="cancelGesture()"
     (scroll)="scroll.onScroll()">
     @for (group of groups(); track group.id) {
       @let renderGroup = scroll.renders(group.id);
@@ -90,9 +94,6 @@
               [class.selected]="!selectable() && chosen()?.id === sticker.id"
               (click)="send(sticker, group.id ?? null)"
               (pointerdown)="press(sticker, $event)"
-              (pointermove)="move($event)"
-              (pointerup)="cancelHold()"
-              (pointercancel)="cancelHold()"
               (contextmenu)="showMenu(sticker, $event)">
               <span class="sticker-tile-skeleton skeleton-block"></span>
               @if (sticker.media.contentType.startsWith('video/')) {
