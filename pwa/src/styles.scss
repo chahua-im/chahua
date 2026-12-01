@@ -167,6 +167,11 @@ ion-list-header {
   font-size: var(--app-font-title);
 }
 
+:root:not(.ion-palette-dark) [data-panel^='/settings'] ion-list.list-inset {
+  --ion-item-background: #fff;
+  outline: 1px solid rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.1);
+}
+
 ion-searchbar.ios .searchbar-input,
 ion-searchbar.ios .searchbar-cancel-button {
   font-size: var(--app-font-body);
