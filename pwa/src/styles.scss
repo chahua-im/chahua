@@ -313,19 +313,31 @@ ion-content.load-error-page::part(scroll) {
   padding: 8px 0;
 }
 
+.message-date,
+.floating-date,
+.system-message {
+  font-size: var(--app-font-caption);
+  line-height: var(--app-line-caption);
+  font-weight: 500;
+  color: light-dark(var(--ion-color-medium-shade), var(--ion-background-color, #fff));
+}
+
+.message-date > span,
+.floating-date,
+.system-message {
+  border-radius: 12px;
+  padding: 4px 12px;
+  background: light-dark(
+    color-mix(in srgb, var(--app-conversation-background) 92%, var(--ion-text-color, #000)),
+    rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.75)
+  );
+}
+
 .message-date {
   margin: 0;
   padding: 12px 0 8px;
   text-align: center;
-  font-size: var(--app-font-caption);
-  line-height: var(--app-line-caption);
-  font-weight: 500;
-  color: var(--ion-background-color, #fff);
-
   > span {
-    border-radius: 12px;
-    padding: 4px 12px;
-    background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.75);
     white-space: nowrap;
   }
 }
@@ -333,13 +345,6 @@ ion-content.load-error-page::part(scroll) {
 .floating-date {
   top: 12px;
   left: 50%;
-  border-radius: 12px;
-  padding: 4px 12px;
-  color: var(--ion-background-color, #fff);
-  background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.75);
-  font-size: var(--app-font-caption);
-  line-height: var(--app-line-caption);
-  font-weight: 500;
   white-space: nowrap;
   transform: translate(-50%, -6px);
   z-index: 2;

@@ -54,7 +54,7 @@ type PreviewSource = Pick<MessageResponse, 'message' | 'messageType'> &
       }
     }
     a {
-      color: var(--ion-color-primary);
+      color: var(--message-preview-link-color, var(--ion-color-primary));
       text-decoration: none;
     }
   `,
