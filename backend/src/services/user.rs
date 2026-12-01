@@ -374,8 +374,6 @@ pub fn search_users_with_profiles(
     }
 
     let schema = quoted_discuz_schema(conn);
-    // Keep only cm.uid inside the OFFSET 0 subquery so PostgreSQL uses an
-    // Index-Only Scan on idx_common_member_username_prefix before LIMIT.
     let rows = sql_query(format!(
         "WITH prefix_uids AS (
              SELECT matches.uid
@@ -384,7 +382,6 @@ pub fn search_users_with_profiles(
                  FROM {schema}.common_member AS cm
                  WHERE $1::bool
                    AND LOWER(BTRIM(cm.username::text)) LIKE LOWER($2) || '%'
-                 OFFSET 0
              ) AS matches
              ORDER BY matches.uid ASC
              LIMIT $3
