@@ -87,7 +87,9 @@ async fn main() {
         .await
         .expect("Failed to load application configuration"),
     );
-    db_tracing::install();
+    db_tracing::install(std::time::Duration::from_millis(
+        config.database_slow_query_threshold_ms,
+    ));
     let metrics = Arc::new(metrics::Metrics::new());
 
     let manager = ConnectionManager::<PgConnection>::new(&config.database_url);

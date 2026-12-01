@@ -82,6 +82,7 @@ pub struct AppConfig {
     pub database_url: String,
     pub discuz_schema: String,
     pub database_pool_max_size: u32,
+    pub database_slow_query_threshold_ms: u64,
     pub media: Arc<MediaConfig>,
     pub link_previews: Arc<LinkPreviewConfig>,
     pub avatars: Option<Arc<DiscuzAvatarConfig>>,
@@ -133,6 +134,7 @@ struct DiscuzSettings {
 #[serde(default, deny_unknown_fields)]
 struct DatabaseSettings {
     pool_max_size: Option<toml::Value>,
+    slow_query_threshold_ms: Option<u64>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -474,6 +476,7 @@ impl AppConfig {
             )
             .unwrap_or_else(|error| panic!("{error}")),
             database_pool_max_size,
+            database_slow_query_threshold_ms: database.slow_query_threshold_ms.unwrap_or(200),
             media: Arc::new(MediaConfig {
                 bucket: required(env("S3_BUCKET_NAME").or(media.bucket), "S3_BUCKET_NAME"),
                 attachment_prefix: env("ATTACHMENTS_PREFIX")

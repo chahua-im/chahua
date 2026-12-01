@@ -1,15 +1,22 @@
 use diesel::connection::{Instrumentation, InstrumentationEvent};
-use std::time::Instant;
+use std::{
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
-const SLOW_QUERY_THRESHOLD_MS: u128 = 10;
+static SLOW_QUERY_THRESHOLD: OnceLock<Duration> = OnceLock::new();
 
 pub struct TracingInstrumentation {
     query_start: Option<Instant>,
+    slow_query_threshold: Duration,
 }
 
 impl TracingInstrumentation {
-    fn new() -> Self {
-        Self { query_start: None }
+    fn new(slow_query_threshold: Duration) -> Self {
+        Self {
+            query_start: None,
+            slow_query_threshold,
+        }
     }
 }
 
@@ -30,8 +37,8 @@ impl Instrumentation for TracingInstrumentation {
             }
             InstrumentationEvent::FinishQuery { query, .. } => {
                 if let Some(elapsed) = self.query_start.take().map(|s| s.elapsed()) {
-                    let ms = elapsed.as_millis();
-                    if ms >= SLOW_QUERY_THRESHOLD_MS {
+                    if elapsed >= self.slow_query_threshold {
+                        let ms = elapsed.as_millis();
                         tracing::warn!(sql = %query, elapsed_ms = ms, "slow query");
                     }
                 }
@@ -41,12 +48,17 @@ impl Instrumentation for TracingInstrumentation {
     }
 }
 
-/// Call once at startup. Only installs instrumentation in debug builds.
-pub fn install() {
-    {
-        diesel::connection::set_default_instrumentation(|| {
-            Some(Box::new(TracingInstrumentation::new()))
-        })
-        .expect("failed to set diesel instrumentation");
-    }
+/// Call once at startup to configure slow-query logging for new connections.
+pub fn install(slow_query_threshold: Duration) {
+    SLOW_QUERY_THRESHOLD
+        .set(slow_query_threshold)
+        .expect("slow query threshold already configured");
+    diesel::connection::set_default_instrumentation(|| {
+        Some(Box::new(TracingInstrumentation::new(
+            *SLOW_QUERY_THRESHOLD
+                .get()
+                .expect("slow query threshold must be configured before connecting"),
+        )))
+    })
+    .expect("failed to set diesel instrumentation");
 }

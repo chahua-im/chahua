@@ -15,6 +15,8 @@
 # Maximum connections per backend process (positive u32; default 10).
 # DATABASE_POOL_MAX_SIZE overrides this value. Restart to apply.
 # pool_max_size = 10
+# Log queries taking at least this many milliseconds (default 200). Restart to apply.
+# slow_query_threshold_ms = 200
 
 # [logging]
 # format = "json"
