@@ -217,6 +217,7 @@ impl From<MessageSendAuthorizationError> for AppError {
 pub struct AuthorizedMessageTarget {
     pub kind: GroupKind,
     pub thread_root: Option<Message>,
+    sender_role: GroupRole,
 }
 
 pub struct SendMessageResult {
@@ -796,7 +797,7 @@ fn build_forwarded_message_snapshot(
             .into_iter()
             .map(|attachment| AttachmentSnapshot { id: attachment.id })
             .collect(),
-        metadata: snapshot_link_metadata(source_message),
+        metadata: snapshot_link_metadata(source_message).map(Box::new),
         mention_uids: source_message
             .message
             .as_deref()
@@ -975,7 +976,8 @@ fn preview_snapshot_from_item(
                 forwarded_thread_reply_count: snapshot.forwarded_thread_reply_count,
                 metadata: snapshot
                     .metadata
-                    .clone()
+                    .as_deref()
+                    .cloned()
                     .map(super::link_previews::summary_metadata),
                 original_message_id: snapshot.original_message_id,
                 original_chat_id: snapshot.original_chat_id,
@@ -1382,7 +1384,7 @@ fn forwarded_bundle_item_response(
                 .iter()
                 .filter_map(|attachment| attachments.get(&attachment.id).cloned())
                 .collect(),
-            metadata: snapshot.metadata.clone().map(|metadata| {
+            metadata: snapshot.metadata.as_deref().cloned().map(|metadata| {
                 crate::services::link_previews::project_stored_metadata(metadata, media, Utc::now())
             }),
             mentions: snapshot
@@ -1447,25 +1449,17 @@ struct PushPreviewBundle {
     body_preview: Option<String>,
 }
 
-/// Replace `@[uid:N]` tokens with `@username` for human-readable previews.
-fn render_mentions_as_text(text: &str, mentions: &[MentionInfo]) -> String {
-    if mentions.is_empty() {
-        return text.to_string();
-    }
-    let mention_map: std::collections::HashMap<i32, &str> = mentions
-        .iter()
-        .filter_map(|m| m.username.as_deref().map(|name| (m.uid, name)))
-        .collect();
-
-    let mut result = String::with_capacity(text.len());
-    let bytes = text.as_bytes();
-    let len = bytes.len();
+fn append_personal_mentions(result: &mut String, text: &str, names: Option<&HashMap<i32, &str>>) {
+    let Some(names) = names else {
+        result.push_str(text);
+        return;
+    };
     let mut i = 0;
     let mut copied_until = 0;
-    while i < len {
+    while i < text.len() {
         if let Some((uid, next)) = parse_mention_token(text, i) {
             result.push_str(&text[copied_until..i]);
-            let name = mention_map.get(&uid).copied().unwrap_or("Unknown User");
+            let name = names.get(&uid).copied().unwrap_or("Unknown User");
             result.push('@');
             result.push_str(name);
             i = next;
@@ -1475,14 +1469,67 @@ fn render_mentions_as_text(text: &str, mentions: &[MentionInfo]) -> String {
         i += 1;
     }
     result.push_str(&text[copied_until..]);
-    result
+}
+
+fn render_push_mentions(
+    text: &str,
+    mentions: &[MentionInfo],
+    everyone: bool,
+) -> (String, Vec<usize>) {
+    use super::push::{ALL_MENTION_FALLBACK, MESSAGE_PREVIEW_MAX};
+    let names = (!mentions.is_empty()).then(|| {
+        mentions
+            .iter()
+            .filter_map(|m| m.username.as_deref().map(|name| (m.uid, name)))
+            .collect()
+    });
+    let mut result = String::with_capacity(text.len());
+    if !everyone {
+        append_personal_mentions(&mut result, text, names.as_ref());
+        return (result, Vec::new());
+    }
+    let mut offsets = Vec::new();
+    let mut start = 0;
+    let mut utf16 = 0;
+    let mut remaining = MESSAGE_PREVIEW_MAX;
+    super::all_mentions::visit_tokens(text, |index| {
+        let from = result.len();
+        append_personal_mentions(&mut result, &text[start..index], names.as_ref());
+        let literal = &result[from..];
+        remaining -= literal.chars().take(remaining).count();
+        if remaining > 0 {
+            utf16 += literal.encode_utf16().count();
+            offsets.push(utf16);
+            utf16 += ALL_MENTION_FALLBACK.len();
+            remaining -= 1;
+        }
+        result.push_str(ALL_MENTION_FALLBACK);
+        start = index + super::all_mentions::TOKEN.len();
+    });
+    append_personal_mentions(&mut result, &text[start..], names.as_ref());
+    // Keep enough text for the preview even if each translated label takes one character.
+    let limit = MESSAGE_PREVIEW_MAX + offsets.len() * (ALL_MENTION_FALLBACK.len() - 1);
+    if let Some((end, _)) = result.char_indices().nth(limit) {
+        result.truncate(end);
+        result.push('…');
+    }
+    (result, offsets)
 }
 
 fn build_push_preview_bundle(response: &MessageResponse) -> PushPreviewBundle {
-    let rendered_message = response
+    let everyone = !response.is_deleted
+        && response
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.mentions_everyone);
+    let (rendered_message, all_mention_offsets) = response
         .message
         .as_deref()
-        .map(|text| render_mentions_as_text(text, &response.mentions));
+        .map(|text| {
+            let (text, offsets) = render_push_mentions(text, &response.mentions, everyone);
+            (Some(text), offsets)
+        })
+        .unwrap_or_default();
     let sticker = response.sticker.as_ref().and_then(|sticker| {
         (!sticker.emoji.trim().is_empty()).then(|| PushMessagePreviewSticker {
             emoji: sticker.emoji.clone(),
@@ -1540,6 +1587,7 @@ fn build_push_preview_bundle(response: &MessageResponse) -> PushPreviewBundle {
     PushPreviewBundle {
         message_preview: PushMessagePreview {
             message: preview_message,
+            all_mention_offsets,
             message_type: response.message_type.clone(),
             sticker,
             attachments: push_attachments,
@@ -1573,6 +1621,16 @@ pub fn build_message_side_effects(
     // member-filtered and exclude the sender. Derive the list once.
     let mentioned_member_uids: Vec<i32> = if is_system_message || !notify_mentions {
         Vec::new()
+    } else if response
+        .metadata
+        .as_ref()
+        .is_some_and(|m| m.mentions_everyone)
+    {
+        member_uids
+            .iter()
+            .copied()
+            .filter(|uid| *uid != sender_uid)
+            .collect()
     } else {
         response
             .message
@@ -1604,17 +1662,17 @@ pub fn build_message_side_effects(
             .select(groups::dsl::name)
             .first::<String>(conn)
             .unwrap_or_else(|_| "Chat".to_string());
-        let push_preview = build_push_preview_bundle(response);
+        let preview = build_push_preview_bundle(response);
         Some(PushJob {
             chat_id,
             sender_uid,
             sender_username,
             chat_name,
-            message_preview: push_preview.message_preview,
-            body_preview: push_preview.body_preview,
+            message_preview: preview.message_preview,
+            body_preview: preview.body_preview,
             message_id: response.id,
             thread_root_id: response.reply_root_id,
-            mentioned_uids: mentioned_member_uids.clone(),
+            mentioned_uids: mentioned_member_uids.iter().copied().collect(),
             reply_target_uid,
         })
     } else {
@@ -1648,9 +1706,10 @@ pub fn build_message_side_effects(
             kind: MentionKind::Reply,
         });
     }
-    if !mention_rows.is_empty() {
+    // Bound the number of PostgreSQL bind parameters for large groups.
+    for batch in mention_rows.chunks(5000) {
         diesel::insert_into(message_mentions::table)
-            .values(&mention_rows)
+            .values(batch)
             .on_conflict_do_nothing()
             .execute(conn)?;
     }
@@ -1714,9 +1773,8 @@ pub fn build_message_side_effects(
     })
 }
 
-/// Sync `message_mentions` rows with an edited message body.
-///
-/// Removes rows for mention targets dropped by the edit and inserts rows for
+/// Sync `message_mentions` rows with an edited message body and its authorized
+/// `has_all` state. Removes rows for mention targets dropped by the edit and inserts rows for
 /// newly mentioned members (member-filtered, excluding the editor), mirroring
 /// `build_message_side_effects`. Newly mentioned members of a thread reply are
 /// auto-subscribed. Returns the uids of newly mentioned members so the caller
@@ -1733,16 +1791,60 @@ pub fn sync_edited_message_mentions(
     new_text: &str,
     editor_uid: i32,
     edited_at: DateTime<Utc>,
+    has_all: bool,
 ) -> Result<Vec<i32>, AppError> {
-    let old_uids: std::collections::HashSet<i32> = message
+    let mut old_uids: HashSet<i32> = message
         .message
         .as_deref()
         .map(extract_mention_uids)
         .unwrap_or_default()
         .into_iter()
         .collect();
-    let new_uids: std::collections::HashSet<i32> =
-        extract_mention_uids(new_text).into_iter().collect();
+    let mut new_uids: HashSet<i32> = extract_mention_uids(new_text).into_iter().collect();
+
+    let snapshot_at = super::all_mentions::snapshot_at(message);
+    if snapshot_at.is_some() == has_all && old_uids == new_uids {
+        return Ok(Vec::new());
+    }
+    let broadcast = if has_all && snapshot_at.is_none() {
+        let recipients = group_membership::table
+            .filter(group_membership::chat_id.eq(message.chat_id))
+            .filter(group_membership::uid.ne(editor_uid))
+            .select(group_membership::uid)
+            .load::<i32>(conn)?;
+        new_uids.extend(&recipients);
+        // A name in the old body may have belonged to a non-member at the time.
+        // Only actual @mention recipients should be excluded from the new alert.
+        old_uids = message_mentions::table
+            .filter(message_mentions::message_id.eq(message.id))
+            .filter(message_mentions::kind.eq(MentionKind::Mention))
+            .select(message_mentions::mentioned_uid)
+            .load::<i32>(conn)?
+            .into_iter()
+            .collect();
+        Some(recipients)
+    } else {
+        None
+    };
+    if let Some(snapshot_at) = snapshot_at {
+        // Later personal mentions can have their own recipients beyond the broadcast.
+        let original_recipients = message_mentions::table
+            .filter(message_mentions::message_id.eq(message.id))
+            .filter(message_mentions::created_at.eq(snapshot_at))
+            .filter(message_mentions::kind.eq(MentionKind::Mention))
+            .select(message_mentions::mentioned_uid);
+        if has_all {
+            // Unchanged personal mentions cannot affect the diff while the broadcast remains active.
+            let changed = old_uids.symmetric_difference(&new_uids);
+            let covered = original_recipients
+                .filter(message_mentions::mentioned_uid.eq_any(changed))
+                .load::<i32>(conn)?;
+            old_uids.extend(&covered);
+            new_uids.extend(covered);
+        } else {
+            old_uids.extend(original_recipients.load::<i32>(conn)?);
+        }
+    }
 
     let removed: Vec<i32> = old_uids.difference(&new_uids).copied().collect();
     if !removed.is_empty() {
@@ -1777,25 +1879,31 @@ pub fn sync_edited_message_mentions(
         }
     }
 
-    let added: Vec<i32> = new_uids.difference(&old_uids).copied().collect();
-    if added.is_empty() {
-        return Ok(Vec::new());
-    }
+    let added_members = if let Some(recipients) = &broadcast {
+        recipients
+            .iter()
+            .copied()
+            .filter(|uid| !old_uids.contains(uid))
+            .collect()
+    } else {
+        let added: Vec<_> = new_uids
+            .difference(&old_uids)
+            .copied()
+            .filter(|uid| *uid != editor_uid)
+            .collect();
+        if added.is_empty() {
+            return Ok(Vec::new());
+        }
+        group_membership::table
+            .filter(group_membership::chat_id.eq(message.chat_id))
+            .filter(group_membership::uid.eq_any(added))
+            .select(group_membership::uid)
+            .load::<i32>(conn)?
+    };
 
-    let member_uids: Vec<i32> = group_membership::table
-        .filter(group_membership::chat_id.eq(message.chat_id))
-        .select(group_membership::uid)
-        .load(conn)?;
-    let member_set: std::collections::HashSet<i32> = member_uids.into_iter().collect();
-    let added_members: Vec<i32> = added
-        .into_iter()
-        .filter(|uid| *uid != editor_uid && member_set.contains(uid))
-        .collect();
-    if added_members.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mention_rows: Vec<MessageMention> = added_members
+    let mention_rows: Vec<MessageMention> = broadcast
+        .as_ref()
+        .unwrap_or(&added_members)
         .iter()
         .map(|uid| MessageMention {
             message_id: message.id,
@@ -1806,17 +1914,25 @@ pub fn sync_edited_message_mentions(
             kind: MentionKind::Mention,
         })
         .collect();
-    diesel::insert_into(message_mentions::table)
-        .values(&mention_rows)
-        // A row can already exist when the message replies to the newly
-        // mentioned member (kind='reply'); the explicit @mention wins.
-        .on_conflict((
-            message_mentions::message_id,
-            message_mentions::mentioned_uid,
-        ))
-        .do_update()
-        .set(message_mentions::kind.eq(MentionKind::Mention))
-        .execute(conn)?;
+    for batch in mention_rows.chunks(5000) {
+        let upsert = diesel::insert_into(message_mentions::table)
+            .values(batch)
+            .on_conflict((
+                message_mentions::message_id,
+                message_mentions::mentioned_uid,
+            ))
+            .do_update();
+        let kind = message_mentions::kind.eq(MentionKind::Mention);
+        if broadcast.is_some() {
+            // Recipients already covered by a personal mention share the snapshot too.
+            upsert
+                .set((kind, message_mentions::created_at.eq(edited_at)))
+                .execute(conn)?;
+        } else {
+            // An explicit @mention upgrades an existing reply row.
+            upsert.set(kind).execute(conn)?;
+        }
+    }
 
     if let Some(thread_root_id) = message.reply_root_id {
         for uid in &added_members {
@@ -2074,6 +2190,7 @@ impl MessageSendMembership {
         Ok(AuthorizedMessageTarget {
             kind: self.kind,
             thread_root,
+            sender_role: self.role,
         })
     }
 }
@@ -2090,12 +2207,26 @@ pub async fn send_prepared_message(
     send_prepared_message_inner(conn, deps, prepared, false).await
 }
 
-/// Only call after the user has been authorized to send to this destination.
+/// Use the authorization from this write transaction. Forwards keep their source's mention metadata.
 pub(crate) async fn send_client_message(
     conn: &mut PgConnection,
     deps: SendPreparedMessageDeps<'_>,
-    prepared: PreparedMessageSend,
+    target: &AuthorizedMessageTarget,
+    mut prepared: PreparedMessageSend,
 ) -> Result<SendMessageOutcome, AppError> {
+    if super::all_mentions::allowed(
+        target.kind,
+        &target.sender_role,
+        target.thread_root.is_some(),
+    ) && prepared.forwarded_from_message_id.is_none()
+        && prepared.forwarded_bundle_id.is_none()
+        && prepared
+            .message
+            .as_deref()
+            .is_some_and(super::all_mentions::contains)
+    {
+        super::all_mentions::mark_active(&mut prepared.metadata, None);
+    }
     send_prepared_message_inner(conn, deps, prepared, true).await
 }
 
@@ -3057,7 +3188,7 @@ mod tests {
         build_forwarded_preview_items, build_forwarded_preview_payload, build_message_preview,
         build_push_preview_bundle, collect_forwarded_bundle_item_uids, extract_mention_uids,
         forwarded_reply_response, message_is_visible_in_thread_scope, parse_attachment_ids,
-        redact_deleted_message_response, render_mentions_as_text, sticker_preview_text,
+        redact_deleted_message_response, render_push_mentions, sticker_preview_text,
         validate_message, validate_message_shape, ForwardedBundlePayloadItem,
         ForwardedMessageSnapshot, ForwardedReplyResponse, ForwardedReplySnapshot,
         ForwardedStickerSnapshot, ForwardedStickerSnapshotDetails, MentionInfo, MessagePreview,
@@ -3758,9 +3889,44 @@ mod tests {
         }];
 
         assert_eq!(
-            render_mentions_as_text(text, &mentions),
+            render_push_mentions(text, &mentions, false).0,
             "@Alice 你好，世界"
         );
+    }
+
+    #[test]
+    fn push_mentions_record_only_active_labels_after_expanding_names_in_utf16() {
+        let mentions = [MentionInfo {
+            uid: 7,
+            username: Some("😀@Everyone".into()),
+            avatar_url: None,
+            gender: 0,
+            user_group: None,
+        }];
+        let text = "@[uid:7] @[all] `@[all]` @Everyone @[all]";
+        let (rendered, offsets) = render_push_mentions(text, &mentions, true);
+        assert_eq!(
+            rendered,
+            "@😀@Everyone @Everyone `@[all]` @Everyone @Everyone"
+        );
+        assert_eq!(
+            offsets,
+            [
+                "@😀@Everyone ".encode_utf16().count(),
+                "@😀@Everyone @Everyone `@[all]` @Everyone "
+                    .encode_utf16()
+                    .count(),
+            ]
+        );
+        let (literal, offsets) = render_push_mentions(text, &mentions, false);
+        assert_eq!(literal, "@😀@Everyone @[all] `@[all]` @Everyone @[all]");
+        assert!(offsets.is_empty());
+        let (bounded, offsets) = render_push_mentions(&"@[all]".repeat(1000), &[], true);
+        assert_eq!(bounded, "@Everyone".repeat(100) + "…");
+        assert_eq!(offsets.len(), 100);
+        let (late, offsets) = render_push_mentions(&("😀".repeat(100) + "@[all]"), &[], true);
+        assert_eq!(late, "😀".repeat(100) + "…");
+        assert!(offsets.is_empty());
     }
 
     #[test]
@@ -3780,7 +3946,7 @@ mod tests {
             user_group: None,
         }];
 
-        assert_eq!(render_mentions_as_text(text, &mentions), text);
+        assert_eq!(render_push_mentions(text, &mentions, false).0, text);
         assert!(extract_mention_uids(text).is_empty());
     }
 
@@ -3998,6 +4164,330 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn database_all_mention_keeps_one_recipient_snapshot_on_retry_and_edit() {
+        use super::{
+            authorize_message_send, send_client_message, write_prepared_message,
+            SendMessageOutcome, SendPreparedMessageDeps,
+        };
+        use crate::dto::{
+            messages::UpdateMessageBody, rpc::messages::ForwardTarget, ws::ServerWsMessage,
+        };
+        use crate::schema::message_mentions as mm;
+        use crate::services::{
+            api::chats::messages::{patch_message, PatchMessageDeps},
+            link_previews::LinkPreviewService,
+            single_forwarding::{capture_single_forward, SingleForwardDeps},
+            ws_registry::ConnectionRegistry,
+        };
+        use diesel::{
+            connection::{InstrumentationEvent, SimpleConnection},
+            prelude::*,
+        };
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+            return;
+        };
+        let pool = crate::state::DbPool::builder()
+            .max_size(1)
+            .build(diesel::r2d2::ConnectionManager::new(url))
+            .unwrap();
+        let mut conn = pool.get().unwrap();
+        conn.begin_test_transaction().unwrap();
+        conn.batch_execute(
+            "INSERT INTO groups (id, name) VALUES (-87490, 'all mention');
+            INSERT INTO groups (id, name, kind, dm_uid1, dm_uid2) VALUES (-87492, '', 'dm', 9, 1900087490);
+            INSERT INTO friendships (uid1, uid2, initiated_by) VALUES (9, 1900087490, 9);
+            INSERT INTO group_membership (chat_id, uid, role) VALUES
+                (-87490, 7, 'admin'), (-87490, 8, 'member'), (-87490, 9, 'member'),
+                (-87492, 9, 'member'), (-87492, 1900087490, 'admin');
+            INSERT INTO messages (id, message_type, client_generated_id, sender_uid, chat_id, created_at)
+                VALUES (-87491, 'text', 'ordinary-reply-target', 8, -87490, NOW());",
+        )
+        .unwrap();
+        let generator = Arc::new(crate::utils::ids::new_generator(0));
+        let media = media_store("https://media.example");
+        let metrics = Arc::new(crate::metrics::Metrics::new());
+        let avatars = Arc::new(crate::services::avatars::AvatarService::new(
+            None,
+            metrics.avatars.clone(),
+        ));
+        let registry = Arc::new(ConnectionRegistry::new(metrics.ws.clone()));
+        let previews = LinkPreviewService::start(
+            pool.clone(),
+            media.clone(),
+            avatars.clone(),
+            registry.clone(),
+            Default::default(),
+        );
+        let send_authorized = async |conn: &mut PgConnection, mut prepared: PreparedMessageSend| {
+            let target = authorize_message_send(
+                conn,
+                prepared.chat_id,
+                prepared.reply_root_id,
+                prepared.sender_uid,
+                &[],
+            )
+            .unwrap();
+            prepared.chat_kind = target.kind;
+            send_client_message(
+                conn,
+                SendPreparedMessageDeps {
+                    id_gen: &generator,
+                    media: &media,
+                    avatars: &avatars,
+                    metrics: &metrics,
+                },
+                &target,
+                prepared,
+            )
+            .await
+            .unwrap()
+        };
+        let send = PreparedMessageSend {
+            chat_id: -87490,
+            message: Some("@[all] @[uid:8] `@[all]` @[all]".into()),
+            reply_to_id: Some(-87491),
+            attachments: Default::default(),
+            client_generated_id: "all-mention-send".into(),
+            ..test_prepared_message()
+        };
+        let role_reads = Arc::new(AtomicUsize::new(0));
+        let count = role_reads.clone();
+        conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+            if matches!(event, InstrumentationEvent::StartQuery { query, .. }
+                if query.to_string().contains(r#""group_membership"."role""#))
+            {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let SendMessageOutcome::Created(sent) = send_authorized(&mut conn, send.clone()).await
+        else {
+            panic!("first send was a duplicate")
+        };
+        assert_eq!(role_reads.load(Ordering::Relaxed), 1);
+        let recipients = HashSet::from([8, 9]);
+        let job = sent.side_effects.push_job.unwrap();
+        assert_eq!(job.mentioned_uids, recipients);
+        assert!(job.body_preview.unwrap().ends_with("`@[all]` @Everyone"));
+        assert_eq!(job.message_preview.all_mention_offsets.len(), 2);
+        assert!(sent.response.metadata.as_ref().unwrap().mentions_everyone);
+        assert_eq!(sent.side_effects.notifications.len(), 2);
+        assert_eq!(sent.response.mentions.len(), 1);
+        let message = sent.inserted_message;
+        conn.batch_execute(
+            "INSERT INTO group_membership (chat_id, uid) VALUES (-87490, 10);
+            UPDATE group_membership SET role = 'member' WHERE chat_id = -87490 AND uid = 7",
+        )
+        .unwrap();
+        let SendMessageOutcome::Duplicate(retry) = send_authorized(&mut conn, send.clone()).await
+        else {
+            panic!("retry created a second message")
+        };
+        assert!(retry.metadata.as_ref().unwrap().mentions_everyone);
+        let rows = |conn: &mut PgConnection| {
+            mm::table
+                .filter(mm::message_id.eq(message.id))
+                .select(mm::mentioned_uid)
+                .order(mm::mentioned_uid.asc())
+                .load::<i32>(conn)
+                .unwrap()
+        };
+        let edit = async |conn: &mut PgConnection, message: &Message, text: &str| {
+            patch_message(
+                message.sender_uid,
+                message.chat_id,
+                message.id,
+                UpdateMessageBody {
+                    message: text.to_owned(),
+                    attachment_ids: vec![],
+                    metadata: None,
+                },
+                conn,
+                PatchMessageDeps {
+                    media: &media,
+                    avatars: &avatars,
+                    ws_registry: &registry,
+                    message_search: &None,
+                    link_previews: &previews,
+                    restricted_user_group_ids: &[],
+                },
+            )
+            .await
+            .unwrap()
+        };
+        let retained = edit(&mut conn, &message, "still @[all]").await;
+        assert!(retained.metadata.unwrap().mentions_everyone);
+        assert_eq!(rows(&mut conn), vec![8, 9]);
+        let unread = crate::services::unread::UnreadService::new();
+        for (uid, expected) in [
+            (7, vec![]),
+            (8, vec![message.id]),
+            (9, vec![message.id]),
+            (10, vec![]),
+        ] {
+            assert_eq!(
+                unread
+                    .list_chat_unread_mentions(&mut conn, uid, send.chat_id, None, None, 10)
+                    .unwrap(),
+                expected
+            );
+        }
+        assert!(unread
+            .list_chat_unread_mentions(&mut conn, 8, send.chat_id, Some(message.id), None, 10)
+            .unwrap()
+            .is_empty());
+        let forward = async |conn: &mut PgConnection, uid| {
+            let original = crate::schema::messages::table
+                .find(message.id)
+                .first(conn)
+                .unwrap();
+            capture_single_forward(
+                conn,
+                SingleForwardDeps {
+                    media: &media,
+                    avatars: &avatars,
+                },
+                uid,
+                &ForwardTarget {
+                    chat_id: send.chat_id,
+                    thread_id: None,
+                    client_generated_id: uuid::Uuid::new_v4().to_string(),
+                },
+                GroupKind::Group,
+                &original,
+                false,
+            )
+            .await
+            .unwrap()
+        };
+        let forwarded = forward(&mut conn, 8).await;
+        let SendMessageOutcome::Created(copy) =
+            write_prepared_message(&mut conn, &generator, &media, &avatars, forwarded)
+                .await
+                .unwrap()
+        else {
+            panic!("first forward was a duplicate")
+        };
+        assert!(copy.side_effects.notifications.is_empty());
+        assert!(copy.response.metadata.as_ref().unwrap().mentions_everyone);
+        assert!(copy
+            .side_effects
+            .push_job
+            .unwrap()
+            .mentioned_uids
+            .is_empty());
+        let listeners = [9, 10].map(|uid| registry.register(uid, "edit-test".into()).1);
+        edit(
+            &mut conn,
+            &message,
+            "@[all] @[uid:7] @[uid:9] @[uid:10] @[uid:11]",
+        )
+        .await;
+        assert_eq!(rows(&mut conn), vec![8, 9, 10]);
+        let notifications = listeners.map(|mut events| {
+            std::iter::from_fn(|| events.try_recv().ok())
+                .filter(|event| matches!(event.as_ref(), ServerWsMessage::Notification(_)))
+                .count()
+        });
+        assert_eq!(notifications, [0, 1]);
+        edit(&mut conn, &message, "still @[all]").await;
+        assert_eq!(rows(&mut conn), vec![8, 9]);
+        let removed = edit(&mut conn, &message, "only @[uid:8]").await;
+        assert!(!removed.metadata.is_some_and(|m| m.mentions_everyone));
+        assert_eq!(rows(&mut conn), vec![8]);
+        let plain = edit(&mut conn, &message, "@[all]").await;
+        assert!(!plain.metadata.is_some_and(|m| m.mentions_everyone));
+        assert_eq!(plain.message.as_deref(), Some("@[all]"));
+        let remaining = mm::table
+            .filter(mm::message_id.eq(message.id))
+            .select((mm::mentioned_uid, mm::kind))
+            .load::<(i32, crate::models::MentionKind)>(&mut conn)
+            .unwrap();
+        assert_eq!(remaining, vec![(8, crate::models::MentionKind::Reply)]);
+        conn.batch_execute(
+            "UPDATE group_membership SET role = 'admin' WHERE chat_id = -87490 AND uid = 7",
+        )
+        .unwrap();
+        let forwarded = forward(&mut conn, 7).await;
+        let SendMessageOutcome::Created(copy) = send_authorized(&mut conn, forwarded).await else {
+            panic!("expected a new forward")
+        };
+        assert_eq!(copy.response.message.as_deref(), Some("@[all]"));
+        assert!(!copy.response.metadata.is_some_and(|m| m.mentions_everyone));
+        assert!(copy
+            .side_effects
+            .push_job
+            .unwrap()
+            .mentioned_uids
+            .is_empty());
+        for (uid, chat_id, root) in [
+            (8, send.chat_id, None),
+            (1_900_087_490, -87492, None),
+            (7, send.chat_id, Some(message.id)),
+        ] {
+            let literal = PreparedMessageSend {
+                sender_uid: uid,
+                chat_id,
+                reply_root_id: root,
+                reply_to_id: None,
+                message: Some("@[all] @[uid:9]".into()),
+                client_generated_id: uuid::Uuid::new_v4().to_string(),
+                ..send.clone()
+            };
+            let SendMessageOutcome::Created(saved) = send_authorized(&mut conn, literal).await
+            else {
+                panic!("expected a new ordinary message")
+            };
+            assert_eq!(saved.response.message.as_deref(), Some("@[all] @[uid:9]"));
+            assert!(!saved.response.metadata.is_some_and(|m| m.mentions_everyone));
+            let job = saved.side_effects.push_job.unwrap();
+            assert_eq!(job.mentioned_uids, HashSet::from([9]));
+            assert!(job.body_preview.unwrap().starts_with("@[all] "));
+            assert!(job.message_preview.all_mention_offsets.is_empty());
+            let edited = edit(
+                &mut conn,
+                &saved.inserted_message,
+                "updated @[all] @[uid:9]",
+            )
+            .await;
+            assert!(!edited.metadata.is_some_and(|m| m.mentions_everyone));
+        }
+
+        let personal = edit(&mut conn, &message, "only @[uid:8] `@[all]`").await;
+        assert!(!personal.metadata.is_some_and(|m| m.mentions_everyone));
+        assert_eq!(rows(&mut conn), vec![8]);
+        let mut listeners =
+            [7, 8, 9, 10].map(|uid| registry.register(uid, "new-broadcast".into()).1);
+        let mut count_notifications = || {
+            listeners.each_mut().map(|events| {
+                std::iter::from_fn(|| events.try_recv().ok())
+                    .filter(|event| matches!(event.as_ref(), ServerWsMessage::Notification(_)))
+                    .count()
+            })
+        };
+        let added = edit(&mut conn, &message, "@[all] @[all] @[uid:8]").await;
+        assert!(added.metadata.unwrap().mentions_everyone);
+        assert_eq!(rows(&mut conn), vec![8, 9, 10]);
+        assert_eq!(count_notifications(), [0, 0, 1, 1]);
+
+        conn.batch_execute("INSERT INTO group_membership (chat_id, uid) VALUES (-87490, 12)")
+            .unwrap();
+        edit(&mut conn, &message, "still @[all]").await;
+        assert_eq!(rows(&mut conn), vec![8, 9, 10]);
+        assert_eq!(count_notifications(), [0; 4]);
+        edit(&mut conn, &message, "@[all] @[uid:12]").await;
+        assert_eq!(rows(&mut conn), vec![8, 9, 10, 12]);
+        let removed = edit(&mut conn, &message, "only @[uid:8] @[uid:12]").await;
+        assert!(!removed.metadata.is_some_and(|m| m.mentions_everyone));
+        assert_eq!(rows(&mut conn), vec![8, 12]);
+        assert_eq!(count_notifications(), [0; 4]);
+    }
+
     #[test]
     fn build_push_preview_bundle_uses_typed_invite_preview() {
         let response = super::MessageResponse {
@@ -4117,6 +4607,7 @@ mod tests {
             id: 10,
             message: Some("secret root".to_string()),
             metadata: Some(crate::dto::link_previews::MessageMetadataResponse {
+                mentions_everyone: false,
                 link_previews: vec![crate::dto::link_previews::LinkPreviewResponse {
                     url: "https://example.com/".to_string(),
                     status: crate::dto::link_previews::LinkPreviewStatus::Ready,
@@ -4230,6 +4721,7 @@ mod tests {
         let preview = build_message_preview(
             MessagePreviewInput {
                 metadata: Some(crate::dto::link_previews::MessageMetadataResponse {
+                    mentions_everyone: false,
                     link_previews: vec![],
                 }),
                 system_kind: None,
@@ -4379,6 +4871,7 @@ mod tests {
                 "hello there",
                 editor,
                 Utc::now(),
+                false,
             )?;
             let kinds: Vec<MentionKind> = message_mentions::table
                 .filter(message_mentions::message_id.eq(reply_msg))
@@ -4395,6 +4888,7 @@ mod tests {
                 "hello there @[uid:4246]",
                 editor,
                 Utc::now(),
+                false,
             )?;
             assert_eq!(added, vec![target_author]);
             let kinds: Vec<MentionKind> = message_mentions::table

@@ -48,6 +48,7 @@ import {
   FriendRequestDirection,
   FriendRequestStatus,
   GroupKind,
+  GroupRole,
   MessageType,
 } from '../../../generated/models';
 import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
@@ -193,6 +194,8 @@ export class ChatListContent {
         key: chat.id,
         chat,
         draft,
+        draftMentionsEveryone:
+          !!draft && chat.kind === GroupKind.group && this.metadata.get(chat.id)?.myRole === GroupRole.admin,
         preview,
         sortTime: Math.max(
           Date.parse(chat.lastMessageAt ?? '') || -Infinity,

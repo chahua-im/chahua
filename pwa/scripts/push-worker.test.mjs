@@ -12,6 +12,7 @@ function worker(
     now = Date.now(),
     failShow = false,
     development = false,
+    languages = ['en'],
     fetch = async () => ({ status: 200 }),
   } = {},
 ) {
@@ -74,7 +75,11 @@ function worker(
           });
         },
       },
-      navigator: { setAppBadge: async (value) => badges.push(value), clearAppBadge: async () => badges.push(0) },
+      navigator: {
+        languages,
+        setAppBadge: async (value) => badges.push(value),
+        clearAppBadge: async () => badges.push(0),
+      },
     },
   };
   vm.runInNewContext(source, context);
@@ -177,6 +182,56 @@ const payload = {
   unreadCount: 3,
   data: { chatId: '90071992547409931', messageId: '90071992547409933', threadRootId: '90071992547409932' },
 };
+
+test('a restarted worker renders only marked mentions from the device catalog without fetching', async () => {
+  const text = '😀 @Everyone: @Everyone `@[all]` @Everyone';
+  const first = text.indexOf(': ') + 2;
+  for (const locale of ['zh-CN', 'zh-TW', 'en']) {
+    const { messages } = JSON.parse(await readFile(new URL(`../src/i18n/${locale}.json`, import.meta.url), 'utf8'));
+    const label = '@' + messages.composer.allMembers;
+    const settings = worker();
+    await settings.command({ type: 'CHAHUA_SESSION', uid: 7, locale });
+    const cold = worker([], {
+      dbFactory: settings.dbFactory,
+      languages: ['zh-HK'],
+      fetch: () => assert.fail('offline'),
+    });
+    await cold.push({
+      ...payload,
+      type: 'newMessage',
+      body: 'unused DM reply body',
+      ordinaryMessageBody: '@Everyone: ' + text,
+      messagePreview: { message: text, allMentionOffsets: [first, text.lastIndexOf('@Everyone')] },
+    });
+    assert.equal(cold.shown[0][1].body, `@Everyone: 😀 @Everyone: ${label} \`@[all]\` ${label}`);
+  }
+});
+
+test('automatic language applies after a preference is cleared and clips the localized preview at 100 characters', async () => {
+  const settings = worker();
+  await settings.command({ type: 'CHAHUA_SESSION', uid: 7, locale: 'en' });
+  await settings.command({ type: 'CHAHUA_SESSION', uid: 7, locale: null });
+  const cold = worker([], { dbFactory: settings.dbFactory, languages: ['ja', 'zh-Hant-HK'] });
+  const lead = '😀'.repeat(94);
+  const text = lead + '@Everyone12';
+  await cold.push({
+    ...payload,
+    body: 'Alice: ' + lead + '@Every…',
+    messagePreview: { message: text, allMentionOffsets: [lead.length] },
+  });
+  assert.equal(cold.shown[0][1].body, 'Alice: ' + lead + '@全體成員1…');
+});
+
+test('ordinary bodies, literal tokens and file summaries keep their existing text', async () => {
+  const instance = worker([], { languages: ['zh-CN'] });
+  for (const [i, [body, messagePreview]] of [
+    ['Alice replied to your message: @Everyone @[all]', { message: '@Everyone @[all]' }],
+    ['Alice: [Attachment]', { message: '@Everyone', allMentionOffsets: [0] }],
+  ].entries()) {
+    await instance.push({ ...payload, body, messagePreview, data: { ...payload.data, messageId: String(i + 1) } });
+    assert.equal(instance.shown[i][1].body, body);
+  }
+});
 
 test('extends Angular caching and emits exactly one existing-format notification with lossless thread navigation', async () => {
   const instance = worker();

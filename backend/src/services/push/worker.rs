@@ -370,8 +370,6 @@ fn prepare_push_job(
     .map_err(|e| format!("Failed to load push notification defaults: {e}"))?;
     let mut ordinary_recipients = std::collections::HashSet::new();
 
-    let mentioned_uids: std::collections::HashSet<i32> =
-        job.mentioned_uids.iter().copied().collect();
     let target_uids: Vec<i32> = candidates
         .into_iter()
         .filter_map(|candidate| {
@@ -380,7 +378,7 @@ fn prepare_push_job(
             let context = PushRecipientContext {
                 uid: candidate.uid,
                 is_sender: candidate.uid == job.sender_uid,
-                is_mentioned: mentioned_uids.contains(&candidate.uid),
+                is_mentioned: job.mentioned_uids.contains(&candidate.uid),
                 is_reply_target: job.reply_target_uid == Some(candidate.uid),
                 chat_archived: candidate.chat_archived,
                 notification_setting: candidate.notification_setting,
@@ -749,6 +747,7 @@ mod tests {
             sender_username: "sender".into(),
             chat_name: "group".into(),
             message_preview: crate::services::push::PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: None,
                 message_type: crate::models::MessageType::Text,
                 sticker: None,
@@ -758,7 +757,7 @@ mod tests {
             body_preview: None,
             message_id: 101,
             thread_root_id: None,
-            mentioned_uids: vec![8, 10],
+            mentioned_uids: [8, 10].into(),
             reply_target_uid: None,
         };
         let candidates = load_recipient_candidates(&mut conn, &job).unwrap();

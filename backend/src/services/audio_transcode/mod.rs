@@ -454,7 +454,7 @@ async fn process_message(state: AppState, message_id: i64) -> Result<(), AppErro
         message.sender_uid,
         message.chat_id,
         true,
-        true,
+        message.forwarded_from_message_id.is_none(),
     )?;
     let member_uids = side_effects.broadcast_uids.clone();
     side_effects.fire(&state.ws_registry, &state.push_service);

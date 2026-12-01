@@ -64,7 +64,11 @@ pub fn lock_chat(conn: &mut PgConnection, chat_id: i64, exclusive: bool) -> Quer
 
 /// Check an edit against the persisted message's location, never request fields.
 /// Caller holds the chat's shared lock and verifies ownership/editability.
-pub fn require_edit(conn: &mut PgConnection, message: &Message, uid: i32) -> Result<(), AppError> {
+pub fn require_edit(
+    conn: &mut PgConnection,
+    message: &Message,
+    uid: i32,
+) -> Result<(GroupKind, GroupRole), AppError> {
     let chat_id = message.chat_id;
     // A root stays in the main chat even when it has an attached thread.
     let action = if message.reply_root_id.is_some() {
@@ -88,7 +92,7 @@ pub fn require_edit(conn: &mut PgConnection, message: &Message, uid: i32) -> Res
     if kind == GroupKind::Group && !allows(mode, action) {
         return Err(AppError::SpeakingRestricted(mode));
     }
-    Ok(())
+    Ok((kind, role))
 }
 
 fn require_group_admin(

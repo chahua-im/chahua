@@ -63,6 +63,15 @@ describe('Localization requests', () => {
     expect(setActiveLang).toHaveBeenCalledExactlyOnceWith('en');
   });
 
+  it('does not write a tab’s startup preference back after its catalog finishes loading', async () => {
+    const service = TestBed.inject(Localization);
+    const pending = service.initialize();
+    traditional.next({});
+    await pending;
+    expect(service.locale()).toBe('zh-TW');
+    expect(setLocale).not.toHaveBeenCalled();
+  });
+
   it('rejects startup if no catalog can load so the HTML recovery screen remains visible', async () => {
     const service = TestBed.inject(Localization);
     const pending = service.initialize();

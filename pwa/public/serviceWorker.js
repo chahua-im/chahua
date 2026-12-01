@@ -210,6 +210,47 @@ const diagnostics = development
   const validId = (id) => typeof id === 'string' && /^\d+$/.test(id);
   const scopeKey = (data) => `${data.chatId}/${data.threadRootId ?? ''}`;
   let account;
+  let preferredLocale;
+  // Embedded from the app catalogs by scripts/sync-startup-copy.mjs for offline display.
+  const allMembers = { en: 'Everyone', 'zh-CN': '全体成员', 'zh-TW': '全體成員' };
+  const notificationLocale = () => {
+    if (Object.hasOwn(allMembers, preferredLocale)) return preferredLocale;
+    for (const language of self.navigator.languages) {
+      const [base, ...subtags] = language.toLowerCase().split('-');
+      if (base === 'en') return 'en';
+      if (base === 'zh') return subtags.some((tag) => ['hant', 'tw', 'hk', 'mo'].includes(tag)) ? 'zh-TW' : 'zh-CN';
+    }
+    return 'en';
+  };
+  // The server limits the message text to 100 Unicode code points after expanding mentions.
+  const truncatePreview = (text) => {
+    let end = 0;
+    let count = 0;
+    for (const char of text) {
+      if (count++ === 100) return text.slice(0, end) + '…';
+      end += char.length;
+    }
+    return text;
+  };
+  const notificationBody = (payload) => {
+    const body = payload.ordinaryMessageBody ?? payload.body;
+    const preview = payload.messagePreview;
+    if (!preview?.allMentionOffsets?.length) return body;
+    const label = '@' + allMembers[notificationLocale()];
+    const fallback = '@Everyone';
+    if (label === fallback) return body;
+    const text = preview.message;
+    const suffix = truncatePreview(text);
+    // A file notification can show its attachment summary instead of its caption.
+    if (!body.endsWith(suffix)) return body;
+    let localized = '';
+    let start = 0;
+    for (const offset of preview.allMentionOffsets) {
+      localized += text.slice(start, offset) + label;
+      start = offset + fallback.length;
+    }
+    return body.slice(0, body.length - suffix.length) + truncatePreview(localized + text.slice(start));
+  };
   const database = new Promise((resolve, reject) => {
     const opening = indexedDB.open('chahua-notifications', 1);
     opening.onupgradeneeded = () => {
@@ -250,6 +291,7 @@ const diagnostics = development
   // Serialize page messages and Push, including database commits.
   let pending = (async () => {
     account = await query('session', 'readonly', (store) => store.get('uid'));
+    preferredLocale = await query('session', 'readonly', (store) => store.get('locale'));
     for (const name of ['seen', 'reads']) {
       await query(name, 'readwrite', (store) => {
         const cursor = store.index('expiresAt').openCursor(IDBKeyRange.upperBound(Date.now()));
@@ -295,7 +337,7 @@ const diagnostics = development
       return;
     if (!suppress) {
       await self.registration.showNotification(payload.title, {
-        body: payload.ordinaryMessageBody ?? payload.body,
+        body: notificationBody(payload),
         icon: new URL('icon/pwa-192x192.png', self.registration.scope).href,
         badge: new URL('icon/pwa-64x64.png', self.registration.scope).href,
         tag: validId(messageId) ? `msg_${messageId}` : undefined,
@@ -365,7 +407,13 @@ const diagnostics = development
             for (const notification of await self.registration.getNotifications()) notification.close();
           }
           account = data.uid;
-          await query('session', 'readwrite', (store) => store.put(account, 'uid'));
+          await query('session', 'readwrite', (store) => {
+            if (data.locale !== undefined) {
+              preferredLocale = data.locale;
+              store.put(preferredLocale, 'locale');
+            }
+            return store.put(account, 'uid');
+          });
           for (const notification of await self.registration.getNotifications())
             await remember(notification.data?.messageId);
           return;

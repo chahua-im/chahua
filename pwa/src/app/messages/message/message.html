@@ -158,6 +158,7 @@
                 } @else if (message().message) {
                   <app-message-text
                     [text]="message().message!"
+                    [mentionsEveryone]="!!message().metadata?.mentionsEveryone"
                     [mentions]="message().mentions ?? []"
                     [interactive]="canInteract()"
                     [profilesEnabled]="!record()" />
@@ -169,6 +170,7 @@
               <span class="message-text">
                 <app-message-text
                   [text]="message().message!"
+                  [mentionsEveryone]="!!message().metadata?.mentionsEveryone"
                   [mentions]="message().mentions ?? []"
                   [interactive]="canInteract()"
                   [profilesEnabled]="!record()" />

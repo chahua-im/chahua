@@ -1,3 +1,4 @@
+mod all_mentions;
 pub mod api;
 pub(crate) mod attachment_snapshots;
 pub mod audio_transcode;

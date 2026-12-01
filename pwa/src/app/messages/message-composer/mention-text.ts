@@ -1,23 +1,26 @@
+import { ALL_MENTION, allMentionOffsets } from '../../markdown/mentions';
 import { findCodeRegions } from '../../markdown/code-regions';
 
 export interface MentionSpan {
   start: number;
   end: number;
-  uid: number;
+  uid: number | 'all';
 }
 export interface EditableText {
   text: string;
   mentions: MentionSpan[];
 }
-export function displayText(wire: string, names: ReadonlyMap<number, string>): EditableText {
+export function displayText(wire: string, names: ReadonlyMap<number, string>, allName = ''): EditableText {
   let text = '';
   let last = 0;
   const mentions: MentionSpan[] = [];
-  for (const match of wire.matchAll(/@\[uid:(\d+)\]/g)) {
+  const all = allName ? allMentionOffsets(wire) : undefined;
+  for (const match of wire.matchAll(/@\[(?:uid:(\d+)|all)\]/g)) {
+    if (!match[1] && !all?.has(match.index)) continue;
     text += wire.slice(last, match.index);
     const start = text.length;
-    const uid = Number(match[1]);
-    text += '@' + (names.get(uid) || 'User ' + uid);
+    const uid = match[1] ? Number(match[1]) : 'all';
+    text += '@' + (uid === 'all' ? allName : names.get(uid) || 'User ' + uid);
     mentions.push({ start, end: text.length, uid });
     last = match.index + match[0].length;
   }
@@ -36,7 +39,8 @@ export function wireText(value: EditableText): string {
   let last = 0;
   for (const mention of value.mentions) {
     if (regions.some((region) => mention.start >= region.start && mention.start < region.end)) continue;
-    text += value.text.slice(last, mention.start) + '@[uid:' + mention.uid + ']';
+    text +=
+      value.text.slice(last, mention.start) + (mention.uid === 'all' ? ALL_MENTION : '@[uid:' + mention.uid + ']');
     last = mention.end;
   }
   return text + value.text.slice(last);

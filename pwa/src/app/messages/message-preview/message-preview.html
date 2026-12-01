@@ -91,6 +91,7 @@
   @if (message().message?.trim()) {
     <app-markdown-summary
       [text]="linkSummary()?.url ?? message().message!"
+      [mentionsEveryone]="!!message().metadata?.mentionsEveryone"
       [mentions]="message().mentions ?? []"
       [emptyText]="media().length ? '' : emptyText()" />
   } @else if (!media().length) {

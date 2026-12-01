@@ -639,6 +639,7 @@
       "edited": "Edited"
     },
     "composer": {
+      "allMembers": "Everyone",
       "tooManyAttachments": "You can add up to 20 attachments per message.",
       "editMediaOnly": "You can only add photos or videos while editing.",
       "placeholder": "Type a message",

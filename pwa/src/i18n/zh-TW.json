@@ -639,6 +639,7 @@
       "edited": "已編輯"
     },
     "composer": {
+      "allMembers": "全體成員",
       "tooManyAttachments": "每則訊息最多新增 20 個附件。",
       "editMediaOnly": "編輯訊息時只能新增圖片或影片。",
       "placeholder": "輸入訊息",

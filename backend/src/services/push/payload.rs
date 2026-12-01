@@ -5,7 +5,8 @@ use crate::models::MessageType;
 
 use super::PushJob;
 
-pub(super) const MESSAGE_PREVIEW_MAX: usize = 100;
+pub(crate) const MESSAGE_PREVIEW_MAX: usize = 100;
+pub(crate) const ALL_MENTION_FALLBACK: &str = "@Everyone";
 pub(super) const APNS_TITLE_LOC_KEY: &str = "push.chat.title";
 pub(super) const APNS_BODY_LOC_KEY_WITH_PREVIEW: &str = "push.message.body";
 pub(super) const APNS_BODY_LOC_KEY_NO_PREVIEW: &str = "push.message.body.generic";
@@ -56,6 +57,9 @@ pub struct PushMessagePreviewSticker {
 #[serde(rename_all = "camelCase")]
 pub struct PushMessagePreview {
     pub message: Option<String>,
+    /// UTF-16 offsets of active @Everyone labels in the displayable prefix of `message`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub all_mention_offsets: Vec<usize>,
     pub message_type: MessageType,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sticker: Option<PushMessagePreviewSticker>,

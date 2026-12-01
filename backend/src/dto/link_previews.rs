@@ -42,6 +42,8 @@ pub enum LinkPreviewStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredMessageMetadata {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mentions_everyone: bool,
     #[serde(default)]
     pub link_previews: Vec<StoredLinkPreview>,
 }
@@ -72,6 +74,9 @@ pub struct StoredLinkPreviewImage {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageMetadataResponse {
+    /// Display the group's localized name for `@[all]` in prose. Forwards retain this flag for display.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mentions_everyone: bool,
     pub link_previews: Vec<LinkPreviewResponse>,
 }
 

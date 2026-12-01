@@ -29,7 +29,7 @@ import {
 import { chatbubbleEllipsesOutline } from 'ionicons/icons';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
-import { GroupKind, MessageType, type MentionInfo, type MessageResponse } from '../../../generated/models';
+import { GroupKind, GroupRole, MessageType, type MentionInfo, type MessageResponse } from '../../../generated/models';
 import { RpcApi } from '../../../generated/rpc-api';
 import type { ForwardPlaceholder, MessagesSendForwardParams } from '../../../generated/rpc-models';
 import { Connection } from '../../api/connection';
@@ -38,6 +38,7 @@ import { ChatStore } from '../../chats/chat-store';
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
 import type { ChatPickerTarget, ChooseChat } from '../../chats/chat-picker/chat-picker';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
+import { allMentionOffsets } from '../../markdown/mentions';
 import { SessionStore } from '../../session/session-store';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { LoadError } from '../../ui/load-error/load-error';
@@ -153,6 +154,14 @@ export class ForwardPanel {
     return chat?.peer?.username ?? chat?.name;
   });
   protected readonly target = linkedSignal(() => this.initialTarget());
+  protected readonly allMentionEnabled = computed(() => {
+    const target = this.target();
+    return (
+      target.kind === GroupKind.group &&
+      !target.threadId &&
+      this.metadata.get(target.chatId)?.myRole === GroupRole.admin
+    );
+  });
   private readonly targetRelationship = computed(() => forwardRelationship(this.metadata, this.target()));
   protected readonly comment = signal('');
   private readonly confirmedPlaceholders = signal<Record<string, ForwardPlaceholder> | undefined>(undefined);
@@ -404,6 +413,9 @@ export class ForwardPanel {
         messageType: MessageType.text,
         attachmentIds: [],
         markRead: false,
+        ...(allMentionOffsets(submission.comment).size && this.allMentionEnabled()
+          ? { previewMetadata: { linkPreviews: [], mentionsEveryone: true } }
+          : {}),
         ...(submission.mentions.length ? { mentions: submission.mentions } : {}),
       });
     }

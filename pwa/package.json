@@ -18,7 +18,7 @@
     "test:ci": "npm run test:codegen && ng test --configuration=ci",
     "test:codegen": "vitest run scripts/api-codegen.spec.ts --environment node",
     "test:pwa": "node --test scripts/push-worker.test.mjs scripts/startup-updates.test.mjs scripts/startup-recovery.test.mjs",
-    "startup:copy": "node scripts/sync-startup-copy.mjs && prettier --write src/index.html",
+    "startup:copy": "node scripts/sync-startup-copy.mjs && prettier --write src/index.html public/serviceWorker.js",
     "preview:startup-failures": "npm run build && node scripts/preview-startup.mjs"
   },
   "private": true,

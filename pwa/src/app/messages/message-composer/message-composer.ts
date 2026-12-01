@@ -1,6 +1,7 @@
 import type { MessageMetadataInput, MessageMetadataResponse } from '../../../generated/models';
 import { NgTemplateOutlet } from '@angular/common';
 import {
+  afterRenderEffect,
   ChangeDetectorRef,
   Component,
   computed,
@@ -16,7 +17,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { TranslocoPipe } from '@jsverse/transloco';
+import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import {
   IonAlert,
   IonButton,
@@ -36,6 +37,7 @@ import {
   documentOutline,
   happyOutline,
   imageOutline,
+  people,
   send,
   videocamOutline,
 } from 'ionicons/icons';
@@ -64,7 +66,7 @@ import { UploadFailure } from '../upload-failure';
 import { VoicePlayer } from '../voice-player/voice-player';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { VoiceRecorder } from '../voice-recorder/voice-recorder';
-import { displayText, editText, wireText } from './mention-text';
+import { displayText, editText, wireText, type EditableText } from './mention-text';
 import { shortcutFormatKind, wrapInlineFormat, type InlineFormatKind } from './text-format';
 import { findCodeRegions } from '../../markdown/code-regions';
 import { SidebarFrame } from '../../layout/sidebar-frame';
@@ -81,6 +83,23 @@ export interface Composition {
 enum Panel {
   None,
   Stickers,
+}
+interface MentionRange {
+  query: string;
+  start: number;
+  end: number;
+}
+interface MentionQuery extends MentionRange {
+  key: string;
+  input: HTMLTextAreaElement;
+}
+type MentionCandidate = MemberResponse | 'all';
+
+function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
+  const end = input.selectionEnd;
+  if (input.selectionStart !== end) return undefined;
+  const match = input.value.slice(0, end).match(/(?:^|\s)@([^\s@\[\]]*)$/);
+  return match ? { query: match[1], start: end - match[1].length - 1, end } : undefined;
 }
 @Component({
   selector: 'app-message-composer',
@@ -140,6 +159,7 @@ export class MessageComposer {
   }
   readonly chatId = input.required<SnowflakeID>();
   readonly mentionsEnabled = input(true);
+  readonly allMentionEnabled = input(false);
   readonly editing = input<MessageContent>();
   readonly editingUploads = input<readonly AttachmentUpload[]>([]);
   readonly forwarding = input(false);
@@ -154,6 +174,7 @@ export class MessageComposer {
     imageOutline,
     documentOutline,
     videocamOutline,
+    people,
   };
   private readonly mobile = isPlatform('ios') || isPlatform('android');
   protected readonly windows = navigator.userAgent.includes('Windows');
@@ -179,20 +200,42 @@ export class MessageComposer {
   protected readonly error = computed(() =>
     this.selectedUploads().some((u) => u.state().status === UploadStatus.Failed),
   );
-  protected readonly suggestions = signal<MemberResponse[]>([]);
-  protected readonly selectedSuggestion = linkedSignal(() => {
-    this.suggestions();
-    return 0;
+  private readonly mentionResults = signal<{ key: string; members: MemberResponse[] } | undefined>(undefined);
+  private readonly allName = translateSignal('messages.composer.allMembers');
+  private readonly activeMentionQuery = signal<MentionQuery | undefined>(undefined);
+  private readonly explicitMentionUid = linkedSignal<MentionQuery | undefined, number | 'all' | undefined>({
+    source: this.activeMentionQuery,
+    computation: () => undefined,
   });
+  protected readonly candidates = computed(() => {
+    const query = this.activeMentionQuery()?.query.toLowerCase();
+    const showAll =
+      this.allMentionEnabled() && query != null && (this.allName().toLowerCase().startsWith(query) || query === 'all');
+    const members = this.mentionResults()?.members ?? [];
+    return showAll ? ['all' as const, ...members] : members;
+  });
+  protected readonly memberResultsCurrent = computed(() => {
+    const results = this.mentionResults();
+    return results != null && results.key === this.activeMentionQuery()?.key;
+  });
+  private readonly selectableCandidates = computed(() =>
+    this.memberResultsCurrent() ? this.candidates() : this.candidates().filter((member) => member === 'all'),
+  );
+  protected readonly selectedSuggestion = computed(() => {
+    const candidates = this.selectableCandidates();
+    const uid = this.explicitMentionUid();
+    return uid == null
+      ? candidates.find((member) => member !== 'all')
+      : candidates.find((member) => (member === 'all' ? member : member.uid) === uid);
+  });
+  private readonly mentionList = viewChild('mentionList', { read: ElementRef<HTMLElement> });
   protected readonly tooMany = signal(false);
   protected readonly unsupported = signal(false);
   private mentionVersion = 0;
   private readonly session = inject(SessionStore);
   private readonly mentionAccount = computed(() => this.session.user()?.uid);
   private mentionSearch?: Subscription;
-  private mentionQuery?: string;
   private readonly mentionCache = new Map<string, { at: number; members: MemberResponse[] }>();
-  private mentionRange?: { start: number; end: number };
   private readonly mentionInfos = signal(new Map<number, MentionInfo>());
   private readonly attachmentMenu = viewChild<ElementRef<HTMLDivElement>>('attachmentMenu');
   private cancelAttachmentPicker?: () => void;
@@ -249,15 +292,18 @@ export class MessageComposer {
     this.host.nativeElement.addEventListener('focusin', cleanup);
     this.cancelAttachmentPicker = cleanup;
   }
-  protected readonly display = computed(() =>
-    displayText(
+  protected readonly display = computed(() => {
+    const editing = this.editing();
+    const active = this.allMentionEnabled() || editing?.metadata?.mentionsEveryone;
+    return displayText(
       this.text(),
       new Map([
         ...[...this.mentionInfos().values()].map((m) => [m.uid, m.username!] as const),
-        ...(this.editing()?.mentions ?? []).filter((m) => m.username).map((m) => [m.uid, m.username!] as const),
+        ...(editing?.mentions ?? []).filter((m) => m.username).map((m) => [m.uid, m.username!] as const),
       ]),
-    ),
-  );
+      active ? this.allName() : '',
+    );
+  });
   protected readonly canSend = computed(
     () =>
       !this.writeDisabled() &&
@@ -299,10 +345,20 @@ export class MessageComposer {
       this.panel.set(Panel.None);
   }
   constructor() {
+    afterRenderEffect({
+      earlyRead: () => {
+        // A refreshed list can move the selected row without changing its identity.
+        this.candidates();
+        return this.selectedMentionPosition();
+      },
+      write: (scroll) => {
+        const position = scroll();
+        if (position?.scrollTop != null) position.list.scrollTop = position.scrollTop;
+      },
+    });
     registerEscape(() => {
-      if (!this.suggestions().length) return false;
-      this.cancelMentionSearch();
-      this.suggestions.set([]);
+      if (!this.candidates().length) return false;
+      this.closeMentionSuggestions();
       return true;
     }, EscapePriority.Suggestion);
     registerEscape(() => {
@@ -327,10 +383,7 @@ export class MessageComposer {
     effect(() => {
       this.mentionAccount();
       this.mentionsEnabled();
-      untracked(() => {
-        this.cancelMentionSearch();
-        this.suggestions.set([]);
-      });
+      untracked(() => this.closeMentionSuggestions());
     });
     this.destroy.onDestroy(() => this.reset());
   }
@@ -383,9 +436,7 @@ export class MessageComposer {
     this.voice()?.reset();
     this.panel.set(Panel.None);
     this.dragDepth.set(0);
-    this.cancelMentionSearch();
-    this.mentionRange = undefined;
-    this.suggestions.set([]);
+    this.closeMentionSuggestions();
     this.tooMany.set(false);
     this.unsupported.set(false);
   }
@@ -453,7 +504,40 @@ export class MessageComposer {
     this.mentionVersion++;
     this.mentionSearch?.unsubscribe();
     this.mentionSearch = undefined;
-    this.mentionQuery = undefined;
+    this.activeMentionQuery.set(undefined);
+  }
+  private closeMentionSuggestions() {
+    this.cancelMentionSearch();
+    this.mentionResults.set(undefined);
+  }
+  protected mentionCaretChanged() {
+    if (this.activeMentionQuery() && !this.currentMentionQuery()) this.closeMentionSuggestions();
+  }
+  private currentMentionQuery() {
+    const active = this.activeMentionQuery();
+    if (!active) return undefined;
+    const caret = mentionAtCaret(active.input);
+    if (
+      caret?.start === active.start &&
+      caret.end === active.end &&
+      caret.query === active.query &&
+      this.display().text.slice(active.start, active.end) === '@' + active.query
+    )
+      return active;
+    return undefined;
+  }
+  private selectedMentionPosition() {
+    const member = this.selectedSuggestion();
+    if (!member) return undefined;
+    const list = this.mentionList()?.nativeElement;
+    const uid = member === 'all' ? member : member.uid;
+    const item = list?.querySelector(`ion-item.selected[data-mention-uid="${uid}"]`);
+    if (!list || !item) return undefined;
+    const top = list.getBoundingClientRect().top + list.clientTop;
+    const bottom = top + list.clientHeight;
+    const bounds = item.getBoundingClientRect();
+    const delta = Math.min(0, bounds.top - top) || Math.max(0, bounds.bottom - bottom);
+    return { list, scrollTop: delta ? list.scrollTop + delta : undefined };
   }
   protected beforeInput(event: Event) {
     if (!(event instanceof InputEvent) || event.isComposing || !event.inputType.startsWith('delete')) return;
@@ -487,25 +571,29 @@ export class MessageComposer {
     if (this.writeDisabled()) return;
     this.text.set(wireText(editText(this.display(), text)));
     const version = ++this.mentionVersion;
-    const input = await this.textarea()?.getInputElement();
+    const input =
+      event?.target instanceof HTMLTextAreaElement ? event.target : await this.textarea()?.getInputElement();
     if (version !== this.mentionVersion) return;
-    const end = input?.selectionStart ?? text.length;
-    const match = text.slice(0, end).match(/(?:^|\s)@([^\s@\[\]]*)$/);
-    if (!this.mentionsEnabled() || !match || (event instanceof InputEvent && event.isComposing)) {
-      this.cancelMentionSearch();
-      this.suggestions.set([]);
+    const range = input && mentionAtCaret(input);
+    if (!input || !range || !this.mentionsEnabled() || (event instanceof InputEvent && event.isComposing)) {
+      this.closeMentionSuggestions();
       return;
     }
-    this.mentionRange = { start: end - match[1].length - 1, end };
     const chatId = this.chatId();
-    const q = match[1];
+    const q = range.query;
     const key = `${this.mentionAccount()}:${chatId}:${q}`;
     const cached = this.mentionCache.get(key);
-    if (key === this.mentionQuery && (this.mentionSearch || (cached && Date.now() - cached.at < 30_000))) return;
-    this.cancelMentionSearch();
-    this.mentionQuery = key;
-    if (cached && Date.now() - cached.at < 30_000) {
-      this.suggestions.set(cached.members);
+    const fresh = cached && Date.now() - cached.at < 30_000;
+    const active = this.activeMentionQuery();
+    if (key !== active?.key) {
+      this.cancelMentionSearch();
+      this.activeMentionQuery.set({ ...range, key, input });
+    } else {
+      if (active.start !== range.start) this.activeMentionQuery.set({ ...range, key, input });
+      if (this.mentionSearch || fresh) return;
+    }
+    if (fresh) {
+      this.mentionResults.set({ key, members: cached.members });
       return;
     }
     this.mentionSearch = timer(200)
@@ -515,12 +603,11 @@ export class MessageComposer {
           this.mentionCache.delete(key);
           this.mentionCache.set(key, { at: Date.now(), members });
           if (this.mentionCache.size > 32) this.mentionCache.delete(this.mentionCache.keys().next().value!);
-          this.suggestions.set(members);
+          this.mentionResults.set({ key, members });
         },
         error: () => {
-          this.mentionQuery = undefined;
           this.mentionSearch = undefined;
-          this.suggestions.set([]);
+          this.mentionResults.set(undefined);
         },
         complete: () => {
           this.mentionSearch = undefined;
@@ -530,33 +617,52 @@ export class MessageComposer {
   async insertMention(sender: MessageContent['sender']) {
     if (this.writeDisabled() || this.voiceActive()) return;
     const input = await this.textarea()?.getInputElement();
-    if (!input) return;
-    this.mentionRange = { start: input.selectionStart, end: input.selectionEnd };
-    await this.mention({ ...sender, username: sender.name });
+    if (input) {
+      await this.insertMentionAt(
+        { ...sender, username: sender.name },
+        { start: input.selectionStart, end: input.selectionEnd },
+      );
+    }
   }
-  protected async mention(member: Pick<MentionInfo, 'uid' | 'username' | 'gender' | 'avatarUrl' | 'userGroup'>) {
-    const range = this.mentionRange;
-    if (!range || this.writeDisabled()) return;
-    const name = member.username || 'User ' + member.uid;
+  protected async mention(member: MentionCandidate) {
+    const range = this.currentMentionQuery();
+    if (!range) this.closeMentionSuggestions();
+    else if (this.selectableCandidates().includes(member)) await this.insertMentionAt(member, range);
+  }
+  private async insertMentionAt(
+    member: Pick<MentionInfo, 'uid' | 'username' | 'gender' | 'avatarUrl' | 'userGroup'> | 'all',
+    { start, end }: Pick<MentionRange, 'start' | 'end'>,
+  ) {
+    if (this.writeDisabled()) return;
+    const uid = member === 'all' ? member : member.uid;
+    const name = member === 'all' ? this.allName() : member.username || 'User ' + uid;
     const token = '@' + name + ' ';
     const old = this.display();
-    const display = editText(old, old.text.slice(0, range.start) + token + old.text.slice(range.end));
-    display.mentions.push({ uid: member.uid, start: range.start, end: range.start + token.length - 1 });
-    display.mentions.sort((a, b) => a.start - b.start);
-    const { uid, gender, avatarUrl, userGroup } = member;
-    this.mentionInfos.update((mentions) =>
-      new Map(mentions).set(uid, { uid, gender, avatarUrl, userGroup, username: name }),
-    );
+    const caret = start + token.length;
+    const shift = caret - end;
+    const display: EditableText = {
+      text: old.text.slice(0, start) + token + old.text.slice(end),
+      mentions: [
+        ...old.mentions.filter((span) => span.end <= start),
+        { uid, start, end: caret - 1 },
+        ...old.mentions
+          .filter((span) => span.start >= end)
+          .map((span) => ({ ...span, start: span.start + shift, end: span.end + shift })),
+      ],
+    };
+    if (member !== 'all') {
+      const { uid, avatarUrl, gender, userGroup } = member;
+      this.mentionInfos.update((mentions) =>
+        new Map(mentions).set(uid, { uid, avatarUrl, gender, userGroup, username: name }),
+      );
+    }
     this.text.set(wireText(display));
-    this.cancelMentionSearch();
-    this.mentionRange = undefined;
-    this.suggestions.set([]);
-    this.mentionVersion++;
+    this.closeMentionSuggestions();
     // Apply the textarea value before placing the caret; a later value write resets it.
     this.changeDetector.detectChanges();
     await this.setFocus();
     const input = await this.textarea()?.getInputElement();
-    input?.setSelectionRange(range.start + token.length, range.start + token.length);
+    input?.setSelectionRange(caret, caret);
   }
 
   mentionSnapshot(): MentionInfo[] {
@@ -566,24 +672,17 @@ export class MessageComposer {
       ...(this.editing()?.mentions ?? []).map((m) => [m.uid, m] as const),
     ]);
     const regions = findCodeRegions(display.text);
-    return [
-      ...new Map(
-        display.mentions
-          .filter((span) => !regions.some((region) => span.start >= region.start && span.start < region.end))
-          .map(({ uid, start, end }) => [
-            uid,
-            {
-              ...known.get(uid),
-              uid,
-              gender: known.get(uid)?.gender ?? 0,
-              username: display.text.slice(start + 1, end),
-            },
-          ]),
-      ).values(),
-    ];
+    const snapshot = new Map<number, MentionInfo>();
+    for (const { uid, start, end } of display.mentions) {
+      if (uid === 'all' || regions.some((region) => start >= region.start && start < region.end)) continue;
+      const info = known.get(uid);
+      snapshot.set(uid, { ...info, uid, gender: info?.gender ?? 0, username: display.text.slice(start + 1, end) });
+    }
+    return [...snapshot.values()];
   }
   private handoff(messageType: MessageType, uploads: AttachmentUpload[]) {
     if (!this.canWrite()) return false;
+    if (messageType === MessageType.text) this.closeMentionSuggestions();
     // Detach before emitting: the receiver may synchronously reset or destroy the composer.
     this.uploads.update((items) => items.filter((item) => !uploads.includes(item)));
     this.borrowedUploads.update((items) => items.filter((item) => !uploads.includes(item)));
@@ -628,15 +727,25 @@ export class MessageComposer {
   }
   protected key(event: KeyboardEvent) {
     if (this.writeDisabled() || event.isComposing || event.keyCode === 229) return;
-    const suggestions = this.suggestions();
-    if (suggestions.length && ['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) {
+    if (event.key === 'Enter') {
+      this.enter(event);
+      return;
+    }
+    if (this.candidates().length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      if (!this.currentMentionQuery()) {
+        this.closeMentionSuggestions();
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
-      if (event.key === 'Enter') void this.mention(suggestions[this.selectedSuggestion()]);
-      else
-        this.selectedSuggestion.update(
-          (index) => (index + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length,
-        );
+      const candidates = this.selectableCandidates();
+      if (candidates.length) {
+        const selected = this.selectedSuggestion();
+        const index = selected == null ? -1 : candidates.indexOf(selected);
+        const next = event.key === 'ArrowDown' ? index + 1 : (index < 0 ? 0 : index) - 1;
+        const member = candidates[(next + candidates.length) % candidates.length];
+        this.explicitMentionUid.set(member === 'all' ? member : member.uid);
+      }
       return;
     }
     if (!event.altKey && (event.ctrlKey || event.metaKey)) {
@@ -658,9 +767,26 @@ export class MessageComposer {
       this.editLast.emit();
       return;
     }
-    if (event.key === 'Enter' && !event.shiftKey && !this.mobile) {
+  }
+  private enter(event: KeyboardEvent) {
+    // The rendered list can still be open after the search returns no candidates.
+    if (this.mentionList() || this.candidates().length) {
+      const range = this.currentMentionQuery();
+      const selected = this.selectedSuggestion();
+      if (range && !selected && event.shiftKey) return;
       event.preventDefault();
-      this.submit();
+      event.stopPropagation();
+      if (!range) {
+        this.closeMentionSuggestions();
+      } else if (selected && !event.repeat) {
+        const position = this.selectedMentionPosition();
+        if (!position) return;
+        if (position.scrollTop != null) position.list.scrollTop = position.scrollTop;
+        else void this.insertMentionAt(selected, range);
+      }
+    } else if (!event.shiftKey && !this.mobile) {
+      event.preventDefault();
+      if (!event.repeat) this.submit();
     }
   }
 }

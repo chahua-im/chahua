@@ -204,7 +204,7 @@
                   @if (row.draft) {
                     <ion-text color="danger">{{ 'chats.content.draft' | transloco }}</ion-text>
                     @if (row.draft.text.trim()) {
-                      <app-markdown-summary [text]="row.draft.text" />
+                      <app-markdown-summary [text]="row.draft.text" [mentionsEveryone]="row.draftMentionsEveryone" />
                     }
                   } @else if (row.preview; as last) {
                     <app-message-preview [message]="last" [chatId]="row.chat.id"></app-message-preview>

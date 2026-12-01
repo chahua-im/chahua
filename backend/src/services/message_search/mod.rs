@@ -579,6 +579,14 @@ pub fn validate_search_query(input: &str) -> Result<String, SearchQueryError> {
     Ok(normalized)
 }
 
+fn searchable_message_text(text: &str, mentions_everyone: bool) -> Option<String> {
+    if mentions_everyone {
+        normalize_search_text(&super::all_mentions::replace(text, ""))
+    } else {
+        normalize_search_text(text)
+    }
+}
+
 pub fn project_message_document(message: &Message) -> Option<MessageSearchDocument> {
     if message.deleted_at.is_some()
         || !message.is_published
@@ -587,7 +595,10 @@ pub fn project_message_document(message: &Message) -> Option<MessageSearchDocume
         return None;
     }
 
-    let text = normalize_search_text(message.message.as_deref()?)?;
+    let text = searchable_message_text(
+        message.message.as_deref()?,
+        super::all_mentions::active(message.metadata.as_ref()),
+    )?;
 
     Some(MessageSearchDocument {
         id: message.id.to_string(),
@@ -646,7 +657,13 @@ fn project_message_response_document(response: &MessageResponse) -> Option<Messa
         return None;
     }
 
-    let text = normalize_search_text(response.message.as_deref()?)?;
+    let text = searchable_message_text(
+        response.message.as_deref()?,
+        response
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.mentions_everyone),
+    )?;
 
     Some(MessageSearchDocument {
         id: response.id.to_string(),
@@ -841,6 +858,15 @@ mod tests {
         assert!(project_message_document(&non_text).is_none());
 
         assert!(project_message_document(&message(5, Some("@[uid:7]"))).is_none());
+        let mut broadcast = message(6, Some("@[all]"));
+        assert_eq!(project_message_document(&broadcast).unwrap().text, "@[all]");
+        broadcast.metadata = Some(serde_json::json!({"mentionsEveryone": true}));
+        assert!(project_message_document(&broadcast).is_none());
+        broadcast.message = Some("通知 @[all] @[uid:7] 示例 `@[all]`".into());
+        assert_eq!(
+            project_message_document(&broadcast).unwrap().text,
+            "通知 示例 `@[all]`"
+        );
     }
 
     #[test]

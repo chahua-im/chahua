@@ -100,7 +100,7 @@ function readColorMode(): ColorMode {
   return isColorMode(value) ? value : ColorMode.System;
 }
 
-function readLocale(): AppLocale | null {
+export function readLocale(): AppLocale | null {
   const value = window.localStorage.getItem(LOCALE_KEY);
   return isAppLocale(value) ? value : null;
 }

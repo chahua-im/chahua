@@ -22,7 +22,7 @@ import { ConversationNavigation } from '../conversations/conversation-navigation
 import { MessageSync } from '../messages/message-sync';
 import { PanelNavigation } from '../navigation/panel-navigation';
 import { SessionStore } from '../session/session-store';
-import { Preferences } from '../settings/preferences';
+import { Preferences, readLocale } from '../settings/preferences';
 import { notificationText, shouldNotify } from './notification-policy';
 
 const ENABLED_KEY = 'chahua.notifications.enabled';
@@ -83,7 +83,10 @@ export class PushNotifications {
   start() {
     if (this.started) return;
     this.started = true;
-    const syncAccount = () => void this.workerCommand({ type: 'CHAHUA_SESSION' });
+    const syncAccount = () => {
+      this.preferences.selectedLocale();
+      void this.workerCommand({ type: 'CHAHUA_SESSION' });
+    };
     effect(syncAccount, { injector: this.injector });
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', syncAccount);
@@ -290,12 +293,14 @@ export class PushNotifications {
     void this.workerCommand({ type: 'CHAHUA_CLOSE', messageIds: ids.map(decodeId) });
   }
 
-  private async workerCommand(data: object): Promise<void> {
+  private async workerCommand(data: { type: string; [key: string]: unknown }): Promise<void> {
     if (!this.push.isEnabled || !('serviceWorker' in navigator)) return;
     const uid = this.session.user()?.uid ?? null;
     try {
       const registration = await navigator.serviceWorker.getRegistration();
-      registration?.active?.postMessage({ ...data, uid });
+      // A controller change can wake a tab whose in-memory language predates another tab's choice.
+      const command = data.type === 'CHAHUA_SESSION' ? { ...data, locale: readLocale() } : data;
+      registration?.active?.postMessage({ ...command, uid });
     } catch {}
   }
 

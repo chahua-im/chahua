@@ -22,6 +22,7 @@ import { ListTab } from '../chats/list-tabs';
 import { ConversationNavigation } from '../conversations/conversation-navigation';
 import { MessageSync } from '../messages/message-sync';
 import { SessionStore } from '../session/session-store';
+import { Preferences } from '../settings/preferences';
 import { PushNotifications } from './push-notifications';
 
 @Component({ template: '' })
@@ -83,6 +84,7 @@ describe('online notifications', () => {
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
     });
     window.localStorage.setItem('chahua.notifications.enabled', 'true');
     commands.length = 0;
@@ -112,11 +114,13 @@ describe('online notifications', () => {
     modals.dismiss.mockReset().mockResolvedValue(true);
     vi.stubGlobal('Notification', { permission: 'granted' });
     vi.stubGlobal('PushManager', class {});
+    const workerEvents = new EventTarget();
     vi.stubGlobal('navigator', {
       ...badges,
       serviceWorker: {
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
+        addEventListener: workerEvents.addEventListener.bind(workerEvents),
+        removeEventListener: workerEvents.removeEventListener.bind(workerEvents),
+        dispatchEvent: workerEvents.dispatchEvent.bind(workerEvents),
         getRegistration: async () => ({
           active: {
             postMessage: (data: (typeof commands)[number]) => {
@@ -189,7 +193,7 @@ describe('online notifications', () => {
       })
     ).flush(null);
     await settle();
-    expect(commands[0]).toEqual({ type: 'CHAHUA_SESSION', uid: testUser.uid });
+    expect(commands[0]).toEqual({ type: 'CHAHUA_SESSION', uid: testUser.uid, locale: null });
     commands.length = 0;
   });
 
@@ -199,6 +203,23 @@ describe('online notifications', () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('syncs the shared device language to the worker even if an older tab still has a different preference', async () => {
+    const preferences = TestBed.inject(Preferences);
+    preferences.setLocale('zh-TW');
+    await settle();
+    expect(commands.at(-1)).toEqual({ type: 'CHAHUA_SESSION', uid: testUser.uid, locale: 'zh-TW' });
+    window.localStorage.setItem('chahua.preferences.locale', 'zh-CN');
+    expect(preferences.selectedLocale()).toBe('zh-TW');
+    navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
+    await settle();
+    expect(commands.at(-1)).toEqual({ type: 'CHAHUA_SESSION', uid: testUser.uid, locale: 'zh-CN' });
+    await service.refresh();
+    peer.expectNone('push.subscribe');
+    preferences.setLocale(null);
+    await settle();
+    expect(commands.at(-1)).toEqual({ type: 'CHAHUA_SESSION', uid: testUser.uid, locale: null });
   });
 
   it('suppresses catch-up creates but closes deleted alerts and notifies after coverage', async () => {

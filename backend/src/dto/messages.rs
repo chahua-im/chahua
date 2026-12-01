@@ -308,7 +308,7 @@ pub struct ForwardedMessageSnapshot {
     pub reply: Option<ForwardedReplySnapshot>,
     pub attachments: Vec<AttachmentSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<StoredMessageMetadata>,
+    pub metadata: Option<Box<StoredMessageMetadata>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mention_uids: Vec<i32>,
 }

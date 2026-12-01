@@ -373,6 +373,7 @@
     [writePermissionPending]="groupChatWriteDisabled() && !groupChatWriteRestricted()"
     [chatId]="id()"
     [mentionsEnabled]="mentionsEnabled()"
+    [allMentionEnabled]="allMentionEnabled()"
     [text]="editing() ? editText() : draft()"
     (textChange)="updateDraft($event)"
     [editing]="editing()"

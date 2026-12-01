@@ -1,4 +1,5 @@
 import { Component, computed, input } from '@angular/core';
+import { translateSignal } from '@jsverse/transloco';
 import type { MentionInfo } from '../../../generated/models';
 import { extractMentionWidgets } from '../../markdown/mentions';
 import { MarkdownBody } from '../../markdown/markdown-body';
@@ -40,24 +41,29 @@ function hasVisibleText(node: MarkdownNode): boolean {
 export class MarkdownSummary {
   readonly text = input.required<string>();
   readonly mentions = input<readonly MentionInfo[]>([]);
+  readonly mentionsEveryone = input(false);
   readonly emptyText = input('');
 
+  private readonly allName = translateSignal('messages.composer.allMembers');
   protected readonly plainText = computed(() =>
-    messageParts(this.text(), this.mentions())
+    messageParts(this.text(), this.mentions(), this.mentionsEveryone() ? this.allName() : '')
       .map((part) => part.text)
       .join('')
       .replace(/\r\n|[\r\n]/g, ' '),
   );
 
   protected readonly nodes = computed<MarkdownNode[] | undefined>(() => {
-    const { body, widgets } = extractMentionWidgets(this.text());
+    const { body, widgets } = extractMentionWidgets(this.text(), this.mentionsEveryone());
     if (!messageHasMarkdown(body)) return undefined;
     const names = new Map(this.mentions().map((mention) => [mention.uid, mention.username]));
     const nodes = renderMarkdownPreview(body, {
       onPlaceholder: (index) => {
         const widget = widgets[index];
         if (!widget) return undefined;
-        return { type: 'text', text: '@' + (names.get(widget.uid) || 'User ' + widget.uid) };
+        return {
+          type: 'text',
+          text: '@' + (widget.uid === 'all' ? this.allName() : names.get(widget.uid) || 'User ' + widget.uid),
+        };
       },
       renderLink: (_href, label) => ({ type: 'element', tag: 'span', children: label }),
     });
