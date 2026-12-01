@@ -9,4 +9,6 @@ import type { LinkPreviewResponse } from './linkPreviewResponse';
 
 export interface MessageMetadataResponse {
   linkPreviews: LinkPreviewResponse[];
+  /** Display the group's localized name for `@[all]` in prose. Forwards retain this flag for display. */
+  mentionsEveryone?: boolean;
 }

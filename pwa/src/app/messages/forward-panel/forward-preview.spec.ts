@@ -16,7 +16,7 @@ describe('client forward preview', () => {
       originalReplyTo: reply,
     };
     const ready = { url: 'https://example.org/', status: LinkPreviewStatus.ready };
-    const metadata = { linkPreviews: [ready, { ...ready, status: LinkPreviewStatus.pending }] };
+    const metadata = { mentionsEveryone: true, linkPreviews: [ready, { ...ready, status: LinkPreviewStatus.pending }] };
     const preview = buildForwardPreview([
       { ...source, metadata, forwardedFrom: origin, threadInfo: { replyCount: 10 }, forwardedThreadReplyCount: 2 },
     ]);
@@ -24,6 +24,7 @@ describe('client forward preview', () => {
     expect(preview.message.forwardedThreadReplyCount).toBe(2);
     expect(preview.message.threadInfo).toBeUndefined();
     expect(preview.message.metadata?.linkPreviews).toEqual([ready]);
+    expect(preview.message.metadata?.mentionsEveryone).toBe(true);
   });
 
   it('uses a static placeholder for invitation quotes in single forwards and re-forwards', () => {

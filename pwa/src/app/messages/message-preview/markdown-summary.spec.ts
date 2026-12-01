@@ -52,6 +52,15 @@ describe('MarkdownSummary', () => {
     expect(element.textContent).toContain('2. 乙');
   });
 
+  it.each([
+    ['@[all]', '@[all]', '@全体成员'],
+    ['**@[all]** `@[all]`', '@[all] @[all]', '@全体成员 @[all]'],
+  ])('localizes only active group mentions in the summary of %s', (text, literal, active) => {
+    expect(render(text).textContent).toBe(literal);
+    fixture.componentRef.setInput('mentionsEveryone', true);
+    expect(render(text).textContent).toBe(active);
+  });
+
   it('renders link labels without interactive anchors', () => {
     const element = render('去 [链接](https://example.com) 看 https://auto.example/a');
 

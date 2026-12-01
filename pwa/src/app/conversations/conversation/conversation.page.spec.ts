@@ -3318,6 +3318,45 @@ describe('ConversationPage', () => {
     expect(second.delivery()).toBe(MessageDelivery.Failed);
   });
 
+  it('closes mention suggestions when the send button submits a literal @', async () => {
+    const chats = TestBed.inject(ChatStore);
+    chats.invalidate();
+    const details = chats.ensureDetails(testChat.id);
+    peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, myRole: GroupRole.admin });
+    await details;
+    fixture.detectChanges();
+
+    const textarea = fixture.debugElement.query(By.directive(IonTextarea)).componentInstance as IonTextarea;
+    const input = await textarea.getInputElement();
+    input.value = '@';
+    input.setSelectionRange(1, 1);
+    typeText('@');
+    const members = await peer.expectAsync('groups.listMembers');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.mentions')?.textContent).toContain('全体成员');
+    (fixture.nativeElement.querySelector('.send-button') as HTMLButtonElement).click();
+    const sent = await peer.expectAsync('messages.send');
+    expect(sent.params?.['message']).toBe('@');
+    sent.flush({
+      ...wireMessage,
+      id: '9007199254741005',
+      clientGeneratedId: sent.params?.['clientGeneratedId'],
+      message: '@',
+    });
+    fixture.detectChanges();
+    const popupAfterSend = fixture.nativeElement.querySelector('.mentions');
+
+    members.flush({
+      members: [{ uid: 42, username: 'Alice', gender: 0, role: GroupRole.member, joinedAt: wireMessage.createdAt }],
+    });
+    fixture.detectChanges();
+    expect(popupAfterSend).toBeNull();
+    expect(fixture.nativeElement.querySelector('.mentions')).toBeNull();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(component['draft']()).toBe('');
+    peer.expectNone('messages.send');
+  });
+
   it('sends later text while an attachment uploads and displays confirmations in server order', async () => {
     const media = pendingUpload();
     component['updateDraft']('附件消息');
@@ -7081,6 +7120,38 @@ describe('ConversationPage', () => {
     fixture.detectChanges();
     expect(component['menu']()!['message']()?.message).toBe('编辑后的消息');
     expect(component['menu']()!['selection']()).not.toHaveProperty('message');
+  });
+
+  it('lets a group admin add an everyone mention while editing an ordinary message', async () => {
+    const chats = TestBed.inject(ChatStore);
+    chats.invalidate();
+    const details = chats.ensureDetails(testChat.id);
+    peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, myRole: GroupRole.admin });
+    await details;
+    component['startEdit'](testMessage);
+    fixture.detectChanges();
+
+    const textarea = fixture.debugElement.query(By.directive(IonTextarea)).componentInstance as IonTextarea;
+    const input = await textarea.getInputElement();
+    const text = testMessage.message + ' @';
+    input.value = text;
+    input.setSelectionRange(text.length, text.length);
+    typeText(text);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.mentions ion-item')?.textContent).toContain('全体成员');
+    });
+    (fixture.nativeElement.querySelector('.mentions ion-item') as HTMLElement).click();
+    expect(textarea.value).toBe(testMessage.message + ' @全体成员 ');
+    (fixture.nativeElement.querySelector('.send-button') as HTMLButtonElement).click();
+
+    const request = await peer.expectAsync('messages.edit');
+    const message = testMessage.message + ' @[all]';
+    expect(request.params?.['message']).toBe(message);
+    const item = component['outbox'].items()[0];
+    expect(item.message().metadata?.mentionsEveryone).toBe(true);
+    request.flush({ ...wireMessage, message, metadata: { linkPreviews: [], mentionsEveryone: true }, isEdited: true });
+    await item.operation;
   });
 
   it('enqueues an edit and immediately restores the separate unsent draft and reply', async () => {

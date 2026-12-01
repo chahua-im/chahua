@@ -1,18 +1,25 @@
-@if (suggestions().length && !writeDisabled()) {
-  <ion-list appScrollbars class="mentions">
-    @for (member of suggestions(); track member.uid; let i = $index) {
+@if (candidates().length && !writeDisabled()) {
+  <ion-list #mentionList appScrollbars class="mentions">
+    @for (member of candidates(); track member === 'all' ? member : member.uid) {
       <ion-item
         [button]="true"
         [detail]="false"
         lines="none"
-        [class.selected]="i === selectedSuggestion()"
+        [disabled]="member !== 'all' && !memberResultsCurrent()"
+        [attr.data-mention-uid]="member === 'all' ? member : member.uid"
+        [class.selected]="member === selectedSuggestion()"
         (click)="mention(member)">
-        <app-chat-avatar
-          slot="start"
-          aria-hidden="true"
-          [size]="28"
-          [entry]="{ avatar: member.avatarUrl, title: member.username || member.uid.toString() }" />
-        <ion-label class="ion-text-nowrap">{{ member.username || member.uid }}</ion-label>
+        @if (member === 'all') {
+          <app-chat-avatar slot="start" [size]="28" [entry]="{ icon: icons.people }" />
+          <ion-label>{{ 'messages.composer.allMembers' | transloco }}</ion-label>
+        } @else {
+          <app-chat-avatar
+            slot="start"
+            aria-hidden="true"
+            [size]="28"
+            [entry]="{ avatar: member.avatarUrl, title: member.username || member.uid.toString() }" />
+          <ion-label class="ion-text-nowrap">{{ member.username || member.uid }}</ion-label>
+        }
       </ion-item>
     }
   </ion-list>
@@ -119,6 +126,7 @@
           (beforeinput)="beforeInput($event)"
           (ionFocus)="!dockStickers() && closeStickers()"
           (paste)="paste($event)"
+          (selectionchange)="mentionCaretChanged()"
           (keydown)="key($event)" />
         @if (restrictionKey) {
           <span class="restriction-placeholder">{{ placeholderText }}</span>

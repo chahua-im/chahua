@@ -47,6 +47,32 @@ impl PayloadLike for PayloadWithThreadId<'_> {
     }
 }
 
+impl ApnsNotification {
+    pub(super) fn alert_builder(&self) -> DefaultNotificationBuilder<'_> {
+        let builder = DefaultNotificationBuilder::new()
+            .set_title_loc_key(self.title_loc_key)
+            .set_title_loc_args(&self.title_loc_args)
+            .set_loc_key(self.body_loc_key)
+            .set_loc_args(&self.body_loc_args)
+            .set_badge(self.badge)
+            // Matches the Apple client's text-input Reply notification category.
+            .set_category("chahua")
+            .set_sound("default");
+        // The second argument is the displayed preview. Generic alerts only carry the sender.
+        if self.body_loc_args.len() == 2
+            && !self
+                .custom_data
+                .message_preview
+                .all_mention_offsets
+                .is_empty()
+        {
+            builder.set_mutable_content()
+        } else {
+            builder
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct ApnsSender {
     sandbox_client: ApnsClient,
@@ -417,21 +443,6 @@ impl ApnsSender {
         environment: &PushEnvironment,
         notification: &ApnsNotification,
     ) -> Result<(), DeliveryFailureDetails> {
-        let title_loc_args = [notification.title_loc_args[0].as_str()];
-        let body_loc_args: Vec<&str> = notification
-            .body_loc_args
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let builder = DefaultNotificationBuilder::new()
-            .set_title_loc_key(notification.title_loc_key)
-            .set_title_loc_args(&title_loc_args)
-            .set_loc_key(notification.body_loc_key)
-            .set_loc_args(&body_loc_args)
-            .set_badge(notification.badge)
-            // Matches the Apple client's text-input Reply notification category.
-            .set_category("chahua")
-            .set_sound("default");
         let options = NotificationOptions {
             apns_push_type: Some(ApnsPushType::Alert),
             apns_priority: Some(ApnsPriority::High),
@@ -439,7 +450,7 @@ impl ApnsSender {
             ..Default::default()
         };
 
-        let mut inner_payload = builder.build(device_token, options);
+        let mut inner_payload = notification.alert_builder().build(device_token, options);
         inner_payload
             .add_custom_data(APNS_CUSTOM_DATA_ROOT, &notification.custom_data)
             .map_err(|e| DeliveryFailureDetails {

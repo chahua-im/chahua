@@ -115,6 +115,7 @@ import { MessageActions } from '../../messages/message-actions';
 import { isMessageChange, recalledMessageIds, redactDeletedMessage } from '../../messages/message-change';
 import { MessageComposer, type Composition } from '../../messages/message-composer/message-composer';
 import { AvatarMention } from '../../messages/avatar-mention';
+import { allMentionOffsets } from '../../markdown/mentions';
 import { MessageDatePipe } from '../../messages/message-date.pipe';
 import { MessageMenu } from '../../messages/message-menu/message-menu';
 import { MessageDelivery } from '../../messages/message-delivery';
@@ -793,6 +794,9 @@ export class ConversationPage implements OnDestroy {
   protected readonly showMessageDetails = computed(() =>
     showMessageDetails(this.chatInfo.get(this.id())?.kind, this.preferences),
   );
+  protected readonly allMentionEnabled = computed(
+    () => this.mentionsEnabled() && !this.threadId() && this.chatInfo.get(this.id())?.myRole === GroupRole.admin,
+  );
   protected readonly mentionsEnabled = computed(() => this.chatInfo.get(this.id())?.kind === GroupKind.group);
   protected readonly stickyAvatarsEnabled = computed(
     () => !this.selecting() && this.showMessageDetails() && !this.preferences.showAllAvatars(),
@@ -1076,6 +1080,7 @@ export class ConversationPage implements OnDestroy {
               message: preview.message,
               attachments: preview.attachments,
               mentions: preview.mentions,
+              metadata: preview.metadata ?? message.metadata,
               isEdited: preview.isEdited,
             }
           : message,
@@ -2855,6 +2860,16 @@ export class ConversationPage implements OnDestroy {
       };
     }
     const text = (target ? this.editText() : this.draft()).trim();
+    const wasActive = this.editing()?.metadata?.mentionsEveryone === true;
+    if ((wasActive || this.allMentionEnabled()) && composition.messageType === MessageType.text) {
+      const active = allMentionOffsets(text).size > 0;
+      if (active || wasActive) {
+        composition = {
+          ...composition,
+          previewMetadata: { linkPreviews: composition.previewMetadata?.linkPreviews ?? [], mentionsEveryone: active },
+        };
+      }
+    }
     if (!text && !composition.attachmentIds.length && !composition.uploads?.length && !composition.sticker) return;
     if (target) {
       const item =

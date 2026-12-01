@@ -1,3 +1,4 @@
+import { mentionsUser } from '../markdown/mentions';
 import { computed, DestroyRef, effect, inject, linkedSignal, Service, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { EmptyError, filter, firstValueFrom, from, race, Subject, takeUntil, timer, type Observable } from 'rxjs';
@@ -597,9 +598,7 @@ export class ChatStore {
       if (event.type === ServerWsMessageType.messageUpdated) {
         const message = event.payload;
         const previous = this.knownMentions.get(message.id)?.mentioned;
-        const next =
-          (!message.forwardedFrom && message.mentions?.some((mention) => mention.uid === this.session.user()?.uid)) ??
-          false;
+        const next = mentionsUser(message, this.session.user()?.uid);
         this.rememberMentions([message]);
         if (
           (previous == null
@@ -1186,7 +1185,7 @@ export class ChatStore {
   }
 
   rememberMentions(
-    messages: readonly (Pick<MessageResponse, 'id' | 'mentions' | 'forwardedFrom'> &
+    messages: readonly (Pick<MessageResponse, 'id' | 'message' | 'sender' | 'mentions' | 'metadata' | 'forwardedFrom'> &
       Pick<MessagePreview, 'forwardedFromName'>)[],
     version = ++this.version,
   ) {
@@ -1194,11 +1193,7 @@ export class ChatStore {
       if ((this.knownMentions.get(message.id)?.version ?? 0) > version) continue;
       this.knownMentions.delete(message.id);
       this.knownMentions.set(message.id, {
-        mentioned:
-          (!message.forwardedFrom &&
-            !message.forwardedFromName &&
-            message.mentions?.some((mention) => mention.uid === this.session.user()?.uid)) ??
-          false,
+        mentioned: !message.forwardedFromName && mentionsUser(message, this.session.user()?.uid),
         version,
       });
       if (this.knownMentions.size > 256) this.knownMentions.delete(this.knownMentions.keys().next().value!);

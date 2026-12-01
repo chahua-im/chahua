@@ -15,7 +15,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { TranslocoPipe } from '@jsverse/transloco';
+import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import { createAnimation, IonAlert, IonIcon, IonModal, IonToast } from '@ionic/angular';
 import {
   addOutline,
@@ -142,6 +142,7 @@ export class MessageMenu {
   readonly messages = input.required<readonly MessageResponse[]>();
   readonly pinnedView = input(false);
   protected readonly pins = computed(() => this.chatInfo.pins(this.chatId(), this.threadId()));
+  private readonly allName = translateSignal('messages.composer.allMembers');
   private readonly chatInfo = inject(ChatStore);
   private readonly session = inject(SessionStore);
   private readonly messageActions = inject(MessageActions);
@@ -624,7 +625,11 @@ export class MessageMenu {
     // Start clipboard writes in the click handler to retain Safari user activation.
     if (action === MessageAction.Copy) {
       if (!this.canCopy()) return;
-      const text = messageParts(content.message!, content.mentions ?? [])
+      const text = messageParts(
+        content.message!,
+        content.mentions ?? [],
+        content.metadata?.mentionsEveryone ? this.allName() : '',
+      )
         .map((part) => part.text)
         .join('');
       void this.close();

@@ -241,6 +241,7 @@ fn prepare_with_current(
     } else {
         Some(
             serde_json::to_value(StoredMessageMetadata {
+                mentions_everyone: false,
                 link_previews: previews,
             })
             .expect("link preview metadata is serializable"),
@@ -277,6 +278,7 @@ pub fn prepare_edit(
 /// Summary payloads retain URL matching and titles without thumbnails or descriptions.
 pub fn summary_metadata(stored: StoredMessageMetadata) -> MessageMetadataResponse {
     MessageMetadataResponse {
+        mentions_everyone: stored.mentions_everyone,
         link_previews: stored
             .link_previews
             .into_iter()
@@ -316,6 +318,7 @@ pub fn project_stored_metadata(
     now: DateTime<Utc>,
 ) -> MessageMetadataResponse {
     MessageMetadataResponse {
+        mentions_everyone: stored.mentions_everyone,
         link_previews: stored
             .link_previews
             .into_iter()
@@ -358,7 +361,7 @@ pub fn snapshot_metadata(metadata: &Value) -> Result<Option<Value>, serde_json::
     for preview in &mut stored.link_previews {
         preview.expires_at = None;
     }
-    if stored.link_previews.is_empty() {
+    if stored.link_previews.is_empty() && !stored.mentions_everyone {
         Ok(None)
     } else {
         serde_json::to_value(stored).map(Some)

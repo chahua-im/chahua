@@ -1,8 +1,9 @@
 import { Component, computed, inject, input } from '@angular/core';
+import { translateSignal } from '@jsverse/transloco';
 import { Router } from '@angular/router';
 import { SessionStore } from '../../session/session-store';
 import { type MentionInfo } from '../../../generated/models';
-import { extractMentionWidgets } from '../../markdown/mentions';
+import { ALL_MENTION, allMentionOffsets, extractMentionWidgets } from '../../markdown/mentions';
 import { hasMarkdownText } from '../../markdown/detect';
 import { markdownEngine } from '../../markdown/engine';
 import { MarkdownBody } from '../../markdown/markdown-body';
@@ -13,6 +14,7 @@ import { tokensContainBlocks } from '../../markdown/tokens';
 export interface TextPart {
   text: string;
   uid?: number;
+  all?: boolean;
   url?: string;
   internal?: string;
 }
@@ -33,13 +35,16 @@ export function internalHref(url: string): string | undefined {
   }
 }
 
-export function messageParts(text: string, mentions: readonly MentionInfo[] = []): TextPart[] {
+export function messageParts(text: string, mentions: readonly MentionInfo[] = [], allName = ''): TextPart[] {
   const names = new Map(mentions.map((m) => [m.uid, m.username]));
   const parts: TextPart[] = [];
   let end = 0;
-  for (const match of text.matchAll(/@\[uid:(\d+)\]|https?:\/\/[^\s<>]+/g)) {
+  const all = allName ? allMentionOffsets(text) : undefined;
+  for (const match of text.matchAll(/@\[(?:uid:(\d+)|all)\]|https?:\/\/[^\s<>]+/g)) {
     if (match.index > end) parts.push({ text: text.slice(end, match.index) });
-    if (match[1]) {
+    if (match[0] === ALL_MENTION) {
+      parts.push(all?.has(match.index) ? { text: '@' + allName, all: true } : { text: match[0] });
+    } else if (match[1]) {
       const uid = Number(match[1]);
       parts.push({ text: '@' + (names.get(uid) || 'User ' + uid), uid });
     } else {
@@ -81,8 +86,9 @@ export function prepareMessageContent(
   currentUserUid: number | null | undefined,
   interactive: boolean,
   profilesEnabled = true,
+  allName = '',
 ): PreparedMessageContent {
-  const extraction = extractMentionWidgets(message);
+  const extraction = extractMentionWidgets(message, !!allName);
   const tokens = markdownEngine.parse(extraction.body, {});
   if (!hasMarkdownText(message, tokens)) {
     return { isMarkdown: false, hasBlocks: false, nodes: null };
@@ -93,6 +99,13 @@ export function prepareMessageContent(
     onPlaceholder: (index) => {
       const widget = extraction.widgets[index];
       if (!widget) return undefined;
+      if (widget.uid === 'all')
+        return {
+          type: 'element',
+          tag: 'span',
+          attrs: { class: 'mention' },
+          children: [{ type: 'text', text: '@' + allName }],
+        };
       return {
         type: 'mention',
         uid: widget.uid,
@@ -138,10 +151,13 @@ export function prepareMessageContent(
 export class MessageText {
   readonly text = input('');
   readonly mentions = input<readonly MentionInfo[]>([]);
+  readonly mentionsEveryone = input(false);
   readonly interactive = input(true);
   readonly profilesEnabled = input(true);
   protected readonly currentUserUid = computed(() => this.session.user()?.uid);
-  protected readonly parts = computed(() => messageParts(this.text(), this.mentions()));
+  private readonly allName = translateSignal('messages.composer.allMembers');
+  private readonly allLabel = computed(() => (this.mentionsEveryone() ? this.allName() : ''));
+  protected readonly parts = computed(() => messageParts(this.text(), this.mentions(), this.allLabel()));
   protected readonly prepared = computed(() =>
     prepareMessageContent(
       this.text(),
@@ -149,6 +165,7 @@ export class MessageText {
       this.currentUserUid(),
       this.interactive(),
       this.profilesEnabled(),
+      this.allLabel(),
     ),
   );
   private readonly router = inject(Router);

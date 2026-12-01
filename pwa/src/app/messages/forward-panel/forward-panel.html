@@ -99,6 +99,7 @@
         [(text)]="comment"
         [chatId]="target().chatId"
         [mentionsEnabled]="target().kind === GroupKind.group"
+        [allMentionEnabled]="allMentionEnabled()"
         [forwarding]="true"
         (forwardSubmitted)="send($event)" />
     </div>

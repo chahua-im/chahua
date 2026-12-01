@@ -11,6 +11,7 @@ import {
   SpeakingMode,
   MessageType,
   type AttachmentResponse,
+  type MemberResponse,
   type MentionInfo,
   type SnowflakeID,
   type StickerSummary,
@@ -776,6 +777,277 @@ describe('Message composer upload ownership', () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(sent.url);
   });
 
+  const alice: MemberResponse = {
+    uid: 42,
+    username: 'Alice',
+    gender: 0,
+    role: GroupRole.member,
+    speakingMode: SpeakingMode.unrestricted,
+    joinedAt: testMessage.createdAt,
+  };
+
+  async function searchMention(query: string, members: MemberResponse[]) {
+    const input = await composer['textarea']()!.getInputElement();
+    input.value = '@' + query;
+    input.setSelectionRange(input.value.length, input.value.length);
+    await composer['changed'](input.value);
+    fixture.detectChanges();
+    const request = await peer.expectAsync('groups.listMembers', {
+      chatId: wireChat.id,
+      q: query,
+      mode: 'autocomplete',
+      limit: 8,
+    });
+    request.flush({ members });
+    fixture.detectChanges();
+  }
+
+  it('selects the new default member when a narrower search replaces the previous match', async () => {
+    await searchMention('a', [alice]);
+    await searchMention('ab', [{ ...alice, uid: 43, username: 'Abby' }]);
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(composer.text()).toBe('@[uid:43] ');
+    expect(submitted).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { query: '全体成员', matches: [], highlighted: 'all' },
+    { query: '', matches: [alice, { ...alice, uid: 43, username: 'Bob' }], highlighted: alice },
+  ])(
+    'keeps older members visible but inactive while searching for "$query"',
+    async ({ query, matches, highlighted }) => {
+      const bob = { ...alice, uid: 43, username: 'Bob' };
+      fixture.componentRef.setInput('allMentionEnabled', true);
+      fixture.detectChanges();
+      await searchMention('bo', [bob]);
+      const input = await composer['textarea']()!.getInputElement();
+      input.value = '@' + query;
+      input.setSelectionRange(input.value.length, input.value.length);
+      await composer['changed'](input.value);
+      const request = await peer.expectAsync('groups.listMembers');
+      fixture.detectChanges();
+      expect(composer['candidates']()).toEqual(['all', bob]);
+      expect(fixture.nativeElement.querySelector('.mentions ion-item.selected')).toBeNull();
+      const olderMember = fixture.nativeElement.querySelector('ion-item[data-mention-uid="43"]');
+      expect(olderMember.disabled).toBe(true);
+      olderMember.click();
+      composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+      expect(composer.text()).toBe('@' + query);
+      expect(submitted).not.toHaveBeenCalled();
+      if (highlighted === 'all') {
+        composer['key'](new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+        expect(composer['selectedSuggestion']()).toBe('all');
+      }
+
+      request.flush({ members: matches });
+      fixture.detectChanges();
+      expect(composer['selectedSuggestion']() ?? null).toEqual(highlighted);
+    },
+  );
+
+  it('scrolls keyboard selections into view within the mention list', async () => {
+    fixture.componentRef.setInput('allMentionEnabled', true);
+    fixture.detectChanges();
+    await searchMention('', [alice, { ...alice, uid: 43, username: 'Bob' }]);
+    const list = fixture.nativeElement.querySelector('.mentions') as HTMLElement;
+    const rows = list.querySelectorAll('ion-item');
+    vi.spyOn(list, 'clientHeight', 'get').mockReturnValue(88);
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 88));
+    rows.forEach((row, index) =>
+      vi
+        .spyOn(row, 'getBoundingClientRect')
+        .mockImplementation(() => new DOMRect(0, index * 44 - list.scrollTop, 200, 44)),
+    );
+    list.scrollTop = 44;
+
+    composer['key'](new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    fixture.detectChanges();
+    expect(rows[0].classList.contains('selected')).toBe(true);
+    expect(list.scrollTop).toBe(0);
+
+    list.scrollTop = 44;
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(list.scrollTop).toBe(0);
+    expect(composer.text()).toBe('@');
+    expect(submitted).not.toHaveBeenCalled();
+
+    composer['key'](new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    fixture.detectChanges();
+    expect(rows[2].classList.contains('selected')).toBe(true);
+    expect(list.scrollTop).toBe(44);
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(composer.text()).toBe('@[uid:43] ');
+  });
+
+  it.each([true, false])('closes the picker when the caret leaves the query (selection event: %s)', async (notify) => {
+    fixture.componentRef.setInput('allMentionEnabled', true);
+    fixture.detectChanges();
+    const input = await composer['textarea']()!.getInputElement();
+    input.value = '草稿 @';
+    input.setSelectionRange(input.value.length, input.value.length);
+    await composer['changed'](input.value);
+    fixture.detectChanges();
+    composer['key'](new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    fixture.detectChanges();
+    expect(composer['selectedSuggestion']()).toBe('all');
+
+    input.setSelectionRange(0, 0);
+    if (notify) input.dispatchEvent(new Event('selectionchange', { bubbles: true }));
+    else input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+
+    expect(composer['candidates']()).toEqual([]);
+    expect(composer.text()).toBe('草稿 @');
+    expect(submitted).not.toHaveBeenCalled();
+  });
+
+  it('requires a new Enter press to send after confirming a mention', async () => {
+    fixture.componentRef.setInput('allMentionEnabled', true);
+    fixture.detectChanges();
+    await searchMention('', [alice]);
+    composer['key'](new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    fixture.detectChanges();
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter', repeat: true }));
+    expect(composer.text()).toBe('@');
+
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(composer.text()).toBe('@[all] ');
+    expect(composer['candidates']()).toEqual([]);
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter', repeat: true }));
+    expect(submitted).not.toHaveBeenCalled();
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(submitted).toHaveBeenCalledOnce();
+  });
+
+  it('returns Enter to sending only after the empty search closes the rendered picker', async () => {
+    await searchMention('a', [alice]);
+    const input = await composer['textarea']()!.getInputElement();
+    input.value = '@az';
+    input.setSelectionRange(3, 3);
+    await composer['changed'](input.value);
+    const request = await peer.expectAsync('groups.listMembers', (params) => params['q'] === 'az');
+    fixture.detectChanges();
+    const picker = fixture.nativeElement.querySelector('.mentions');
+    expect(picker).not.toBeNull();
+    request.flush({ members: [] });
+    expect(composer['candidates']()).toEqual([]);
+    expect(fixture.nativeElement.querySelector('.mentions')).toBe(picker);
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(composer.text()).toBe('@az');
+    expect(submitted).not.toHaveBeenCalled();
+
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.mentions')).toBeNull();
+    for (const init of [{ key: 'ArrowUp' }, { key: 'ArrowDown' }, { key: 'Enter', shiftKey: true }]) {
+      const event = new KeyboardEvent('keydown', { ...init, cancelable: true });
+      composer['key'](event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(submitted).not.toHaveBeenCalled();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(submitted).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])(
+    'preserves an explicit keyboard choice when the member search refreshes (member remains: %s)',
+    async (remains) => {
+      vi.useFakeTimers();
+      fixture.componentRef.setInput('allMentionEnabled', true);
+      fixture.detectChanges();
+      const input = await composer['textarea']()!.getInputElement();
+      const type = async (value: string) => {
+        input.value = value;
+        input.setSelectionRange(value.length, value.length);
+        await composer['changed'](value);
+      };
+      const bob = { ...alice, uid: 43, username: 'Bob' };
+      const results = (q: string) =>
+        peer.expect('groups.listMembers', { chatId: wireChat.id, q, mode: 'autocomplete', limit: 8 });
+      await type('@');
+      await vi.advanceTimersByTimeAsync(200);
+      results('').flush({ members: [alice] });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await type('@');
+      composer['key'](new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+      composer['key'](new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+      await vi.advanceTimersByTimeAsync(200);
+      results('').flush({ members: remains ? [bob, alice] : [bob] });
+      fixture.detectChanges();
+      composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+      expect(composer.text()).toBe(remains ? '@[uid:42] ' : '@');
+      vi.useRealTimers();
+    },
+  );
+
+  it('keeps a highlighted member when the admin role arrives after the members', async () => {
+    const input = await composer['textarea']()!.getInputElement();
+    input.value = '@';
+    input.setSelectionRange(1, 1);
+    await composer['changed']('@');
+    const members = [
+      { uid: 42, username: 'Alice', gender: 0, role: GroupRole.member, joinedAt: testMessage.createdAt },
+    ];
+    (await peer.expectAsync('groups.listMembers')).flush({ members });
+    fixture.detectChanges();
+    expect(composer['selectedSuggestion']()).toEqual(members[0]);
+    fixture.componentRef.setInput('allMentionEnabled', true);
+    fixture.detectChanges();
+    expect(composer['candidates']()[0]).toBe('all');
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(composer.text()).toBe('@[uid:42] ');
+  });
+
+  it('defaults to a member and requires deliberate keyboard selection of everyone', async () => {
+    fixture.componentRef.setInput('allMentionEnabled', true);
+    fixture.detectChanges();
+    const input = await composer['textarea']()!.getInputElement();
+    input.value = '@';
+    input.setSelectionRange(1, 1);
+    await composer['changed']('@');
+    fixture.detectChanges();
+    expect(composer['candidates']()).toEqual(['all']);
+    expect(fixture.nativeElement.querySelector('.mentions ion-item.selected')).toBeNull();
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+    composer['key'](enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(composer.text()).toBe('@');
+    expect(submitted).not.toHaveBeenCalled();
+    const shiftEnter = new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, cancelable: true });
+    composer['key'](shiftEnter);
+    expect(shiftEnter.defaultPrevented).toBe(false);
+
+    (await peer.expectAsync('groups.listMembers')).flush({ members: [alice] });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.mentions ion-item.selected')?.textContent).toContain('Alice');
+    expect(
+      fixture.nativeElement.querySelector('.mentions app-chat-avatar[slot="start"] .icon-avatar ion-icon'),
+    ).not.toBeNull();
+    composer['key'](new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    fixture.detectChanges();
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(composer.text()).toBe('@[all] ');
+    expect(composer['display']().text).toBe('@全体成员 ');
+    fixture.componentRef.setInput('allMentionEnabled', false);
+    expect(composer['display']().text).toBe('@[all] ');
+    expect(composer.text()).toBe('@[all] ');
+    expect(composer.mentionSnapshot()).toEqual([]);
+    expect(composer['candidates']()).toEqual([]);
+  });
+
+  it.each([
+    { candidate: 0, expected: '@[all]' },
+    { candidate: 1, expected: '@[uid:42]' },
+  ])('replaces the previous everyone mention with a single $expected', async ({ candidate, expected }) => {
+    fixture.componentRef.setInput('allMentionEnabled', true);
+    composer.text.set('@[all] ');
+    fixture.detectChanges();
+    await searchMention('全体成员', [{ ...alice, username: '全体成员助手' }]);
+    const choices = fixture.nativeElement.querySelectorAll('.mentions ion-item') as NodeListOf<HTMLElement>;
+    choices[candidate].click();
+    expect(composer.text()).toBe(expected + ' ');
+  });
+
   it('debounces searches, cancels older requests and reuses a cached query after backspace', async () => {
     vi.useFakeTimers();
     const input = await composer['textarea']()!.getInputElement();
@@ -796,7 +1068,7 @@ describe('Message composer upload ownership', () => {
     first.flush({
       members: [{ uid: 1, username: 'stale', gender: 0, role: GroupRole.member, joinedAt: testMessage.createdAt }],
     });
-    expect(composer['suggestions']()).toEqual([]);
+    expect(composer['candidates']()).toEqual([]);
     await vi.advanceTimersByTimeAsync(200);
     const member = { uid: 42, username: 'alice', gender: 0, role: GroupRole.member, joinedAt: testMessage.createdAt };
     peer
@@ -806,7 +1078,7 @@ describe('Message composer upload ownership', () => {
     await type('@alic');
     await vi.advanceTimersByTimeAsync(200);
     peer.expectNone('groups.listMembers');
-    expect(composer['suggestions']()).toEqual([member]);
+    expect(composer['candidates']()).toEqual([member]);
     await vi.advanceTimersByTimeAsync(30_000);
     await type('@alic');
     await vi.advanceTimersByTimeAsync(200);
@@ -816,7 +1088,7 @@ describe('Message composer upload ownership', () => {
     );
     composer.reset();
     expired.flush({ members: [{ ...member, username: 'late' }] });
-    expect(composer['suggestions']()).toEqual([]);
+    expect(composer['candidates']()).toEqual([]);
     vi.useRealTimers();
   });
 
@@ -837,7 +1109,7 @@ describe('Message composer upload ownership', () => {
     fixture.componentRef.setInput('mentionsEnabled', false);
     fixture.detectChanges();
     query.flush({ members: [{ uid: 2, username: 'late', gender: 0, role: GroupRole.member, joinedAt: '' }] });
-    expect(composer['suggestions']()).toEqual([]);
+    expect(composer['candidates']()).toEqual([]);
     await composer['changed']('@中');
     await vi.advanceTimersByTimeAsync(200);
     peer.expectNone('groups.listMembers');
@@ -853,17 +1125,8 @@ describe('Message composer upload ownership', () => {
       speakingMode: SpeakingMode.unrestricted,
       joinedAt: testMessage.createdAt,
     };
-    const input = await composer['textarea']()!.getInputElement();
-    input.value = '@当';
-    input.setSelectionRange(2, 2);
-    const changed = composer['changed']('@当');
-    await vi.waitFor(() =>
-      peer
-        .expect('groups.listMembers', (params) => params['q'] === '当' && params['chatId'] === wireChat.id)
-        .flush({ members: [member] }),
-    );
-    await changed;
-    await composer['mention'](member);
+    await searchMention('当', [member]);
+    fixture.nativeElement.querySelector('.mentions ion-item').click();
     composer.text.set(composer.text() + '@[uid:42] @[uid:99]');
     composer['submit']();
     const mentions = submitted.mock.calls[0][0].mentions;
@@ -1098,19 +1361,21 @@ describe('Message composer upload ownership', () => {
       joinedAt: '',
     };
     const second = { ...first, uid: 3, username: '乙' };
-    composer['suggestions'].set([first, second]);
-    const mention = vi
-      .spyOn(composer as unknown as { mention: (user: typeof first) => Promise<void> }, 'mention')
-      .mockResolvedValue();
+    await searchMention('', [first, second]);
     composer['key'](new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    fixture.detectChanges();
     composer['key'](new KeyboardEvent('keydown', { key: 'Enter', isComposing: true }));
-    expect(mention).not.toHaveBeenCalled();
-    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
-    expect(mention).toHaveBeenCalledWith(second);
+    expect(composer.text()).toBe('@');
     expect(submitted).not.toHaveBeenCalled();
     document.body.append(fixture.nativeElement);
     fixture.nativeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(composer['suggestions']()).toEqual([]);
+    expect(composer['candidates']()).toEqual([]);
+    await searchMention('乙', [first, second]);
+    composer['key'](new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    fixture.detectChanges();
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(composer.text()).toBe('@[uid:3] ');
+    expect(submitted).not.toHaveBeenCalled();
   });
 });
 

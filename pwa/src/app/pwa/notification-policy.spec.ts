@@ -83,6 +83,28 @@ describe('notification policy', () => {
     expect(shouldNotify(mention, 1, muted, undefined)).toBe(true);
     expect(shouldNotify(reply, 1, muted, undefined)).toBe(true);
   });
+  it('notifies muted group members for an original everyone mention and preserves code in its preview', () => {
+    const literal = { ...message, message: '@[all] 示例 `@[all]`' };
+    const all = { ...literal, metadata: { linkPreviews: [], mentionsEveryone: true } };
+    expect(shouldNotify(all, 1, muted, undefined)).toBe(true);
+    expect(shouldNotify(all, all.sender.uid, muted, undefined)).toBe(false);
+    expect(shouldNotify(all, 1, { ...muted, archived: true }, undefined)).toBe(false);
+    expect(shouldNotify(literal, 1, muted, undefined)).toBe(false);
+    expect(notificationText(literal, () => '全体成员')).toBe(literal.message);
+    expect(
+      shouldNotify(
+        {
+          ...all,
+          forwardedFrom: { sender: message.sender, originalChatId: message.chatId, originalMessageId: message.id },
+        },
+        1,
+        muted,
+        undefined,
+      ),
+    ).toBe(false);
+    expect(notificationText(all, () => '全体成员')).toBe('@全体成员 示例 `@[all]`');
+  });
+
   it('only ordinary replies bypass parent archive', () => {
     expect(shouldNotify(mention, 1, { archived: true }, undefined)).toBe(false);
     expect(shouldNotify(reply, 1, { kind: GroupKind.group, archived: true }, undefined)).toBe(true);

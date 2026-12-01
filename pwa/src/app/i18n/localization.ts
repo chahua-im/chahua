@@ -17,7 +17,7 @@ export class Localization {
   /** Runs before the first render so the saved language never flashes. */
   async initialize() {
     try {
-      await this.setLocale(this.injector.get(Preferences).selectedLocale());
+      await this.applyLocale(this.injector.get(Preferences).selectedLocale(), false);
     } catch {
       // If both catalogs fail, let the HTML startup screen offer recovery
       // instead of rendering untranslated keys or an empty application.
@@ -26,7 +26,11 @@ export class Localization {
     }
   }
 
-  async setLocale(locale: AppLocale | null): Promise<boolean> {
+  setLocale(locale: AppLocale | null): Promise<boolean> {
+    return this.applyLocale(locale, true);
+  }
+
+  private async applyLocale(locale: AppLocale | null, save: boolean): Promise<boolean> {
     const request = ++this.request;
     const resolved = locale ?? detectLocale();
     try {
@@ -37,7 +41,7 @@ export class Localization {
     }
     if (request !== this.request) return false;
     this.setActive(resolved);
-    this.injector.get(Preferences).setLocale(locale);
+    if (save) this.injector.get(Preferences).setLocale(locale);
     return true;
   }
 

@@ -1,6 +1,7 @@
 use diesel::r2d2::{ConnectionManager, Pool};
 use diesel::PgConnection;
 use futures::future::FutureExt;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -20,6 +21,7 @@ use crate::models::PushProvider;
 use crate::services::unread::UnreadService;
 use crate::services::ws_registry::ConnectionRegistry;
 use delivery::ApnsSender;
+pub(crate) use payload::{ALL_MENTION_FALLBACK, MESSAGE_PREVIEW_MAX};
 use worker::supervise_push_worker;
 
 const CHANNEL_BUFFER: usize = 1024;
@@ -33,7 +35,7 @@ pub struct PushJob {
     pub body_preview: Option<String>,
     pub message_id: i64,
     pub thread_root_id: Option<i64>,
-    pub mentioned_uids: Vec<i32>,
+    pub mentioned_uids: HashSet<i32>,
     pub reply_target_uid: Option<i32>,
 }
 
@@ -194,6 +196,7 @@ mod tests {
             sender_username: "alice".to_string(),
             chat_name: "General".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: None,
                 message_type: MessageType::Sticker,
                 sticker: Some(PushMessagePreviewSticker {
@@ -205,7 +208,7 @@ mod tests {
             body_preview: Some("[Sticker] 🙂".to_string()),
             message_id: 99,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 
@@ -227,6 +230,9 @@ mod tests {
         assert_eq!(serialized["type"], "newMessage");
         assert_eq!(serialized["senderName"], "alice");
         assert_eq!(serialized["messagePreview"]["messageType"], "sticker");
+        assert!(serialized["messagePreview"]
+            .get("allMentionOffsets")
+            .is_none());
         assert_eq!(serialized["data"]["chatId"], "10");
         assert_eq!(serialized["data"]["messageId"], "99");
         assert!(serialized.get("sender_name").is_none());
@@ -241,6 +247,7 @@ mod tests {
             sender_username: "alice".to_string(),
             chat_name: "General".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: Some("hi @[uid:42]".to_string()),
                 message_type: MessageType::Text,
                 sticker: None,
@@ -250,7 +257,7 @@ mod tests {
             body_preview: Some("hi @you".to_string()),
             message_id: 99,
             thread_root_id: None,
-            mentioned_uids: vec![42],
+            mentioned_uids: [42].into(),
             reply_target_uid: None,
         };
 
@@ -272,30 +279,48 @@ mod tests {
 
     #[test]
     fn build_apns_notification_uses_mention_loc_key_for_mentioned_recipient() {
-        let job = PushJob {
+        use a2::NotificationBuilder;
+        let mut job = PushJob {
             chat_id: 10,
             sender_uid: 7,
             sender_username: "alice".to_string(),
             chat_name: "General".to_string(),
             message_preview: PushMessagePreview {
-                message: Some("hello there".to_string()),
+                all_mention_offsets: vec![3],
+                message: Some("hi @Everyone".to_string()),
                 message_type: MessageType::Text,
                 sticker: None,
                 attachments: Vec::new(),
                 is_deleted: false,
             },
-            body_preview: Some("hello there".to_string()),
+            body_preview: Some("hi @Everyone".to_string()),
             message_id: 99,
             thread_root_id: None,
-            mentioned_uids: vec![42],
+            mentioned_uids: [42].into(),
             reply_target_uid: None,
         };
 
         let n = build_apns_notification(&job, 1, 42);
+        let aps = |notification: &payload::ApnsNotification| {
+            serde_json::to_value(
+                notification
+                    .alert_builder()
+                    .build("test-device", Default::default()),
+            )
+            .unwrap()["aps"]
+                .clone()
+        };
+        assert_eq!(aps(&n)["mutable-content"], 1);
+        let web = build_push_payload(&job, 1, "alice: hi @Everyone", 42);
+        for preview in [&web.message_preview, &n.custom_data.message_preview] {
+            let json = serde_json::to_value(preview).unwrap();
+            assert_eq!(json["allMentionOffsets"], serde_json::json!([3]));
+            assert_eq!(json["message"], "hi @Everyone");
+        }
         assert_eq!(n.body_loc_key, APNS_BODY_LOC_KEY_MENTION);
         assert_eq!(
             n.body_loc_args,
-            vec!["alice".to_string(), "hello there".to_string()]
+            vec!["alice".to_string(), "hi @Everyone".to_string()]
         );
         assert_eq!(n.custom_data.type_, PushPayloadType::Mention);
         assert_eq!(n.custom_data.mentioned_uid, Some(42));
@@ -305,6 +330,11 @@ mod tests {
         assert_eq!(other.body_loc_key, APNS_BODY_LOC_KEY_WITH_PREVIEW);
         assert_eq!(other.custom_data.type_, PushPayloadType::NewMessage);
         assert_eq!(other.custom_data.mentioned_uid, None);
+        job.message_preview.all_mention_offsets.clear();
+        assert_eq!(
+            aps(&build_apns_notification(&job, 1, 42))["mutable-content"],
+            0
+        );
     }
 
     #[test]
@@ -315,6 +345,7 @@ mod tests {
             sender_username: "alice".to_string(),
             chat_name: "General".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: Some("a reply".to_string()),
                 message_type: MessageType::Text,
                 sticker: None,
@@ -324,7 +355,7 @@ mod tests {
             body_preview: Some("a reply".to_string()),
             message_id: 99,
             thread_root_id: Some(55),
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: Some(42),
         };
 
@@ -348,6 +379,7 @@ mod tests {
             sender_username: "alice".to_string(),
             chat_name: "General".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: Some("hi @[uid:42]".to_string()),
                 message_type: MessageType::Text,
                 sticker: None,
@@ -357,7 +389,7 @@ mod tests {
             body_preview: Some("hi @you".to_string()),
             message_id: 99,
             thread_root_id: None,
-            mentioned_uids: vec![42],
+            mentioned_uids: [42].into(),
             reply_target_uid: Some(42),
         };
 
@@ -374,6 +406,7 @@ mod tests {
             sender_username: "alice".to_string(),
             chat_name: "General".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: Some("a reply".to_string()),
                 message_type: MessageType::Text,
                 sticker: None,
@@ -383,7 +416,7 @@ mod tests {
             body_preview: Some("a reply".to_string()),
             message_id: 99,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: Some(42),
         };
 
@@ -417,6 +450,7 @@ mod tests {
             sender_username: "alice".to_string(),
             chat_name: "General".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: Some("Hello".to_string()),
                 message_type: MessageType::Text,
                 sticker: None,
@@ -426,7 +460,7 @@ mod tests {
             body_preview: Some("hello there".to_string()),
             message_id: 99,
             thread_root_id: Some(77),
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 
@@ -453,6 +487,7 @@ mod tests {
             sender_username: "alice".to_string(),
             chat_name: "General".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: None,
                 message_type: MessageType::Text,
                 sticker: None,
@@ -462,7 +497,7 @@ mod tests {
             body_preview: None,
             message_id: 99,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 
@@ -481,6 +516,7 @@ mod tests {
             sender_username: "bob".to_string(),
             chat_name: "DMs".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: None,
                 message_type: MessageType::Audio,
                 sticker: None,
@@ -490,7 +526,7 @@ mod tests {
             body_preview: None,
             message_id: 50,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 
@@ -507,6 +543,7 @@ mod tests {
             sender_username: "bob".to_string(),
             chat_name: "DMs".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: None,
                 message_type: MessageType::Sticker,
                 sticker: Some(PushMessagePreviewSticker {
@@ -518,7 +555,7 @@ mod tests {
             body_preview: Some("[Sticker] 🎉".to_string()),
             message_id: 51,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 
@@ -535,6 +572,7 @@ mod tests {
             sender_username: "bob".to_string(),
             chat_name: "DMs".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: None,
                 message_type: MessageType::Text,
                 sticker: None,
@@ -546,7 +584,7 @@ mod tests {
             body_preview: None,
             message_id: 52,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 
@@ -563,6 +601,7 @@ mod tests {
             sender_username: "bob".to_string(),
             chat_name: "DMs".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: Some("look at this".to_string()),
                 message_type: MessageType::File,
                 sticker: None,
@@ -574,7 +613,7 @@ mod tests {
             body_preview: Some("[Image]".to_string()),
             message_id: 54,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 
@@ -594,6 +633,7 @@ mod tests {
             sender_username: "bob".to_string(),
             chat_name: "DMs".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: None,
                 message_type: MessageType::Text,
                 sticker: None,
@@ -605,7 +645,7 @@ mod tests {
             body_preview: None,
             message_id: 53,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 
@@ -621,6 +661,7 @@ mod tests {
             sender_username: "bob".to_string(),
             chat_name: "DMs".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: None,
                 message_type: MessageType::File,
                 sticker: None,
@@ -632,7 +673,7 @@ mod tests {
             body_preview: None,
             message_id: 55,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 
@@ -649,6 +690,7 @@ mod tests {
             sender_username: "bob".to_string(),
             chat_name: "DMs".to_string(),
             message_preview: PushMessagePreview {
+                all_mention_offsets: vec![],
                 message: None,
                 message_type: MessageType::Invite,
                 sticker: None,
@@ -658,7 +700,7 @@ mod tests {
             body_preview: Some("sent an invite".to_string()),
             message_id: 54,
             thread_root_id: None,
-            mentioned_uids: Vec::new(),
+            mentioned_uids: Default::default(),
             reply_target_uid: None,
         };
 

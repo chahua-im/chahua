@@ -1,3 +1,4 @@
+import { allMentionOffsets, mentionsUser } from '../markdown/mentions';
 import { notificationMuted } from '../chats/notification-setting';
 import type { NotificationSettingsResponse } from '../../generated/models';
 import { placeholderLabel } from '../messages/forward-placeholder';
@@ -22,8 +23,7 @@ export function shouldNotify(
   const replied = directed && message.replyToMessage?.sender.uid === uid;
   if (replied && !message.replyRootId) return true;
   if (chat?.archived) return false;
-  const mentioned =
-    directed && !message.forwardedFrom && (message.mentions?.some((mention) => mention.uid === uid) ?? false);
+  const mentioned = directed && mentionsUser(message, uid);
   if (message.replyRootId) return mentioned || replied || !!(thread?.subscribed && !thread.archived);
   return mentioned || !notificationMuted(chat?.kind, chat, defaults, now);
 }
@@ -35,9 +35,13 @@ export function notificationText(message: MessageResponse, translate: (key: stri
   if (message.messageType === MessageType.forwarded) return translate('messages.preview.forwarded');
   if (message.messageType === MessageType.invite) return translate('pwa.notification.invite');
   if (message.message?.trim()) {
+    const all = message.metadata?.mentionsEveryone ? allMentionOffsets(message.message) : undefined;
     return message.message.replace(
-      /@\[uid:(\d+)\]/g,
-      (_, uid: string) => '@' + (message.mentions?.find((mention) => mention.uid === Number(uid))?.username ?? uid),
+      /@\[(?:uid:(\d+)|all)\]/g,
+      (token: string, uid: string | undefined, index: number) => {
+        if (uid == null) return all?.has(index) ? '@' + translate('messages.composer.allMembers') : token;
+        return '@' + (message.mentions?.find((mention) => mention.uid === Number(uid))?.username ?? uid);
+      },
     );
   }
   switch (message.messageType) {

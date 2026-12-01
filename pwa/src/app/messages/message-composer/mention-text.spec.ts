@@ -22,6 +22,17 @@ describe('Mention text', () => {
     expect(value.text).toBe('你好 @小明');
     expect(wireText(value)).toBe('你好 @[uid:2]');
   });
+  it('round-trips everyone alongside an identically named member and preserves literal text and code', () => {
+    const wire = '@[all] @[uid:2] @全体成员 `@[all]`';
+    const names = new Map([[2, '全体成员']]);
+    const value = displayText(wire, names, '全体成员');
+    expect(value.text).toBe('@全体成员 @全体成员 @全体成员 `@[all]`');
+    expect(value.mentions.map((span) => span.uid)).toEqual(['all', 2]);
+    expect(wireText(value)).toBe(wire);
+    expect(displayText(wire, names).mentions.map((span) => span.uid)).toEqual([2]);
+    expect(messageParts('@[all]')).toEqual([{ text: '@[all]' }]);
+    expect(messageParts('欢迎 @[all]', [], '全体成员').at(-1)).toEqual({ all: true, text: '@全体成员' });
+  });
   it('retains mention identity when text is inserted before and after it', () => {
     const value = displayText('@[uid:2] 好', new Map([[2, '小明']]));
     expect(wireText(editText(value, '你好 @小明 好'))).toBe('你好 @[uid:2] 好');

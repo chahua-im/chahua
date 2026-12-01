@@ -9,6 +9,8 @@
   @for (part of parts(); track $index) {
     @if (!interactive() || (part.uid && !profilesEnabled())) {
       <ng-container>{{ part.text }}</ng-container>
+    } @else if (part.all) {
+      <span class="mention">{{ part.text }}</span>
     } @else if (part.uid) {
       <button
         class="mention"

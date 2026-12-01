@@ -17,6 +17,7 @@ use crate::models::{GroupRole, Message, MessageType};
 use crate::schema::{
     attachments, group_membership, groups, message_attachments, messages, messages::dsl,
 };
+use crate::services::all_mentions;
 use crate::services::api::{groups::load_requester_group_role, members::check_membership};
 use crate::services::authentication::Principal;
 use crate::services::authz::{Action as AuthzAction, AuthorizationService};
@@ -603,6 +604,7 @@ pub async fn post_message(
                     avatars: deps.avatars,
                     metrics: deps.metrics,
                 },
+                &target,
                 PreparedMessageSend {
                     metadata: previews.metadata,
                     system_kind: None,
@@ -729,6 +731,7 @@ pub async fn forward_messages(
                     avatars: deps.avatars,
                     metrics: deps.metrics,
                 },
+                &target,
                 prepared,
             )
             .await?;
@@ -887,6 +890,7 @@ pub async fn forward_message(
                             avatars: deps.avatars,
                             metrics: deps.metrics,
                         },
+                        &target,
                         *prepared,
                     )
                     .await?
@@ -1033,7 +1037,7 @@ pub async fn post_thread_message(
                 uid,
                 deps.restricted_user_group_ids,
             )?;
-            let root_msg = target.thread_root.ok_or(AppError::Internal(
+            let root_msg = target.thread_root.as_ref().ok_or(AppError::Internal(
                 "Thread authorization did not return a thread root",
             ))?;
             let send_result = send_client_message(
@@ -1044,6 +1048,7 @@ pub async fn post_thread_message(
                     avatars: deps.avatars,
                     metrics: deps.metrics,
                 },
+                &target,
                 PreparedMessageSend {
                     metadata: previews.metadata,
                     system_kind: None,
@@ -1075,7 +1080,7 @@ pub async fn post_thread_message(
                 conn,
                 &send_result.response,
                 &send_result.member_uids,
-                &root_msg,
+                root_msg,
                 crate::services::threads::ThreadSendOptions {
                     publish_immediately,
                     subscribe_mentioned_users: true,
@@ -1254,7 +1259,7 @@ pub async fn patch_message(
             if !matches!(message.message_type, MessageType::Text) {
                 return Err(AppError::BadRequest("This message type cannot be edited"));
             }
-            speaking::require_edit(conn, &message, uid)?;
+            let (kind, role) = speaking::require_edit(conn, &message, uid)?;
             let requested = attachments::table
                 .filter(a_dsl::id.eq_any(&attachment_ids))
                 .order(a_dsl::id.asc())
@@ -1296,6 +1301,12 @@ pub async fn patch_message(
                 message.metadata.as_ref(),
                 Utc::now(),
             )?;
+            let has_all = all_mentions::update_after_edit(
+                &mut previews.metadata,
+                &body.message,
+                all_mentions::allowed(kind, &role, message.reply_root_id.is_some()),
+                now,
+            );
             deps.link_previews.drafts.apply(uid, &mut previews);
             let updated_message: Message =
                 diesel::update(messages::table.filter(dsl::id.eq(message_id)))
@@ -1308,7 +1319,7 @@ pub async fn patch_message(
                     .returning(Message::as_returning())
                     .get_result(conn)?;
             let added_mention_uids =
-                sync_edited_message_mentions(conn, &message, &body.message, uid, now)?;
+                sync_edited_message_mentions(conn, &message, &body.message, uid, now, has_all)?;
             Ok((updated_message, added_mention_uids, previews))
         })?;
     if let Some(search_service) = deps.message_search {

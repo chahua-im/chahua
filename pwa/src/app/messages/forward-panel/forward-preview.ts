@@ -38,7 +38,10 @@ function previewItem(source: MessageResponse, reason: ForwardPlaceholder | undef
     threadInfo: undefined,
     reactions: [],
     isEdited: false,
-    metadata: links?.length ? { linkPreviews: links } : undefined,
+    metadata:
+      links?.length || source.metadata?.mentionsEveryone
+        ? { ...source.metadata, linkPreviews: links ?? [] }
+        : undefined,
     ...(reason && {
       messageType: MessageType.placeholder,
       message: reason,
