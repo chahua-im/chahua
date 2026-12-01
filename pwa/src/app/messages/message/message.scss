@@ -245,16 +245,20 @@
 }
 
 .system-message {
-  margin: 8px 12px;
+  --message-preview-link-color: light-dark(
+    var(--ion-color-primary-shade),
+    color-mix(in srgb, var(--ion-color-primary), var(--ion-background-color, #fff) 65%)
+  );
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 8px auto;
   text-align: center;
-  font-size: var(--app-font-caption);
-  line-height: var(--app-line-caption);
-  color: var(--ion-color-medium);
+  overflow-wrap: anywhere;
 }
 
 .system-message:has(> .pin-notice) {
   max-width: 60%;
-  margin-inline: auto;
 }
 
 .chat-row:hover .reply-button {
