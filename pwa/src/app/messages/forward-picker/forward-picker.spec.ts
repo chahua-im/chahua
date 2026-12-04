@@ -26,6 +26,7 @@ function query<T>(items: T[]) {
   const error = signal<ChatListError | undefined>(undefined);
   return {
     items: signal(items),
+    recovering: signal(false),
     loading: signal(false),
     loadingMore: signal(false),
     error,

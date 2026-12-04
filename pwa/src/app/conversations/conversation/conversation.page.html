@@ -20,11 +20,15 @@
               {{ chatTitle().name ?? ((chatTitle().isDm ? 'chats.content.dm' : 'conversation.chat') | transloco) }}
             }
           </div>
+          @let status = connectionStatus();
+          @if (status) {
+            <span class="connection-status">{{ status | transloco }}</span>
+          }
           @if (!threadId()) {
             @if (chatTitle().isDm) {
-              <app-user-presence [uid]="peerUid()" [active]="active()" />
+              <app-user-presence [class.status-hidden]="!!status" [uid]="peerUid()" [active]="active()" />
             } @else {
-              <app-group-presence [chatId]="id()" [active]="active()" />
+              <app-group-presence [class.status-hidden]="!!status" [chatId]="id()" [active]="active()" />
             }
           }
         </div>

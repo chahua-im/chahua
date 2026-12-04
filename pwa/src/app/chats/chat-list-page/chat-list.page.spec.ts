@@ -213,6 +213,7 @@ describe('ChatListPage query lifecycle', () => {
     const release = vi.fn();
     const query = {
       items: signal([]),
+      recovering: signal(false),
       loading: signal(false),
       error: signal(false),
       activate: vi.fn(() => release),

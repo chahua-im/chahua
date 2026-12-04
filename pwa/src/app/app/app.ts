@@ -26,6 +26,7 @@ import {
 } from '@ionic/angular';
 import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import { filter, map, TimeoutError } from 'rxjs';
+import { ConversationPage } from '../conversations/conversation/conversation.page';
 import { ChatLink } from '../chats/chat-link/chat-link';
 import { ChatList } from '../chats/chat-list/chat-list';
 import { listSelection, ListTab, type ListSelection } from '../chats/list-tabs';
@@ -94,6 +95,10 @@ export class App {
       equal: (a, b) => a?.tab === b?.tab && a?.archived === b?.archived && a?.requestHistory === b?.requestHistory,
     },
   );
+  protected readonly conversationOpen = computed(() => {
+    this.router.lastSuccessfulNavigation();
+    return this.router.routerState.snapshot.root.firstChild?.component === ConversationPage;
+  });
   protected readonly sidebarSelection = linkedSignal({
     source: this.routeSelection,
     computation: (selection, previous): ListSelection =>

@@ -38,3 +38,12 @@ ion-segment-button {
     display: flex;
   }
 }
+
+.connection-status {
+  padding: 3px 8px;
+  background: color-mix(in srgb, var(--ion-color-primary) 22%, var(--ion-background-color));
+  color: var(--ion-text-color);
+  text-align: center;
+  font-size: var(--app-font-caption);
+  line-height: var(--app-line-caption);
+}

@@ -1,4 +1,10 @@
 {
+  "connection": {
+    "offline": "Offline",
+    "reconnecting": "Reconnecting…",
+    "syncingList": "Syncing chat list…",
+    "syncingMessages": "Syncing messages…"
+  },
   "app": {
     "updateReady": "A new version is ready",
     "updateLater": "Not now",

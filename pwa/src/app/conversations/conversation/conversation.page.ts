@@ -95,6 +95,7 @@ import {
   type PinResponse,
   type ThreadUpdatePayload,
 } from '../../../generated/models';
+import { connectionStatus } from '../../api/connection-status';
 import { Connection, ResyncReason } from '../../api/connection';
 import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
@@ -745,6 +746,10 @@ export class ConversationPage implements OnDestroy {
   private readonly destroyRef = inject(DestroyRef);
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly api = inject(RpcApi);
+  protected readonly connectionStatus = connectionStatus(
+    () => this.accessible() && (this.messageSync.replayingChat() === this.id() || this.conversation.recovering()),
+    'connection.syncingMessages',
+  );
   protected readonly realtime = inject(Connection);
   private readonly navigation = inject(ConversationNavigation);
   protected readonly document = inject(DOCUMENT);

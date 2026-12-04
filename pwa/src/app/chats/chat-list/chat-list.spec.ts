@@ -1,4 +1,4 @@
-import { Component, input, output, signal } from '@angular/core';
+import { Component, forwardRef, input, output, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
@@ -22,11 +22,16 @@ beforeAll(() => {
 });
 afterAll(() => Reflect.deleteProperty(Element.prototype, 'scrollTo'));
 
-@Component({ selector: 'app-chat-list-content', template: '' })
+@Component({
+  selector: 'app-chat-list-content',
+  template: '',
+  providers: [{ provide: ChatListContent, useExisting: forwardRef(() => ContentStub) }],
+})
 class ContentStub {
   readonly selection = input.required<ListSelection>();
   readonly active = input(true);
   readonly openList = output<ListSelection>();
+  readonly recovering = signal(false);
 }
 
 describe('ChatList', () => {
@@ -123,6 +128,48 @@ describe('ChatList', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     TestBed.inject(VoicePlayback).active.set(undefined);
+  });
+
+  it('shows network and socket failures under the toolbar and yields the global status to an open conversation', () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    const status = () => {
+      fixture.detectChanges();
+      return fixture.nativeElement.querySelector('ion-header .connection-status')?.textContent.trim();
+    };
+    expect(status()).toBe('已离线');
+    TestBed.inject(Connection).connected.set(false);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    expect(status()).toBe('正在重新连接…');
+    fixture.componentInstance['searching'].set(true);
+    expect(status()).toBe('正在重新连接…');
+    fixture.componentRef.setInput('conversationOpen', true);
+    expect(status()).toBeUndefined();
+    TestBed.inject(Connection).connected.set(true);
+    fixture.componentRef.setInput('conversationOpen', false);
+    expect(status()).toBeUndefined();
+  });
+
+  it('shows a slow recovery only while the selected list is being read', () => {
+    vi.useFakeTimers();
+    try {
+      const current = fixture.debugElement
+        .queryAll(By.directive(ContentStub))
+        .map((node) => node.componentInstance as ContentStub)
+        .find((content) => content.active())!;
+      current.recovering.set(true);
+      fixture.detectChanges();
+      expect(fixture.componentInstance['status']()).toBe('connection.reconnecting');
+      vi.advanceTimersByTime(500);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.connection-status')?.textContent.trim()).toBe('正在同步列表…');
+      current.recovering.set(false);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.connection-status')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('uses complete mention categories even when none of their rows are loaded', () => {
