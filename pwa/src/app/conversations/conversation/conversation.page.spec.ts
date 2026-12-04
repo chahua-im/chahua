@@ -2001,14 +2001,19 @@ describe('ConversationPage', () => {
   it('reads the badge from shared state, keeps its node mounted and hides it with the button', async () => {
     const data = TestBed.inject(ChatStore);
     const badge: HTMLElement = fixture.nativeElement.querySelector('.down-navigation ion-badge');
-    data.acceptChats([{ ...testChat, unreadCount: 37 }], data.snapshot());
+    data.acceptChats([{ ...testChat, unreadCount: 999 }], data.snapshot());
     Object.defineProperties(scroll, { scrollHeight: { value: 3000 }, clientHeight: { value: 500 } });
     scroll.scrollTop = 1000;
     await component['trackScroll']();
     await fixture.whenStable();
-    expect(badge.textContent?.trim()).toBe('37');
+    expect(badge.textContent?.trim()).toBe('999');
     expect(badge.style.opacity).toBe('1');
     expect(component['showDownButton']()).toBe(true);
+    for (const unreadCount of [1000, 1001]) {
+      data.acceptChats([{ ...testChat, unreadCount }], data.snapshot());
+      await fixture.whenStable();
+      expect(badge.textContent?.trim()).toBe('999+');
+    }
     component['composer']()!.voiceActive.set(true);
     expect(component['showDownButton']()).toBe(false);
     component['composer']()!.voiceActive.set(false);
