@@ -221,6 +221,7 @@
           [delivery]="row.outgoing?.delivery()"
           [busy]="row.message.id != null && menu()?.busyMessageId() === row.message.id"
           [uploads]="row.outgoing?.uploads ?? []"
+          [retryDisabled]="realtime.failure() != null"
           (retry)="row.outgoing && outbox.retry(row.outgoing)"
           (retryUpload)="row.outgoing && outbox.retryUpload(row.outgoing, $event)"
           (removeUpload)="row.outgoing && outbox.removeUpload(row.outgoing, $event)"

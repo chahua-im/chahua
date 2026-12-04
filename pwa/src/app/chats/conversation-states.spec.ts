@@ -191,3 +191,37 @@ describe('explicit conversation state watches', () => {
     peer.expectNone('chats.getUnreadCount');
   });
 });
+
+it('reinstalls the watched scopes when the socket is replaced between render passes', () => {
+  vi.useFakeTimers();
+  TestBed.configureTestingModule({
+    providers: [...provideRpcTesting(), { provide: SessionStore, useValue: { user: signal(testUser) } }],
+  });
+  const peer = TestBed.inject(RpcTestPeer);
+  try {
+    peer.authenticate();
+    const connection = TestBed.inject(Connection);
+    const states = TestBed.runInInjectionContext(() =>
+      conversationStates(connection, TestBed.inject(SessionStore), TestBed.inject(DestroyRef), vi.fn()),
+    );
+    states.watch([{ chatId: testChat.id }]);
+    TestBed.tick();
+    const first = peer.expect('conversations.watchStates');
+    first.flush(null);
+    peer.disconnect();
+    vi.advanceTimersByTime(1_200);
+    peer.open();
+    peer
+      .expect('session.open')
+      .flush({ protocolVersion: 1, authenticated: true, uid: testUser.uid, clientId: 'fixture-client' });
+    TestBed.tick();
+    const restored = peer.expect('conversations.watchStates');
+    expect(restored.params!['requestId']).not.toEqual(first.params!['requestId']);
+    expect(restored.params!['conversations']).toEqual(first.params!['conversations']);
+    restored.flush(null);
+    peer.verify();
+  } finally {
+    TestBed.resetTestingModule();
+    vi.useRealTimers();
+  }
+});

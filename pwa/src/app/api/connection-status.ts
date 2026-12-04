@@ -1,36 +1,43 @@
-import { computed, effect, inject, InjectionToken, signal, type Signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { fromEvent, map, merge } from 'rxjs';
+import { computed, effect, inject, signal } from '@angular/core';
+import { RpcConnectionFailure, RpcConnectionState } from './rpc-transport';
 import { Connection } from './connection';
 
-export const BROWSER_ONLINE = new InjectionToken<Signal<boolean>>('Browser online', {
-  providedIn: 'root',
-  factory: () =>
-    toSignal(merge(fromEvent(window, 'online'), fromEvent(window, 'offline')).pipe(map(() => navigator.onLine)), {
-      initialValue: navigator.onLine,
-    }),
-});
+const stoppedStatus = {
+  [RpcConnectionFailure.Failed]: 'connection.failed',
+  [RpcConnectionFailure.Incompatible]: 'connection.incompatible',
+  [RpcConnectionFailure.HandshakeRejected]: 'connection.handshakeRejected',
+} as const;
 
-export function connectionStatus(
-  catchingUp: () => boolean,
+function afterDelay<T>(context: () => T | undefined) {
+  const current = computed(context);
+  const elapsed = signal<T | undefined>(undefined);
+  effect((onCleanup) => {
+    const key = current();
+    elapsed.set(undefined);
+    if (key == null) return;
+    const timer = setTimeout(() => elapsed.set(key), 500);
+    onCleanup(() => clearTimeout(timer));
+  });
+  return computed(() => current() != null && current() === elapsed());
+}
+
+export function connectionStatus<T>(
+  catchingUp: () => T | undefined,
   syncLabel: 'connection.syncingList' | 'connection.syncingMessages',
   showConnection = () => true,
 ) {
-  const online = inject(BROWSER_ONLINE);
   const connection = inject(Connection);
-  const syncing = computed(() => online() && connection.connected() && catchingUp());
-  const slow = signal(false);
-  effect((onCleanup) => {
-    slow.set(false);
-    if (syncing()) {
-      const timer = setTimeout(() => slow.set(true), 500);
-      onCleanup(() => clearTimeout(timer));
-    }
-  });
+  const checking = afterDelay(() => (showConnection() && connection.checkingConnection() ? true : undefined));
+  const syncing = afterDelay(() => (connection.connected() ? catchingUp() : undefined));
   return computed(() => {
-    if (!online()) return showConnection() ? 'connection.offline' : undefined;
-    if (syncing() && slow()) return syncLabel;
-    if (showConnection() && (!connection.connected() || syncing())) return 'connection.reconnecting';
-    return undefined;
+    if (!connection.connected()) {
+      if (!showConnection()) return undefined;
+      const failure = connection.failure();
+      if (failure != null) return stoppedStatus[failure];
+      if (connection.state() !== RpcConnectionState.Reconnecting) return undefined;
+      return connection.browserOnline() ? 'connection.reconnecting' : 'connection.offline';
+    }
+    if (checking()) return 'connection.checking';
+    return syncing() ? syncLabel : undefined;
   });
 }

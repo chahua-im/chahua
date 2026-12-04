@@ -5,7 +5,6 @@ import { firstValueFrom, from, map, of, ReplaySubject, switchMap, timeout } from
 import { AlertController } from '@ionic/angular';
 import { TranslocoService } from '@jsverse/transloco';
 import { MessageOutbox } from '../messages/message-outbox';
-import { MessageDelivery } from '../messages/message-delivery';
 import { appVersion } from '../app-version';
 
 export enum UpdateCheckResult {
@@ -76,20 +75,17 @@ export class AppUpdates {
 
   readonly reload = async () => {
     if (this.confirmingReload) return;
-    const unfinished = this.injector
-      .get(MessageOutbox)
-      .items()
-      .some((item) => !item.cancelled() && item.delivery() !== MessageDelivery.Sent);
-    if (unfinished) {
+    if (this.injector.get(MessageOutbox).hasUnfinishedChanges()) {
       this.confirmingReload = true;
       try {
         const text = this.injector.get(TranslocoService);
+        const updating = this.available() || !!this.latestVersion();
         const alert = await this.injector.get(AlertController).create({
-          header: text.translate('app.updateNow'),
+          header: text.translate(updating ? 'app.updateNow' : 'app.entry.reload'),
           message: text.translate('app.updatePendingMessages'),
           buttons: [
-            { text: text.translate('app.updateLater'), role: 'cancel' },
-            { text: text.translate('app.updateAnyway'), role: 'destructive' },
+            { text: text.translate(updating ? 'app.updateLater' : 'common.cancel'), role: 'cancel' },
+            { text: text.translate(updating ? 'app.updateAnyway' : 'app.entry.reload'), role: 'destructive' },
           ],
         });
         await alert.present();

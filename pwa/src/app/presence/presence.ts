@@ -6,7 +6,6 @@ import {
   type PresenceSnapshotPayload,
   type UserPresenceResponse,
 } from '../../generated/models';
-import { BROWSER_ONLINE } from '../api/connection-status';
 import { Connection, ResyncReason } from '../api/connection';
 import type { SnowflakeID } from '../api/snowflake-id';
 import { SessionStore } from '../session/session-store';
@@ -27,7 +26,6 @@ export class Presence {
   private readonly consumers = new Map<number, PresenceScope>();
   private readonly revision = signal(0);
   private readonly visible = signal(!document.hidden);
-  private readonly networkOnline = inject(BROWSER_ONLINE);
   private readonly usersState = signal<ReadonlyMap<number, UserPresenceResponse>>(new Map());
   private readonly groupsState = signal<ReadonlyMap<SnowflakeID, GroupPresenceResponse>>(new Map());
   private readonly pendingUsers = signal<ReadonlySet<number>>(new Set());
@@ -40,7 +38,7 @@ export class Presence {
   private consumerId = 0;
   private sessionUid: number | undefined;
 
-  readonly live = computed(() => this.connection.connected() && this.visible() && this.networkOnline());
+  readonly live = computed(() => this.connection.connected() && this.visible());
   readonly now = this.clock.asReadonly();
 
   constructor() {
@@ -66,7 +64,7 @@ export class Presence {
     });
     effect(() => {
       const scope = this.scope();
-      if (!this.connection.connected() || !this.networkOnline() || this.sessionUid == null) {
+      if (!this.connection.connected() || this.sessionUid == null) {
         this.clear();
         if (this.connection.connected()) this.publish({ userIds: [], chatIds: [] });
         return;

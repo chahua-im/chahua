@@ -204,6 +204,7 @@ export class Message<T extends MessageContent = MessageResponse> {
       : MessageDelivery.Sending;
   });
   readonly canReply = input(true);
+  readonly retryDisabled = input(false);
   readonly groupChatWriteDisabled = input(false);
   readonly canMention = input(false);
   readonly mention = output<MessageContent['sender']>();

@@ -1,4 +1,4 @@
-import { DestroyRef, inject, Service, signal } from '@angular/core';
+import { DestroyRef, inject, Service } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { filter, map, Subject, type Subscription } from 'rxjs';
 import { rpcEvents, rpcMethods, rpcSchemas } from '../../generated/rpc-codecs';
@@ -53,9 +53,17 @@ export enum ResyncReason {
 
 @Service()
 export class Connection {
-  readonly connected = signal(false);
   private readonly destroy = inject(DestroyRef);
   private readonly transport = inject(RpcTransport);
+  readonly state = this.transport.state;
+  // Watches must observe a replacement socket even when both renders see an authenticated session.
+  connected() {
+    return this.state() === RpcConnectionState.Authenticated;
+  }
+  readonly failure = this.transport.failure;
+
+  readonly browserOnline = this.transport.browserOnline;
+  readonly checkingConnection = this.transport.checkingConnection;
   private readonly sync = inject(MessageSync);
   private readonly resync = new Subject<ResyncReason>();
   private readonly events = new Subject<ServerWsMessage>();
@@ -168,7 +176,6 @@ export class Connection {
     let authenticated = false;
     this.transport.state$.pipe(takeUntilDestroyed(this.destroy)).subscribe((state) => {
       const connected = state === RpcConnectionState.Authenticated;
-      this.connected.set(connected);
       if (!connected) {
         this.clearWatches();
         this.sync.disconnect();

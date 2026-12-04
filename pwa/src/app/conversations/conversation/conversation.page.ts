@@ -330,10 +330,14 @@ export class ConversationPage implements OnDestroy {
     const name = text.querySelector('.conversation-name')!;
     const range = document.createRange();
     range.selectNodeContents(name);
+    const nameWidth = range.getBoundingClientRect().width;
+    const status = text.querySelector('.connection-status');
+    if (status) range.selectNodeContents(status);
     const counts = text.querySelector<HTMLElement>('.group-counts');
     const countWidths = counts ? Array.from(counts.children, (element) => (element as HTMLElement).scrollWidth) : [];
     const natural = Math.max(
-      range.getBoundingClientRect().width,
+      nameWidth,
+      status ? range.getBoundingClientRect().width : 0,
       countWidths.reduce((sum, width) => sum + width, 0) +
         (counts ? parseFloat(getComputedStyle(counts).columnGap) || 0 : 0),
     );
@@ -747,7 +751,12 @@ export class ConversationPage implements OnDestroy {
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly api = inject(RpcApi);
   protected readonly connectionStatus = connectionStatus(
-    () => this.accessible() && (this.messageSync.replayingChat() === this.id() || this.conversation.recovering()),
+    () =>
+      this.active() &&
+      this.accessible() &&
+      (this.messageSync.replayingChat() === this.id() || this.conversation.recovering())
+        ? this.entryKey()
+        : undefined,
     'connection.syncingMessages',
   );
   protected readonly realtime = inject(Connection);
