@@ -321,7 +321,9 @@
             <ion-icon class="action-icon" [icon]="downIcon"></ion-icon>
           }
         </ion-fab-button>
-        <ion-badge [style.opacity]="unreadCount() ? 1 : 0">{{ unreadCount() }}</ion-badge>
+        <ion-badge [style.opacity]="unreadCount() ? 1 : 0">
+          {{ unreadCount() >= 1000 ? '999+' : unreadCount() }}
+        </ion-badge>
       </div>
     </ion-fab>
   }
