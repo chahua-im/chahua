@@ -103,6 +103,7 @@ describe('ConversationPage', () => {
   const membershipMessages = signal(true);
 
   beforeEach(async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     showDiagnosticsOnError.set(true);
     vi.spyOn(IonActionSheet.prototype, 'present').mockResolvedValue();
     vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockResolvedValue({
@@ -3617,7 +3618,12 @@ describe('ConversationPage', () => {
     await component['trackScroll']();
     expect(markRead).not.toHaveBeenCalled();
     covered.mockReturnValue(false);
+    vi.mocked(document.hasFocus).mockReturnValue(false);
     await component['trackScroll']();
+    expect(markRead).not.toHaveBeenCalled();
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    window.dispatchEvent(new Event('focus'));
+    await fixture.whenStable();
     expect(markRead).toHaveBeenLastCalledWith(testChat.id, encodeId('100'));
   });
 
