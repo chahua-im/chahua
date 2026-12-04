@@ -18,6 +18,7 @@ import {
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 import WaveSurfer from 'wavesurfer.js';
+import { timeOutline } from 'ionicons/icons';
 import { RpcTestPeer, provideRpcTesting } from '../../api/rpc-testing';
 import { RpcErrorCode } from '../../api/rpc-error';
 import { StickerPicker } from '../../messages/sticker-picker/sticker-picker';
@@ -283,6 +284,37 @@ describe('ConversationPage', () => {
     fixture.detectChanges();
     return fixture.debugElement.query(By.directive(StickerPicker));
   }
+
+  it('uses the presence line for disconnection and slow catch-up without remounting the presence or messages', async () => {
+    const header = fixture.nativeElement.querySelector('.conversation-heading') as HTMLElement;
+    const presence = header.querySelector('app-group-presence')!;
+    const first = fixture.nativeElement.querySelector('app-message');
+    const connection = TestBed.inject(Connection);
+    connection.connected.set(false);
+    fixture.detectChanges();
+    expect(header.querySelector('.connection-status')?.textContent?.trim()).toBe('正在重新连接…');
+    expect(presence.classList.contains('status-hidden')).toBe(true);
+
+    connection.connected.set(true);
+    const restored = component['conversation'].reconnect();
+    const read = peer.expect('messages.list', { chatId: wireChat.id, after: wireMessage.id, max: 50 });
+    vi.useFakeTimers();
+    try {
+      fixture.detectChanges();
+      vi.advanceTimersByTime(500);
+      fixture.detectChanges();
+      expect(header.querySelector('.connection-status')?.textContent?.trim()).toBe('正在同步消息…');
+    } finally {
+      vi.useRealTimers();
+    }
+    read.flush({ chatSettings: { showMembershipMessages: true }, messages: [] });
+    await restored;
+    fixture.detectChanges();
+    expect(header.querySelector('.connection-status')).toBeNull();
+    expect(header.querySelector('app-group-presence')).toBe(presence);
+    expect(presence.classList.contains('status-hidden')).toBe(false);
+    expect(fixture.nativeElement.querySelector('app-message')).toBe(first);
+  });
 
   it('keeps the sticker picker and conversation DOM and restores scrolling across the three-column breakpoint', async () => {
     const picker = await openStickers();
@@ -3235,8 +3267,12 @@ describe('ConversationPage', () => {
 
       component['updateDraft']('确认期间继续写');
       component['startReply'](testMessage);
-      const retrying = component['outbox'].retry(item);
+      local.nativeElement.querySelector('.retry-button').click();
+      const retrying = item.operation;
       expect(component['outbox'].retry(item)).toBe(retrying);
+      fixture.detectChanges();
+      expect(local.nativeElement.querySelector('.retry-button')).toBeNull();
+      expect(local.query(By.css('time app-message-status ion-icon')).componentInstance.icon).toBe(timeOutline);
       const retry = peer.expect('messages.send', (params) => params['chatId'] === wireChat.id);
       expect(retry.params).toEqual(body);
       const response = {

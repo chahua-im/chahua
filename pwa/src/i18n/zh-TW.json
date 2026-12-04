@@ -1,4 +1,10 @@
 {
+  "connection": {
+    "offline": "已離線",
+    "reconnecting": "正在重新連線…",
+    "syncingList": "正在同步列表…",
+    "syncingMessages": "正在同步訊息…"
+  },
   "app": {
     "updateReady": "新版本已準備好",
     "updateLater": "暫不更新",

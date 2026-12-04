@@ -2,7 +2,12 @@ import { signal, type DestroyRef } from '@angular/core';
 import { Subject, type Observable } from 'rxjs';
 
 /** Shared snapshot lifecycle; callers own the request and its domain data. */
-export function activeQuery<T>(destroyRef: DestroyRef, request: (cancel: Observable<void>) => Promise<T>, initial: T) {
+export function activeQuery<T>(
+  destroyRef: DestroyRef,
+  request: (cancel: Observable<void>) => Promise<T>,
+  initial: T,
+  onSettled?: (success: boolean) => void,
+) {
   const value = signal(initial);
   const loading = signal(false);
   const error = signal(false);
@@ -27,9 +32,11 @@ export function activeQuery<T>(destroyRef: DestroyRef, request: (cancel: Observa
           if (!isCurrent()) continue;
           value.set(next);
           dirty = false;
+          onSettled?.(true);
         } catch {
           if (!isCurrent()) continue;
           error.set(true);
+          onSettled?.(false);
           return;
         }
       }

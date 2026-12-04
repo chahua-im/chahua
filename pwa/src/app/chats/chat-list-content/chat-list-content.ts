@@ -340,6 +340,12 @@ export class ChatListContent {
   protected readonly showHistoryEntry = computed(
     () => this.list().tab === ListTab.Friends && !this.list().archived && !this.list().requestHistory,
   );
+  readonly recovering = computed(
+    () =>
+      (this.showChats() && this.chatQuery().recovering()) ||
+      (this.showThreads() && this.threads().recovering()) ||
+      (this.showRequests() && this.friendRequests().recovering()),
+  );
   protected readonly loading = computed(() => {
     return (
       (this.showChats() && this.chatQuery().loading()) ||

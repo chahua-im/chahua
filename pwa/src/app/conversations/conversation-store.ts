@@ -77,6 +77,7 @@ export class ConversationStore {
   private needsResync = false;
   private retryNewer = false;
   private needsWindow = false;
+  private readonly recoveringWindow = signal(false);
   private alignedGeneration?: number;
   private readSyncWindow?: () => SyncWindow | undefined;
   private windowRead?: WindowRead;
@@ -99,6 +100,12 @@ export class ConversationStore {
   readonly page = this.currentPage.asReadonly();
   readonly items = computed(() => this.page()?.messages ?? []);
   readonly loading = this.isLoading.asReadonly();
+  readonly recovering = computed(
+    () =>
+      this.recoveringWindow() &&
+      !this.error() &&
+      (this.loading() || this.pagingDirection() === PageDirection.Newer || this.provisional()),
+  );
   readonly pagingDirection = this.pageDirection.asReadonly();
   readonly paging = computed(() => this.pageDirection() !== undefined);
   readonly error = this.currentError.asReadonly();
@@ -134,6 +141,11 @@ export class ConversationStore {
     this.sync.resets$.pipe(takeUntilDestroyed()).subscribe((reset) => this.receiveReset(reset));
     this.sync.accountResets$.pipe(takeUntilDestroyed()).subscribe(() => this.reset());
     this.realtime.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
+      if (
+        reason === ResyncReason.Connected &&
+        (this.provisional() || this.loading() || this.error() === ConversationError.Open)
+      )
+        this.recoveringWindow.set(true);
       if (reason === ResyncReason.Connected && !this.sync.active()) {
         this.alignedGeneration = undefined;
         // Legacy connections cannot replay edits that happened while disconnected.
@@ -164,6 +176,7 @@ export class ConversationStore {
     if (!page && !purge) return;
     const recovery = this.syncWindow();
     const pending = this.windowRead;
+    this.recoveringWindow.set(true);
     this.needsWindow = true;
     this.alignedGeneration = undefined;
     this.retryNewer = false;
@@ -182,7 +195,10 @@ export class ConversationStore {
     }
     if (provisional && !purge && !pending) return;
     this.cancelLoading();
-    if (recovery) void this.open(recovery.around, false, this.hideMembershipMessages, recovery);
+    if (recovery) {
+      this.recoveringWindow.set(true);
+      void this.open(recovery.around, false, this.hideMembershipMessages, recovery);
+    }
   }
 
   canLoad(direction: PageDirection) {
@@ -250,6 +266,7 @@ export class ConversationStore {
   }
 
   cancelLoading() {
+    this.recoveringWindow.set(false);
     this.version++;
     this.cancel.next();
     this.clearPatches();
@@ -310,6 +327,7 @@ export class ConversationStore {
         ) {
           this.alignedGeneration = this.sync.connectionGeneration;
           this.needsResync = false;
+          this.recoveringWindow.set(false);
           this.restoredRange.set(false);
           return true;
         }
@@ -441,6 +459,7 @@ export class ConversationStore {
     } finally {
       if (version === this.version) {
         this.isLoading.set(false);
+        this.recoveringWindow.set(false);
         this.clearPatches();
         this.windowRead = undefined;
       }
@@ -527,6 +546,7 @@ export class ConversationStore {
     } finally {
       if (version === this.version) {
         this.pageDirection.set(undefined);
+        if (direction === PageDirection.Newer) this.recoveringWindow.set(false);
         this.clearPatches();
       }
     }
@@ -785,11 +805,14 @@ export class ConversationStore {
       if (this.loading()) return;
       const window = this.syncWindow();
       if (window && (this.page() || this.needsWindow || this.error() === ConversationError.Open)) {
+        this.recoveringWindow.set(true);
         this.needsWindow = true;
         await this.open(window.around, false, this.hideMembershipMessages, window);
       }
       return;
     }
+    if (this.needsWindow || this.loading() || this.atLatest() || (this.canLoad(PageDirection.Newer) && this.retryNewer))
+      this.recoveringWindow.set(true);
     if (this.needsWindow) {
       if (this.loading()) return;
       const window = this.syncWindow(true);
@@ -797,6 +820,7 @@ export class ConversationStore {
       // A fresh tail covers the disconnect. An arrival during the read can leave a newer edge.
       if (window?.around == null && this.page()?.newerCursor) {
         this.retryNewer = true;
+        this.recoveringWindow.set(true);
         await this.load(PageDirection.Newer);
       }
       return;

@@ -6,6 +6,7 @@ import {
   type PresenceSnapshotPayload,
   type UserPresenceResponse,
 } from '../../generated/models';
+import { BROWSER_ONLINE } from '../api/connection-status';
 import { Connection, ResyncReason } from '../api/connection';
 import type { SnowflakeID } from '../api/snowflake-id';
 import { SessionStore } from '../session/session-store';
@@ -26,7 +27,7 @@ export class Presence {
   private readonly consumers = new Map<number, PresenceScope>();
   private readonly revision = signal(0);
   private readonly visible = signal(!document.hidden);
-  private readonly networkOnline = signal(navigator.onLine);
+  private readonly networkOnline = inject(BROWSER_ONLINE);
   private readonly usersState = signal<ReadonlyMap<number, UserPresenceResponse>>(new Map());
   private readonly groupsState = signal<ReadonlyMap<SnowflakeID, GroupPresenceResponse>>(new Map());
   private readonly pendingUsers = signal<ReadonlySet<number>>(new Set());
@@ -49,14 +50,6 @@ export class Presence {
     };
     document.addEventListener('visibilitychange', visibilityChanged);
     this.destroy.onDestroy(() => document.removeEventListener('visibilitychange', visibilityChanged));
-    const networkChanged = () => this.networkOnline.set(navigator.onLine);
-    window.addEventListener('online', networkChanged);
-    window.addEventListener('offline', networkChanged);
-    this.destroy.onDestroy(() => {
-      window.removeEventListener('online', networkChanged);
-      window.removeEventListener('offline', networkChanged);
-    });
-
     effect((onCleanup) => {
       this.revision();
       if (!this.visible() || !this.consumers.size) return;

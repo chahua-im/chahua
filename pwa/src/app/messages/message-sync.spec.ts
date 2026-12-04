@@ -77,6 +77,27 @@ describe('MessageSync', () => {
     await sync.waitForResume();
   });
 
+  it('finishes the visible chat on its ready frame while other chats are still resuming', async () => {
+    open(peer);
+    baseline(peer, chatId, 'visible');
+    baseline(peer, '321', 'other');
+    peer.expect('messageSync.resume').flush({});
+    await sync.waitForResume();
+
+    const owner = {};
+    const visible = encodeId(chatId);
+    sync.setPriority(visible, owner);
+    open(peer);
+    const resume = peer.expect('messageSync.resume');
+    expect(sync.replayingChat()).toBe(visible);
+    peer.notify('events.messageSyncReady', { chatId: '321', cursor: 'other' });
+    expect(sync.replayingChat()).toBe(visible);
+    peer.notify('events.messageSyncReady', { chatId, cursor: 'visible' });
+    expect(sync.replayingChat()).toBeUndefined();
+    resume.flush({});
+    await sync.waitForResume();
+  });
+
   it.each(['wrong', undefined])(
     'reconnects and applies nothing when the installed baseline does not match (%s)',
     (from) => {

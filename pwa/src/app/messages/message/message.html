@@ -211,7 +211,12 @@
       }
     </div>
     @if (status() === Delivery.Failed && !preview() && !hasUploadFailure()) {
-      <button type="button" class="retry-button" [disabled]="groupChatWriteDisabled()" (click)="retry.emit()">
+      <button
+        type="button"
+        class="retry-button"
+        [title]="'common.retry' | transloco"
+        [disabled]="groupChatWriteDisabled()"
+        (click)="retry.emit()">
         <ion-icon [icon]="retryIcon" />
       </button>
     }
