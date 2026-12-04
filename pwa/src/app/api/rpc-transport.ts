@@ -1,4 +1,4 @@
-import { DestroyRef, InjectionToken, inject, Service, signal } from '@angular/core';
+import { computed, DestroyRef, InjectionToken, inject, Service, signal, untracked } from '@angular/core';
 import { BehaviorSubject, Observable, Subject } from 'rxjs';
 import { CHAHUA_BASE_URL } from '../../generated/endpoints/chahua.base-url';
 import { rpcMethodClasses } from '../../generated/rpc-codecs';
@@ -55,6 +55,12 @@ export enum RpcConnectionState {
   Reconnecting,
 }
 
+export enum RpcConnectionFailure {
+  Failed,
+  Incompatible,
+  HandshakeRejected,
+}
+
 export interface RpcNotification {
   readonly jsonrpc: '2.0';
   readonly method: string;
@@ -75,6 +81,7 @@ interface PendingCall {
   timer: number;
   leaseTimer?: number;
   sent: boolean;
+  networkCheck?: symbol;
   active: boolean;
   abandoned: boolean;
 }
@@ -112,6 +119,12 @@ function isSessionOpenResult(value: unknown): value is SessionOpenResult {
 export class RpcTransport {
   private readonly stateValue = signal(RpcConnectionState.Closed);
   readonly state = this.stateValue.asReadonly();
+  private readonly failureValue = signal<RpcConnectionFailure | undefined>(undefined);
+  readonly failure = this.failureValue.asReadonly();
+  private readonly browserOnlineValue = signal(navigator.onLine);
+  readonly browserOnline = this.browserOnlineValue.asReadonly();
+  private readonly networkCheck = signal<symbol | undefined>(undefined);
+  readonly checkingConnection = computed(() => this.networkCheck() !== undefined);
   private readonly messageSyncActiveValue = signal(false);
   readonly messageSyncActive = this.messageSyncActiveValue.asReadonly();
   private readonly authenticatedUidValue = signal<number | undefined>(undefined);
@@ -156,10 +169,15 @@ export class RpcTransport {
 
   constructor() {
     const lifecycleChanged = () => this.handleLifecycleChange();
+    const networkChanged = () => this.handleNetworkChange();
+    window.addEventListener('offline', networkChanged);
+    window.addEventListener('online', networkChanged);
     document.addEventListener('visibilitychange', lifecycleChanged);
     window.addEventListener('focus', lifecycleChanged);
     window.addEventListener('blur', lifecycleChanged);
     this.destroyRef.onDestroy(() => {
+      window.removeEventListener('offline', networkChanged);
+      window.removeEventListener('online', networkChanged);
       document.removeEventListener('visibilitychange', lifecycleChanged);
       window.removeEventListener('focus', lifecycleChanged);
       window.removeEventListener('blur', lifecycleChanged);
@@ -220,6 +238,7 @@ export class RpcTransport {
   }
 
   reconnect(): void {
+    if (this.failure() != null) return;
     this.stopCurrent(new RpcTransportError('disconnected', 'The RPC connection is being restarted'), true);
   }
 
@@ -245,6 +264,7 @@ export class RpcTransport {
     reconnect: boolean,
     subscriber?: { next: (result: SessionOpenResult) => void; error: (error: Error) => void },
   ) {
+    this.failureValue.set(undefined);
     const epoch = ++this.epoch;
     this.requestNumber = 0;
     this.attempt = { epoch, appVersion, reconnect };
@@ -256,9 +276,7 @@ export class RpcTransport {
     } catch (error) {
       this.diagnostics.recordError('rpc.socket.failed', error, { epoch });
       const transportError = new RpcTransportError('disconnected', 'Unable to create the RPC socket');
-      this.attempt = undefined;
-      this.transition(RpcConnectionState.Closed);
-      this.finishOpenError(epoch, transportError);
+      this.stopCurrent(transportError, false, RpcConnectionFailure.Failed);
       return epoch;
     }
     this.socket = socket;
@@ -297,7 +315,18 @@ export class RpcTransport {
   }
 
   private acceptSessionOpen(epoch: number, result: unknown): void {
-    if (epoch !== this.epoch || !isSessionOpenResult(result)) {
+    if (epoch !== this.epoch) return;
+    if (
+      typeof result === 'object' &&
+      result &&
+      'protocolVersion' in result &&
+      typeof result.protocolVersion === 'number' &&
+      result.protocolVersion !== PROTOCOL_VERSION
+    ) {
+      this.protocolFailure('Incompatible session.open protocol version', RpcConnectionFailure.Incompatible);
+      return;
+    }
+    if (!isSessionOpenResult(result) || (this.attempt?.reconnect && !result.authenticated)) {
       this.protocolFailure('Invalid session.open result');
       return;
     }
@@ -323,6 +352,13 @@ export class RpcTransport {
 
   private rejectSessionOpen(epoch: number, error: Error): void {
     if (epoch !== this.epoch) return;
+    if (
+      error instanceof RpcError &&
+      (error.code === RpcErrorCode.InvalidParams || error.code === RpcErrorCode.MethodNotFound)
+    ) {
+      this.stopCurrent(error, false, RpcConnectionFailure.HandshakeRejected);
+      return;
+    }
     if (error instanceof RpcError && error.code === RpcErrorCode.Unauthorized) {
       if (this.attempt?.reconnect) {
         this.invalidateSession(error);
@@ -434,6 +470,7 @@ export class RpcTransport {
       return;
     }
     pending.sent = true;
+    pending.networkCheck = untracked(this.networkCheck);
     if (pending.lane === 'ordinary') {
       pending.leaseTimer = window.setTimeout(() => {
         if (pending.active)
@@ -606,6 +643,11 @@ export class RpcTransport {
       this.startHeartbeat();
     }
     if (!hasError && pending.method === 'session.ping') this.lastHeartbeat = Date.now();
+    // Only a response to a request sent after the latest hint proves a fresh round trip.
+    if (pending.networkCheck && pending.networkCheck === this.networkCheck()) {
+      this.networkCheck.set(undefined);
+      this.diagnostics.record('rpc.network.verified', { epoch: pending.epoch, method: pending.method });
+    }
     this.release(pending);
     if (pending.abandoned) return;
     if (hasError && isRpcError(responseError)) {
@@ -622,6 +664,8 @@ export class RpcTransport {
         });
       pending.resolve(result);
     }
+    // A heartbeat sent before the hint occupied the only heartbeat slot until now.
+    if (pending.method === 'session.ping' && this.networkCheck() && pending.epoch === this.epoch) this.heartbeat();
   }
 
   private handleNotification(notification: RpcNotification): void {
@@ -636,9 +680,8 @@ export class RpcTransport {
     this.notifications.next(notification);
   }
 
-  private protocolFailure(message: string): void {
-    this.retryAllowed = false;
-    this.stopCurrent(new RpcTransportError('protocol', message), false);
+  private protocolFailure(message: string, failure = RpcConnectionFailure.Failed): void {
+    this.stopCurrent(new RpcTransportError('protocol', message), false, failure);
   }
 
   private invalidateSession(error: RpcError): void {
@@ -654,12 +697,13 @@ export class RpcTransport {
     this.stopCurrent(new RpcTransportError('disconnected', 'The RPC socket closed'), true);
   }
 
-  private stopCurrent(error: Error, reconnect: boolean): number {
+  private stopCurrent(error: Error, reconnect: boolean, failure?: RpcConnectionFailure): number {
     this.diagnostics.recordError('rpc.stopped', error, {
       epoch: this.epoch,
       reason: error instanceof RpcTransportError ? error.message : undefined,
     });
     const closingEpoch = this.epoch;
+    this.networkCheck.set(undefined);
     this.messageSyncActiveValue.set(false);
     this.authenticatedUidValue.set(undefined);
     window.clearTimeout(this.reconnectTimer);
@@ -668,6 +712,9 @@ export class RpcTransport {
     this.clearHandshakeDeadline();
     const socket = this.socket;
     this.socket = undefined;
+    const stoppedFailure = this.hasAuthenticatedSession ? failure : undefined;
+    if (failure != null) this.retryAllowed = false;
+    this.failureValue.set(stoppedFailure);
     if (!reconnect) this.attempt = undefined;
     const stoppedEpoch = ++this.epoch;
     const pending = this.takePending();
@@ -707,20 +754,36 @@ export class RpcTransport {
       this.transition(RpcConnectionState.Closed);
       return;
     }
-    const appVersion = this.attempt.appVersion;
     const delay =
       Math.min(RECONNECT_INITIAL_MS * 2 ** this.retryAttempt++, RECONNECT_MAX_MS) * (0.8 + Math.random() * 0.4);
-    this.transition(RpcConnectionState.Reconnecting);
     this.diagnostics.record('rpc.reconnect', {
       epoch: this.epoch,
       reconnectAttempt: this.retryAttempt,
       reconnectInMs: Math.round(delay),
     });
-    this.reconnectTimer = window.setTimeout(() => {
-      this.reconnectTimer = undefined;
-      if (!this.retryAllowed || !this.reconnectToken) return;
-      this.createSocket(appVersion, true);
-    }, delay);
+    this.reconnectTimer = window.setTimeout(() => this.runScheduledReconnect(), delay);
+    this.transition(RpcConnectionState.Reconnecting);
+  }
+
+  private runScheduledReconnect(): void {
+    if (this.reconnectTimer == null || !this.attempt) return;
+    window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    if (!this.retryAllowed || !this.reconnectToken) return;
+    this.createSocket(this.attempt.appVersion, true);
+  }
+
+  private handleNetworkChange(): void {
+    const online = navigator.onLine;
+    if (online === this.browserOnlineValue()) return;
+    this.browserOnlineValue.set(online);
+    if (online) {
+      this.runScheduledReconnect();
+    } else if (this.state() === RpcConnectionState.Authenticated) {
+      this.networkCheck.set(Symbol());
+      this.diagnostics.record('rpc.network.check', { epoch: this.epoch });
+      this.heartbeat();
+    }
   }
 
   private finishOpenError(epoch: number, error: Error): void {

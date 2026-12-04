@@ -5,6 +5,7 @@ import { provideRouter, Router } from '@angular/router';
 import { NavController } from '@ionic/angular';
 import { afterAll, beforeAll, vi } from 'vitest';
 import WaveSurfer from 'wavesurfer.js';
+import { RpcConnectionFailure } from '../../api/rpc-transport';
 import { Connection } from '../../api/connection';
 import { encodeId } from '../../api/snowflake-id';
 import { mockRealtime, testChat, testUser } from '../../api/testing';
@@ -36,6 +37,7 @@ class ContentStub {
 
 describe('ChatList', () => {
   let fixture: ComponentFixture<ChatList>;
+  let connection: ReturnType<typeof mockRealtime>;
   const summaries = signal<
     Record<
       string,
@@ -48,6 +50,7 @@ describe('ChatList', () => {
     >
   >({});
   beforeEach(async () => {
+    connection = mockRealtime();
     summaries.set({
       messages: {
         unreadConversationCount: 12,
@@ -103,7 +106,7 @@ describe('ChatList', () => {
         },
         { provide: Preferences, useValue: { showThreadsInMessages: signal(true), showMembershipMessages: () => true } },
         provideRouter([{ path: 'chats/chat/:id', children: [] }]),
-        { provide: Connection, useValue: mockRealtime() },
+        { provide: Connection, useValue: connection },
         {
           provide: SessionStore,
           useValue: {
@@ -131,24 +134,85 @@ describe('ChatList', () => {
   });
 
   it('shows network and socket failures under the toolbar and yields the global status to an open conversation', () => {
-    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-    window.dispatchEvent(new Event('offline'));
+    connection.browserOnline.set(false);
     const status = () => {
       fixture.detectChanges();
       return fixture.nativeElement.querySelector('ion-header .connection-status')?.textContent.trim();
     };
+    expect(status()).toBeUndefined();
+    connection.connected.set(false);
     expect(status()).toBe('已离线');
-    TestBed.inject(Connection).connected.set(false);
-    online.mockReturnValue(true);
-    window.dispatchEvent(new Event('online'));
+    connection.browserOnline.set(true);
     expect(status()).toBe('正在重新连接…');
     fixture.componentInstance['searching'].set(true);
     expect(status()).toBe('正在重新连接…');
     fixture.componentRef.setInput('conversationOpen', true);
     expect(status()).toBeUndefined();
-    TestBed.inject(Connection).connected.set(true);
+    connection.connected.set(true);
     fixture.componentRef.setInput('conversationOpen', false);
     expect(status()).toBeUndefined();
+  });
+
+  it('shows the failure reason as text after the transport stops retrying', () => {
+    connection.connected.set(false);
+    connection.browserOnline.set(false);
+    for (const [reason, label] of [
+      [RpcConnectionFailure.Failed, '连接失败'],
+      [RpcConnectionFailure.Incompatible, '连接版本不兼容'],
+      [RpcConnectionFailure.HandshakeRejected, '无法建立连接'],
+    ] as const) {
+      connection.failure.set(reason);
+      fixture.detectChanges();
+      const status = fixture.nativeElement.querySelector('.connection-status');
+      expect(status.textContent.trim()).toBe(label);
+      expect(status.querySelector('button')).toBeNull();
+    }
+  });
+
+  it('shows only a slow connection check and clears it while the browser still reports offline', () => {
+    vi.useFakeTimers();
+    try {
+      const status = () => {
+        fixture.detectChanges();
+        return fixture.nativeElement.querySelector('.connection-status')?.textContent.trim();
+      };
+      connection.browserOnline.set(false);
+      connection.checkingConnection.set(true);
+      expect(status()).toBeUndefined();
+      vi.advanceTimersByTime(499);
+      expect(status()).toBeUndefined();
+      vi.advanceTimersByTime(1);
+      expect(status()).toBe('正在检查连接…');
+      connection.checkingConnection.set(false);
+      expect(status()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts a new delay when switching between two recovering lists', () => {
+    vi.useFakeTimers();
+    try {
+      const contents = fixture.debugElement
+        .queryAll(By.directive(ContentStub))
+        .map((node) => node.componentInstance as ContentStub);
+      const select = (tab: ListTab) => {
+        contents.find((content) => content.selection().tab === tab)!.recovering.set(true);
+        fixture.componentRef.setInput('selection', { tab, archived: false, requestHistory: false });
+        fixture.detectChanges();
+        fixture.detectChanges();
+      };
+      select(ListTab.Groups);
+      vi.advanceTimersByTime(500);
+      expect(fixture.componentInstance['status']()).toBe('connection.syncingList');
+      select(ListTab.Threads);
+      vi.advanceTimersByTime(499);
+      expect(fixture.componentInstance['status']()).toBeUndefined();
+      vi.advanceTimersByTime(1);
+      expect(fixture.componentInstance['status']()).toBe('connection.syncingList');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows a slow recovery only while the selected list is being read', () => {
@@ -160,7 +224,7 @@ describe('ChatList', () => {
         .find((content) => content.active())!;
       current.recovering.set(true);
       fixture.detectChanges();
-      expect(fixture.componentInstance['status']()).toBe('connection.reconnecting');
+      expect(fixture.componentInstance['status']()).toBeUndefined();
       vi.advanceTimersByTime(500);
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('.connection-status')?.textContent.trim()).toBe('正在同步列表…');

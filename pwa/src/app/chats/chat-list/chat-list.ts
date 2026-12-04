@@ -92,7 +92,7 @@ export class ChatList {
   readonly conversationOpen = input(false);
   private readonly contents = viewChildren(ChatListContent);
   protected readonly status = connectionStatus(
-    () => this.contents().some((content) => content.active() && content.recovering()),
+    () => (this.contents().some((content) => content.active() && content.recovering()) ? this.selection() : undefined),
     'connection.syncingList',
     () => !this.conversationOpen(),
   );

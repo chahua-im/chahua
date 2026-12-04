@@ -3,6 +3,7 @@ import { AccountStorage } from '../../storage/account-storage';
 import { Location } from '@angular/common';
 import { signal, type WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { SwUpdate } from '@angular/service-worker';
 import { By } from '@angular/platform-browser';
 import { ActivatedRouteSnapshot, NavigationEnd, provideRouter, Router, RouterLink } from '@angular/router';
 import {
@@ -14,12 +15,14 @@ import {
   IonTextarea,
   iosTransitionAnimation,
   NavController,
+  ToastController,
 } from '@ionic/angular';
-import { Subject } from 'rxjs';
+import { EMPTY, Subject } from 'rxjs';
 import { vi } from 'vitest';
 import WaveSurfer from 'wavesurfer.js';
 import { timeOutline } from 'ionicons/icons';
 import { RpcTestPeer, provideRpcTesting } from '../../api/rpc-testing';
+import { RpcConnectionFailure } from '../../api/rpc-transport';
 import { RpcErrorCode } from '../../api/rpc-error';
 import { StickerPicker } from '../../messages/sticker-picker/sticker-picker';
 import { PanelNavigation } from '../../navigation/panel-navigation';
@@ -87,6 +90,7 @@ describe('ConversationPage', () => {
 
   let events: Subject<ServerWsMessage>;
 
+  let realtime: ReturnType<typeof mockRealtime>;
   let resync: Subject<ResyncReason | void>;
 
   let subscriptions: WritableSignal<Map<SnowflakeID, ThreadSubscriptionStatusResponse>>;
@@ -168,6 +172,7 @@ describe('ConversationPage', () => {
     incoming = new Subject<MessageResponse>();
     events = new Subject<ServerWsMessage>();
     resync = new Subject<ResyncReason | void>();
+    realtime = mockRealtime({ messages$: incoming, events$: events, resync$: resync });
     subscriptions = signal(new Map());
     scroll = document.createElement('div');
     vi.spyOn(IonContent.prototype, 'getScrollElement').mockResolvedValue(scroll);
@@ -175,8 +180,9 @@ describe('ConversationPage', () => {
       imports: [ConversationPage, VoicePlayer],
       providers: [
         provideRouter([]),
+        { provide: SwUpdate, useValue: { versionUpdates: EMPTY } },
         { provide: IonRouterOutlet, useValue: { canGoBack: vi.fn().mockReturnValue(true) } },
-        { provide: Connection, useValue: mockRealtime({ messages$: incoming, events$: events, resync$: resync }) },
+        { provide: Connection, useValue: realtime },
         {
           provide: SessionStore,
           useValue: {
@@ -285,22 +291,82 @@ describe('ConversationPage', () => {
     return fixture.debugElement.query(By.directive(StickerPicker));
   }
 
+  it.each([false, true])(
+    'settles an edit and refused recall in either order (recall first: %s)',
+    async (recallFirst) => {
+      const present = vi.fn();
+      vi.spyOn(TestBed.inject(ToastController), 'create').mockResolvedValue({
+        present,
+      } as unknown as HTMLIonToastElement);
+      const outbox = component['outbox'];
+      const composition = { messageType: MessageType.text, attachmentIds: [] };
+      const item = outbox.enqueueEdit(testMessage, undefined, '已确认的编辑', composition);
+      const patch = peer.expect('messages.edit');
+      outbox.edit(item, '尚未发出的下一版', composition);
+      const recall = outbox.cancel(item);
+      const deletion = peer.expect('messages.delete');
+      fixture.detectChanges();
+      const row = () => fixture.nativeElement.querySelector(`[data-message-id="${wireMessage.id}"]`);
+      expect(row()).toBeNull();
+      if (recallFirst) {
+        deletion.error(RpcErrorCode.Forbidden);
+        await recall;
+        fixture.detectChanges();
+        expect(row()?.textContent).toContain(testMessage.message);
+        expect(outbox.hasUnfinishedChanges()).toBe(true);
+      }
+      patch.flush({ ...wireMessage, message: '已确认的编辑', isEdited: true });
+      await item.operation;
+      if (!recallFirst) {
+        fixture.detectChanges();
+        expect(row()).toBeNull();
+        deletion.error(RpcErrorCode.Forbidden);
+        await recall;
+      }
+      fixture.detectChanges();
+      expect(row()?.textContent).toContain('已确认的编辑');
+      expect(present).toHaveBeenCalledOnce();
+      expect(outbox.hasUnfinishedChanges()).toBe(false);
+      peer.expectNone('messages.edit');
+      peer.expectNone('messages.delete');
+    },
+  );
+
+  it('shows a stopped connection as text and keeps the pending message retry disabled', async () => {
+    realtime.connected.set(false);
+    realtime.failure.set(RpcConnectionFailure.HandshakeRejected);
+    component['startEdit'](testMessage);
+    component['updateDraft']('本地编辑');
+    await component['sendMessage']();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const retry = root.querySelector<HTMLButtonElement>('.retry-button')!;
+    expect(retry.disabled).toBe(true);
+    retry.click();
+    const status = root.querySelector('.conversation-heading .connection-status')!;
+    expect(status.textContent.trim()).toBe('无法建立连接');
+    expect(status.querySelector('button')).toBeNull();
+    expect(root.querySelector('app-message')?.textContent).toContain('本地编辑');
+    expect(component['outbox'].hasUnfinishedChanges()).toBe(true);
+    peer.expectNone('messages.edit');
+  });
+
   it('uses the presence line for disconnection and slow catch-up without remounting the presence or messages', async () => {
     const header = fixture.nativeElement.querySelector('.conversation-heading') as HTMLElement;
     const presence = header.querySelector('app-group-presence')!;
     const first = fixture.nativeElement.querySelector('app-message');
-    const connection = TestBed.inject(Connection);
-    connection.connected.set(false);
+    realtime.connected.set(false);
     fixture.detectChanges();
     expect(header.querySelector('.connection-status')?.textContent?.trim()).toBe('正在重新连接…');
     expect(presence.classList.contains('status-hidden')).toBe(true);
 
-    connection.connected.set(true);
+    realtime.connected.set(true);
     const restored = component['conversation'].reconnect();
     const read = peer.expect('messages.list', { chatId: wireChat.id, after: wireMessage.id, max: 50 });
     vi.useFakeTimers();
     try {
       fixture.detectChanges();
+      expect(header.querySelector('.connection-status')).toBeNull();
       vi.advanceTimersByTime(500);
       fixture.detectChanges();
       expect(header.querySelector('.connection-status')?.textContent?.trim()).toBe('正在同步消息…');
@@ -2784,8 +2850,7 @@ describe('ConversationPage', () => {
 
     const readState = deferred<{ unreadCount: number }>();
     const chatInfo = TestBed.inject(ChatStore);
-    const connection = TestBed.inject(Connection);
-    connection.connected.set(false);
+    realtime.connected.set(false);
     vi.mocked(chatInfo.cachedReadState).mockReturnValueOnce(undefined);
     vi.mocked(chatInfo.getReadState).mockReturnValueOnce(readState.promise);
     component.ionViewWillEnter();
@@ -2799,7 +2864,7 @@ describe('ConversationPage', () => {
     expect(component['conversation'].provisional()).toBe(true);
     peer.expectNone('messages.list');
 
-    connection.connected.set(true);
+    realtime.connected.set(true);
     resync.next(ResyncReason.Connected);
     peer.expect('users.getNotificationSettings').flush(testUser);
     peer.expect('groups.get', { chatId: wireChat.id }).flush(wireChat);

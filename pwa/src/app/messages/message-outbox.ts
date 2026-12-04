@@ -11,6 +11,8 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { filter, firstValueFrom, from, fromEvent, merge, Subject, takeUntil, timeout, type Observable } from 'rxjs';
+import { ToastController } from '@ionic/angular';
+import { TranslocoService } from '@jsverse/transloco';
 import { RpcApi } from '../../generated/rpc-api';
 import {
   LinkPreviewStatus,
@@ -28,7 +30,7 @@ import { speakingErrorMode } from '../chats/speaking';
 import type { SnowflakeID } from '../api/snowflake-id';
 import { SessionStore } from '../session/session-store';
 import type { Composition } from './message-composer/message-composer';
-import { recallConfirmation, recalledMessageIds, redactRecalledReply } from './message-change';
+import { recallConfirmation, recalledMessageIds, redactDeletedMessage, redactRecalledReply } from './message-change';
 import { MessageDelivery } from './message-delivery';
 import type { MessageContent } from './message/message';
 import { UploadStatus, type AttachmentUpload } from './upload';
@@ -42,7 +44,7 @@ export interface OutgoingMessage {
   readonly threadId?: SnowflakeID;
   readonly message: Signal<MessageContent>;
   readonly uploads: readonly AttachmentUpload[];
-  readonly delivery: WritableSignal<MessageDelivery>;
+  readonly delivery: Signal<MessageDelivery>;
   readonly confirmed: WritableSignal<MessageResponse | undefined>;
   readonly published: WritableSignal<boolean>;
   readonly cancelled: Signal<boolean>;
@@ -61,20 +63,30 @@ interface Submission {
 interface Intent extends Submission {
   local: MessageContent;
 }
+enum RecallState {
+  None,
+  Pending,
+  Refused,
+  Deleted,
+}
+
 interface Task {
   intent: WritableSignal<Intent>;
   acknowledged: WritableSignal<number>;
-  cancelled: WritableSignal<boolean>;
+  recall: WritableSignal<RecallState>;
   owned: Set<AttachmentUpload>;
   changed: Subject<void>;
   stopped: Subject<void>;
   ready?: Submission;
   create?: Submission;
+  createOutcomeUnknown?: boolean;
   patch?: Submission;
   inflight?: Submission;
   deletion?: Promise<void>;
-  deleted?: boolean;
-  compacted?: boolean;
+  recallRetryable: boolean;
+  unfinished: Signal<boolean>;
+  failedRevision: WritableSignal<number | undefined>;
+  cancelledBeforePublication?: boolean;
   checking?: boolean;
   retryable: boolean;
   reconnect?: boolean;
@@ -93,6 +105,7 @@ export class MessageOutbox {
   private readonly pending = signal<OutgoingMessage[]>([]);
   private readonly tasks = new WeakMap<OutgoingMessage, Task>();
   readonly items = this.pending.asReadonly();
+  readonly hasUnfinishedChanges = computed(() => this.pending().some((item) => this.tasks.get(item)!.unfinished()));
   private readonly conversations = new Set<{ chatId: SnowflakeID; threadId?: SnowflakeID }>();
 
   retainConversation(chatId: SnowflakeID, threadId?: SnowflakeID) {
@@ -108,7 +121,7 @@ export class MessageOutbox {
 
   private releaseIfUnused(item: OutgoingMessage) {
     const task = this.tasks.get(item)!;
-    if (item.cancelled() ? !task.deleted : !item.published() || this.needsSend(item)) return;
+    if (task.unfinished() || (!item.cancelled() && !item.published())) return;
     for (const scope of this.conversations) {
       if (scope.chatId !== item.chatId) continue;
       if (scope.threadId === item.threadId) return;
@@ -168,14 +181,19 @@ export class MessageOutbox {
     merge(this.connection.resync$, fromEvent(window, 'online'))
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
+        if (!this.connection.connected()) return;
         for (const item of this.pending()) {
           const task = this.tasks.get(item)!;
           const message = item.confirmed();
           if (message && !item.published()) void this.checkPublished(item, message.id);
-          if (!task.retryable) continue;
+          if (item.cancelled() ? !task.recallRetryable : !task.retryable || this.groupChatWriteRestricted(item))
+            continue;
           task.reconnect = !!(item.operation || task.deletion);
-          void this.retry(item);
+          this.armRetry(item, task);
+          if (item.cancelled()) void this.delete(item);
         }
+        // Re-arm all eligible rows before selecting the first send in each conversation.
+        this.pump();
       });
     this.destroyRef.onDestroy(() => this.clear());
   }
@@ -286,6 +304,7 @@ export class MessageOutbox {
     composition = existingUploads(composition, item.confirmed());
     const task = this.tasks.get(item)!;
     const current = item.message();
+    task.recall.set(RecallState.None);
     const previous = task.intent();
     const uploads = [...(composition.uploads ?? [])];
     for (const upload of uploads) task.owned.add(upload);
@@ -386,8 +405,7 @@ export class MessageOutbox {
   cancel(item: OutgoingMessage): Promise<void> {
     if (this.groupChatWriteRestricted(item)) return Promise.resolve();
     const task = this.tasks.get(item)!;
-    if (task.deleted) return Promise.resolve();
-    task.cancelled.set(true);
+    if (task.recall() === RecallState.Deleted) return Promise.resolve();
     if (item.disposed) {
       const original = item.confirmed();
       if (!original) return Promise.resolve();
@@ -397,12 +415,17 @@ export class MessageOutbox {
       item.disposed = false;
       this.pending.update((items) => [...items, item]);
     }
-    task.retryable = true;
+    if (!item.cancelled()) {
+      task.cancelledBeforePublication = !item.published();
+      task.recall.set(RecallState.Pending);
+      this.discardUnsentIntent(item, task);
+    }
+    task.recallRetryable = true;
     task.changed.next();
     clearTimeout(task.timer);
     this.cleanUploads(item);
-    // No POST has started: there can be no server copy or late acknowledgement.
-    if (!task.create && !item.editId) this.remove(item);
+    // Only keep a cancellation when a server copy exists or a create could still be acknowledged.
+    if (!item.confirmed() && !task.inflight && !task.createOutcomeUnknown) this.remove(item);
     this.pump();
     return this.delete(item);
   }
@@ -412,7 +435,12 @@ export class MessageOutbox {
     const acknowledged = signal(-1);
     const confirmed = signal(original);
     const published = signal(!!original);
-    const cancelled = signal(false);
+    const recall = signal(RecallState.None);
+    const cancelled = computed(() => recall() === RecallState.Pending || recall() === RecallState.Deleted);
+    const failedRevision = signal<number | undefined>(undefined);
+    const unfinished = computed(() =>
+      cancelled() ? recall() === RecallState.Pending : acknowledged() < intent().revision,
+    );
     const item: OutgoingMessage = {
       clientGeneratedId: initial.body.clientGeneratedId,
       chatId,
@@ -429,6 +457,8 @@ export class MessageOutbox {
       message: computed(() => {
         const latest = intent();
         const response = confirmed();
+        if (response && cancelled()) return tombstone(response);
+        if (response && recall() === RecallState.Refused) return response;
         // Audio's HTTP response only acknowledges transcoding; keep its blob until publication.
         if (response && published() && acknowledged() === latest.revision) return response;
         const ids = new Set(latest.local.attachments.map((attachment) => attachment.id));
@@ -447,14 +477,22 @@ export class MessageOutbox {
       }),
       confirmed,
       published,
-      cancelled: cancelled.asReadonly(),
-      delivery: signal(MessageDelivery.Sending),
+      cancelled,
+      delivery: computed(() => {
+        if (!unfinished()) return MessageDelivery.Sent;
+        return failedRevision() != null || this.connection.failure() != null
+          ? MessageDelivery.Failed
+          : MessageDelivery.Sending;
+      }),
       disposed: false,
     };
     this.tasks.set(item, {
       intent,
       acknowledged,
-      cancelled,
+      unfinished,
+      failedRevision,
+      recall,
+      recallRetryable: true,
       owned: new Set(initial.uploads),
       changed: new Subject(),
       stopped: new Subject(),
@@ -469,20 +507,28 @@ export class MessageOutbox {
   retry(item: OutgoingMessage): Promise<void> {
     if (item.disposed || this.groupChatWriteRestricted(item)) return Promise.resolve();
     const task = this.tasks.get(item)!;
+    this.armRetry(item, task);
+    if (item.cancelled()) return this.delete(item);
+    if (!item.operation) this.pump();
+    return item.operation ?? Promise.resolve();
+  }
+
+  private armRetry(item: OutgoingMessage, task: Task) {
     clearTimeout(task.timer);
+    if (item.cancelled()) {
+      task.recallRetryable = true;
+      return;
+    }
     task.retryable = true;
     item.groupChatWriteRejected?.set(false);
-    if (item.cancelled()) return this.delete(item);
-    if (item.operation) return item.operation;
+    if (item.operation) return;
+    task.failedRevision.set(undefined);
     item.speakingRestriction?.set(undefined);
-    if (this.needsSend(item)) item.delivery.set(MessageDelivery.Sending);
-    this.pump();
-    return item.operation ?? Promise.resolve();
   }
 
   private needsSend(item: OutgoingMessage) {
     const task = this.tasks.get(item)!;
-    return !item.disposed && !item.cancelled() && task.acknowledged() < task.intent().revision;
+    return !item.disposed && !item.cancelled() && task.unfinished();
   }
 
   private groupChatWriteRestricted(item: OutgoingMessage): boolean {
@@ -493,10 +539,10 @@ export class MessageOutbox {
   }
 
   private markGroupChatWriteRejected(item: OutgoingMessage, task: Task) {
-    clearTimeout(task.timer);
+    if (!item.cancelled()) clearTimeout(task.timer);
     task.retryable = false;
     item.groupChatWriteRejected?.set(true);
-    item.delivery.set(MessageDelivery.Failed);
+    task.failedRevision.set(task.intent().revision);
   }
 
   private pump() {
@@ -532,6 +578,7 @@ export class MessageOutbox {
           this.run(item, this.prepare(item));
         }
       }
+      if (!this.connection.connected()) continue;
       if (!item.editId && !item.confirmed()) {
         // Uploading/failed uploads do not reserve a slot. Once ready, re-enter this same queue.
         if (!task.create && task.ready?.revision !== intent.revision) continue;
@@ -549,7 +596,6 @@ export class MessageOutbox {
     item.operation = operation.finally(() => {
       item.operation = undefined;
       this.cleanUploads(item);
-      if (item.cancelled()) void this.delete(item);
       this.pump();
     });
   }
@@ -574,7 +620,7 @@ export class MessageOutbox {
       if (intent !== task.intent()) continue;
       if (!ids) {
         task.retryable = intent.uploads.every((upload) => upload.retryable !== false);
-        item.delivery.set(MessageDelivery.Failed);
+        task.failedRevision.set(task.intent().revision);
         this.schedule(item);
       } else {
         task.ready = submission(intent, ids);
@@ -613,7 +659,7 @@ export class MessageOutbox {
         }
       } else {
         const accepted = this.acknowledge(item, response, submitted, true);
-        if (accepted && !item.cancelled()) {
+        if (accepted && task.recall() !== RecallState.Deleted) {
           this.connection.acceptChange({ type: ServerWsMessageType.messageUpdated, payload: item.confirmed()! });
         }
       }
@@ -622,17 +668,26 @@ export class MessageOutbox {
         task.retryable = true;
       }
     } catch (error) {
-      if (!this.needsSend(item)) return;
+      if (!item.disposed && !item.confirmed()) {
+        // Once a reply was lost, a later refusal cannot rule out that earlier create.
+        if (mayHaveCreatedMessage(error)) task.createOutcomeUnknown = true;
+        if (item.cancelled() && !task.createOutcomeUnknown) this.remove(item);
+      }
+      // A recall suppresses further edits, but a dispatched edit still owns its result.
+      if (item.disposed || task.recall() === RecallState.Deleted || (item.cancelled() && task.patch !== submitted))
+        return;
       // A realtime acknowledgement wins over a failed RPC response; pump submits any newer edit.
       if (task.inflight && task.acknowledged() >= task.inflight.revision) return;
       if (isGroupChatWriteRestrictedError(error)) {
         this.markGroupChatWriteRejected(item, task);
         return;
       }
-      item.delivery.set(MessageDelivery.Failed);
+      // A newer edit can be submitted independently once the message has a server ID.
+      if (item.confirmed() && submitted.revision < task.intent().revision) return;
+      task.failedRevision.set(submitted.revision);
       item.speakingRestriction?.set(error instanceof RpcError ? speakingErrorMode(error) : undefined);
       task.retryable = task.retryable && retryable(error);
-      this.schedule(item);
+      if (!item.cancelled() && this.connection.connected()) this.schedule(item);
     } finally {
       task.inflight = undefined;
       this.cleanUploads(item);
@@ -653,19 +708,24 @@ export class MessageOutbox {
       return false;
     const response = this.connection.redactKnownRecalls(message);
     if (response.isDeleted) this.markRecalled(item, task);
-    item.confirmed.set(item.cancelled() ? tombstone(response) : response);
+    item.confirmed.set(task.recall() === RecallState.Deleted ? tombstone(response) : response);
     task.acknowledged.set(submission.revision);
     if (published) item.published.set(true);
-    if (!this.needsSend(item)) item.delivery.set(MessageDelivery.Sent);
-    else item.delivery.set(MessageDelivery.Sending);
+    const failed = task.failedRevision();
+    if (failed != null && failed <= submission.revision) task.failedRevision.set(undefined);
     if (!item.cancelled()) clearTimeout(task.timer);
     this.releaseIfUnused(item);
     return true;
   }
 
   private markRecalled(item: OutgoingMessage, task: Task) {
-    task.cancelled.set(true);
-    task.deleted = true;
+    if (task.recall() === RecallState.Deleted) return;
+    clearTimeout(task.timer);
+    task.recall.set(RecallState.Deleted);
+    task.patch = undefined;
+    this.discardUnsentIntent(item, task);
+    const confirmed = item.confirmed();
+    if (confirmed) item.confirmed.set(tombstone(confirmed));
     task.changed.next();
     this.cleanUploads(item);
   }
@@ -674,47 +734,66 @@ export class MessageOutbox {
     const task = this.tasks.get(item)!;
     const message = item.confirmed();
     if (task.deletion) return task.deletion;
-    if (item.disposed || !item.cancelled() || task.deleted || !task.retryable || !message || !item.published())
+    if (!this.connection.connected()) return Promise.resolve();
+    if (
+      item.disposed ||
+      task.recall() !== RecallState.Pending ||
+      !task.recallRetryable ||
+      !message ||
+      !item.published()
+    )
       return Promise.resolve();
-    if (this.groupChatWriteRestricted(item)) {
-      this.markGroupChatWriteRejected(item, task);
-      return Promise.resolve();
-    }
-    task.deletion = (async () => {
+    if (this.groupChatWriteRestricted(item)) return this.rejectRecall(item);
+    const deletion = (async () => {
       try {
         await this.request(item, this.api.messages.delete({ chatId: item.chatId, messageId: message.id }));
       } catch (error) {
-        if (item.disposed || task.deleted) return;
-        if (isGroupChatWriteRestrictedError(error)) {
-          this.markGroupChatWriteRejected(item, task);
-          return;
-        }
-        // Missing or already deleted is success; other application failures require intervention.
+        if (item.disposed || task.recall() === RecallState.Deleted) return;
+        // Missing or already deleted is success. A definite refusal ends the local recall.
         if (
           !(error instanceof RpcError) ||
           (error.code !== RpcErrorCode.NotFound && error.code !== RpcErrorCode.Gone)
         ) {
-          task.retryable = retryable(error);
-          item.delivery.set(MessageDelivery.Failed);
+          if (error instanceof RpcError && !retryable(error) && error.code !== RpcErrorCode.Unauthorized) {
+            task.deletion = undefined;
+            await this.rejectRecall(item);
+            return;
+          }
+          task.recallRetryable = retryable(error);
           this.schedule(item);
           return;
         }
       }
       if (item.disposed) return;
-      task.deleted = true;
-      item.delivery.set(MessageDelivery.Sent);
+      this.markRecalled(item, task);
       this.connection.acceptChange(recallConfirmation(message));
     })().finally(() => {
-      task.deletion = undefined;
+      if (task.deletion === deletion) task.deletion = undefined;
       if (!item.disposed) this.releaseIfUnused(item);
     });
-    return task.deletion;
+    task.deletion = deletion;
+    return deletion;
+  }
+
+  private async rejectRecall(item: OutgoingMessage) {
+    const confirmed = item.confirmed()!;
+    const task = this.tasks.get(item)!;
+    task.recall.set(RecallState.Refused);
+    if (!task.unfinished()) this.remove(item);
+    else task.retryable = false; // Only an explicit retry can submit the abandoned edit again.
+    // A create acknowledged after cancellation may only exist in the queue.
+    if (task.cancelledBeforePublication) this.connection.accept(confirmed);
+    const toast = await this.injector.get(ToastController).create({
+      message: this.injector.get(TranslocoService).translate('messages.menu.notice.recallFailed'),
+      duration: 3000,
+    });
+    await toast.present();
   }
 
   private schedule(item: OutgoingMessage) {
     const task = this.tasks.get(item)!;
     clearTimeout(task.timer);
-    if (!task.retryable || item.disposed) return;
+    if (item.disposed || !(item.cancelled() ? task.recallRetryable : task.retryable)) return;
     task.timer = setTimeout(() => void this.retry(item), task.reconnect ? 0 : task.retryDelay);
     task.reconnect = false;
     task.retryDelay = Math.min(task.retryDelay * 2, 30_000);
@@ -763,15 +842,24 @@ export class MessageOutbox {
       const message = messages.find((message) => this.matches(item, message));
       if (!message) continue;
       const task = this.tasks.get(item)!;
-      if (item.cancelled()) {
+      const recall = task.recall();
+      if (recall === RecallState.Deleted) continue;
+      if (recall !== RecallState.None) {
         if (message.isDeleted) {
-          task.deleted = true;
-          this.cleanUploads(item);
+          this.markRecalled(item, task);
           this.releaseIfUnused(item);
-        } else {
-          this.created(item, message, true);
-          void this.delete(item);
+          continue;
         }
+        // History may confirm an edit whose RPC reply was lost during recall.
+        const patch = task.patch;
+        if (patch && task.failedRevision() === patch.revision && matchesBody(message, patch.body)) {
+          this.acknowledge(item, message, patch, true);
+          if (item.disposed) continue;
+        }
+      }
+      if (item.cancelled()) {
+        this.created(item, message, true);
+        void this.delete(item);
       } else if (item.published() && !this.needsSend(item) && matchesBody(message, item.confirmed()!)) {
         this.remove(item);
       }
@@ -802,30 +890,33 @@ export class MessageOutbox {
       upload.dispose();
       task.owned.delete(upload);
     }
-    if (item.cancelled() && !task.compacted) {
-      task.compacted = true;
-      const intent = task.intent();
-      const body = { clientGeneratedId: item.clientGeneratedId, messageType: intent.body.messageType };
-      task.intent.set({
-        body,
-        revision: intent.revision,
-        uploads: [],
-        local: {
-          chatId: intent.local.chatId,
-          sender: intent.local.sender,
-          createdAt: intent.local.createdAt,
-          messageType: body.messageType,
-          attachments: [],
-        },
-      });
-      task.ready = undefined;
-      if (task.create) task.create = { body, revision: task.create.revision, uploads: [] };
+  }
+
+  private discardUnsentIntent(item: OutgoingMessage, task: Task) {
+    const intent = task.intent();
+    const identity = { clientGeneratedId: item.clientGeneratedId, messageType: intent.body.messageType };
+    if (task.patch !== task.inflight && (!task.retryable || task.failedRevision() !== task.patch?.revision))
       task.patch = undefined;
-      const confirmed = item.confirmed();
-      if (confirmed) item.confirmed.set(tombstone(confirmed));
-      // The request body contains attachment IDs; the active round no longer needs local files.
-      if (task.inflight) task.inflight.uploads = [];
-    }
+    const patch = task.patch;
+    if (task.failedRevision() !== patch?.revision) task.failedRevision.set(undefined);
+    // Keep the dispatched edit's body and revision for its reply, echo or retry.
+    // A newer, unsent edit and all local attachment files can be released immediately.
+    task.intent.set({
+      body: patch?.body ?? identity,
+      revision: patch?.revision ?? task.acknowledged(),
+      uploads: [],
+      local: {
+        chatId: intent.local.chatId,
+        sender: intent.local.sender,
+        createdAt: intent.local.createdAt,
+        messageType: identity.messageType,
+        attachments: [],
+      },
+    });
+    task.ready = undefined;
+    if (task.create) task.create = { body: identity, revision: task.create.revision, uploads: [] };
+    if (task.inflight) task.inflight.uploads = [];
+    if (patch) patch.uploads = [];
   }
 
   private remove(item: OutgoingMessage) {
@@ -860,6 +951,19 @@ function matchesBody(
     message.attachments.every((attachment) => ids.includes(attachment.id))
   );
 }
+/** A server admission limit is retryable, but the rejected request never ran. */
+function mayHaveCreatedMessage(error: unknown) {
+  if (error instanceof RpcTransportError) return error.sent;
+  if (!(error instanceof RpcError)) return true;
+  return (
+    error.code === RpcErrorCode.Internal ||
+    error.code === RpcErrorCode.DispatcherInternal ||
+    error.code === RpcErrorCode.Unavailable ||
+    error.code === RpcErrorCode.Unauthorized ||
+    error.code === RpcErrorCode.PayloadTooLarge
+  );
+}
+
 function retryable(error: unknown) {
   return (
     (error instanceof RpcTransportError &&
@@ -907,19 +1011,5 @@ function submission(intent: Intent, ids: SnowflakeID[]): Submission {
 }
 
 function tombstone(message: MessageResponse): MessageResponse {
-  return {
-    ...message,
-    message: undefined,
-    metadata: undefined,
-    attachments: [],
-    hasAttachments: false,
-    mentions: undefined,
-    reactions: [],
-    replyToMessage: undefined,
-    forwardedFrom: undefined,
-    forwardedPreview: undefined,
-    forwardedThreadReplyCount: undefined,
-    forwardedBundleId: undefined,
-    sticker: undefined,
-  };
+  return { ...redactDeletedMessage(message), hasAttachments: false, reactions: [], replyToMessage: undefined };
 }
