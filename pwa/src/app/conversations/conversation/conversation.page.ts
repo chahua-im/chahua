@@ -197,6 +197,7 @@ interface ConversationEntry {
     '(dragover)': 'composer()?.dragover($event)',
     '(drop)': 'composer()?.drop($event)',
     '(document:visibilitychange)': 'visibilityChanged()',
+    '(window:focus)': 'trackScroll()',
     '(window:pagehide)': 'saveDraft()',
   },
   imports: [
@@ -2431,7 +2432,7 @@ export class ConversationPage implements OnDestroy {
     if (position && this.isCurrent(entry) && version === this.navigationVersion) this.positioned.set(true);
   }
 
-  private async trackScroll(fromScrollEvent = false) {
+  protected async trackScroll(fromScrollEvent = false) {
     const entry = this.entryKey();
     const version = this.navigationVersion;
     const scroll = await this.content()?.getScrollElement();
@@ -2534,7 +2535,7 @@ export class ConversationPage implements OnDestroy {
     }
     this.visibleDate.set(rows[first]?.message.createdAt);
     this.updateFloatingDate(first, viewport.top);
-    if (!provisional) this.markVisibleMessagesRead(viewport);
+    if (!provisional && this.document.hasFocus()) this.markVisibleMessagesRead(viewport);
     return bounds;
   }
 

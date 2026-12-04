@@ -80,6 +80,7 @@ describe('online notifications', () => {
 
   beforeEach(async () => {
     vi.useFakeTimers();
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const storage = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => storage.get(key) ?? null,
@@ -529,7 +530,35 @@ describe('online notifications', () => {
     expect(document.title).toBe(`(2) ${title}`.trim());
   });
 
-  it('watches the open conversation read state only while hidden', async () => {
+  it('keeps the unread title when a visible window loses focus until it regains focus', async () => {
+    const title = document.title;
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    tabBadges.update((tabs) => ({ ...tabs, friends: { count: 2, mention: false } }));
+    TestBed.tick();
+    expect(document.title).toBe(title);
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    window.dispatchEvent(new Event('blur'));
+    TestBed.tick();
+    expect(document.title).toBe(`(2) ${title}`.trim());
+
+    await router.navigateByUrl(chatPath);
+    chatUnread.set(3);
+    TestBed.tick();
+    expect(document.title).toBe(`(3) ${title}`.trim());
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    TestBed.tick();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    TestBed.tick();
+    expect(document.title).toBe(`(3) ${title}`.trim());
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    window.dispatchEvent(new Event('focus'));
+    TestBed.tick();
+    expect(document.title).toBe(title);
+  });
+
+  it('releases the open conversation read state when the window is active again', async () => {
     const release = vi.fn();
     watchReadStates.mockReturnValue(release);
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);

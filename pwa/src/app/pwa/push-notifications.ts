@@ -93,11 +93,16 @@ export class PushNotifications {
       this.destroy.onDestroy(() => navigator.serviceWorker.removeEventListener('controllerchange', syncAccount));
     }
     const baseTitle = document.title;
-    const hidden = signal(document.hidden);
-    const visibility = () => hidden.set(document.hidden);
-    document.addEventListener('visibilitychange', visibility);
+    const isInactive = () => document.hidden || !document.hasFocus();
+    const inactive = signal(isInactive());
+    const updateActivity = () => inactive.set(isInactive());
+    document.addEventListener('visibilitychange', updateActivity);
+    window.addEventListener('focus', updateActivity);
+    window.addEventListener('blur', updateActivity);
     this.destroy.onDestroy(() => {
-      document.removeEventListener('visibilitychange', visibility);
+      document.removeEventListener('visibilitychange', updateActivity);
+      window.removeEventListener('focus', updateActivity);
+      window.removeEventListener('blur', updateActivity);
       document.title = baseTitle;
     });
     const conversation = toSignal(
@@ -110,7 +115,7 @@ export class PushNotifications {
     effect(
       (onCleanup) => {
         if ('setAppBadge' in navigator) onCleanup(this.lists.unread.activate());
-        if (hidden()) onCleanup(this.lists.viewUnread.activate());
+        if (inactive()) onCleanup(this.lists.viewUnread.activate());
       },
       { injector: this.injector },
     );
@@ -118,14 +123,14 @@ export class PushNotifications {
     effect(
       (onCleanup) => {
         const scope = conversation();
-        if (!hidden() || !scope) return;
+        if (!inactive() || !scope) return;
         onCleanup(this.chats.watchReadStates([scope]));
       },
       { injector: this.injector },
     );
     effect(
       () => {
-        if (!hidden() || !this.session.user()) {
+        if (!inactive() || !this.session.user()) {
           document.title = baseTitle;
           return;
         }
