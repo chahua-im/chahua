@@ -568,6 +568,8 @@
     "newerLoadFailed": "更新的訊息載入失敗"
   },
   "messages": {
+    "outboxRecallSaveFailed": "未能儲存收回操作。傳送已暫停，點選驚嘆號可重試收回。",
+    "outboxSaveFailed": "未能將訊息儲存到本機，請重試。",
     "linkDraft": {
       "title": "連結預覽",
       "enable": "開啟",

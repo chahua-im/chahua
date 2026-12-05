@@ -382,6 +382,24 @@ describe('Message composer upload ownership', () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(upload.url);
   });
 
+  it('allows a pending caption edit while its locked attachment has failed', async () => {
+    const upload = queuedUpload();
+    const pending = upload.retry();
+    (await startStorage()).finish(403);
+    await pending;
+    expect(upload.state().status).toBe(UploadStatus.Failed);
+    fixture.componentRef.setInput('attachmentsLocked', true);
+    edit(testMessage, [upload]);
+    composer.text.set('edited caption');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.upload-failure, .attach-button, .upload-remove')).toBeNull();
+    expect(composer['canSend']()).toBe(true);
+    composer['remove'](upload);
+    expect(add()).toBeUndefined();
+    composer['submit']();
+    expect(submitted.mock.calls[0][0].uploads).toEqual([upload]);
+  });
+
   it('blocks failed attachments until retry starts', async () => {
     const upload = add();
     const pending = upload.retry();

@@ -4,6 +4,9 @@ import {
   Component,
   computed,
   DestroyRef,
+  effect,
+  Injector,
+  untracked,
   inject,
   isDevMode,
   linkedSignal,
@@ -31,6 +34,7 @@ import { ChatLink } from '../chats/chat-link/chat-link';
 import { ChatList } from '../chats/chat-list/chat-list';
 import { listSelection, ListTab, type ListSelection } from '../chats/list-tabs';
 import { PanelNavigation } from '../navigation/panel-navigation';
+import { MessageOutbox } from '../messages/message-outbox';
 import { AppUpdates } from '../pwa/app-updates';
 import { NotificationPrompt } from '../pwa/notification-prompt/notification-prompt';
 import { PushNotifications } from '../pwa/push-notifications';
@@ -129,6 +133,10 @@ export class App {
   protected readonly splitPaneVisible = signal(false);
 
   constructor() {
+    const injector = inject(Injector);
+    effect(() => {
+      if (this.session.user()) untracked(() => injector.get(MessageOutbox));
+    });
     registerEscape(() => this.escapeKey(), EscapePriority.Navigation);
     inject(DestroyRef).onDestroy(() => clearTimeout(this.slowTimer));
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {

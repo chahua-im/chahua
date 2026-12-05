@@ -218,11 +218,13 @@
           (toggleSelected)="toggleSelection(row.outgoing ?? row.confirmed!)"
           [interactive]="!!row.confirmed && !row.outgoing"
           [outgoingId]="row.outgoing?.clientGeneratedId"
+          [pendingCreate]="!!row.outgoing && !row.outgoing.confirmed()"
           [delivery]="row.outgoing?.delivery()"
           [busy]="row.message.id != null && menu()?.busyMessageId() === row.message.id"
           [uploads]="row.outgoing?.uploads ?? []"
           [retryDisabled]="realtime.failure() != null"
-          (retry)="row.outgoing && outbox.retry(row.outgoing)"
+          [localRecallRetry]="!!row.outgoing?.recallSaveFailed?.()"
+          (retry)="row.outgoing && outbox.retryFromBubble(row.outgoing)"
           (retryUpload)="row.outgoing && outbox.retryUpload(row.outgoing, $event)"
           (removeUpload)="row.outgoing && outbox.removeUpload(row.outgoing, $event)"
           [own]="row.message.sender.uid === session.user()?.uid"
@@ -385,6 +387,7 @@
     (textChange)="updateDraft($event)"
     [editing]="editing()"
     [editingUploads]="editingUploads()"
+    [attachmentsLocked]="editingPendingCreate()"
     (submitted)="sendMessage($event)"
     (editLast)="editLastMessage()">
     <ng-template #linkContextIcon>

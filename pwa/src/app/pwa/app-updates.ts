@@ -75,7 +75,8 @@ export class AppUpdates {
 
   readonly reload = async () => {
     if (this.confirmingReload) return;
-    if (this.injector.get(MessageOutbox).hasUnfinishedChanges()) {
+    const outbox = this.injector.get(MessageOutbox);
+    if (outbox.hasVolatileChanges()) {
       this.confirmingReload = true;
       try {
         const text = this.injector.get(TranslocoService);
@@ -89,7 +90,8 @@ export class AppUpdates {
           ],
         });
         await alert.present();
-        if ((await alert.onDidDismiss()).role !== 'destructive') return;
+        if ((await alert.onDidDismiss()).role === 'destructive') outbox.reloadAfterConfirmation();
+        return;
       } finally {
         this.confirmingReload = false;
       }

@@ -430,7 +430,7 @@ describe('MessageOutbox', () => {
     expect(item.message().attachments[0].url).toBe(media.item.url);
   });
 
-  it('retries selected failed uploads and sends after all uploads are ready', async () => {
+  it('retries the whole failed create and sends after all uploads are ready', async () => {
     const first = upload();
     const second = upload();
     first.item.retryable = second.item.retryable = false;
@@ -448,8 +448,7 @@ describe('MessageOutbox', () => {
       second.state.update((state) => ({ ...state, id, status: UploadStatus.Ready }));
       return id;
     });
-    await outbox.retryUpload(item, first.item);
-    const retry = outbox.retryUpload(item, second.item);
+    const retry = outbox.retryFromBubble(item);
     (await peer.expectAsync('messages.send', (params) => (params['attachmentIds'] as unknown[]).length === 2)).flush(
       accepted(item),
     );
@@ -457,7 +456,7 @@ describe('MessageOutbox', () => {
   });
 
   it.each([MessageType.file, MessageType.audio, MessageType.text])(
-    'removes an empty local %s row after its only failed upload',
+    'keeps a failed %s attachment until the whole create is cancelled',
     async (messageType) => {
       const media = upload();
       const item = outbox.enqueue(testChat.id, undefined, '', {
@@ -468,6 +467,8 @@ describe('MessageOutbox', () => {
       media.finish(undefined);
       await item.operation;
       outbox.removeUpload(item, media.item);
+      expect(item.uploads).toEqual([media.item]);
+      await outbox.cancel(item);
       expect(outbox.items()).not.toContain(item);
       peer.expectNone('messages.send');
     },
@@ -590,14 +591,17 @@ describe('MessageOutbox', () => {
     await first.operation;
   });
 
-  it('edits before a create starts and disposes unfinished uploads without a patch', async () => {
+  it('edits the caption before a create starts and retains its attachment without a patch', async () => {
     const media = upload();
     const item = outbox.enqueue(testChat.id, undefined, 'old', { ...text, uploads: [media.item] });
     outbox.edit(item, 'new', text);
+    expect(item.uploads).toEqual([media.item]);
+    media.finish(encodeId('7'));
     await vi.waitFor(() =>
       peer.expect('messages.send', (params) => params['message'] === 'new').flush(accepted(item, 0, 'new')),
     );
     await item.operation;
+    outbox.release([item.confirmed()!]);
     expect(media.dispose).toHaveBeenCalledOnce();
     peer.expectNone('messages.edit');
   });
@@ -652,12 +656,12 @@ describe('MessageOutbox', () => {
     expect(outbox.items()).toEqual([]);
   });
 
-  it('retains removed uploads referenced by an uncertain create until acknowledgement', async () => {
+  it('retains original uploads referenced by an uncertain create until acknowledgement', async () => {
     const media = upload();
     const item = outbox.enqueue(testChat.id, undefined, 'photo', { ...text, uploads: [media.item] });
     media.finish(encodeId('7'));
     const request = await vi.waitFor(() => peer.expect('messages.send'));
-    outbox.edit(item, 'text only', text);
+    outbox.edit(item, 'new caption', text);
     request.error(RpcErrorCode.Unavailable);
     await item.operation;
     expect(media.dispose).not.toHaveBeenCalled();
@@ -667,10 +671,11 @@ describe('MessageOutbox', () => {
       .flush(accepted(item));
     await vi.waitFor(() =>
       peer
-        .expect('messages.edit', (params) => (params['attachmentIds'] as unknown[]).length === 0)
-        .flush({ ...accepted(item), message: 'text only', isEdited: true }),
+        .expect('messages.edit', (params) => (params['attachmentIds'] as unknown[]).includes('7'))
+        .flush({ ...accepted(item), message: 'new caption', isEdited: true }),
     );
     await retry;
+    outbox.release([item.confirmed()!]);
     expect(media.dispose).toHaveBeenCalledOnce();
   });
 

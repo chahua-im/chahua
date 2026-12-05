@@ -109,16 +109,19 @@ export class MessageAttachments {
   readonly delivery = input<MessageDelivery>();
   readonly read = input(false);
   readonly uploads = input<readonly AttachmentUpload[]>([]);
+  readonly showUploadFailures = input(true);
   readonly retryDisabled = input(false);
   readonly retryUpload = output<AttachmentUpload>();
   readonly removeUpload = output<AttachmentUpload>();
   protected readonly showUploads = signal(false);
   private readonly uploadsModal = viewChild(IonModal);
   /** Only hidden tiles need the picker; visible failures already show their own icon. */
-  protected readonly hiddenUploadFailures = computed(() =>
-    this.items()
-      .slice(9)
-      .some((item) => !!item.upload?.state().error),
+  protected readonly hiddenUploadFailures = computed(
+    () =>
+      this.showUploadFailures() &&
+      this.items()
+        .slice(9)
+        .some((item) => !!item.upload?.state().error),
   );
   protected readonly failureIcon = alertCircleOutline;
   protected readonly viewerItems = computed(() =>

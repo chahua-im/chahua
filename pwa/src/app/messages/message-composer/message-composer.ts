@@ -161,6 +161,7 @@ export class MessageComposer {
   readonly mentionsEnabled = input(true);
   readonly allMentionEnabled = input(false);
   readonly editing = input<MessageContent>();
+  readonly attachmentsLocked = input(false);
   readonly editingUploads = input<readonly AttachmentUpload[]>([]);
   readonly forwarding = input(false);
   readonly forwardSubmitted = output<MentionInfo[]>();
@@ -240,7 +241,7 @@ export class MessageComposer {
   private readonly attachmentMenu = viewChild<ElementRef<HTMLDivElement>>('attachmentMenu');
   private cancelAttachmentPicker?: () => void;
   protected openAttachments(menu: HTMLDivElement, button: HTMLButtonElement) {
-    if (this.writeDisabled()) return;
+    if (this.attachmentsLocked() || this.writeDisabled()) return;
     this.cancelAttachmentPicker?.();
     this.panel.set(Panel.None);
     const rect = button.getBoundingClientRect();
@@ -250,7 +251,7 @@ export class MessageComposer {
     menu.showPopover();
   }
   protected pickAttachment(menu: HTMLDivElement, picker: HTMLInputElement) {
-    if (this.writeDisabled()) return;
+    if (this.attachmentsLocked() || this.writeDisabled()) return;
     this.cancelAttachmentPicker?.();
     menu.hidePopover();
     const active = this.host.nativeElement.ownerDocument.activeElement;
@@ -309,7 +310,8 @@ export class MessageComposer {
       !this.writeDisabled() &&
       !this.voiceActive() &&
       (this.forwarding() ||
-        (!this.error() && (!!this.text().trim() || !!this.existing().length || !!this.selectedUploads().length))),
+        ((this.attachmentsLocked() || !this.error()) &&
+          (!!this.text().trim() || !!this.existing().length || !!this.selectedUploads().length))),
   );
   protected readonly visualUploads = computed(() =>
     this.selectedUploads().filter((u) => u.purpose !== AttachmentUploadPurpose.voice),
@@ -449,14 +451,14 @@ export class MessageComposer {
   }
 
   protected dragenter(event: DragEvent) {
-    if (!this.writeDisabled() && event.dataTransfer?.types.includes('Files'))
+    if (!this.attachmentsLocked() && !this.writeDisabled() && event.dataTransfer?.types.includes('Files'))
       this.dragDepth.update((depth) => depth + 1);
   }
   dragover(event: DragEvent) {
     const transfer = event.dataTransfer;
     if (!transfer?.types.includes('Files')) return;
     event.preventDefault();
-    transfer.dropEffect = this.writeDisabled() ? 'none' : 'copy';
+    transfer.dropEffect = this.attachmentsLocked() || this.writeDisabled() ? 'none' : 'copy';
   }
   protected dragleave() {
     this.dragDepth.update((depth) => Math.max(0, depth - 1));
@@ -478,7 +480,7 @@ export class MessageComposer {
       this.addFile(file, mayBeMediaFile(file) ? AttachmentUploadPurpose.media : AttachmentUploadPurpose.file);
   }
   private addFile(file: File, purpose: AttachmentUploadPurpose) {
-    if (this.writeDisabled()) return;
+    if (this.attachmentsLocked() || this.writeDisabled()) return;
     if (this.forwarding() && purpose !== AttachmentUploadPurpose.voice) return;
     if (this.selectedUploads().length + this.existing().length >= 20) {
       this.tooMany.set(true);
@@ -493,11 +495,13 @@ export class MessageComposer {
     return upload;
   }
   protected remove(upload: AttachmentUpload) {
+    if (this.attachmentsLocked()) return;
     if (this.uploads().includes(upload)) upload.dispose();
     this.borrowedUploads.update((items) => items.filter((item) => item !== upload));
     this.uploads.update((items) => items.filter((item) => item !== upload));
   }
   protected removeExisting(id: SnowflakeID) {
+    if (this.attachmentsLocked()) return;
     this.existing.update((items) => items.filter((item) => item.id !== id));
   }
   private cancelMentionSearch() {
