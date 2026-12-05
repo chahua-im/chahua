@@ -278,6 +278,23 @@ describe('Message', () => {
     expect(fixture.nativeElement.textContent).toContain('消息已删除');
   });
 
+  it('shows a hidden original quote without a jump when the forward has no quote snapshot', async () => {
+    const fixture = await render();
+    fixture.componentRef.setInput('message', {
+      ...testMessage,
+      forwardedFrom: {
+        sender: { ...testMessage.sender, name: 'Original' },
+        originalChatId: encodeId('999'),
+        originalMessageId: encodeId('1000'),
+        originalReplyUnavailable: true,
+      },
+    });
+    fixture.detectChanges();
+    const quote = fixture.nativeElement.querySelector('.original-reply') as HTMLElement;
+    expect(quote.querySelector('.reply-text')?.textContent).toContain('引用内容已隐藏');
+    expect(quote.tagName).toBe('DIV');
+  });
+
   it('selects a row instead of opening its mention or replying while in selection mode', async () => {
     const fixture = await render();
     fixture.componentRef.setInput('message', {

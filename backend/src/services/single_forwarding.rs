@@ -18,10 +18,8 @@ use crate::{
         forwarding::{acquire_forward_retry_lock, load_forward_sources, source_placeholder},
         media::MediaStore,
         messages::{
-            attachment_previews, build_message_preview, build_sender,
-            capture_forwarded_thread_reply_counts, extract_mention_uids,
-            redact_forwarded_invite_preview, MessagePreviewInput, PreparedForwardOrigin,
-            PreparedMessageSend, MESSAGE_ID_CONFLICT,
+            build_sender, capture_forwarded_thread_reply_counts, redact_forwarded_invite_preview,
+            PreparedForwardOrigin, PreparedMessageSend, MESSAGE_ID_CONFLICT,
         },
         user::UserProfile,
     },
@@ -143,7 +141,10 @@ pub(super) async fn capture_single_forward(
     let thread_reply_count = thread_reply_counts.get(&source.id).copied();
     let origin = capture_forward_origin(conn, deps, uid, source).await?;
     let (quoted_origin, forward_origin) = match origin {
-        Some(PreparedForwardOrigin::Resolved(info)) if info.original_reply_to.is_some() => {
+        Some(PreparedForwardOrigin::Resolved(info))
+            if info.original_reply_to.is_some()
+                || info.original_reply_unavailable == Some(true) =>
+        {
             (Some(info), None)
         }
         other => (None, other),
@@ -257,7 +258,7 @@ async fn capture_forward_origin(
         // A reforwarded card points at the first card, not the selected copy.
         return Ok(None);
     }
-    // A pre-snapshot forward may still refer to an original that quoted another message.
+    // A reforward keeps the stored quote or its unavailable state.
     let attribution = Message {
         has_thread: false,
         has_reactions: false,
@@ -285,34 +286,26 @@ async fn capture_forward_origin(
                 original_chat_id: original.chat_id,
                 original_message_id: original.id,
                 original_reply_to: Some(reply),
+                original_reply_unavailable: None,
             })
         })
         .map(redact_invite_origin)
         .map(PreparedForwardOrigin::Resolved))
 }
 
-/// Loaded once for a page, including origins used by ordinary reply previews and
-/// by the original reply context inside a forwarded message.
+struct ForwardOriginal {
+    chat_id: i64,
+    sender_uid: i32,
+    has_reply: bool,
+}
+
+/// Forwarded content is a snapshot. Legacy attribution needs only the source identity
+/// and whether a quote is missing, never the source or quoted message text.
 #[derive(Default)]
 pub(crate) struct ForwardOrigins {
     frozen: HashMap<i64, ForwardedFromInfo>,
-    originals: HashMap<i64, Message>,
-    replies: HashMap<i64, Message>,
+    originals: HashMap<i64, ForwardOriginal>,
     reply_scopes: HashMap<i64, (i64, Option<i64>)>,
-}
-
-fn load_messages(
-    conn: &mut PgConnection,
-    ids: &HashSet<i64>,
-) -> QueryResult<HashMap<i64, Message>> {
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    messages::table
-        .filter(messages::id.eq_any(ids))
-        .select(Message::as_select())
-        .load::<Message>(conn)
-        .map(|rows| rows.into_iter().map(|row| (row.id, row)).collect())
 }
 
 impl ForwardOrigins {
@@ -338,7 +331,30 @@ impl ForwardOrigins {
                 }
             }
         }
-        self.originals.extend(load_messages(conn, &ids)?);
+        if !ids.is_empty() {
+            let rows = messages::table
+                .filter(messages::id.eq_any(ids))
+                .select((
+                    messages::id,
+                    messages::chat_id,
+                    messages::sender_uid,
+                    messages::reply_to_id.is_not_null(),
+                ))
+                .load::<(i64, i64, i32, bool)>(conn)?;
+            self.originals.extend(
+                rows.into_iter()
+                    .map(|(id, chat_id, sender_uid, has_reply)| {
+                        (
+                            id,
+                            ForwardOriginal {
+                                chat_id,
+                                sender_uid,
+                                has_reply,
+                            },
+                        )
+                    }),
+            );
+        }
         Ok(())
     }
 
@@ -350,31 +366,18 @@ impl ForwardOrigins {
         include_reply_scopes: bool,
     ) -> QueryResult<()> {
         self.load_attribution(conn, displayed.iter().chain(quoted))?;
-        let mut frozen_replies = HashSet::new();
-        let mut reply_ids = HashSet::new();
-        for message in displayed {
-            if message.deleted_at.is_some() || message.message_type == MessageType::Sticker {
-                continue;
-            }
-            if let Some(origin) = self.frozen.get(&message.id) {
-                if include_reply_scopes && origin.original_chat_id == message.chat_id {
-                    if let Some(reply) = origin
-                        .original_reply_to
-                        .as_deref()
-                        .filter(|r| !r.is_deleted)
-                    {
-                        frozen_replies.insert(reply.id);
-                    }
-                }
-            } else if let Some(reply_id) = message
-                .forwarded_from_message_id
-                .and_then(|id| self.originals.get(&id))
-                .and_then(|original| original.reply_to_id)
-            {
-                reply_ids.insert(reply_id);
-            }
+        if !include_reply_scopes {
+            return Ok(());
         }
-        let scope_ids: Vec<_> = frozen_replies.difference(&reply_ids).copied().collect();
+        let scope_ids: HashSet<_> = displayed
+            .iter()
+            .filter_map(|message| {
+                let origin = self.frozen.get(&message.id)?;
+                let reply = origin.original_reply_to.as_deref()?;
+                (origin.original_chat_id == message.chat_id && !reply.is_deleted)
+                    .then_some(reply.id)
+            })
+            .collect();
         if !scope_ids.is_empty() {
             self.reply_scopes = messages::table
                 .filter(messages::id.eq_any(scope_ids))
@@ -385,17 +388,7 @@ impl ForwardOrigins {
                 .into_iter()
                 .collect();
         }
-        let mut replies = load_messages(conn, &reply_ids)?;
-        replies.retain(|_, message| {
-            message.is_published && !message.system_kind.is_some_and(|kind| kind.is_membership())
-        });
-        self.load_attribution(conn, replies.values())?;
-        self.replies = replies;
         Ok(())
-    }
-
-    pub(crate) fn replies(&self) -> impl Iterator<Item = &Message> {
-        self.replies.values()
     }
 
     pub(crate) fn can_jump_to_original_reply(
@@ -410,31 +403,16 @@ impl ForwardOrigins {
         else {
             return false;
         };
-        let scope = self.reply_scopes.get(&reply.id).copied().or_else(|| {
-            self.replies
-                .get(&reply.id)
-                .filter(|m| m.deleted_at.is_none())
-                .map(|m| (m.chat_id, m.reply_root_id))
-        });
-        scope.is_some_and(|(chat_id, root)| {
-            chat_id == message.chat_id
-                && (root == message.reply_root_id || message.reply_root_id == Some(reply.id))
-        })
+        self.reply_scopes
+            .get(&reply.id)
+            .is_some_and(|&(chat_id, root)| {
+                chat_id == message.chat_id
+                    && (root == message.reply_root_id || message.reply_root_id == Some(reply.id))
+            })
     }
 
     pub(crate) fn collect_uids(&self, uids: &mut HashSet<i32>) {
-        for message in self.originals.values().chain(self.replies.values()) {
-            uids.insert(message.sender_uid);
-        }
-        for reply in self
-            .replies
-            .values()
-            .filter(|reply| reply.deleted_at.is_none())
-        {
-            if let Some(text) = &reply.message {
-                uids.extend(extract_mention_uids(text));
-            }
-        }
+        uids.extend(self.originals.values().map(|original| original.sender_uid));
     }
 
     pub(crate) fn name_for(
@@ -457,8 +435,6 @@ impl ForwardOrigins {
         message: &Message,
         avatars: &HashMap<i32, Option<String>>,
         profiles: &HashMap<i32, UserProfile>,
-        sticker_emojis: &HashMap<i64, String>,
-        attachments: &HashMap<i64, Vec<Attachment>>,
     ) -> Option<ForwardedFromInfo> {
         if message.deleted_at.is_some() || message.message_type == MessageType::Sticker {
             return None;
@@ -466,50 +442,15 @@ impl ForwardOrigins {
         if let Some(origin) = self.frozen.get(&message.id) {
             return Some(origin.clone());
         }
-        let original = self.originals.get(&message.forwarded_from_message_id?)?;
-        let original_reply_to = original
-            .reply_to_id
-            .and_then(|id| self.replies.get(&id))
-            .filter(|reply| {
-                reply.chat_id == original.chat_id
-                    && super::messages::reply_in_scope(
-                        reply.id,
-                        reply.reply_root_id,
-                        original.reply_root_id,
-                    )
-            })
-            .map(|reply| {
-                Box::new(build_message_preview(
-                    MessagePreviewInput {
-                        metadata: reply
-                            .metadata
-                            .as_ref()
-                            .and_then(super::link_previews::preview_metadata),
-                        system_kind: reply.system_kind,
-                        forwarded_from_name: self.name_for(reply, profiles),
-                        id: reply.id,
-                        client_generated_id: reply.client_generated_id.clone(),
-                        created_at: reply.created_at,
-                        sender: build_sender(reply.sender_uid, avatars, profiles),
-                        message: reply.message.clone(),
-                        message_type: reply.message_type.clone(),
-                        sticker_id: reply.sticker_id,
-                        attachments: attachment_previews(attachments, reply.id),
-                        deleted_at: reply.deleted_at,
-                        mention_source: reply.message.clone(),
-                        mention_uids: None,
-                    },
-                    sticker_emojis,
-                    avatars,
-                    profiles,
-                ))
-            });
-        Some(redact_invite_origin(ForwardedFromInfo {
+        let original_message_id = message.forwarded_from_message_id?;
+        let original = self.originals.get(&original_message_id)?;
+        Some(ForwardedFromInfo {
             sender: build_sender(original.sender_uid, avatars, profiles),
             original_chat_id: original.chat_id,
-            original_message_id: original.id,
-            original_reply_to,
-        }))
+            original_message_id,
+            original_reply_to: None,
+            original_reply_unavailable: original.has_reply.then_some(true),
+        })
     }
 }
 
@@ -620,114 +561,36 @@ mod tests {
     }
 
     #[test]
-    fn attribution_preserves_root_author_and_complete_nested_reply_preview() {
-        let mut original = message(1);
-        original.sender_uid = 8;
-        original.reply_to_id = Some(2);
-        let mut reply = message(2);
-        reply.forwarded_from_message_id = Some(3);
-        let mut reply_origin = message(3);
-        reply_origin.sender_uid = 9;
+    fn old_forward_keeps_attribution_and_hides_the_missing_snapshot() {
         let mut forwarded = message(100);
         forwarded.forwarded_from_message_id = Some(1);
         let mut origins = ForwardOrigins {
-            originals: HashMap::from([(1, original), (3, reply_origin)]),
-            replies: HashMap::from([(2, reply)]),
+            originals: HashMap::from([(
+                1,
+                ForwardOriginal {
+                    chat_id: 17,
+                    sender_uid: 8,
+                    has_reply: true,
+                },
+            )]),
             ..Default::default()
         };
-        let profiles = [7, 8, 9]
-            .into_iter()
-            .map(|uid| {
-                (
-                    uid,
-                    UserProfile {
-                        username: Some(format!("user-{uid}")),
-                        gender: 0,
-                        user_group: None,
-                    },
-                )
-            })
-            .collect();
-        let avatars = HashMap::new();
-        let emojis = HashMap::from([(50, "🙂".into())]);
-        let attachments = HashMap::from([(
-            2,
-            vec![Attachment {
-                id: 20,
-                uploader_uid: Some(7),
-                file_name: "image.png".into(),
-                kind: "image/png".into(),
-                external_reference: "image".into(),
-                size: 10,
-                created_at: Utc::now(),
-                deleted_at: None,
-                width: Some(10),
-                height: Some(10),
-            }],
-        )]);
         let info = origins
-            .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+            .info_for(&forwarded, &HashMap::new(), &HashMap::new())
             .unwrap();
         assert_eq!(info.sender.uid, 8);
-        assert_eq!(info.original_message_id, 1);
-        let preview = info.original_reply_to.as_ref().unwrap();
-        assert_eq!(preview.forwarded_from_name.as_deref(), Some("user-9"));
-        assert_eq!(preview.attachments[0].kind, "image/png");
-        assert_eq!(preview.mentions[0].username.as_deref(), Some("user-9"));
-
-        assert!(origins.can_jump_to_original_reply(&forwarded, &info));
-        forwarded.chat_id = 43;
+        let response = serde_json::to_value(&info).unwrap();
+        assert_eq!(response["originalReplyUnavailable"], true);
+        assert!(response.get("originalReplyTo").is_none());
         assert!(!origins.can_jump_to_original_reply(&forwarded, &info));
-        forwarded.chat_id = 42;
-        let reply = origins.replies.get_mut(&2).unwrap();
-        reply.message_type = MessageType::Sticker;
-        reply.sticker_id = Some(50);
-        let info = origins
-            .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
-            .unwrap();
-        let preview = info.original_reply_to.as_ref().unwrap();
-        assert_eq!(
-            preview
-                .sticker
-                .as_ref()
-                .map(|sticker| sticker.emoji.as_str()),
-            Some("🙂")
-        );
-        assert!(preview.forwarded_from_name.is_none());
 
-        origins.replies.get_mut(&2).unwrap().deleted_at = Some(Utc::now());
-        assert!(!preview.is_deleted);
-        assert!(!origins.can_jump_to_original_reply(&forwarded, &info));
+        origins.originals.get_mut(&1).unwrap().has_reply = false;
         let info = origins
-            .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+            .info_for(&forwarded, &HashMap::new(), &HashMap::new())
             .unwrap();
-        let preview = info.original_reply_to.unwrap();
-        assert!(preview.is_deleted);
-        assert!(preview.message.is_none());
-        assert!(preview.attachments.is_empty());
-        assert!(preview.mentions.is_empty());
-        assert!(preview.sticker.is_none());
-
-        origins.replies.get_mut(&2).unwrap().reply_root_id = Some(50);
-        assert!(origins
-            .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+        assert!(serde_json::to_value(info)
             .unwrap()
-            .original_reply_to
-            .is_none());
-
-        // Removing the original content does not remove attribution on copies.
-        origins.originals.get_mut(&1).unwrap().deleted_at = Some(Utc::now());
-        assert!(origins
-            .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
-            .is_some());
-        forwarded.message_type = MessageType::Sticker;
-        assert!(origins
-            .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
-            .is_none());
-        forwarded.message_type = MessageType::Text;
-        forwarded.deleted_at = Some(Utc::now());
-        assert!(origins
-            .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+            .get("originalReplyUnavailable")
             .is_none());
     }
 

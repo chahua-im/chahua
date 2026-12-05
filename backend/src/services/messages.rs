@@ -2908,6 +2908,7 @@ pub(crate) async fn hydrate_messages(
             original_message_id: message_id,
             sender: build_sender(sender_uid, &user_avatars, &user_profiles),
             original_reply_to: None,
+            original_reply_unavailable: None,
         },
         PreparedForwardOrigin::Resolved(info) => info,
     });
@@ -2923,7 +2924,6 @@ pub(crate) async fn hydrate_messages(
         .iter()
         .filter(|_| !origin_only)
         .chain(reply_messages_map.values())
-        .chain(forward_origins.replies())
         .filter(|m| {
             m.has_attachments
                 && m.deleted_at.is_none()
@@ -2967,12 +2967,6 @@ pub(crate) async fn hydrate_messages(
             reply_messages_map
                 .values()
                 .filter_map(|reply_msg| reply_msg.sticker_id),
-        )
-        .chain(
-            forward_origins
-                .replies()
-                .filter(|reply| reply.deleted_at.is_none())
-                .filter_map(|reply| reply.sticker_id),
         )
         .collect::<std::collections::HashSet<_>>()
         .into_iter()
@@ -3109,15 +3103,9 @@ pub(crate) async fn hydrate_messages(
                     &user_profiles,
                 )
             });
-        let forwarded_from = resolved_origin.take().or_else(|| {
-            forward_origins.info_for(
-                &m,
-                &user_avatars,
-                &user_profiles,
-                &sticker_emojis,
-                &message_attachments_map,
-            )
-        });
+        let forwarded_from = resolved_origin
+            .take()
+            .or_else(|| forward_origins.info_for(&m, &user_avatars, &user_profiles));
         let can_jump_to_original_reply = forwarded_from
             .as_ref()
             .is_some_and(|origin| {

@@ -87,6 +87,9 @@ pub struct ForwardedFromInfo {
     /// Preview of the original reply target.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original_reply_to: Option<Box<MessagePreview>>,
+    /// The original had a reply, but no quote snapshot is available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_reply_unavailable: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

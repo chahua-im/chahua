@@ -14,5 +14,7 @@ export interface ForwardedFromInfo {
   originalMessageId: SnowflakeID;
   /** Preview of the original reply target. */
   originalReplyTo?: MessagePreview;
+  /** The original had a reply, but no quote snapshot is available. */
+  originalReplyUnavailable?: boolean;
   sender: User;
 }

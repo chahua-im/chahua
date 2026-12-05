@@ -18,6 +18,8 @@ import { MessagePreview } from '../message-preview/message-preview';
       <span class="reply-text">
         @if (message(); as preview) {
           <app-message-preview [message]="preview" />
+        } @else if (unavailable()) {
+          {{ 'messages.forward.redacted' | transloco }}
         } @else {
           {{ 'messages.preview.deleted' | transloco }}
         }
@@ -73,6 +75,7 @@ import { MessagePreview } from '../message-preview/message-preview';
 })
 export class MessageReplyPreview {
   readonly message = input<Omit<Quote, 'clientGeneratedId'>>();
+  readonly unavailable = input(false);
   readonly name = input<string | number>('');
   protected readonly colors = computed(() => userColors(String(this.name())));
 }

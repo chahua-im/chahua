@@ -87,6 +87,8 @@
             } @else {
               <div appMessageReplyPreview class="original-reply" [message]="originalReply" [name]="name"></div>
             }
+          } @else if (origin.originalReplyUnavailable) {
+            <div appMessageReplyPreview class="original-reply" [unavailable]="true"></div>
           }
         }
         @if (quoted(); as quote) {
