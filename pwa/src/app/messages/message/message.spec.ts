@@ -1165,6 +1165,13 @@ describe('Message', () => {
     (failures[1].componentInstance as UploadFailure).retry.emit();
     expect(remove).toHaveBeenCalledExactlyOnceWith(first);
     expect(retry).toHaveBeenCalledExactlyOnceWith(second);
+    fixture.componentRef.setInput('pendingCreate', true);
+    fixture.detectChanges();
+    expect(element.querySelector('.upload-failure')).toBeNull();
+    const retryMessage = vi.fn();
+    fixture.componentInstance.retry.subscribe(retryMessage);
+    element.querySelector<HTMLButtonElement>('.retry-button')!.click();
+    expect(retryMessage).toHaveBeenCalledOnce();
     first.state.set({ status: UploadStatus.Ready, progress: 1 });
     second.state.set({ status: UploadStatus.Ready, progress: 1 });
     fixture.detectChanges();

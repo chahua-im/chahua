@@ -2,11 +2,10 @@ import { Component, computed, DestroyRef, effect, inject, input, output, signal 
 import { AlertController, IonIcon, ToastController, type AlertButton } from '@ionic/angular';
 import { alertCircleOutline } from 'ionicons/icons';
 import { translateSignal } from '@jsverse/transloco';
-import { AttachmentUploadPurpose } from '../../generated/models';
 import { Diagnostics } from '../pwa/diagnostics';
 import { Preferences } from '../settings/preferences';
 import { type AttachmentUpload, UploadStatus } from './upload';
-import { UploadErrorCode } from './upload-error';
+import { UploadErrorCode, uploadFailureReason } from './upload-error';
 
 enum FailureAction {
   Retry = 'retry',
@@ -14,26 +13,6 @@ enum FailureAction {
 }
 
 type UploadState = ReturnType<AttachmentUpload['state']>;
-
-const storageReasonKeys = new Map([
-  ['AccessDenied', 'forbidden'],
-  ['AccessControlListNotSupported', 'server'],
-  ['IncompleteBody', 'storageIncomplete'],
-  ['AuthorizationQueryParametersError', 'validationFailed'],
-  ['InvalidSignature', 'validationFailed'],
-  ['SignatureDoesNotMatch', 'validationFailed'],
-  ['ExpiredToken', 'validationFailed'],
-  ['RequestExpired', 'validationFailed'],
-  ['RequestTimeTooSkewed', 'server'],
-]);
-
-const reasonKeys = new Map([
-  [UploadErrorCode.StorageRejected, 'unknown'],
-  [UploadErrorCode.Rejected, 'unknown'],
-  [UploadErrorCode.Protocol, 'unknown'],
-  [UploadErrorCode.TransferStalled, 'timeout'],
-  [UploadErrorCode.StorageResponseTimeout, 'timeout'],
-]);
 
 const failuresWithDetails = [
   UploadErrorCode.Timeout,
@@ -111,21 +90,9 @@ export class UploadFailure {
   private readonly copied = translateSignal('messages.upload.errorCopied');
   private readonly copyFailed = translateSignal('messages.upload.copyErrorFailed');
   private readonly copying = signal(false);
-  private readonly reasonKey = computed(() => {
-    const error = this.failure();
-    if (error?.code === UploadErrorCode.StorageRejected) {
-      const storage = error.storage;
-      const reason = storage?.expired ? 'validationFailed' : storageReasonKeys.get(storage?.code ?? '');
-      if (reason) return `messages.upload.${reason}`;
-    }
-    if (error?.code === UploadErrorCode.ProcessingTimeout || error?.code === UploadErrorCode.ProcessingFailed) {
-      return this.upload().purpose === AttachmentUploadPurpose.file
-        ? 'messages.upload.fileTypeFailed'
-        : 'messages.upload.processingFailed';
-    }
-    const code = error?.code ?? UploadErrorCode.Unknown;
-    return `messages.upload.${reasonKeys.get(code) ?? code}`;
-  });
+  private readonly reasonKey = computed(() =>
+    uploadFailureReason(this.upload().purpose, this.failure()?.code, this.failure()?.storage),
+  );
   private readonly reason = translateSignal(this.reasonKey);
   private readonly retryNote = translateSignal('messages.upload.autoRetry');
   private readonly message = computed(() =>

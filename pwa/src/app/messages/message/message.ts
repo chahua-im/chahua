@@ -204,6 +204,8 @@ export class Message<T extends MessageContent = MessageResponse> {
       : MessageDelivery.Sending;
   });
   readonly canReply = input(true);
+  readonly pendingCreate = input(false);
+  readonly localRecallRetry = input(false);
   readonly retryDisabled = input(false);
   readonly groupChatWriteDisabled = input(false);
   readonly canMention = input(false);
@@ -283,7 +285,7 @@ export class Message<T extends MessageContent = MessageResponse> {
     return message.isDeleted ? undefined : message.forwardedThreadReplyCount;
   });
   protected readonly mediaOverlay = computed(
-    () => !this.message().isDeleted && this.forwardedReplyCount() == null && mediaOverlay(this.message()),
+    () => this.hasMedia() && this.forwardedReplyCount() == null && mediaOverlay(this.message()),
   );
   // Voice bars are transparent controls: they carry the overlaid time but keep the bubble's own padding and tail.
   protected readonly mediaOnly = computed(

@@ -13,6 +13,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { filter, firstValueFrom, from, fromEvent, merge, Subject, takeUntil, timeout, type Observable } from 'rxjs';
 import { ToastController } from '@ionic/angular';
 import { TranslocoService } from '@jsverse/transloco';
+import { rpcSchemas } from '../../generated/rpc-codecs';
 import { RpcApi } from '../../generated/rpc-api';
 import {
   LinkPreviewStatus,
@@ -23,6 +24,7 @@ import {
   type CreateMessageBody,
   type MessageResponse,
 } from '../../generated/models';
+import { encodeJsonIds } from '../api/json-ids';
 import { Connection } from '../api/connection';
 import { isGroupChatWriteRestrictedError, RpcError, RpcErrorCode, RpcTransportError } from '../api/rpc-error';
 import { ChatStore } from '../chats/chat-store';
@@ -31,8 +33,16 @@ import type { SnowflakeID } from '../api/snowflake-id';
 import { SessionStore } from '../session/session-store';
 import type { Composition } from './message-composer/message-composer';
 import { recallConfirmation, recalledMessageIds, redactDeletedMessage, redactRecalledReply } from './message-change';
+import {
+  OUTBOX_LIFETIME,
+  OutboxRecord,
+  OutboxStorage,
+  type SavedOutgoing,
+  type SavedSubmission,
+} from '../storage/outbox-storage';
 import { MessageDelivery } from './message-delivery';
 import type { MessageContent } from './message/message';
+import { uploadFailureReason } from './upload-error';
 import { UploadStatus, type AttachmentUpload } from './upload';
 
 const REQUEST_TIMEOUT = 30_000;
@@ -48,23 +58,25 @@ export interface OutgoingMessage {
   readonly confirmed: WritableSignal<MessageResponse | undefined>;
   readonly published: WritableSignal<boolean>;
   readonly cancelled: Signal<boolean>;
+  readonly recallSaveFailed?: Signal<boolean>;
   readonly body: CreateMessageBody;
   readonly speakingRestriction?: WritableSignal<SpeakingMode | undefined>;
   readonly groupChatWriteRejected?: WritableSignal<boolean>;
+  saved?: Promise<boolean>;
   operation?: Promise<void>;
   disposed: boolean;
 }
 
-interface Submission {
-  body: CreateMessageBody;
+interface Submission extends SavedSubmission {
   uploads: readonly AttachmentUpload[];
-  revision: number;
 }
 interface Intent extends Submission {
   local: MessageContent;
 }
 enum RecallState {
   None,
+  Saving,
+  SaveFailed,
   Pending,
   Refused,
   Deleted,
@@ -92,6 +104,14 @@ interface Task {
   reconnect?: boolean;
   retryDelay: number;
   timer?: ReturnType<typeof setTimeout>;
+  record?: OutboxRecord;
+  cancelWrite?: Promise<void>;
+  restoredAttachments?: boolean;
+  durable: WritableSignal<boolean>;
+  writing?: Promise<void>;
+  expiresAt?: number;
+  expiry?: ReturnType<typeof setTimeout>;
+  serverId?: SnowflakeID;
 }
 
 /** Owns submitted content and uploads independently of the mounted conversation. */
@@ -100,12 +120,33 @@ export class MessageOutbox {
   private readonly api = inject(RpcApi);
   private readonly connection = inject(Connection);
   private readonly injector = inject(Injector);
+  private readonly storage = inject(OutboxStorage);
   private readonly session = inject(SessionStore);
+  private readonly uid = computed(() => this.session.user()?.uid);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly removingRecords = signal(0);
   private readonly pending = signal<OutgoingMessage[]>([]);
   private readonly tasks = new WeakMap<OutgoingMessage, Task>();
   readonly items = this.pending.asReadonly();
   readonly hasUnfinishedChanges = computed(() => this.pending().some((item) => this.tasks.get(item)!.unfinished()));
+  readonly hasVolatileChanges = computed(
+    () =>
+      this.removingRecords() > 0 ||
+      this.pending().some((item) => {
+        const task = this.tasks.get(item)!;
+        return task.unfinished() && (!task.durable() || !!item.uploads.length || !!item.body.attachmentIds?.length);
+      }),
+  );
+  private readonly warnOnUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+  reloadAfterConfirmation() {
+    window.removeEventListener('beforeunload', this.warnOnUnload);
+    window.location.reload();
+    // Another active editor can still veto the navigation.
+    setTimeout(() => {
+      if (!this.destroyRef.destroyed && this.hasVolatileChanges())
+        window.addEventListener('beforeunload', this.warnOnUnload);
+    });
+  }
   private readonly conversations = new Set<{ chatId: SnowflakeID; threadId?: SnowflakeID }>();
 
   retainConversation(chatId: SnowflakeID, threadId?: SnowflakeID) {
@@ -136,13 +177,46 @@ export class MessageOutbox {
   }
 
   constructor() {
-    let owner = this.session.user()?.uid;
+    let owner = this.uid();
     effect(() => {
-      const uid = this.session.user()?.uid;
+      const uid = this.uid();
       if (uid !== owner) {
         owner = uid;
         this.clear();
       }
+    });
+    effect((onCleanup) => {
+      const uid = this.uid();
+      if (uid == null || !this.storage.available) return;
+      const controller = new AbortController();
+      const recover = () => {
+        void this.storage
+          .restore(uid, controller.signal, (record, saved) => {
+            if (this.session.user()?.uid !== uid || this.destroyRef.destroyed) {
+              void record.close(false);
+              return;
+            }
+            this.restore(record, saved);
+          })
+          .catch(() => {});
+      };
+      recover();
+      const visible = () => {
+        if (!document.hidden) {
+          this.pump();
+          recover();
+        }
+      };
+      document.addEventListener('visibilitychange', visible);
+      onCleanup(() => {
+        controller.abort();
+        document.removeEventListener('visibilitychange', visible);
+      });
+    });
+    effect((onCleanup) => {
+      if (!this.hasVolatileChanges()) return;
+      window.addEventListener('beforeunload', this.warnOnUnload);
+      onCleanup(() => window.removeEventListener('beforeunload', this.warnOnUnload));
     });
     this.connection.messages$.pipe(takeUntilDestroyed()).subscribe((message) => {
       const item = this.pending().find((item) => !item.editId && this.matches(item, message));
@@ -184,7 +258,9 @@ export class MessageOutbox {
         if (!this.connection.connected()) return;
         for (const item of this.pending()) {
           const task = this.tasks.get(item)!;
+          if (localRecall(task)) continue;
           const message = item.confirmed();
+          if (task.serverId && !message) void this.checkPublished(item, task.serverId);
           if (message && !item.published()) void this.checkPublished(item, message.id);
           if (item.cancelled() ? !task.recallRetryable : !task.retryable || this.groupChatWriteRestricted(item))
             continue;
@@ -196,6 +272,92 @@ export class MessageOutbox {
         this.pump();
       });
     this.destroyRef.onDestroy(() => this.clear());
+  }
+
+  private restore(record: OutboxRecord, saved: SavedOutgoing) {
+    const { chatId, threadId, body, mentions } = saved;
+    if (
+      (saved.cancelled && !saved.frozen && !saved.serverId) ||
+      (!saved.cancelled && body.messageType === MessageType.text && !body.message?.trim())
+    ) {
+      void record.close(true).catch(() => {});
+      return;
+    }
+    this.add(
+      chatId,
+      threadId,
+      {
+        body,
+        revision: saved.revision,
+        uploads: [],
+        local: {
+          chatId,
+          sender: this.sender()!,
+          messageType: body.messageType,
+          createdAt: new Date(saved.expiresAt - OUTBOX_LIFETIME).toISOString(),
+          mentions,
+          attachments: [],
+        },
+      },
+      undefined,
+      { record, saved },
+    );
+  }
+
+  private checkpoint(item: OutgoingMessage, frozen?: SavedSubmission, cancelling = false) {
+    const task = this.tasks.get(item)!;
+    const record = task.record;
+    if (!record || (localRecall(task) && !cancelling)) return;
+    const intent = task.intent();
+    const create = frozen ?? (task.createOutcomeUnknown || task.inflight || item.confirmed() ? task.create : undefined);
+    task.durable.set(false);
+    const writing = record.save({
+      chatId: item.chatId,
+      threadId: item.threadId,
+      expiresAt: record.expiresAt,
+      body: textFallback(intent.body),
+      hadAttachments: task.restoredAttachments || !!(intent.body.attachmentIds?.length || intent.uploads.length),
+      revision: intent.revision,
+      mentions: intent.local.mentions,
+      frozen: create && { body: textFallback(create.body), revision: create.revision },
+      serverId: item.confirmed()?.id ?? task.serverId,
+      cancelled: cancelling || item.cancelled(),
+      failed: task.failedRevision() != null,
+      retryable: task.retryable,
+    });
+    task.writing = writing;
+    void writing.then(
+      () => {
+        if (task.record === record && task.writing === writing) task.durable.set(true);
+      },
+      () => {
+        // Keep ownership and the unload guard until a later checkpoint succeeds.
+      },
+    );
+    return writing;
+  }
+
+  private closeRecord(task: Task, remove: boolean) {
+    const record = task.record;
+    task.record = undefined;
+    task.durable.set(false);
+    if (!record) return;
+    if (remove) this.removingRecords.update((count) => count + 1);
+    const closing = record
+      .close(remove)
+      .catch(() => {})
+      .finally(() => {
+        if (remove) this.removingRecords.update((count) => count - 1);
+      });
+    task.writing = closing;
+    return closing;
+  }
+
+  private expire(item: OutgoingMessage) {
+    const expiresAt = this.tasks.get(item)!.expiresAt;
+    if (expiresAt == null || Date.now() < expiresAt) return false;
+    this.remove(item);
+    return true;
   }
 
   private readonly sender = computed(() => {
@@ -290,7 +452,12 @@ export class MessageOutbox {
   }
 
   edit(item: OutgoingMessage, text: string, composition: Composition): OutgoingMessage {
-    if (item.cancelled() || (item.disposed && !item.confirmed())) {
+    if (
+      this.expire(item) ||
+      item.cancelled() ||
+      localRecall(this.tasks.get(item)!) ||
+      (item.disposed && !item.confirmed())
+    ) {
       const owned = this.tasks.get(item)!.owned;
       for (const upload of composition.uploads ?? []) if (!owned.has(upload)) upload.dispose();
       return item;
@@ -301,8 +468,12 @@ export class MessageOutbox {
         return this.enqueueEdit(original, item.threadId, text, existingUploads(composition, original, true));
       return item;
     }
-    composition = existingUploads(composition, item.confirmed());
     const task = this.tasks.get(item)!;
+    if (!item.confirmed()) {
+      for (const upload of composition.uploads ?? []) if (!task.owned.has(upload)) upload.dispose();
+      composition = { ...composition, attachmentIds: [...(item.body.attachmentIds ?? [])], uploads: [...item.uploads] };
+    }
+    composition = existingUploads(composition, item.confirmed());
     const current = item.message();
     task.recall.set(RecallState.None);
     const previous = task.intent();
@@ -327,6 +498,9 @@ export class MessageOutbox {
         ),
       },
     });
+    // An attachment-only create may acquire its first recoverable caption in this edit.
+    if (!item.confirmed() && !task.record && task.expiresAt && text.trim() && this.storage.available)
+      task.record = this.storage.create(current.sender.uid, item.clientGeneratedId, task.expiresAt);
     task.changed.next();
     this.cleanUploads(item);
     void this.retry(item);
@@ -342,9 +516,11 @@ export class MessageOutbox {
   }
 
   removeUpload(item: OutgoingMessage, upload: AttachmentUpload) {
+    const original = item.confirmed();
     if (
       item.disposed ||
       item.cancelled() ||
+      !original ||
       !item.uploads.includes(upload) ||
       upload.state().status !== UploadStatus.Failed
     )
@@ -355,19 +531,12 @@ export class MessageOutbox {
     let attachmentIds = intent.body.attachmentIds ?? [];
     let text = intent.body.message ?? '';
     let mentions = intent.local.mentions;
-    const original = item.confirmed();
     if (!uploads.length && !attachmentIds.length && !text.trim()) {
-      // Removing the only new attachment leaves nothing to send; an edit keeps the confirmed message.
-      if (!original) {
-        void this.cancel(item);
-        return;
-      }
       text = original.message ?? '';
       attachmentIds = original.attachments.map((attachment) => attachment.id);
       mentions = original.mentions;
     }
     if (
-      original &&
       !task.inflight &&
       (!task.patch || task.patch.revision <= task.acknowledged()) &&
       !uploads.length &&
@@ -403,8 +572,8 @@ export class MessageOutbox {
   }
 
   cancel(item: OutgoingMessage): Promise<void> {
-    if (this.groupChatWriteRestricted(item)) return Promise.resolve();
     const task = this.tasks.get(item)!;
+    if (this.expire(item) || (!localRecall(task) && this.groupChatWriteRestricted(item))) return Promise.resolve();
     if (task.recall() === RecallState.Deleted) return Promise.resolve();
     if (item.disposed) {
       const original = item.confirmed();
@@ -415,7 +584,34 @@ export class MessageOutbox {
       item.disposed = false;
       this.pending.update((items) => [...items, item]);
     }
-    if (!item.cancelled()) {
+    if (task.cancelWrite) return task.cancelWrite;
+    if (task.record && task.recall() !== RecallState.Pending) {
+      // Commit the cancellation before dropping the row or releasing its Web Lock.
+      task.recall.set(RecallState.Saving);
+      clearTimeout(task.timer);
+      task.changed.next();
+      const saving = this.checkpoint(item, undefined, true)!;
+      task.cancelWrite = saving
+        .then(
+          async () => {
+            if (!item.disposed && task.recall() === RecallState.Saving) await this.finishCancel(item, task);
+          },
+          async () => {
+            if (item.disposed || task.recall() !== RecallState.Saving) return;
+            task.recall.set(RecallState.SaveFailed);
+            await this.notice('messages.outboxRecallSaveFailed');
+          },
+        )
+        .finally(() => {
+          task.cancelWrite = undefined;
+        });
+      return task.cancelWrite;
+    }
+    return this.finishCancel(item, task);
+  }
+
+  private finishCancel(item: OutgoingMessage, task: Task): Promise<void> {
+    if (task.recall() !== RecallState.Pending) {
       task.cancelledBeforePublication = !item.published();
       task.recall.set(RecallState.Pending);
       this.discardUnsentIntent(item, task);
@@ -426,20 +622,32 @@ export class MessageOutbox {
     this.cleanUploads(item);
     // Only keep a cancellation when a server copy exists or a create could still be acknowledged.
     if (!item.confirmed() && !task.inflight && !task.createOutcomeUnknown) this.remove(item);
+    if (!item.disposed) this.checkpoint(item);
     this.pump();
-    return this.delete(item);
+    const deletion = this.delete(item);
+    return task.writing ? Promise.all([task.writing.catch(() => {}), deletion]).then(() => {}) : deletion;
   }
 
-  private add(chatId: SnowflakeID, threadId: SnowflakeID | undefined, initial: Intent, original?: MessageResponse) {
+  private add(
+    chatId: SnowflakeID,
+    threadId: SnowflakeID | undefined,
+    initial: Intent,
+    original?: MessageResponse,
+    restored?: { record: OutboxRecord; saved: SavedOutgoing },
+  ) {
     const intent = signal(initial);
     const acknowledged = signal(-1);
     const confirmed = signal(original);
     const published = signal(!!original);
     const recall = signal(RecallState.None);
-    const cancelled = computed(() => recall() === RecallState.Pending || recall() === RecallState.Deleted);
+    const cancelled = computed(
+      () => recall() === RecallState.Saving || recall() === RecallState.Pending || recall() === RecallState.Deleted,
+    );
     const failedRevision = signal<number | undefined>(undefined);
-    const unfinished = computed(() =>
-      cancelled() ? recall() === RecallState.Pending : acknowledged() < intent().revision,
+    const unfinished = computed(
+      () =>
+        recall() !== RecallState.Deleted &&
+        (cancelled() || recall() === RecallState.SaveFailed || acknowledged() < intent().revision),
     );
     const item: OutgoingMessage = {
       clientGeneratedId: initial.body.clientGeneratedId,
@@ -478,15 +686,17 @@ export class MessageOutbox {
       confirmed,
       published,
       cancelled,
+      recallSaveFailed: computed(() => recall() === RecallState.SaveFailed),
       delivery: computed(() => {
         if (!unfinished()) return MessageDelivery.Sent;
-        return failedRevision() != null || this.connection.failure() != null
+        return recall() === RecallState.SaveFailed || failedRevision() != null || this.connection.failure() != null
           ? MessageDelivery.Failed
           : MessageDelivery.Sending;
       }),
       disposed: false,
     };
-    this.tasks.set(item, {
+    const task: Task = {
+      durable: signal(false),
       intent,
       acknowledged,
       unfinished,
@@ -498,16 +708,77 @@ export class MessageOutbox {
       stopped: new Subject(),
       retryable: true,
       retryDelay: 1_000,
-    });
+    };
+    this.tasks.set(item, task);
+    if (restored) {
+      const { record, saved } = restored;
+      task.record = record;
+      task.expiresAt = record.expiresAt;
+      task.durable.set(true);
+      task.restoredAttachments = saved.hadAttachments;
+      task.create = saved.frozen && { ...saved.frozen, uploads: [] };
+      if (task.create && saved.hadAttachments && !task.create.body.message?.trim() && !saved.cancelled)
+        task.create.body = { ...task.create.body, message: saved.body.message };
+      task.createOutcomeUnknown = !!saved.frozen;
+      task.serverId = saved.serverId;
+      task.retryable = saved.retryable;
+      if (saved.failed && !saved.retryable) failedRevision.set(saved.revision);
+      if (saved.cancelled) {
+        recall.set(RecallState.Pending);
+        task.cancelledBeforePublication = true;
+      }
+    } else if (
+      !original &&
+      (initial.body.messageType === MessageType.text || initial.body.messageType === MessageType.sticker)
+    ) {
+      task.expiresAt = Date.now() + OUTBOX_LIFETIME;
+      if (this.storage.available && (initial.body.message?.trim() || initial.body.messageType === MessageType.sticker))
+        task.record = this.storage.create(initial.local.sender.uid, item.clientGeneratedId, task.expiresAt);
+    }
+    if (task.record && !restored) {
+      const saving = this.checkpoint(item)!;
+      item.saved = saving.then(
+        () => true,
+        () => {
+          if (!item.disposed && !localRecall(task)) {
+            if (initial.body.markRead === false) {
+              // A forwarded comment has no input to return to. Keep its failed row for manual retry.
+              task.retryable = false;
+              task.failedRevision.set(initial.revision);
+            } else this.remove(item);
+            void this.notice('messages.outboxSaveFailed');
+          }
+          return false;
+        },
+      );
+    }
+    if (task.expiresAt != null)
+      task.expiry = setTimeout(() => this.expire(item), Math.max(0, task.expiresAt - Date.now()));
+
     this.pending.update((items) => [...items, item]);
+    if (task.serverId && this.connection.connected()) void this.checkPublished(item, task.serverId);
     this.pump();
     return item;
   }
 
+  retryFromBubble(item: OutgoingMessage) {
+    if (!item.confirmed() && !localRecall(this.tasks.get(item)!)) {
+      for (const upload of item.uploads) {
+        const error = upload.state().error;
+        if (error && !error.canRetry)
+          return this.notice(uploadFailureReason(upload.purpose, error.code, error.storage));
+      }
+    }
+    return this.retry(item);
+  }
+
   retry(item: OutgoingMessage): Promise<void> {
-    if (item.disposed || this.groupChatWriteRestricted(item)) return Promise.resolve();
+    if (this.expire(item) || item.disposed) return Promise.resolve();
     const task = this.tasks.get(item)!;
+    if (localRecall(task)) return this.cancel(item);
+    if (this.groupChatWriteRestricted(item)) return Promise.resolve();
     this.armRetry(item, task);
+    this.checkpoint(item);
     if (item.cancelled()) return this.delete(item);
     if (!item.operation) this.pump();
     return item.operation ?? Promise.resolve();
@@ -528,7 +799,7 @@ export class MessageOutbox {
 
   private needsSend(item: OutgoingMessage) {
     const task = this.tasks.get(item)!;
-    return !item.disposed && !item.cancelled() && task.unfinished();
+    return !item.disposed && !item.cancelled() && !localRecall(task) && task.unfinished();
   }
 
   private groupChatWriteRestricted(item: OutgoingMessage): boolean {
@@ -543,26 +814,30 @@ export class MessageOutbox {
     task.retryable = false;
     item.groupChatWriteRejected?.set(true);
     task.failedRevision.set(task.intent().revision);
+    this.checkpoint(item);
   }
 
   private pump() {
     const heads = new Map<string, OutgoingMessage>();
     // An attachment may become ready before a younger text POST returns. That POST keeps its slot.
     for (const item of this.pending()) {
+      const task = this.tasks.get(item)!;
       if (
         !item.disposed &&
         !item.cancelled() &&
         !item.editId &&
         !item.confirmed() &&
         item.delivery() !== MessageDelivery.Failed &&
-        this.tasks.get(item)!.inflight
+        (task.inflight || (item.operation && task.record && task.ready))
       ) {
         heads.set(`${item.chatId}/${item.threadId ?? ''}`, item);
       }
     }
     for (const item of this.pending()) {
-      if (item.disposed || item.cancelled() || item.delivery() === MessageDelivery.Failed) continue;
+      if (this.expire(item) || item.disposed || item.cancelled() || item.delivery() === MessageDelivery.Failed)
+        continue;
       const task = this.tasks.get(item)!;
+      if (task.serverId && !item.confirmed()) continue;
       if (!item.operation && this.needsSend(item) && this.groupChatWriteRestricted(item)) {
         this.markGroupChatWriteRejected(item, task);
         continue;
@@ -634,9 +909,35 @@ export class MessageOutbox {
     const submitted = (!item.confirmed() && task.create) || task.ready!;
     try {
       const id = item.editId ?? item.confirmed()?.id;
+      if (task.record && id == null) {
+        // Commit the exact request before it can reach the socket. An edit/cancel
+        // during this write still owns an unsent create unless an earlier send was ambiguous.
+        try {
+          await this.checkpoint(item, submitted);
+        } catch {
+          if (!item.disposed && !localRecall(task)) {
+            task.failedRevision.set(submitted.revision);
+            task.retryable = false;
+          }
+          return;
+        }
+        if (
+          item.disposed ||
+          item.cancelled() ||
+          localRecall(task) ||
+          task.failedRevision() != null ||
+          this.expire(item) ||
+          !this.connection.connected() ||
+          item.confirmed() ||
+          this.session.user()?.uid !== task.intent().local.sender.uid ||
+          (!task.createOutcomeUnknown && submitted.revision !== task.intent().revision)
+        )
+          return;
+      }
       task.inflight = submitted;
       if (id == null) task.create = submitted;
       else task.patch = submitted;
+      if (id != null) this.closeRecord(task, true);
       const response = await this.request(
         item,
         id != null
@@ -668,10 +969,25 @@ export class MessageOutbox {
         task.retryable = true;
       }
     } catch (error) {
+      // Replaying only the caption can find that the original attachment create already succeeded.
+      if (!item.disposed && !item.confirmed() && task.restoredAttachments) {
+        const existing = conflictingMessage(error);
+        if (
+          existing?.sender &&
+          existing.clientGeneratedId === item.clientGeneratedId &&
+          (existing.replyRootId ?? undefined) === item.threadId &&
+          this.matches(item, existing)
+        ) {
+          this.created(item, existing, true);
+          if (!item.cancelled()) this.connection.accept(item.confirmed()!);
+          return;
+        }
+      }
       if (!item.disposed && !item.confirmed()) {
         // Once a reply was lost, a later refusal cannot rule out that earlier create.
         if (mayHaveCreatedMessage(error)) task.createOutcomeUnknown = true;
-        if (item.cancelled() && !task.createOutcomeUnknown) this.remove(item);
+        else if (!task.createOutcomeUnknown) task.create = undefined;
+        if (task.recall() === RecallState.Pending && !task.createOutcomeUnknown) this.remove(item);
       }
       // A recall suppresses further edits, but a dispatched edit still owns its result.
       if (item.disposed || task.recall() === RecallState.Deleted || (item.cancelled() && task.patch !== submitted))
@@ -690,6 +1006,7 @@ export class MessageOutbox {
       if (!item.cancelled() && this.connection.connected()) this.schedule(item);
     } finally {
       task.inflight = undefined;
+      if (!item.disposed && !item.confirmed()) this.checkpoint(item);
       this.cleanUploads(item);
     }
   }
@@ -708,12 +1025,28 @@ export class MessageOutbox {
       return false;
     const response = this.connection.redactKnownRecalls(message);
     if (response.isDeleted) this.markRecalled(item, task);
+    else if (task.restoredAttachments && !item.confirmed() && submission.revision < task.intent().revision) {
+      // A later caption edit must retain the attachments already present on the server.
+      task.intent.update((intent) => ({
+        ...intent,
+        body: { ...intent.body, attachmentIds: response.attachments.map((a) => a.id) },
+      }));
+      task.ready = undefined;
+    }
     item.confirmed.set(task.recall() === RecallState.Deleted ? tombstone(response) : response);
     task.acknowledged.set(submission.revision);
     if (published) item.published.set(true);
     const failed = task.failedRevision();
     if (failed != null && failed <= submission.revision) task.failedRevision.set(undefined);
     if (!item.cancelled()) clearTimeout(task.timer);
+    if (!task.unfinished()) {
+      clearTimeout(task.expiry);
+      task.expiresAt = undefined;
+    }
+    if (task.record) {
+      if (!task.unfinished()) this.closeRecord(task, true);
+      else this.checkpoint(item);
+    }
     this.releaseIfUnused(item);
     return true;
   }
@@ -721,6 +1054,7 @@ export class MessageOutbox {
   private markRecalled(item: OutgoingMessage, task: Task) {
     if (task.recall() === RecallState.Deleted) return;
     clearTimeout(task.timer);
+    this.closeRecord(task, true);
     task.recall.set(RecallState.Deleted);
     task.patch = undefined;
     this.discardUnsentIntent(item, task);
@@ -731,6 +1065,7 @@ export class MessageOutbox {
   }
 
   private delete(item: OutgoingMessage): Promise<void> {
+    if (this.expire(item)) return Promise.resolve();
     const task = this.tasks.get(item)!;
     const message = item.confirmed();
     if (task.deletion) return task.deletion;
@@ -744,6 +1079,7 @@ export class MessageOutbox {
     )
       return Promise.resolve();
     if (this.groupChatWriteRestricted(item)) return this.rejectRecall(item);
+    this.closeRecord(task, true);
     const deletion = (async () => {
       try {
         await this.request(item, this.api.messages.delete({ chatId: item.chatId, messageId: message.id }));
@@ -778,13 +1114,18 @@ export class MessageOutbox {
   private async rejectRecall(item: OutgoingMessage) {
     const confirmed = item.confirmed()!;
     const task = this.tasks.get(item)!;
+    this.closeRecord(task, true);
     task.recall.set(RecallState.Refused);
     if (!task.unfinished()) this.remove(item);
     else task.retryable = false; // Only an explicit retry can submit the abandoned edit again.
     // A create acknowledged after cancellation may only exist in the queue.
     if (task.cancelledBeforePublication) this.connection.accept(confirmed);
+    await this.notice('messages.menu.notice.recallFailed');
+  }
+
+  private async notice(key: string) {
     const toast = await this.injector.get(ToastController).create({
-      message: this.injector.get(TranslocoService).translate('messages.menu.notice.recallFailed'),
+      message: this.injector.get(TranslocoService).translate(key),
       duration: 3000,
     });
     await toast.present();
@@ -793,7 +1134,7 @@ export class MessageOutbox {
   private schedule(item: OutgoingMessage) {
     const task = this.tasks.get(item)!;
     clearTimeout(task.timer);
-    if (item.disposed || !(item.cancelled() ? task.recallRetryable : task.retryable)) return;
+    if (item.disposed || localRecall(task) || !(item.cancelled() ? task.recallRetryable : task.retryable)) return;
     task.timer = setTimeout(() => void this.retry(item), task.reconnect ? 0 : task.retryDelay);
     task.reconnect = false;
     task.retryDelay = Math.min(task.retryDelay * 2, 30_000);
@@ -818,7 +1159,13 @@ export class MessageOutbox {
       if (item.disposed || item.published()) return;
       this.created(item, message, true);
       if (!item.cancelled()) this.connection.accept(message);
-    } catch {
+    } catch (error) {
+      if (
+        task.serverId &&
+        error instanceof RpcError &&
+        (error.code === RpcErrorCode.NotFound || error.code === RpcErrorCode.Gone)
+      )
+        this.remove(item);
       // Audio returns 404 during transcoding; retain its ACK and local playback for the next resync.
     } finally {
       task.checking = false;
@@ -828,7 +1175,7 @@ export class MessageOutbox {
   /** A confirmed create can leave the queue once history owns its range. */
   handoff(item: OutgoingMessage, olderCursor?: SnowflakeID): MessageResponse | undefined {
     const message = item.confirmed();
-    if (item.editId || item.cancelled() || !item.published() || !message) return;
+    if (item.editId || item.cancelled() || localRecall(this.tasks.get(item)!) || !item.published() || !message) return;
     if (olderCursor != null && message.id < olderCursor) {
       if (!this.needsSend(item)) this.remove(item);
       return;
@@ -857,10 +1204,15 @@ export class MessageOutbox {
           if (item.disposed) continue;
         }
       }
-      if (item.cancelled()) {
-        this.created(item, message, true);
-        void this.delete(item);
-      } else if (item.published() && !this.needsSend(item) && matchesBody(message, item.confirmed()!)) {
+      if (item.cancelled() && !task.create) void this.delete(item);
+      else if (item.cancelled() || (!item.confirmed() && task.record)) this.created(item, message, true);
+      if (
+        !localRecall(task) &&
+        !item.cancelled() &&
+        item.published() &&
+        !this.needsSend(item) &&
+        matchesBody(message, item.confirmed()!)
+      ) {
         this.remove(item);
       }
     }
@@ -919,9 +1271,12 @@ export class MessageOutbox {
     if (patch) patch.uploads = [];
   }
 
-  private remove(item: OutgoingMessage) {
+  private remove(item: OutgoingMessage, forget = true) {
     item.disposed = true;
     const task = this.tasks.get(item)!;
+    this.closeRecord(task, forget);
+    clearTimeout(task.expiry);
+    task.expiresAt = undefined;
     clearTimeout(task.timer);
     task.stopped.next();
     this.cleanUploads(item);
@@ -929,8 +1284,30 @@ export class MessageOutbox {
   }
 
   private clear() {
-    for (const item of this.pending()) this.remove(item);
+    for (const item of this.pending()) this.remove(item, false);
   }
+}
+
+function conflictingMessage(error: unknown): MessageResponse | undefined {
+  if (!(error instanceof RpcError) || error.code !== RpcErrorCode.Conflict) return;
+  const data = error.data;
+  if (
+    typeof data === 'object' &&
+    data != null &&
+    'code' in data &&
+    data.code === 'clientGeneratedIdConflict' &&
+    'existingMessage' in data
+  )
+    return encodeJsonIds(data.existingMessage, 'MessageResponse', rpcSchemas) as MessageResponse;
+  return;
+}
+
+function localRecall(task: Task) {
+  return task.recall() === RecallState.Saving || task.recall() === RecallState.SaveFailed;
+}
+
+function textFallback(body: SavedSubmission['body']) {
+  return body.attachmentIds?.length ? { ...body, attachmentIds: [] } : body;
 }
 
 function matchesBody(

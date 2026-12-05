@@ -85,7 +85,7 @@
           </button>
         }
         @if (item.upload; as upload) {
-          @if (upload.state().error) {
+          @if (showUploadFailures() && upload.state().error) {
             <app-upload-failure
               [upload]="upload"
               [retryDisabled]="retryDisabled()"
@@ -113,7 +113,7 @@
           <app-voice-player [src]="item.url" [dock]="dock()" />
         }
         @if (item.upload; as upload) {
-          @if (upload.state().error) {
+          @if (showUploadFailures() && upload.state().error) {
             <app-upload-failure
               [upload]="upload"
               [retryDisabled]="retryDisabled()"
@@ -196,7 +196,7 @@
           }
         </div>
         @if (item.upload; as upload) {
-          @if (upload.state().error) {
+          @if (showUploadFailures() && upload.state().error) {
             <app-upload-failure
               [upload]="upload"
               [retryDisabled]="retryDisabled()"
@@ -236,7 +236,7 @@
                 </div>
               }
               @if (item.upload; as upload) {
-                @if (upload.state().error) {
+                @if (showUploadFailures() && upload.state().error) {
                   <app-upload-failure
                     [upload]="upload"
                     [retryDisabled]="retryDisabled()"

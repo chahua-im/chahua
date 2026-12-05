@@ -387,6 +387,20 @@ export class ConversationPage implements OnDestroy {
     const target = this.editTarget();
     return target && ('delivery' in target ? untracked(target.message) : target);
   });
+  protected readonly editingPendingCreate = computed(() => {
+    const target = this.editTarget();
+    return !!target && 'delivery' in target && !target.editId && this.editing()?.id == null;
+  });
+  private readonly initialEditLinks = computed(() => {
+    const target = this.editTarget();
+    const choices = target && 'delivery' in target ? untracked(() => target.body.metadata?.linkPreviews) : undefined;
+    return (
+      choices ??
+      (this.editing()?.metadata?.linkPreviews ?? [])
+        .filter((preview) => preview.status === LinkPreviewStatus.disabled)
+        .map(({ url }) => ({ url, status: LinkPreviewInputStatus.disabled }))
+    );
+  });
   protected readonly editingUploads = computed(() => {
     const target = this.editTarget();
     return target && 'delivery' in target ? untracked(() => target.uploads) : [];
@@ -403,11 +417,7 @@ export class ConversationPage implements OnDestroy {
       return;
     this.editTarget.set(message);
     this.editText.set(this.editing()?.message ?? '');
-    this.editLinks.set(
-      (content.metadata?.linkPreviews ?? [])
-        .filter((p) => p.status === LinkPreviewStatus.disabled)
-        .map(({ url }) => ({ url, status: LinkPreviewInputStatus.disabled })),
-    );
+    this.editLinks.set([...this.initialEditLinks()]);
     this.linkPreviewOpen.set(false);
     void this.composer()?.setFocus();
   }
@@ -481,8 +491,8 @@ export class ConversationPage implements OnDestroy {
       draftLinkUrls(this.editText()).some(
         (url) =>
           disabled.has(url) !==
-          !!editing.metadata?.linkPreviews.some(
-            (preview) => preview.url === url && preview.status === LinkPreviewStatus.disabled,
+          this.initialEditLinks().some(
+            (preview) => preview.url === url && preview.status === LinkPreviewInputStatus.disabled,
           ),
       )
     );
@@ -1615,6 +1625,7 @@ export class ConversationPage implements OnDestroy {
       // A retained row must not retire confirmation before its replacement is accepted.
       if (this.conversation.provisional()) return;
       const messages = this.conversation.items();
+      this.outgoing(); // A restored local create may already be present in this window.
       untracked(() => this.outbox.release(messages));
     });
     effect(() => {
@@ -2848,20 +2859,27 @@ export class ConversationPage implements OnDestroy {
     }
   }
 
+  private savingDraft?: {
+    entry: ConversationEntry;
+    text: string;
+    replyTo?: SnowflakeID;
+    links: readonly LinkPreviewInput[];
+  };
+
   protected async sendMessage(composition: Composition = { messageType: MessageType.text, attachmentIds: [] }) {
     if (this.groupChatWriteDisabled() || this.speakingRestriction()) return;
     const target = this.editTarget();
     if (
       composition.messageType === MessageType.text &&
-      (this.draftUrls().length || this.editing()?.metadata?.linkPreviews.length)
+      (this.draftUrls().length || this.initialEditLinks().length || this.editing()?.metadata?.linkPreviews.length)
     ) {
       const choices = [...this.linkPreviewChoices()];
       if (target) {
         for (const url of this.draftUrls()) {
           if (
             !choices.some((choice) => choice.url === url) &&
-            this.editing()?.metadata?.linkPreviews.some(
-              (preview) => preview.url === url && preview.status === LinkPreviewStatus.disabled,
+            this.initialEditLinks().some(
+              (preview) => preview.url === url && preview.status === LinkPreviewInputStatus.disabled,
             )
           )
             choices.push({ url, status: LinkPreviewInputStatus.enabled });
@@ -2885,6 +2903,12 @@ export class ConversationPage implements OnDestroy {
         };
       }
     }
+    if (target && 'delivery' in target && this.editingPendingCreate()) {
+      // A create may have been acknowledged with server attachments while its caption editor was open.
+      const confirmed = target.confirmed();
+      if (confirmed)
+        composition = { ...composition, attachmentIds: confirmed.attachments.map((attachment) => attachment.id) };
+    }
     if (!text && !composition.attachmentIds.length && !composition.uploads?.length && !composition.sticker) return;
     if (target) {
       const item =
@@ -2894,6 +2918,22 @@ export class ConversationPage implements OnDestroy {
       this.cancelEdit();
       return item.operation;
     }
+    const entry = this.entryKey();
+    const draft = this.draft();
+    const links = this.draftLinks();
+    const replyTo = this.replyTo()?.id ?? this.savedReplyId();
+    const owner = this.session.user()?.uid;
+    const saving = this.savingDraft;
+    if (
+      composition.messageType === MessageType.text &&
+      saving?.entry === entry &&
+      saving.text === draft &&
+      saving.replyTo === replyTo &&
+      saving.links === links &&
+      !composition.uploads?.length &&
+      !composition.attachmentIds.length
+    )
+      return;
     const item = this.outbox.enqueue(
       this.id(),
       this.threadId(),
@@ -2903,6 +2943,28 @@ export class ConversationPage implements OnDestroy {
       this.replyTo()?.id ?? this.savedReplyId(),
       this.savedReplyDeleted(),
     );
+    if (item.saved) {
+      const submission = { entry, text: draft, links, replyTo };
+      if (composition.messageType === MessageType.text) this.savingDraft = submission;
+      const saved = await item.saved;
+      if (this.savingDraft === submission) this.savingDraft = undefined;
+      if (!saved || owner !== this.session.user()?.uid) return;
+      if (this.destroyRef.destroyed || entry !== this.entryKey()) {
+        // Leaving saves the composer while the enqueue transaction can still be pending.
+        const stored = this.drafts.get(entry.chatId, entry.threadId);
+        if (
+          composition.messageType === MessageType.text &&
+          stored?.text === draft &&
+          stored.replyTo === (replyTo == null ? undefined : decodeId(replyTo)) &&
+          JSON.stringify(stored.linkPreviews ?? []) === JSON.stringify(links)
+        )
+          this.drafts.clear(entry.chatId, entry.threadId);
+        return;
+      }
+      if (composition.messageType === MessageType.text && (draft !== this.draft() || links !== this.draftLinks()))
+        return;
+      if (replyTo !== (this.replyTo()?.id ?? this.savedReplyId())) return;
+    }
     if (composition.messageType === MessageType.text) {
       this.draft.set('');
       this.draftLinks.set([]);

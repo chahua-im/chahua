@@ -15,7 +15,7 @@ describe('AppUpdates', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: SwUpdate, useValue: worker },
-        { provide: MessageOutbox, useValue: { hasUnfinishedChanges: () => false } },
+        { provide: MessageOutbox, useValue: { hasVolatileChanges: () => false } },
         { provide: APP_UPDATES_ENABLED, useValue: true },
       ],
     });
@@ -178,7 +178,9 @@ describe('AppUpdates', () => {
     vi.stubGlobal('window', { location: { reload } });
     const present = vi.fn();
     const create = vi.fn().mockResolvedValue({ present, onDidDismiss: async () => ({ role: 'cancel' }) });
-    TestBed.overrideProvider(MessageOutbox, { useValue: { hasUnfinishedChanges: () => true } });
+    TestBed.overrideProvider(MessageOutbox, {
+      useValue: { hasVolatileChanges: () => true, reloadAfterConfirmation: reload },
+    });
     TestBed.configureTestingModule({ providers: [{ provide: AlertController, useValue: { create } }] });
     const service = TestBed.inject(AppUpdates);
     await service.reload();
