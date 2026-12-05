@@ -3,7 +3,7 @@ import { vi } from 'vitest';
 import { provideChahuaBaseUrl } from '../../generated/endpoints/chahua.base-url';
 import { RpcErrorCode, RpcTransportError } from './rpc-error';
 import { RpcTestPeer, provideRpcTesting } from './rpc-testing';
-import { RpcConnectionState, RpcTransport } from './rpc-transport';
+import { RpcConnectionFailure, RpcConnectionState, RpcTransport } from './rpc-transport';
 
 const OPEN_RESULT = { protocolVersion: 1, authenticated: true as const, uid: 1, clientId: 'fixture-client' };
 
@@ -77,6 +77,119 @@ describe('RpcTransport', () => {
     peer.verify();
   });
 
+  it('verifies a browser offline hint with a single fresh heartbeat on the authenticated socket', () => {
+    const browser = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const { transport, peer } = configure(false);
+    openAuthenticated(transport, peer);
+    peer.expect('session.setAppState').flush(null);
+    vi.advanceTimersByTime(10_000);
+    const earlierPing = peer.expect('session.ping');
+    browser.mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    expect(transport.checkingConnection()).toBe(true);
+    peer.expectNone('session.ping');
+    earlierPing.flush(null);
+    expect(transport.checkingConnection()).toBe(true);
+    const probe = peer.expect('session.ping');
+    window.dispatchEvent(new Event('offline'));
+    peer.expectNone('session.ping');
+    probe.flush(null);
+    expect(transport.checkingConnection()).toBe(false);
+    expect(transport.browserOnline()).toBe(false);
+    expect(transport.state()).toBe(RpcConnectionState.Authenticated);
+    window.dispatchEvent(new Event('offline'));
+    peer.verify();
+  });
+
+  it('accepts only round trips sent since the latest offline hint, including business errors', () => {
+    const browser = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const { transport, peer } = configure(false);
+    openAuthenticated(transport, peer);
+    peer.expect('session.setAppState').flush(null);
+    browser.mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    const firstCheck = peer.expect('session.ping');
+    transport.call('messages.list').subscribe();
+    const read = peer.expect('messages.list');
+    browser.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    browser.mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    read.flush({});
+    expect(transport.checkingConnection()).toBe(true);
+    firstCheck.flush(null);
+    const nextCheck = peer.expect('session.ping');
+    expect(transport.checkingConnection()).toBe(true);
+    const failed = vi.fn();
+    transport.call('messages.list').subscribe({ error: failed });
+    peer.expect('messages.list').error(RpcErrorCode.Forbidden);
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ code: RpcErrorCode.Forbidden }));
+    expect(transport.checkingConnection()).toBe(false);
+    nextCheck.flush(null);
+    peer.verify();
+  });
+
+  it('reconnects a half-open socket on timeout and authenticates despite a persistent offline hint', () => {
+    const browser = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const { transport, peer } = configure(false);
+    openAuthenticated(transport, peer);
+    peer.expect('session.setAppState').flush(null);
+    browser.mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    const unanswered = peer.expect('session.ping');
+    vi.advanceTimersByTime(30_000);
+    expect(transport.state()).toBe(RpcConnectionState.Reconnecting);
+    expect(transport.checkingConnection()).toBe(false);
+    vi.advanceTimersByTime(1_000);
+    peer.open();
+    peer.expect('session.open').flush(OPEN_RESULT);
+    unanswered.flush(null);
+    expect(transport.state()).toBe(RpcConnectionState.Authenticated);
+    expect(transport.browserOnline()).toBe(false);
+    expect(transport.checkingConnection()).toBe(false);
+    peer.expect('session.setAppState').flush(null);
+    peer.verify();
+  });
+
+  it('wakes an existing reconnect once on a browser online transition and waits for authentication', () => {
+    const browser = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const { transport, peer } = configure();
+    openAuthenticated(transport, peer);
+    peer.disconnect();
+    const closed = peer.latest;
+    browser.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    const opening = peer.latest;
+    expect(opening).not.toBe(closed);
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(1_000);
+    expect(peer.latest).toBe(opening);
+    expect(transport.state()).toBe(RpcConnectionState.Reconnecting);
+    peer.open();
+    peer.expect('session.open').flush(OPEN_RESULT);
+    expect(transport.state()).toBe(RpcConnectionState.Authenticated);
+    peer.verify();
+  });
+
+  it('cancels a pending reconnect when its state subscriber immediately switches accounts', () => {
+    const browser = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const { transport, peer } = configure();
+    openAuthenticated(transport, peer);
+    transport.state$.subscribe((state) => {
+      if (state === RpcConnectionState.Reconnecting) transport.open({ token: 'other', appVersion: 'test' }).subscribe();
+    });
+    peer.disconnect();
+    const replacement = peer.latest;
+    browser.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(1_000);
+    expect(peer.latest).toBe(replacement);
+    peer.open();
+    peer.expect('session.open').flush({ ...OPEN_RESULT, uid: 2 });
+    expect(transport.authenticatedUid()).toBe(2);
+    peer.verify();
+  });
+
   it('reconnects through the normal backoff path', () => {
     const { transport, peer } = configure();
     openAuthenticated(transport, peer);
@@ -136,6 +249,36 @@ describe('RpcTransport', () => {
     expect(late).not.toHaveBeenCalled();
     peer.verify();
   });
+
+  it.each(['version mismatch', 'unsupported parameters', 'unknown method', 'invalid result'])(
+    'stops reconnect on %s until the user reloads',
+    (reason) => {
+      const { transport, peer } = configure();
+      openAuthenticated(transport, peer);
+      peer.disconnect();
+      vi.advanceTimersByTime(1000);
+      peer.open();
+      const open = peer.expect('session.open');
+      if (reason === 'version mismatch') open.flush({ ...OPEN_RESULT, protocolVersion: 2 });
+      else if (reason === 'invalid result') open.flush(null);
+      else open.error(reason === 'unsupported parameters' ? RpcErrorCode.InvalidParams : RpcErrorCode.MethodNotFound);
+      const stopped = peer.latest;
+      transport.reconnect();
+      vi.advanceTimersByTime(120_000);
+      expect(transport.failure()).toBe(
+        reason === 'version mismatch'
+          ? RpcConnectionFailure.Incompatible
+          : reason === 'invalid result'
+            ? RpcConnectionFailure.Failed
+            : RpcConnectionFailure.HandshakeRejected,
+      );
+      expect(transport.state()).toBe(RpcConnectionState.Closed);
+      expect(peer.latest).toBe(stopped);
+      transport.close();
+      expect(transport.failure()).toBeUndefined();
+      peer.verify();
+    },
+  );
 
   it('fails a correlated malformed response and closes rather than leaving it pending', () => {
     const { transport, peer } = configure();

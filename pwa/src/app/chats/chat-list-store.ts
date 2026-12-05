@@ -43,7 +43,23 @@ export enum ChatListError {
   More,
   Row,
 }
+/** A cancelled read leaves the reconnect refresh pending until a current head read settles. */
+class ListRecovery {
+  private hasSnapshot = false;
+  readonly pending = signal(false);
+
+  mark() {
+    this.pending.set(this.hasSnapshot);
+  }
+
+  settle(success: boolean) {
+    if (success) this.hasSnapshot = true;
+    this.pending.set(false);
+  }
+}
+
 export interface ChatQuery {
+  readonly recovering: Signal<boolean>;
   readonly items: Signal<ChatListItem[]>;
   readonly loading: Signal<boolean>;
   readonly error: Signal<ChatListError | undefined>;
@@ -62,6 +78,7 @@ enum ListFetch {
   More,
 }
 interface QueryState {
+  recovery: ListRecovery;
   archived: boolean;
   showMembershipMessages: boolean;
   ids: WritableSignal<SnowflakeID[]>;
@@ -94,6 +111,7 @@ type QueryRequest = { cancel: Subject<void>; promise: Promise<void> };
 function createThreadQuery(archived: boolean) {
   return {
     archived,
+    recovery: new ListRecovery(),
     ids: signal<SnowflakeID[]>([]),
     cursor: signal<string | undefined>(undefined),
     loading: signal(false),
@@ -180,12 +198,23 @@ export class ChatListStore {
 
   constructor() {
     for (const archived of [false, true]) this.queries.set(archived, this.createQuery(archived));
+    let authenticated = this.realtime.connected();
     this.realtime.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
+      const reconnect = reason === ResyncReason.Connected && authenticated;
+      if (reason === ResyncReason.Connected) authenticated = true;
+      if (reconnect) {
+        for (const { state } of this.queries.values()) state.recovery.mark();
+        this.activeThreads.state.recovery.mark();
+        this.archivedThreads.state.recovery.mark();
+        this.activeRequests.recovery.mark();
+        this.historicalRequests.recovery.mark();
+      }
       // Request history archiving has no cross-device event, so keep its calibration.
       void this.invalidateRequests();
       if (reason === ResyncReason.Foreground && this.realtime.connected()) return;
       this.membershipStates.clear();
       void this.invalidateThreads();
+      if (reconnect) this.refreshChats();
     });
     const visible = () => {
       this.watchVisible.set(!document.hidden);
@@ -224,18 +253,6 @@ export class ChatListStore {
     effect(() => {
       const show = this.session.user()?.showMembershipMessages ?? true;
       untracked(() => this.syncChatSettings(show));
-    });
-    // Live events keep a foregrounded list current; only a dropped socket can have missed rows.
-    let wasConnected = this.realtime.connected();
-    let dropped = false;
-    effect(() => {
-      const connected = this.realtime.connected();
-      if (!connected && wasConnected) dropped = true;
-      if (connected && dropped) {
-        dropped = false;
-        untracked(() => this.refreshChats());
-      }
-      wasConnected = connected;
     });
     this.chatInfo.changes$.pipe(takeUntilDestroyed()).subscribe(({ kind, chatId, threadId }) => {
       if (kind === ChatChangeKind.MembershipMessagePolicy) {
@@ -393,6 +410,7 @@ export class ChatListStore {
     const state: QueryState = {
       archived,
       showMembershipMessages: this.session.user()?.showMembershipMessages ?? true,
+      recovery: new ListRecovery(),
       ids: signal([]),
       cursor: signal(undefined),
       loading: signal(false),
@@ -422,6 +440,7 @@ export class ChatListStore {
           .filter((chat) => chat.archived === archived)
           .sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '')),
       ),
+      recovering: computed(() => state.loading() && state.recovery.pending()),
       loading: state.loading.asReadonly(),
       ...errors,
       hasMore: computed(() => !state.dirty() && !!state.cursor()),
@@ -507,8 +526,9 @@ export class ChatListStore {
         while (true) {
           const recentVersion = query.recentVersion;
           if (mode === ListFetch.Load) {
-            if (!(await this.readFromHead(query, generation))) return;
+            if (!(await this.readFromHead(query, generation)) || generation !== query.generation) return;
             query.dirty.set(false);
+            query.recovery.settle(true);
             this.flushRows(query);
           } else if (mode === ListFetch.Recent) {
             if (!(await this.readRecent(query, generation))) return;
@@ -533,6 +553,7 @@ export class ChatListStore {
             if (!this.syncChatSettings()) this.invalidateQuery(query);
             return;
           }
+          if (mode === ListFetch.Load) query.recovery.settle(false);
           query.listError.set(
             mode === ListFetch.Load
               ? ChatListError.Load
@@ -1028,6 +1049,7 @@ export class ChatListStore {
   }
 
   private requestCache(archived: boolean) {
+    const recovery = new ListRecovery();
     const { value, ...query } = activeQuery<FriendRequestHistoryEntry[]>(
       this.destroyRef,
       async (cancel) => {
@@ -1035,8 +1057,9 @@ export class ChatListStore {
         return page.requests;
       },
       [],
+      (success) => recovery.settle(success),
     );
-    return { ...query, items: value };
+    return { ...query, items: value, recovery, recovering: computed(() => query.loading() && recovery.pending()) };
   }
 
   private threadCache(archived: boolean) {
@@ -1052,6 +1075,7 @@ export class ChatListStore {
             return thread?.archived === archived ? [thread] : [];
           }),
         ),
+        recovering: computed(() => state.loading() && state.recovery.pending()),
         loading: state.loading.asReadonly(),
         ...errors,
         hasMore: computed(() => !!state.cursor()),
@@ -1232,6 +1256,7 @@ export class ChatListStore {
             current.cursor.set(page.nextCursor);
             if (!before && page.threads.length) current.headBoundary = Date.parse(page.threads[0].lastReplyAt);
             if (!headOnly) current.loadedThrough.set(page.nextCursor ? Date.parse(page.nextCursor) : -Infinity);
+            if (!before) current.recovery.settle(true);
             current.dirty = false;
             current.headOnly = false;
             this.flushThreadReads(current);
@@ -1241,6 +1266,7 @@ export class ChatListStore {
         } catch {
           if (this.destroyRef.destroyed || current.request !== operation) return;
           if (version === current.version) {
+            if (!before) current.recovery.settle(false);
             current.listError.set(before ? ChatListError.More : headOnly ? ChatListError.Recent : ChatListError.Load);
             return;
           }

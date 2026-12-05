@@ -7,6 +7,7 @@
         @if (splitPaneVisible()) {
           <app-chat-list
             [sidebar]="true"
+            [conversationOpen]="conversationOpen()"
             [selection]="sidebarSelection()"
             (openList)="sidebarSelection.set($event)"></app-chat-list>
         }

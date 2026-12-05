@@ -13,9 +13,10 @@ import {
   type ServerWsMessage,
 } from '../../generated/models';
 import { Connection } from '../api/connection';
+import { ToastController } from '@ionic/angular';
 import { RpcErrorCode } from '../api/rpc-error';
 import { provideRpcTesting, RpcTestPeer } from '../api/rpc-testing';
-import { RpcTransport } from '../api/rpc-transport';
+import { RpcConnectionFailure, RpcTransport } from '../api/rpc-transport';
 import { decodeId, encodeId, type SnowflakeID } from '../api/snowflake-id';
 import { mockRealtime, testChat, testMessage, testUser, wireMessage } from '../api/testing';
 import { ChatStore } from '../chats/chat-store';
@@ -38,6 +39,7 @@ describe('MessageOutbox', () => {
   let live: Subject<MessageResponse>;
   let resync: Subject<void>;
   let events: Subject<ServerWsMessage>;
+  let realtime: ReturnType<typeof mockRealtime>;
   let session: { user: WritableSignal<typeof testUser | undefined> };
 
   beforeEach(() => {
@@ -45,10 +47,11 @@ describe('MessageOutbox', () => {
     live = new Subject();
     resync = new Subject();
     session = { user: signal<typeof testUser | undefined>(testUser) };
+    realtime = mockRealtime({ messages$: live, resync$: resync, events$: events });
     TestBed.configureTestingModule({
       providers: [
         ...provideRpcTesting(),
-        { provide: Connection, useValue: mockRealtime({ messages$: live, resync$: resync, events$: events }) },
+        { provide: Connection, useValue: realtime },
         { provide: SessionStore, useValue: session },
       ],
     });
@@ -427,7 +430,7 @@ describe('MessageOutbox', () => {
     expect(item.message().attachments[0].url).toBe(media.item.url);
   });
 
-  it('retries selected failed uploads and sends after all uploads are ready', async () => {
+  it('retries the whole failed create and sends after all uploads are ready', async () => {
     const first = upload();
     const second = upload();
     first.item.retryable = second.item.retryable = false;
@@ -445,8 +448,7 @@ describe('MessageOutbox', () => {
       second.state.update((state) => ({ ...state, id, status: UploadStatus.Ready }));
       return id;
     });
-    await outbox.retryUpload(item, first.item);
-    const retry = outbox.retryUpload(item, second.item);
+    const retry = outbox.retryFromBubble(item);
     (await peer.expectAsync('messages.send', (params) => (params['attachmentIds'] as unknown[]).length === 2)).flush(
       accepted(item),
     );
@@ -454,7 +456,7 @@ describe('MessageOutbox', () => {
   });
 
   it.each([MessageType.file, MessageType.audio, MessageType.text])(
-    'removes an empty local %s row after its only failed upload',
+    'keeps a failed %s attachment until the whole create is cancelled',
     async (messageType) => {
       const media = upload();
       const item = outbox.enqueue(testChat.id, undefined, '', {
@@ -465,6 +467,8 @@ describe('MessageOutbox', () => {
       media.finish(undefined);
       await item.operation;
       outbox.removeUpload(item, media.item);
+      expect(item.uploads).toEqual([media.item]);
+      await outbox.cancel(item);
       expect(outbox.items()).not.toContain(item);
       peer.expectNone('messages.send');
     },
@@ -587,14 +591,17 @@ describe('MessageOutbox', () => {
     await first.operation;
   });
 
-  it('edits before a create starts and disposes unfinished uploads without a patch', async () => {
+  it('edits the caption before a create starts and retains its attachment without a patch', async () => {
     const media = upload();
     const item = outbox.enqueue(testChat.id, undefined, 'old', { ...text, uploads: [media.item] });
     outbox.edit(item, 'new', text);
+    expect(item.uploads).toEqual([media.item]);
+    media.finish(encodeId('7'));
     await vi.waitFor(() =>
       peer.expect('messages.send', (params) => params['message'] === 'new').flush(accepted(item, 0, 'new')),
     );
     await item.operation;
+    outbox.release([item.confirmed()!]);
     expect(media.dispose).toHaveBeenCalledOnce();
     peer.expectNone('messages.edit');
   });
@@ -649,12 +656,12 @@ describe('MessageOutbox', () => {
     expect(outbox.items()).toEqual([]);
   });
 
-  it('retains removed uploads referenced by an uncertain create until acknowledgement', async () => {
+  it('retains original uploads referenced by an uncertain create until acknowledgement', async () => {
     const media = upload();
     const item = outbox.enqueue(testChat.id, undefined, 'photo', { ...text, uploads: [media.item] });
     media.finish(encodeId('7'));
     const request = await vi.waitFor(() => peer.expect('messages.send'));
-    outbox.edit(item, 'text only', text);
+    outbox.edit(item, 'new caption', text);
     request.error(RpcErrorCode.Unavailable);
     await item.operation;
     expect(media.dispose).not.toHaveBeenCalled();
@@ -664,10 +671,11 @@ describe('MessageOutbox', () => {
       .flush(accepted(item));
     await vi.waitFor(() =>
       peer
-        .expect('messages.edit', (params) => (params['attachmentIds'] as unknown[]).length === 0)
-        .flush({ ...accepted(item), message: 'text only', isEdited: true }),
+        .expect('messages.edit', (params) => (params['attachmentIds'] as unknown[]).includes('7'))
+        .flush({ ...accepted(item), message: 'new caption', isEdited: true }),
     );
     await retry;
+    outbox.release([item.confirmed()!]);
     expect(media.dispose).toHaveBeenCalledOnce();
   });
 
@@ -696,15 +704,37 @@ describe('MessageOutbox', () => {
     expect(item.cancelled()).toBe(true);
   });
 
+  it.each([
+    [true, RpcErrorCode.Forbidden],
+    [false, RpcErrorCode.Forbidden],
+    [true, RpcErrorCode.Overloaded],
+    [false, RpcErrorCode.Overloaded],
+  ] as const)(
+    'discards a definitively rejected create without a reload warning (cancel first: %s, code: %s)',
+    async (cancelFirst, code) => {
+      const item = outbox.enqueue(testChat.id, undefined, 'denied', text);
+      const request = peer.expect('messages.send');
+      if (cancelFirst) await outbox.cancel(item);
+      request.error(code);
+      await item.operation;
+      if (!cancelFirst) await outbox.cancel(item);
+      expect(outbox.items()).not.toContain(item);
+      expect(outbox.hasUnfinishedChanges()).toBe(false);
+      peer.expectNone('messages.delete');
+    },
+  );
+
   it('discovers an unknown cancelled create from a normal range', async () => {
     const item = outbox.enqueue(testChat.id, undefined, 'unknown', text);
     const request = peer.expect('messages.send');
     await outbox.cancel(item);
     request.error(RpcErrorCode.Internal);
     await item.operation;
+    expect(outbox.hasUnfinishedChanges()).toBe(true);
     const created = { ...testMessage, sender: item.message().sender, clientGeneratedId: item.clientGeneratedId };
     outbox.release([created]);
     peer.expect('messages.delete').flush(null);
+    await vi.waitFor(() => expect(outbox.hasUnfinishedChanges()).toBe(false));
     expect(item.cancelled()).toBe(true);
   });
 
@@ -780,6 +810,63 @@ describe('MessageOutbox', () => {
     expect(item.delivery()).toBe(MessageDelivery.Sent);
   });
 
+  it('parks manual retry while disconnected and resends the original body once on authentication', async () => {
+    vi.useFakeTimers();
+    const item = outbox.enqueue(testChat.id, undefined, 'retry after reconnect', text);
+    const request = peer.expect('messages.send');
+    realtime.connected.set(false);
+    peer.disconnect();
+    await item.operation;
+    request.flush(accepted(item));
+    expect(item.delivery()).toBe(MessageDelivery.Failed);
+    await outbox.retry(item);
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(item.delivery()).toBe(MessageDelivery.Sending);
+    expect(item.operation).toBeUndefined();
+    peer.expectNone('messages.send');
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    peer.authenticate();
+    realtime.connected.set(true);
+    resync.next();
+    resync.next();
+    peer.expect('messages.send', request.params).flush(accepted(item));
+    await item.operation;
+    expect(item.delivery()).toBe(MessageDelivery.Sent);
+    peer.expectNone('messages.send');
+  });
+
+  it('marks a retained confirmed message as unfinished when edited after reconnect has stopped', async () => {
+    const item = outbox.enqueue(testChat.id, undefined, 'original', text);
+    peer.expect('messages.send').flush(accepted(item, 0, 'original'));
+    await item.operation;
+    realtime.connected.set(false);
+    realtime.failure.set(RpcConnectionFailure.Incompatible);
+    TestBed.tick();
+    expect(outbox.hasUnfinishedChanges()).toBe(false);
+    outbox.edit(item, 'local edit', text);
+    expect(outbox.hasUnfinishedChanges()).toBe(true);
+    expect(item.confirmed()?.message).toBe('original');
+    expect(item.message().message).toBe('local edit');
+    peer.expectNone('messages.edit');
+    expect(item.delivery()).toBe(MessageDelivery.Failed);
+  });
+
+  it('ends queued clocks when automatic reconnect stops and preserves confirmed messages', async () => {
+    const confirmed = outbox.enqueue(testChat.id, undefined, 'sent', text);
+    peer.expect('messages.send').flush(accepted(confirmed));
+    await confirmed.operation;
+    realtime.connected.set(false);
+    const first = outbox.enqueue(testChat.id, undefined, 'queued one', text);
+    const second = outbox.enqueue(testChat.id, undefined, 'queued two', text);
+    realtime.failure.set(RpcConnectionFailure.Incompatible);
+    TestBed.tick();
+    await outbox.retry(first);
+    expect([first.delivery(), second.delivery()]).toEqual([MessageDelivery.Failed, MessageDelivery.Failed]);
+    expect(confirmed.delivery()).toBe(MessageDelivery.Sent);
+    peer.expectNone('messages.send');
+  });
+
   it('recovers a disconnected send on resync without an online browser event', async () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     const item = outbox.enqueue(testChat.id, undefined, 'disconnected', text);
@@ -795,8 +882,12 @@ describe('MessageOutbox', () => {
     expect(item.delivery()).toBe(MessageDelivery.Sent);
   });
 
-  it('retries transient deletes but stops automatic attempts after a permanent rejection', async () => {
+  it('retries transient deletes and releases reload protection after a definitive refusal', async () => {
     vi.useFakeTimers();
+    const present = vi.fn();
+    vi.spyOn(TestBed.inject(ToastController), 'create').mockResolvedValue({
+      present,
+    } as unknown as HTMLIonToastElement);
     const item = outbox.enqueue(testChat.id, undefined, 'cancel', text);
     peer.expect('messages.send').flush(accepted(item));
     await item.operation;
@@ -807,6 +898,188 @@ describe('MessageOutbox', () => {
     peer.expect('messages.delete').error(RpcErrorCode.Forbidden);
     await vi.advanceTimersByTimeAsync(60_000);
     peer.expectNone('messages.delete');
+    expect(outbox.hasUnfinishedChanges()).toBe(false);
+    expect(outbox.items()).not.toContain(item);
+    expect(present).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])(
+    'keeps a confirmed recall final across an edit reply (recall first: %s)',
+    async (recallFirst) => {
+      const item = outbox.enqueueEdit(testMessage, undefined, 'edit', text);
+      const patch = peer.expect('messages.edit');
+      const recall = outbox.cancel(item);
+      const deletion = peer.expect('messages.delete');
+      if (recallFirst) {
+        deletion.flush(null);
+        await recall;
+      }
+      patch.flush({ ...wireMessage, message: 'edit', isEdited: true });
+      await item.operation;
+      if (!recallFirst) {
+        deletion.flush(null);
+        await recall;
+      }
+      events.next({ type: ServerWsMessageType.messageUpdated, payload: { ...testMessage, message: 'edit' } });
+      expect(item.cancelled()).toBe(true);
+      expect(item.confirmed()).toMatchObject({ isDeleted: true, message: undefined });
+      expect(outbox.hasUnfinishedChanges()).toBe(false);
+      peer.expectNone('messages.edit');
+      peer.expectNone('messages.delete');
+    },
+  );
+
+  it.each([false, true])(
+    'retains only the dispatched edit for manual retry after both refusals (recall first: %s)',
+    async (recallFirst) => {
+      const present = vi.fn();
+      vi.spyOn(TestBed.inject(ToastController), 'create').mockResolvedValue({
+        present,
+      } as unknown as HTMLIonToastElement);
+      const item = outbox.enqueueEdit(testMessage, undefined, 'dispatched', text);
+      const patch = peer.expect('messages.edit');
+      outbox.edit(item, 'never dispatched', text);
+      const recall = outbox.cancel(item);
+      const deletion = peer.expect('messages.delete');
+      if (recallFirst) {
+        deletion.error(RpcErrorCode.Forbidden);
+        await recall;
+      }
+      patch.error(RpcErrorCode.Forbidden);
+      await item.operation;
+      if (!recallFirst) {
+        deletion.error(RpcErrorCode.Forbidden);
+        await recall;
+      }
+      leaveConversation();
+      resync.next();
+      outbox.retainConversation(testChat.id);
+      expect(item.message().message).toBe(testMessage.message);
+      expect(item.delivery()).toBe(MessageDelivery.Failed);
+      expect(outbox.hasUnfinishedChanges()).toBe(true);
+      expect(present).toHaveBeenCalledOnce();
+      peer.expectNone('messages.edit');
+      const retry = outbox.retry(item);
+      peer.expect('messages.edit', patch.params).flush({ ...wireMessage, message: 'dispatched', isEdited: true });
+      await retry;
+      expect(item.message().message).toBe('dispatched');
+      expect(outbox.hasUnfinishedChanges()).toBe(false);
+      peer.expectNone('messages.delete');
+    },
+  );
+
+  it('discards a queued edit after an older edit was refused and leaves no work after recall refusal', async () => {
+    const present = vi.fn();
+    vi.spyOn(TestBed.inject(ToastController), 'create').mockResolvedValue({
+      present,
+    } as unknown as HTMLIonToastElement);
+    const item = outbox.enqueueEdit(testMessage, undefined, 'refused', text);
+    const patch = peer.expect('messages.edit');
+    const media = upload();
+    outbox.edit(item, 'waiting for upload', { ...text, uploads: [media.item] });
+    patch.error(RpcErrorCode.Forbidden);
+    await vi.waitFor(() => expect(media.item.retry).toHaveBeenCalledOnce());
+    const recall = outbox.cancel(item);
+    peer.expect('messages.delete').error(RpcErrorCode.Forbidden);
+    await recall;
+    media.finish(encodeId('7'));
+    await item.operation;
+    expect(item.message().message).toBe(testMessage.message);
+    expect(outbox.hasUnfinishedChanges()).toBe(false);
+    expect(media.dispose).toHaveBeenCalledOnce();
+    resync.next();
+    peer.expectNone('messages.edit');
+  });
+
+  it('can recall the restored message again while its refusal toast is opening', async () => {
+    let presented!: () => void;
+    const present = vi.fn(() => new Promise<void>((resolve) => (presented = resolve)));
+    vi.spyOn(TestBed.inject(ToastController), 'create').mockResolvedValue({
+      present,
+    } as unknown as HTMLIonToastElement);
+    const item = outbox.enqueueEdit(testMessage, undefined, 'edit', text);
+    const patch = peer.expect('messages.edit');
+    const first = outbox.cancel(item);
+    peer.expect('messages.delete').error(RpcErrorCode.Forbidden);
+    await vi.waitFor(() => expect(present).toHaveBeenCalledOnce());
+    const second = outbox.cancel(item);
+    const deletion = peer.expect('messages.delete');
+    presented();
+    await first;
+    resync.next();
+    peer.expectNone('messages.delete');
+    deletion.flush(null);
+    await second;
+    patch.flush({ ...wireMessage, message: 'edit' });
+    await item.operation;
+    expect(item.confirmed()?.isDeleted).toBe(true);
+    expect(outbox.hasUnfinishedChanges()).toBe(false);
+  });
+
+  it('recovers an edit from history after losing both replies, leaving the chat and reconnecting', async () => {
+    const present = vi.fn();
+    vi.spyOn(TestBed.inject(ToastController), 'create').mockResolvedValue({
+      present,
+    } as unknown as HTMLIonToastElement);
+    const item = outbox.enqueueEdit(testMessage, undefined, 'dispatched', text);
+    const patch = peer.expect('messages.edit');
+    const recall = outbox.cancel(item);
+    const deletion = peer.expect('messages.delete');
+    leaveConversation();
+    realtime.connected.set(false);
+    peer.disconnect();
+    await Promise.all([item.operation, recall]);
+    patch.flush({ ...wireMessage, message: 'dispatched' });
+    deletion.flush(null);
+    expect(outbox.hasUnfinishedChanges()).toBe(true);
+    expect(item.cancelled()).toBe(true);
+    peer.authenticate();
+    realtime.connected.set(true);
+    resync.next();
+    peer.expect('messages.delete').error(RpcErrorCode.Forbidden);
+    await vi.waitFor(() => expect(present).toHaveBeenCalledOnce());
+    resync.next();
+    peer.expectNone('messages.edit');
+    expect(item.delivery()).toBe(MessageDelivery.Failed);
+    outbox.retainConversation(testChat.id);
+    outbox.release([{ ...testMessage, message: 'dispatched', isEdited: true }]);
+    expect(item.confirmed()?.message).toBe('dispatched');
+    expect(outbox.hasUnfinishedChanges()).toBe(false);
+    peer.expectNone('messages.edit');
+    peer.expectNone('messages.delete');
+  });
+
+  it('restores the confirmed create when its acknowledgement arrives after cancel and recall is refused', async () => {
+    const accept = vi.spyOn(realtime, 'accept');
+    const present = vi.fn();
+    vi.spyOn(TestBed.inject(ToastController), 'create').mockResolvedValue({
+      present,
+    } as unknown as HTMLIonToastElement);
+    const item = outbox.enqueue(testChat.id, undefined, 'real text', text);
+    const create = peer.expect('messages.send');
+    await outbox.cancel(item);
+    create.flush(accepted(item, 0, 'real text'));
+    (await peer.expectAsync('messages.delete')).error(RpcErrorCode.Forbidden, 'restricted', {
+      reason: 'groupChatWriteRestricted',
+    });
+    await vi.waitFor(() => expect(present).toHaveBeenCalledOnce());
+    expect(accept).toHaveBeenCalledWith(expect.objectContaining({ message: 'real text' }));
+    expect(outbox.items()).not.toContain(item);
+    expect(outbox.hasUnfinishedChanges()).toBe(false);
+  });
+
+  it('retains an ambiguous create across a later admission refusal until its recall is confirmed', async () => {
+    const item = outbox.enqueue(testChat.id, undefined, 'unknown', text);
+    peer.expect('messages.send').error(RpcErrorCode.Internal);
+    await item.operation;
+    const retry = outbox.retry(item);
+    peer.expect('messages.send').error(RpcErrorCode.Overloaded);
+    await retry;
+    await outbox.cancel(item);
+    expect(outbox.hasUnfinishedChanges()).toBe(true);
+    outbox.release([{ ...testMessage, sender: item.message().sender, clientGeneratedId: item.clientGeneratedId }]);
+    peer.expect('messages.delete').flush(null);
+    await vi.waitFor(() => expect(outbox.hasUnfinishedChanges()).toBe(false));
   });
 
   it('saves an editor after handoff using server attachment metadata rather than a disposed blob', async () => {
@@ -886,6 +1159,20 @@ describe('MessageOutbox', () => {
     await item.operation;
   });
 
+  it('keeps the new edit unfinished after an older edit fails, and only confirms the submitted revision', async () => {
+    const item = outbox.enqueueEdit(testMessage, undefined, 'A', text);
+    const old = peer.expect('messages.edit');
+    outbox.edit(item, 'B', text);
+    old.error(RpcErrorCode.Forbidden);
+    const latest = await peer.expectAsync('messages.edit', (params) => params['message'] === 'B');
+    expect(item.delivery()).toBe(MessageDelivery.Sending);
+    expect(outbox.hasUnfinishedChanges()).toBe(true);
+    latest.flush({ ...wireMessage, message: 'B', isEdited: true });
+    await item.operation;
+    expect(item.delivery()).toBe(MessageDelivery.Sent);
+    expect(outbox.hasUnfinishedChanges()).toBe(false);
+  });
+
   it('does not revive a permanently rejected edit when a duplicate create echo arrives', async () => {
     const item = outbox.enqueue(testChat.id, undefined, 'created', text);
     peer.expect('messages.send').flush(accepted(item));
@@ -961,4 +1248,56 @@ describe('MessageOutbox with message sync', () => {
       vi.restoreAllMocks();
     }
   });
+});
+
+it('drains frozen messages in order after automatic reconnect despite other wakeups', async () => {
+  vi.useFakeTimers();
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  const browser = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  TestBed.configureTestingModule({
+    providers: [...provideRpcTesting(), { provide: SessionStore, useValue: { user: signal(testUser) } }],
+  });
+  try {
+    const peer = TestBed.inject(RpcTestPeer);
+    const connection = TestBed.inject(Connection);
+    const outbox = TestBed.inject(MessageOutbox);
+    peer.authenticate();
+    const first = outbox.enqueue(testChat.id, undefined, 'first', text);
+    const original = peer.expect('messages.send');
+    peer.disconnect();
+    await first.operation;
+    original.flush(wireAccepted(first.clientGeneratedId));
+    const second = outbox.enqueue(testChat.id, undefined, 'second', text);
+    expect(first.delivery()).toBe(MessageDelivery.Failed);
+    await outbox.retry(first);
+    browser.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    const socket = peer.latest;
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(1_200);
+    expect(peer.latest).toBe(socket);
+    expect(first.delivery()).toBe(MessageDelivery.Sending);
+    peer.expectNone('messages.send');
+    peer.open();
+    peer
+      .expect('session.open')
+      .flush({ protocolVersion: 1, authenticated: true, uid: testUser.uid, clientId: 'fixture-client' });
+    focused.mockReturnValue(true);
+    window.dispatchEvent(new Event('focus'));
+    expect(connection.connected()).toBe(true);
+    const sent = peer.expect('messages.send', original.params);
+    peer.expectNone('messages.send');
+    sent.flush(wireAccepted(first.clientGeneratedId));
+    await first.operation;
+    peer
+      .expect('messages.send', (params) => params['message'] === 'second')
+      .flush(wireAccepted(second.clientGeneratedId));
+    await second.operation;
+    expect(outbox.hasUnfinishedChanges()).toBe(false);
+    peer.verify();
+  } finally {
+    TestBed.resetTestingModule();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
 });

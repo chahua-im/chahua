@@ -287,3 +287,13 @@ app-message-composer[hidden] {
   color: var(--ion-color-primary);
   font-size: var(--app-font-secondary);
 }
+
+.conversation-heading .status-hidden {
+  display: none;
+}
+
+.connection-status {
+  color: var(--ion-color-medium);
+  font-size: var(--app-font-caption);
+  line-height: var(--app-line-caption);
+}

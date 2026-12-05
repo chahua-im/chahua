@@ -1,4 +1,14 @@
 {
+  "connection": {
+    "failed": "连接失败",
+    "handshakeRejected": "无法建立连接",
+    "incompatible": "连接版本不兼容",
+    "checking": "正在检查连接…",
+    "offline": "已离线",
+    "reconnecting": "正在重新连接…",
+    "syncingList": "正在同步列表…",
+    "syncingMessages": "正在同步消息…"
+  },
   "app": {
     "updateReady": "新版本已准备好",
     "updateLater": "暂不更新",
@@ -47,7 +57,7 @@
         "description": ""
       }
     },
-    "updatePendingMessages": "仍有未发送的消息，更新将丢失这些任务。",
+    "updatePendingMessages": "重新加载会丢失尚未完成的消息发送、编辑或撤回操作。",
     "updateAnyway": "仍然更新"
   },
   "diagnostics": {
@@ -558,6 +568,8 @@
     "newerLoadFailed": "更新的消息加载失败"
   },
   "messages": {
+    "outboxRecallSaveFailed": "未能保存撤回操作。发送已暂停，点击感叹号可重试撤回。",
+    "outboxSaveFailed": "未能将消息保存到本机，请重试。",
     "linkDraft": {
       "title": "链接预览",
       "enable": "开启",
@@ -629,6 +641,7 @@
         "unsaved": "已取消收藏",
         "pinned": "已置顶",
         "unpinned": "已取消置顶",
+        "recallFailed": "消息撤回失败",
         "recalled": "已撤回",
         "reactionLimit": "每人最多添加 5 种表态，每条消息最多 50 种",
         "metadataFailed": "操作权限或置顶状态加载失败，请重新打开菜单重试",

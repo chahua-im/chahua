@@ -1,4 +1,4 @@
-import { signal } from '@angular/core';
+import { computed, signal } from '@angular/core';
 import { filter, map, merge, Subject, type Observable } from 'rxjs';
 import type { ChatListItem, MeResponse, MessagePreview, MessageResponse } from '../../generated/models';
 import {
@@ -10,6 +10,7 @@ import {
 } from '../../generated/models';
 import { isMessageChange, type MessageChange, type PinChange } from '../messages/message-change';
 import { decodeId, encodeId } from './snowflake-id';
+import { type RpcConnectionFailure, RpcConnectionState } from './rpc-transport';
 import type { ResyncReason } from './connection';
 
 export const testUser: MeResponse = {
@@ -66,6 +67,10 @@ export function mockRealtime({
 } = {}) {
   return {
     connected,
+    state: computed(() => (connected() ? RpcConnectionState.Authenticated : RpcConnectionState.Reconnecting)),
+    browserOnline: signal(true),
+    checkingConnection: signal(false),
+    failure: signal<RpcConnectionFailure | undefined>(undefined),
     watchConversationStates: () => {},
     events$: merge(
       events$,

@@ -1,3 +1,4 @@
+import { AttachmentUploadPurpose } from '../../generated/models';
 import { RpcError, RpcErrorCode, RpcTransportError } from '../api/rpc-error';
 
 export enum UploadStage {
@@ -169,4 +170,42 @@ export function uploadFailure(error: unknown, stage: UploadStage, maximumSize?: 
     ...(error instanceof RpcError ? { rpcCode: error.code } : {}),
     ...(error instanceof StorageUploadError ? { storage: error.storage } : {}),
   };
+}
+
+const storageReasonKeys = new Map([
+  ['AccessDenied', 'forbidden'],
+  ['AccessControlListNotSupported', 'server'],
+  ['IncompleteBody', 'storageIncomplete'],
+  ['AuthorizationQueryParametersError', 'validationFailed'],
+  ['InvalidSignature', 'validationFailed'],
+  ['SignatureDoesNotMatch', 'validationFailed'],
+  ['ExpiredToken', 'validationFailed'],
+  ['RequestExpired', 'validationFailed'],
+  ['RequestTimeTooSkewed', 'server'],
+]);
+
+const reasonKeys = new Map([
+  [UploadErrorCode.StorageRejected, 'unknown'],
+  [UploadErrorCode.Rejected, 'unknown'],
+  [UploadErrorCode.Protocol, 'unknown'],
+  [UploadErrorCode.TransferStalled, 'timeout'],
+  [UploadErrorCode.StorageResponseTimeout, 'timeout'],
+]);
+
+export function uploadFailureReason(
+  purpose: AttachmentUploadPurpose,
+  code: UploadErrorCode | undefined,
+  storage?: StorageFailure,
+) {
+  if (code === UploadErrorCode.StorageRejected) {
+    const reason = storage?.expired ? 'validationFailed' : storageReasonKeys.get(storage?.code ?? '');
+    if (reason) return `messages.upload.${reason}`;
+  }
+  if (code === UploadErrorCode.ProcessingTimeout || code === UploadErrorCode.ProcessingFailed) {
+    return purpose === AttachmentUploadPurpose.file
+      ? 'messages.upload.fileTypeFailed'
+      : 'messages.upload.processingFailed';
+  }
+  code ??= UploadErrorCode.Unknown;
+  return `messages.upload.${reasonKeys.get(code) ?? code}`;
 }

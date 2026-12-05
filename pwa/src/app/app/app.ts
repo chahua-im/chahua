@@ -4,6 +4,9 @@ import {
   Component,
   computed,
   DestroyRef,
+  effect,
+  Injector,
+  untracked,
   inject,
   isDevMode,
   linkedSignal,
@@ -26,10 +29,12 @@ import {
 } from '@ionic/angular';
 import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import { filter, map, TimeoutError } from 'rxjs';
+import { ConversationPage } from '../conversations/conversation/conversation.page';
 import { ChatLink } from '../chats/chat-link/chat-link';
 import { ChatList } from '../chats/chat-list/chat-list';
 import { listSelection, ListTab, type ListSelection } from '../chats/list-tabs';
 import { PanelNavigation } from '../navigation/panel-navigation';
+import { MessageOutbox } from '../messages/message-outbox';
 import { AppUpdates } from '../pwa/app-updates';
 import { NotificationPrompt } from '../pwa/notification-prompt/notification-prompt';
 import { PushNotifications } from '../pwa/push-notifications';
@@ -94,6 +99,10 @@ export class App {
       equal: (a, b) => a?.tab === b?.tab && a?.archived === b?.archived && a?.requestHistory === b?.requestHistory,
     },
   );
+  protected readonly conversationOpen = computed(() => {
+    this.router.lastSuccessfulNavigation();
+    return this.router.routerState.snapshot.root.firstChild?.component === ConversationPage;
+  });
   protected readonly sidebarSelection = linkedSignal({
     source: this.routeSelection,
     computation: (selection, previous): ListSelection =>
@@ -124,6 +133,10 @@ export class App {
   protected readonly splitPaneVisible = signal(false);
 
   constructor() {
+    const injector = inject(Injector);
+    effect(() => {
+      if (this.session.user()) untracked(() => injector.get(MessageOutbox));
+    });
     registerEscape(() => this.escapeKey(), EscapePriority.Navigation);
     inject(DestroyRef).onDestroy(() => clearTimeout(this.slowTimer));
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {

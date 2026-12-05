@@ -1,4 +1,14 @@
 {
+  "connection": {
+    "failed": "Connection failed",
+    "handshakeRejected": "Unable to establish a connection.",
+    "incompatible": "Incompatible connection version",
+    "checking": "Checking connection…",
+    "offline": "Offline",
+    "reconnecting": "Reconnecting…",
+    "syncingList": "Syncing chat list…",
+    "syncingMessages": "Syncing messages…"
+  },
   "app": {
     "updateReady": "A new version is ready",
     "updateLater": "Not now",
@@ -47,7 +57,7 @@
         "description": ""
       }
     },
-    "updatePendingMessages": "You have unsent messages. Updating will discard these tasks.",
+    "updatePendingMessages": "Reloading will discard unfinished message sends, edits, or recalls.",
     "updateAnyway": "Update anyway"
   },
   "diagnostics": {
@@ -558,6 +568,8 @@
     "newerLoadFailed": "Could not load newer messages"
   },
   "messages": {
+    "outboxRecallSaveFailed": "Could not save the recall. Sending is paused. Tap the exclamation mark to retry the recall.",
+    "outboxSaveFailed": "Could not save the message on this device. Please try again.",
     "linkDraft": {
       "title": "Link previews",
       "enable": "Enable",
@@ -629,6 +641,7 @@
         "unsaved": "Unsaved",
         "pinned": "Pinned",
         "unpinned": "Unpinned",
+        "recallFailed": "Could not recall the message.",
         "recalled": "Recalled",
         "reactionLimit": "Each person can add up to 5 reactions, and each message can have up to 50.",
         "metadataFailed": "Failed to load permissions or pin status. Reopen the menu and try again.",

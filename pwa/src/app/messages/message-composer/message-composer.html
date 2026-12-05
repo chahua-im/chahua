@@ -43,9 +43,11 @@
         <ng-container
           [ngTemplateOutlet]="attachmentPreview"
           [ngTemplateOutletContext]="{ $implicit: item.kind, url: item.url }" />
-        <button type="button" class="upload-remove" (click)="removeExisting(item.id)">
-          <ion-icon [icon]="icons.closeOutline" />
-        </button>
+        @if (!attachmentsLocked()) {
+          <button type="button" class="upload-remove" (click)="removeExisting(item.id)">
+            <ion-icon [icon]="icons.closeOutline" />
+          </button>
+        }
       </div>
     }
     @for (upload of visualUploads(); track upload) {
@@ -59,16 +61,18 @@
             <app-upload-progress [value]="state.progress" [processing]="state.status === Status.Processing" />
           </div>
         }
-        @if (state.error) {
+        @if (state.error && !attachmentsLocked()) {
           <app-upload-failure
             [upload]="upload"
             [retryDisabled]="groupChatWriteRestricted() || writePermissionPending()"
             (retry)="upload.retry()"
             (remove)="remove(upload)" />
         }
-        <button type="button" class="upload-remove" (click)="remove(upload)">
-          <ion-icon [icon]="icons.closeOutline" />
-        </button>
+        @if (!attachmentsLocked()) {
+          <button type="button" class="upload-remove" (click)="remove(upload)">
+            <ion-icon [icon]="icons.closeOutline" />
+          </button>
+        }
       </div>
     }
   </div>
@@ -101,7 +105,7 @@
   }
   <div class="compose-context" [hidden]="voiceActive() && !forwarding()"><ng-content /></div>
   <div class="compose-row">
-    @if (!forwarding()) {
+    @if (!forwarding() && !attachmentsLocked()) {
       <button
         type="button"
         #attachButton

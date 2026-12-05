@@ -1,4 +1,4 @@
-import { inject, Service } from '@angular/core';
+import { inject, Service, signal } from '@angular/core';
 import { defer, firstValueFrom, Observable, Subject, switchMap } from 'rxjs';
 import {
   MessageSyncResetReason,
@@ -61,6 +61,13 @@ export class MessageSync {
   private requestId = 0;
   private priority?: { chatId: SnowflakeID; owner: object };
   private barrier?: Promise<void>;
+  private readonly pendingPriority = signal<SnowflakeID | undefined>(undefined);
+  readonly replayingChat = this.pendingPriority.asReadonly();
+
+  private updatePendingPriority() {
+    const chatId = this.priority?.chatId;
+    this.pendingPriority.set(this.barrier && chatId != null && !this.caughtUp.has(chatId) ? chatId : undefined);
+  }
 
   get connectionGeneration(): number {
     return this.generation;
@@ -68,10 +75,13 @@ export class MessageSync {
 
   setPriority(chatId: SnowflakeID, owner: object) {
     this.priority = { chatId, owner };
+    this.updatePendingPriority();
   }
 
   clearPriority(owner: object) {
-    if (this.priority?.owner === owner) this.priority = undefined;
+    if (this.priority?.owner !== owner) return;
+    this.priority = undefined;
+    this.updatePendingPriority();
   }
 
   connect(uid: number | undefined) {
@@ -81,6 +91,7 @@ export class MessageSync {
     const generation = this.generation;
     const barrier = this.resume(generation);
     this.barrier = barrier;
+    this.updatePendingPriority();
     void barrier.catch(() => {
       if (generation === this.generation) this.transport.reconnect();
     });
@@ -88,6 +99,7 @@ export class MessageSync {
 
   disconnect() {
     this.generation++;
+    this.pendingPriority.set(undefined);
     this.covered.clear();
     this.caughtUp.clear();
     this.barrier = undefined;
@@ -172,6 +184,7 @@ export class MessageSync {
           else {
             this.covered.add(chatId);
             this.caughtUp.add(chatId);
+            if (this.priority?.chatId === chatId) this.updatePendingPriority();
           }
         }
         return true;
@@ -181,6 +194,7 @@ export class MessageSync {
           this.cursors.set(chatId, cursor);
           this.covered.delete(chatId);
           this.caughtUp.add(chatId);
+          if (this.priority?.chatId === chatId) this.updatePendingPriority();
           this.resets.next(event.payload);
         }
         return true;
@@ -190,6 +204,7 @@ export class MessageSync {
           this.cursors.delete(chatId);
           this.covered.delete(chatId);
           this.caughtUp.delete(chatId);
+          if (this.priority?.chatId === chatId) this.pendingPriority.set(undefined);
           this.revocations.next(event.payload);
           for (const page of this.pending.values()) {
             if (page.chatId === chatId) page.fail(new Error('Message sync chat is inaccessible'));
@@ -217,7 +232,11 @@ export class MessageSync {
         }),
       );
       if (generation !== this.generation) throw this.disconnected();
-      if (last) return;
+      if (last) {
+        this.barrier = undefined;
+        this.pendingPriority.set(undefined);
+        return;
+      }
     }
   }
 

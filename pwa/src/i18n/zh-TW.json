@@ -1,4 +1,14 @@
 {
+  "connection": {
+    "failed": "連線失敗",
+    "handshakeRejected": "無法建立連線",
+    "incompatible": "連線版本不相容",
+    "checking": "正在檢查連線…",
+    "offline": "已離線",
+    "reconnecting": "正在重新連線…",
+    "syncingList": "正在同步列表…",
+    "syncingMessages": "正在同步訊息…"
+  },
   "app": {
     "updateReady": "新版本已準備好",
     "updateLater": "暫不更新",
@@ -47,7 +57,7 @@
         "description": ""
       }
     },
-    "updatePendingMessages": "仍有未傳送的訊息，更新將遺失這些工作。",
+    "updatePendingMessages": "重新載入會遺失尚未完成的訊息傳送、編輯或撤回操作。",
     "updateAnyway": "仍然更新"
   },
   "diagnostics": {
@@ -558,6 +568,8 @@
     "newerLoadFailed": "更新的訊息載入失敗"
   },
   "messages": {
+    "outboxRecallSaveFailed": "未能儲存收回操作。傳送已暫停，點選驚嘆號可重試收回。",
+    "outboxSaveFailed": "未能將訊息儲存到本機，請重試。",
     "linkDraft": {
       "title": "連結預覽",
       "enable": "開啟",
@@ -629,6 +641,7 @@
         "unsaved": "已取消收藏",
         "pinned": "已置頂",
         "unpinned": "已取消置頂",
+        "recallFailed": "訊息收回失敗",
         "recalled": "已收回",
         "reactionLimit": "每個人最多新增 5 種表態，每則訊息最多 50 種",
         "metadataFailed": "操作權限或置頂狀態載入失敗，請重新開啟選單後重試",

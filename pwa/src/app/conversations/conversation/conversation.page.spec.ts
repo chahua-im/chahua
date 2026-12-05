@@ -3,6 +3,7 @@ import { AccountStorage } from '../../storage/account-storage';
 import { Location } from '@angular/common';
 import { signal, type WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { SwUpdate } from '@angular/service-worker';
 import { By } from '@angular/platform-browser';
 import { ActivatedRouteSnapshot, NavigationEnd, provideRouter, Router, RouterLink } from '@angular/router';
 import {
@@ -14,11 +15,14 @@ import {
   IonTextarea,
   iosTransitionAnimation,
   NavController,
+  ToastController,
 } from '@ionic/angular';
-import { Subject } from 'rxjs';
+import { EMPTY, Subject } from 'rxjs';
 import { vi } from 'vitest';
 import WaveSurfer from 'wavesurfer.js';
+import { timeOutline } from 'ionicons/icons';
 import { RpcTestPeer, provideRpcTesting } from '../../api/rpc-testing';
+import { RpcConnectionFailure } from '../../api/rpc-transport';
 import { RpcErrorCode } from '../../api/rpc-error';
 import { StickerPicker } from '../../messages/sticker-picker/sticker-picker';
 import { PanelNavigation } from '../../navigation/panel-navigation';
@@ -86,6 +90,7 @@ describe('ConversationPage', () => {
 
   let events: Subject<ServerWsMessage>;
 
+  let realtime: ReturnType<typeof mockRealtime>;
   let resync: Subject<ResyncReason | void>;
 
   let subscriptions: WritableSignal<Map<SnowflakeID, ThreadSubscriptionStatusResponse>>;
@@ -167,6 +172,7 @@ describe('ConversationPage', () => {
     incoming = new Subject<MessageResponse>();
     events = new Subject<ServerWsMessage>();
     resync = new Subject<ResyncReason | void>();
+    realtime = mockRealtime({ messages$: incoming, events$: events, resync$: resync });
     subscriptions = signal(new Map());
     scroll = document.createElement('div');
     vi.spyOn(IonContent.prototype, 'getScrollElement').mockResolvedValue(scroll);
@@ -174,8 +180,9 @@ describe('ConversationPage', () => {
       imports: [ConversationPage, VoicePlayer],
       providers: [
         provideRouter([]),
+        { provide: SwUpdate, useValue: { versionUpdates: EMPTY } },
         { provide: IonRouterOutlet, useValue: { canGoBack: vi.fn().mockReturnValue(true) } },
-        { provide: Connection, useValue: mockRealtime({ messages$: incoming, events$: events, resync$: resync }) },
+        { provide: Connection, useValue: realtime },
         {
           provide: SessionStore,
           useValue: {
@@ -261,6 +268,45 @@ describe('ConversationPage', () => {
     }
   });
 
+  it('preserves explicit link-preview choices when editing a recovered message', async () => {
+    realtime.connected.set(false);
+    const url = 'https://example.com/';
+    const body = {
+      clientGeneratedId: crypto.randomUUID(),
+      messageType: MessageType.text,
+      attachmentIds: [],
+      message: url,
+      metadata: { linkPreviews: [{ url, status: LinkPreviewInputStatus.disabled }] },
+    };
+    const expiresAt = Date.now() + 3600000;
+    const record = {
+      expiresAt,
+      save: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined),
+    } as unknown as import('../../storage/outbox-storage').OutboxRecord;
+    const outbox = TestBed.inject(MessageOutbox);
+    outbox['restore'](record, {
+      chatId: testChat.id,
+      expiresAt,
+      body,
+      revision: 0,
+      failed: false,
+      retryable: true,
+      cancelled: false,
+    });
+    const row = outbox.items().find((item) => item.clientGeneratedId === body.clientGeneratedId)!;
+    expect(row.body.metadata?.linkPreviews).toEqual([{ url, status: LinkPreviewInputStatus.disabled }]);
+    component['startEdit'](row);
+    expect(component['hasEditChanges']()).toBe(false);
+    component['updateDraft'](url + ' edited');
+    await component['sendMessage']();
+    expect(row.body.metadata?.linkPreviews).toEqual([{ url, status: LinkPreviewInputStatus.disabled }]);
+    component['startEdit'](row);
+    component['setLinkChoices']([]);
+    expect(component['hasEditChanges']()).toBe(true);
+    await component['sendMessage']();
+    expect(row.body.metadata?.linkPreviews).toEqual([{ url, status: LinkPreviewInputStatus.enabled }]);
+  });
   async function settleMetadata() {
     await Promise.resolve();
     for (const request of peer.match('pins.list')) request.flush({ pins: [] });
@@ -283,6 +329,97 @@ describe('ConversationPage', () => {
     fixture.detectChanges();
     return fixture.debugElement.query(By.directive(StickerPicker));
   }
+
+  it.each([false, true])(
+    'settles an edit and refused recall in either order (recall first: %s)',
+    async (recallFirst) => {
+      const present = vi.fn();
+      vi.spyOn(TestBed.inject(ToastController), 'create').mockResolvedValue({
+        present,
+      } as unknown as HTMLIonToastElement);
+      const outbox = component['outbox'];
+      const composition = { messageType: MessageType.text, attachmentIds: [] };
+      const item = outbox.enqueueEdit(testMessage, undefined, '已确认的编辑', composition);
+      const patch = peer.expect('messages.edit');
+      outbox.edit(item, '尚未发出的下一版', composition);
+      const recall = outbox.cancel(item);
+      const deletion = peer.expect('messages.delete');
+      fixture.detectChanges();
+      const row = () => fixture.nativeElement.querySelector(`[data-message-id="${wireMessage.id}"]`);
+      expect(row()).toBeNull();
+      if (recallFirst) {
+        deletion.error(RpcErrorCode.Forbidden);
+        await recall;
+        fixture.detectChanges();
+        expect(row()?.textContent).toContain(testMessage.message);
+        expect(outbox.hasUnfinishedChanges()).toBe(true);
+      }
+      patch.flush({ ...wireMessage, message: '已确认的编辑', isEdited: true });
+      await item.operation;
+      if (!recallFirst) {
+        fixture.detectChanges();
+        expect(row()).toBeNull();
+        deletion.error(RpcErrorCode.Forbidden);
+        await recall;
+      }
+      fixture.detectChanges();
+      expect(row()?.textContent).toContain('已确认的编辑');
+      expect(present).toHaveBeenCalledOnce();
+      expect(outbox.hasUnfinishedChanges()).toBe(false);
+      peer.expectNone('messages.edit');
+      peer.expectNone('messages.delete');
+    },
+  );
+
+  it('shows a stopped connection as text and keeps the pending message retry disabled', async () => {
+    realtime.connected.set(false);
+    realtime.failure.set(RpcConnectionFailure.HandshakeRejected);
+    component['startEdit'](testMessage);
+    component['updateDraft']('本地编辑');
+    await component['sendMessage']();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const retry = root.querySelector<HTMLButtonElement>('.retry-button')!;
+    expect(retry.disabled).toBe(true);
+    retry.click();
+    const status = root.querySelector('.conversation-heading .connection-status')!;
+    expect(status.textContent.trim()).toBe('无法建立连接');
+    expect(status.querySelector('button')).toBeNull();
+    expect(root.querySelector('app-message')?.textContent).toContain('本地编辑');
+    expect(component['outbox'].hasUnfinishedChanges()).toBe(true);
+    peer.expectNone('messages.edit');
+  });
+
+  it('uses the presence line for disconnection and slow catch-up without remounting the presence or messages', async () => {
+    const header = fixture.nativeElement.querySelector('.conversation-heading') as HTMLElement;
+    const presence = header.querySelector('app-group-presence')!;
+    const first = fixture.nativeElement.querySelector('app-message');
+    realtime.connected.set(false);
+    fixture.detectChanges();
+    expect(header.querySelector('.connection-status')?.textContent?.trim()).toBe('正在重新连接…');
+    expect(presence.classList.contains('status-hidden')).toBe(true);
+
+    realtime.connected.set(true);
+    const restored = component['conversation'].reconnect();
+    const read = peer.expect('messages.list', { chatId: wireChat.id, after: wireMessage.id, max: 50 });
+    vi.useFakeTimers();
+    try {
+      fixture.detectChanges();
+      expect(header.querySelector('.connection-status')).toBeNull();
+      vi.advanceTimersByTime(500);
+      fixture.detectChanges();
+      expect(header.querySelector('.connection-status')?.textContent?.trim()).toBe('正在同步消息…');
+    } finally {
+      vi.useRealTimers();
+    }
+    read.flush({ chatSettings: { showMembershipMessages: true }, messages: [] });
+    await restored;
+    fixture.detectChanges();
+    expect(header.querySelector('.connection-status')).toBeNull();
+    expect(header.querySelector('app-group-presence')).toBe(presence);
+    expect(presence.classList.contains('status-hidden')).toBe(false);
+    expect(fixture.nativeElement.querySelector('app-message')).toBe(first);
+  });
 
   it('keeps the sticker picker and conversation DOM and restores scrolling across the three-column breakpoint', async () => {
     const picker = await openStickers();
@@ -2752,8 +2889,7 @@ describe('ConversationPage', () => {
 
     const readState = deferred<{ unreadCount: number }>();
     const chatInfo = TestBed.inject(ChatStore);
-    const connection = TestBed.inject(Connection);
-    connection.connected.set(false);
+    realtime.connected.set(false);
     vi.mocked(chatInfo.cachedReadState).mockReturnValueOnce(undefined);
     vi.mocked(chatInfo.getReadState).mockReturnValueOnce(readState.promise);
     component.ionViewWillEnter();
@@ -2767,7 +2903,7 @@ describe('ConversationPage', () => {
     expect(component['conversation'].provisional()).toBe(true);
     peer.expectNone('messages.list');
 
-    connection.connected.set(true);
+    realtime.connected.set(true);
     resync.next(ResyncReason.Connected);
     peer.expect('users.getNotificationSettings').flush(testUser);
     peer.expect('groups.get', { chatId: wireChat.id }).flush(wireChat);
@@ -3127,6 +3263,29 @@ describe('ConversationPage', () => {
     },
   );
 
+  it.each(['saved', 'changed', 'failed', 'left'])('protects the draft until the outbox commit (%s)', async (mode) => {
+    realtime.connected.set(false);
+    const outbox = TestBed.inject(MessageOutbox);
+    const enqueue = outbox.enqueue.bind(outbox);
+    const gate = deferred<boolean>();
+    const calls = vi.spyOn(outbox, 'enqueue').mockImplementation((...args) => {
+      const item = enqueue(...args);
+      item.saved = gate.promise;
+      return item;
+    });
+    component['updateDraft']('提交中');
+    const sending = component['sendMessage']();
+    await component['sendMessage']();
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(component['draft']()).toBe('提交中');
+    if (mode === 'changed') component['updateDraft']('下一条');
+    if (mode === 'left') component.ionViewDidLeave();
+    gate.resolve(mode !== 'failed');
+    await sending;
+    if (mode === 'left') expect(TestBed.inject(DraftStore).get(testChat.id)).toBeUndefined();
+    else expect(component['draft']()).toBe(mode === 'changed' ? '下一条' : mode === 'failed' ? '提交中' : '');
+  });
+
   it('restores a draft after leaving and clears persisted text as soon as it is enqueued', async () => {
     component['updateDraft']('保留草稿');
     component.ionViewDidLeave();
@@ -3235,8 +3394,12 @@ describe('ConversationPage', () => {
 
       component['updateDraft']('确认期间继续写');
       component['startReply'](testMessage);
-      const retrying = component['outbox'].retry(item);
+      local.nativeElement.querySelector('.retry-button').click();
+      const retrying = item.operation;
       expect(component['outbox'].retry(item)).toBe(retrying);
+      fixture.detectChanges();
+      expect(local.nativeElement.querySelector('.retry-button')).toBeNull();
+      expect(local.query(By.css('time app-message-status ion-icon')).componentInstance.icon).toBe(timeOutline);
       const retry = peer.expect('messages.send', (params) => params['chatId'] === wireChat.id);
       expect(retry.params).toEqual(body);
       const response = {
@@ -7274,11 +7437,11 @@ describe('ConversationPage', () => {
     peer.expectNone('messages.edit');
   });
 
-  it('preserves an open outgoing edit through upload changes and create acknowledgement, then PATCHes the released item', async () => {
+  it('preserves an open outgoing edit with locked uploads and create acknowledgement, then PATCHes the released item', async () => {
     const outbox = TestBed.inject(MessageOutbox);
     const retained = pendingUpload('retained.png');
     const removed = pendingUpload('removed.png');
-    const added = pendingUpload('added.png');
+
     component['updateDraft']('创建时的正文');
     const sending = component['sendMessage']({
       messageType: MessageType.text,
@@ -7294,24 +7457,26 @@ describe('ConversationPage', () => {
     const composer = component['composer']()!;
     expect(composer['selectedUploads']()).toEqual([retained.upload, removed.upload]);
     composer['remove'](removed.upload);
-    composer['uploads'].set([added.upload]);
+    expect(
+      fixture.nativeElement.querySelector('app-message-composer .attach-button, app-message-composer .upload-remove'),
+    ).toBeNull();
     typeText('确认前已经改写的正文');
-    expect(composer['selectedUploads']()).toEqual([retained.upload, added.upload]);
+    expect(composer['selectedUploads']()).toEqual([retained.upload, removed.upload]);
     expect(removed.upload.dispose).not.toHaveBeenCalled();
 
     retained.progress(0.75);
-    added.progress(0.5);
+
     fixture.detectChanges();
     await fixture.whenStable();
     expect(component['editing']()).toBeDefined();
     expect(component['editText']()).toBe('确认前已经改写的正文');
     expect(composer.text()).toBe('确认前已经改写的正文');
-    expect(composer['selectedUploads']()).toEqual([retained.upload, added.upload]);
-    expect(added.upload.dispose).not.toHaveBeenCalled();
+    expect(composer['selectedUploads']()).toEqual([retained.upload, removed.upload]);
+
     const selected: HTMLElement = fixture.nativeElement.querySelector('app-message-composer .uploads');
     expect([...selected.querySelectorAll('img')].map((image) => image.src)).toEqual([
       retained.upload.url,
-      added.upload.url,
+      removed.upload.url,
     ]);
 
     retained.finish(encodeId('100'));
@@ -7321,7 +7486,7 @@ describe('ConversationPage', () => {
     expect(create.params!['attachmentIds']).toEqual(['100', '101']);
     fixture.detectChanges();
     expect(composer.text()).toBe('确认前已经改写的正文');
-    expect(composer['selectedUploads']()).toEqual([retained.upload, added.upload]);
+    expect(composer['selectedUploads']()).toEqual([retained.upload, removed.upload]);
     const attachment = (id: string, upload: AttachmentUpload) => ({
       id,
       url: upload.url,
@@ -7349,11 +7514,11 @@ describe('ConversationPage', () => {
     expect(component['editing']()).toBeDefined();
     expect(component['editText']()).toBe('确认前已经改写的正文');
     expect(composer.text()).toBe('确认前已经改写的正文');
-    expect(composer['selectedUploads']()).toEqual([retained.upload, added.upload]);
-    expect(added.upload.dispose).not.toHaveBeenCalled();
+    expect(composer['selectedUploads']()).toEqual([retained.upload, removed.upload]);
+
     expect([...selected.querySelectorAll('img')].map((image) => image.src)).toEqual([
       retained.upload.url,
-      added.upload.url,
+      removed.upload.url,
     ]);
 
     const edit = vi.spyOn(outbox, 'edit');
@@ -7365,7 +7530,7 @@ describe('ConversationPage', () => {
     expect(edit).toHaveBeenCalledExactlyOnceWith(
       item,
       '确认前已经改写的正文，确认后继续补充',
-      expect.objectContaining({ messageType: MessageType.text, uploads: [retained.upload, added.upload] }),
+      expect.objectContaining({ messageType: MessageType.text, uploads: [retained.upload, removed.upload] }),
     );
     expect(enqueue).not.toHaveBeenCalled();
     expect(component['editing']()).toBeUndefined();
@@ -7375,21 +7540,21 @@ describe('ConversationPage', () => {
     fixture.detectChanges();
     expect(composer.text()).toBe('下一条未发送草稿');
     expect(component['rows']()).toHaveLength(2);
-    expect(added.upload.dispose).not.toHaveBeenCalled();
+
     peer.expectNone('messages.send');
-    added.finish(encodeId('102'));
+
     const patch = await vi.waitFor(() => peer.expect('messages.edit'));
     expect(patch.params).toMatchObject({
       chatId: wireChat.id,
       messageId: created.id,
       message: '确认前已经改写的正文，确认后继续补充',
-      attachmentIds: ['100', '102'],
+      attachmentIds: ['100', '101'],
     });
     patch.flush({
       ...created,
       message: '确认前已经改写的正文，确认后继续补充',
       isEdited: true,
-      attachments: [attachment('100', retained.upload), attachment('102', added.upload)],
+      attachments: [attachment('100', retained.upload), attachment('101', removed.upload)],
     });
     await vi.waitFor(() => expect(patchItem.delivery()).toBe(MessageDelivery.Sent));
     await fixture.whenStable();

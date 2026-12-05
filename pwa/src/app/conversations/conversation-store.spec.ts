@@ -2316,6 +2316,7 @@ describe('ConversationStore with message sync', () => {
     expect(timeline.takeRecent(false)).toBeDefined();
     const warm = timeline.open();
     reset('expired-head', 'expired');
+    expect(timeline.recovering()).toBe(true);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10']);
     peer.expectNone('messageSync.page');
     resume.flush({});
@@ -2324,6 +2325,7 @@ describe('ConversationStore with message sync', () => {
     if (revoked) peer.notify('events.messageSyncRevoked', { chatId });
     page(fresh, [wire('20')], {}, 'expired-head');
     expect(await warm).toBe(!revoked);
+    expect(timeline.recovering()).toBe(false);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(revoked ? [] : ['20']);
     peer.expectNone('messageSync.page');
   });

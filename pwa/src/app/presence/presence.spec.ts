@@ -1,6 +1,8 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
+import { provideRpcTesting, RpcTestPeer } from '../api/rpc-testing';
+import { testUser } from '../api/testing';
 import { RpcError, RpcErrorCode } from '../api/rpc-error';
 import { Connection, ResyncReason } from '../api/connection';
 import { encodeId } from '../api/snowflake-id';
@@ -60,6 +62,58 @@ describe('presence', () => {
     expect(lastSeenDisplay(new Date(now + 60_000).toISOString(), now)?.kind).toBe(LastSeenKind.JustNow);
     expect(lastSeenDisplay(undefined, now)).toBeUndefined();
     expect(lastSeenDisplay('not-a-date', now)).toBeUndefined();
+  });
+
+  it('restores the visible subscription after reauthentication even while the browser reports offline', () => {
+    vi.useFakeTimers();
+    try {
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+      TestBed.configureTestingModule({
+        providers: [
+          ...provideRpcTesting({ autoLifecycle: false }),
+          { provide: SessionStore, useValue: { user: signal(testUser) } },
+        ],
+      });
+      const peer = TestBed.inject(RpcTestPeer);
+      const presence = TestBed.inject(Presence);
+      const connection = TestBed.inject(Connection);
+      presence.watch({ userIds: [2] });
+      const snapshot = (online: boolean) => {
+        const watch = peer.expect('presence.watch');
+        expect(watch.params?.['userIds']).toEqual([2]);
+        peer.notify('events.presenceSnapshot', {
+          requestId: watch.params!['requestId'],
+          users: [{ uid: 2, online }],
+          groups: [],
+        });
+        watch.flush(null);
+      };
+      peer.authenticate();
+      peer.expect('session.setAppState').flush(null);
+      TestBed.tick();
+      snapshot(true);
+      online.mockReturnValue(false);
+      window.dispatchEvent(new Event('offline'));
+      expect(connection.checkingConnection()).toBe(true);
+      peer.expect('session.ping').flush(null);
+      expect(connection.checkingConnection()).toBe(false);
+      expect(presence.user(2)?.online).toBe(true);
+      // Recover before the next rendering pass observes the disconnected state.
+      peer.disconnect();
+      vi.advanceTimersByTime(1_200);
+      peer.open();
+      peer
+        .expect('session.open')
+        .flush({ protocolVersion: 1, authenticated: true, uid: testUser.uid, clientId: 'fixture-client' });
+      peer.expect('session.setAppState').flush(null);
+      TestBed.tick();
+      snapshot(false);
+      expect(presence.user(2)?.online).toBe(false);
+      expect(connection.browserOnline()).toBe(false);
+      peer.verify();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('replaces exact cached activity with a private bucket and rejects an older response', () => {
@@ -161,15 +215,19 @@ describe('presence', () => {
     expect(presence.userLoading(2)).toBe(false);
     expect(presence.group(encodeId('9007199254740993'))).toBeUndefined();
     expect(presence.groupLoading(encodeId('9007199254740993'))).toBe(false);
+    const watchCount = watchPresence.mock.calls.length;
     network.mockReturnValue(false);
     window.dispatchEvent(new Event('offline'));
+    TestBed.tick();
+    expect(presence.user(2)?.online).toBe(true);
+    expect(watchPresence).toHaveBeenCalledTimes(watchCount);
+    connected.set(false);
     TestBed.tick();
     expect(presence.user(2)).toBeUndefined();
     expect(presence.group(encodeId('9007199254740993'))).toBeUndefined();
     expect(presence.userLoading(2)).toBe(false);
     expect(presence.groupLoading(encodeId('9007199254740993'))).toBe(false);
-    network.mockReturnValue(true);
-    window.dispatchEvent(new Event('online'));
+    connected.set(true);
     TestBed.tick();
     expect(presence.user(2)).toBeUndefined();
     const resumedRequestId = watchPresence.mock.calls.at(-1)![0] as number;

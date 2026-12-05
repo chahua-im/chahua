@@ -41,6 +41,7 @@ import {
   searchOutline,
   settingsOutline,
 } from 'ionicons/icons';
+import { connectionStatus } from '../../api/connection-status';
 import { VoiceBar } from '../../messages/voice-player/voice-bar';
 import { AppInstall } from '../../pwa/app-install';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
@@ -88,6 +89,13 @@ export class ChatList {
   readonly active = input(true);
   /** The desktop split-pane sidebar instance; its voice bar lives in the main column instead. */
   readonly sidebar = input(false);
+  readonly conversationOpen = input(false);
+  private readonly contents = viewChildren(ChatListContent);
+  protected readonly status = connectionStatus(
+    () => (this.contents().some((content) => content.active() && content.recovering()) ? this.selection() : undefined),
+    'connection.syncingList',
+    () => !this.conversationOpen(),
+  );
   readonly openList = output<ListSelection>();
   protected readonly list = this.selection;
   protected readonly tabs = Object.values(ListTab);

@@ -116,6 +116,7 @@
               [delivery]="status()"
               [read]="read()"
               [uploads]="uploads()"
+              [showUploadFailures]="!pendingCreate()"
               [retryDisabled]="groupChatWriteDisabled()"
               (retryUpload)="retryUpload.emit($event)"
               (removeUpload)="removeUpload.emit($event)"></app-message-attachments>
@@ -210,8 +211,13 @@
         <span class="acting"><ion-spinner></ion-spinner></span>
       }
     </div>
-    @if (status() === Delivery.Failed && !preview() && !hasUploadFailure()) {
-      <button type="button" class="retry-button" [disabled]="groupChatWriteDisabled()" (click)="retry.emit()">
+    @if (status() === Delivery.Failed && !preview() && (pendingCreate() || localRecallRetry() || !hasUploadFailure())) {
+      <button
+        type="button"
+        class="retry-button"
+        [title]="'common.retry' | transloco"
+        [disabled]="!localRecallRetry() && (retryDisabled() || groupChatWriteDisabled())"
+        (click)="retry.emit()">
         <ion-icon [icon]="retryIcon" />
       </button>
     }

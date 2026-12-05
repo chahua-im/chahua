@@ -26,7 +26,6 @@ export class Presence {
   private readonly consumers = new Map<number, PresenceScope>();
   private readonly revision = signal(0);
   private readonly visible = signal(!document.hidden);
-  private readonly networkOnline = signal(navigator.onLine);
   private readonly usersState = signal<ReadonlyMap<number, UserPresenceResponse>>(new Map());
   private readonly groupsState = signal<ReadonlyMap<SnowflakeID, GroupPresenceResponse>>(new Map());
   private readonly pendingUsers = signal<ReadonlySet<number>>(new Set());
@@ -39,7 +38,7 @@ export class Presence {
   private consumerId = 0;
   private sessionUid: number | undefined;
 
-  readonly live = computed(() => this.connection.connected() && this.visible() && this.networkOnline());
+  readonly live = computed(() => this.connection.connected() && this.visible());
   readonly now = this.clock.asReadonly();
 
   constructor() {
@@ -49,14 +48,6 @@ export class Presence {
     };
     document.addEventListener('visibilitychange', visibilityChanged);
     this.destroy.onDestroy(() => document.removeEventListener('visibilitychange', visibilityChanged));
-    const networkChanged = () => this.networkOnline.set(navigator.onLine);
-    window.addEventListener('online', networkChanged);
-    window.addEventListener('offline', networkChanged);
-    this.destroy.onDestroy(() => {
-      window.removeEventListener('online', networkChanged);
-      window.removeEventListener('offline', networkChanged);
-    });
-
     effect((onCleanup) => {
       this.revision();
       if (!this.visible() || !this.consumers.size) return;
@@ -73,7 +64,7 @@ export class Presence {
     });
     effect(() => {
       const scope = this.scope();
-      if (!this.connection.connected() || !this.networkOnline() || this.sessionUid == null) {
+      if (!this.connection.connected() || this.sessionUid == null) {
         this.clear();
         if (this.connection.connected()) this.publish({ userIds: [], chatIds: [] });
         return;

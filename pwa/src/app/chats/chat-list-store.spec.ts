@@ -12,7 +12,7 @@ import {
   type MessageResponse,
   type ServerWsMessage,
 } from '../../generated/models';
-import { Connection } from '../api/connection';
+import { Connection, ResyncReason } from '../api/connection';
 import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
 import { decodeId, encodeId } from '../api/snowflake-id';
@@ -29,13 +29,13 @@ describe('ChatListStore', () => {
   let peer: RpcTestPeer;
   let incoming: Subject<MessageResponse>;
   let events: Subject<ServerWsMessage>;
-  let resync: Subject<void>;
+  let resync: Subject<ResyncReason | void>;
   let connected: WritableSignal<boolean>;
 
   beforeEach(() => {
     incoming = new Subject<MessageResponse>();
     events = new Subject<ServerWsMessage>();
-    resync = new Subject<void>();
+    resync = new Subject<ResyncReason | void>();
     connected = signal(true);
     TestBed.configureTestingModule({
       providers: [
@@ -120,7 +120,9 @@ describe('ChatListStore', () => {
     connected.set(false);
     TestBed.tick();
     connected.set(true);
+    resync.next(ResyncReason.Connected);
     TestBed.tick();
+    for (const request of peer.match('users.getNotificationSettings')) request.flush({});
   }
 
   it.each([true, false])(
@@ -2219,10 +2221,65 @@ describe('ChatListStore', () => {
     connected.set(false);
     TestBed.tick();
     connected.set(true);
+    resync.next(ResyncReason.Connected);
     TestBed.tick();
+    expect(query.recovering()).toBe(true);
     expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
     await settle();
+    expect(query.recovering()).toBe(false);
     expect(query.items()).toHaveLength(1);
+  });
+
+  it('retains a deferred reconnect refresh across navigation and cancellation, including a known empty list', async () => {
+    const page = { chatSettings: { showMembershipMessages: true }, chats: [] };
+    expectChats().flush(page);
+    await settle();
+    releaseQuery();
+    reconnect();
+    peer.expectNone('chats.list');
+    releaseQuery = query.activate();
+    const cancelled = expectChats();
+    expect(query.recovering()).toBe(true);
+    releaseQuery();
+    releaseQuery = query.activate();
+    const current = expectChats();
+    cancelled.flush(page);
+    await settle();
+    expect(query.recovering()).toBe(true);
+    current.error(RpcErrorCode.Unavailable);
+    await settle();
+    expect(query.recovering()).toBe(false);
+    selectQuery(true);
+    expect(query.loading()).toBe(true);
+    expect(query.recovering()).toBe(false);
+    expectChats({ limit: 50, archived: true }).flush(page);
+    await settle();
+  });
+
+  it('tracks reconnect reads independently for known empty threads and request history', async () => {
+    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
+    const threads = data.threads(false);
+    const history = data.friendRequests(true);
+    const stopThreads = threads.activate();
+    const stopHistory = history.activate();
+    await settle();
+    expectThreads({ limit: 20, archived: false }).flush({ threads: [] });
+    peer.expect('friends.listRequests', { archived: true }).flush({ requests: [] });
+    await settle();
+    releaseQuery();
+    reconnect();
+    await settle();
+    expect(threads.recovering()).toBe(true);
+    expect(history.recovering()).toBe(true);
+    peer.expect('friends.listRequests', { archived: true }).flush({ requests: [] });
+    await settle();
+    expect(history.recovering()).toBe(false);
+    expect(threads.recovering()).toBe(true);
+    expectThreads({ limit: 20, archived: false }).flush({ threads: [] });
+    await settle();
+    expect(threads.recovering()).toBe(false);
+    stopThreads();
+    stopHistory();
   });
 
   it('does not use a stale cursor after a refresh fails', async () => {
