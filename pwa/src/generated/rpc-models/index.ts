@@ -195,6 +195,7 @@ export type {
   ServerWsMessage,
   ServiceTokenResponse,
   SessionGenerationResponse,
+  SessionPreview,
   SpeakingMode,
   SpeakingRestrictedResponse,
   StickerDetailResponse,

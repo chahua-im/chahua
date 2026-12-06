@@ -1,5 +1,6 @@
 {
   "app": {
+    "switchAccount": "切换到此账号？",
     "updateReady": "新版本已准备好",
     "updateLater": "暂不更新",
     "updateNow": "立即更新",

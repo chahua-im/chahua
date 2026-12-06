@@ -1,7 +1,9 @@
+import { HttpBackend, HttpClient } from '@angular/common/http';
 import { DestroyRef, inject, isDevMode, Service, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { EMPTY, catchError, exhaustMap, filter, firstValueFrom, from, timeout, type Observable } from 'rxjs';
 import { RpcApi } from '../../generated/rpc-api';
+import { CHAHUA_BASE_URL } from '../../generated/endpoints/chahua.base-url';
 import {
   ServerWsMessageType,
   type ChatSettings,
@@ -34,6 +36,7 @@ export class ChatSettingsChanged extends Error {}
 @Service()
 export class SessionStore {
   private urlTokenAdopted = false;
+  private pendingUrlToken?: string;
   private chatSettingsWrite = 0;
   private groupChatWriteVersion = 0;
   private initializationEpoch = 0;
@@ -44,6 +47,8 @@ export class SessionStore {
   private readonly connection = inject(Connection);
   private readonly diagnostics = inject(Diagnostics);
   private readonly storage = inject(AccountStorage);
+  private readonly previewHttp = new HttpClient(inject(HttpBackend));
+  private readonly baseUrl = inject(CHAHUA_BASE_URL);
   readonly token = signal<string | undefined>(undefined);
   readonly user = signal<(MeResponse & Pick<User, 'userGroup'>) | undefined>(undefined);
   readonly user$ = toObservable(this.user);
@@ -90,13 +95,37 @@ export class SessionStore {
   restoreToken() {
     const url = new URL(window.location.href);
     const urlToken = url.searchParams.get('token');
-    const stored = storedToken(TOKEN_KEY) ?? storedToken(LEGACY_TOKEN_KEY) ?? developmentToken();
-    const token = urlToken && sameSession(urlToken, stored) ? stored : (urlToken ?? stored);
+    const stored = this.token() ?? storedToken(TOKEN_KEY) ?? storedToken(LEGACY_TOKEN_KEY) ?? developmentToken();
+    const token = stored ?? urlToken;
+    this.pendingUrlToken =
+      urlToken && stored && urlToken !== stored && !sameSession(urlToken, stored) ? urlToken : undefined;
     url.searchParams.delete('token');
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`);
 
     if (urlToken) this.urlTokenAdopted = true;
     if (token) this.saveToken(token);
+    return this.pendingUrlToken != null;
+  }
+
+  async resolveUrlToken(confirmSwitch: (identity: { uid: number; username: string }) => boolean) {
+    const candidate = this.pendingUrlToken;
+    const stored = this.token();
+    this.pendingUrlToken = undefined;
+    if (!candidate || !stored) return;
+    try {
+      const identity = await firstValueFrom(
+        this.previewHttp
+          .get<{ uid: number; username: string }>(`${this.baseUrl}/auth/session-preview`, {
+            headers: { Authorization: `Bearer ${candidate}` },
+          })
+          .pipe(timeout(30_000)),
+      );
+      if (this.token() !== stored) return;
+      const storedIdentity = tokenIdentity(stored);
+      if (storedIdentity?.uid === identity.uid || confirmSwitch(identity)) this.saveToken(candidate);
+    } catch {
+      // A failed preview must leave the existing credential untouched.
+    }
   }
 
   async initialize() {

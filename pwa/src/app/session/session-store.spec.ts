@@ -244,6 +244,15 @@ describe('SessionStore', () => {
     history.replaceState(null, '', `/?token=${nextToken}`);
 
     session.restoreToken();
+    const confirmation = vi.fn().mockReturnValue(true);
+    const resolving = session.resolveUrlToken(confirmation);
+    const preview = http.expectOne('/_api/auth/session-preview');
+    expect(preview.request.headers.get('Authorization')).toBe(`Bearer ${nextToken}`);
+    expect(session.token()).toBe(oldToken);
+    expect(session.user()?.uid).toBe(1);
+    preview.flush({ uid: 2, username: '新账户' });
+    await resolving;
+    expect(confirmation).toHaveBeenCalledWith({ uid: 2, username: '新账户' });
     const initialize = session.initialize();
     expect(session.user()).toBeUndefined();
     await bootstrap(nextToken, { ...testUser, uid: 2, username: '新账户' });
@@ -780,14 +789,18 @@ describe('SessionStore', () => {
     await initialize;
   });
 
-  it('adopts a URL token when only its generation changes', () => {
+  it('adopts a verified URL token when only its generation changes without a prompt', async () => {
     const stored = sessionToken(42, 7);
     const incoming = sessionToken(42, 8);
     localStorage.setItem(TOKEN_KEY, stored);
     history.replaceState(null, '', `/?token=${incoming}`);
 
     session.restoreToken();
-
+    const confirm = vi.fn();
+    const resolving = session.resolveUrlToken(confirm);
+    http.expectOne('/_api/auth/session-preview').flush({ uid: 42, username: 'same account' });
+    await resolving;
+    expect(confirm).not.toHaveBeenCalled();
     expect(session.token()).toBe(incoming);
     expect(localStorage.getItem(TOKEN_KEY)).toBe(incoming);
   });
@@ -812,26 +825,51 @@ describe('SessionStore', () => {
     tokenPayload({}),
     tokenPayload({ uid: 42, gen: 7.5 }),
     tokenPayload({ uid: Number.MAX_SAFE_INTEGER + 1, gen: 7 }),
-  ])('adopts the URL token when the stored token is not comparable (%s)', (stored) => {
+  ])('asks before replacing a stored token that is not comparable (%s)', async (stored) => {
     const incoming = sessionToken(42, 7);
     localStorage.setItem(TOKEN_KEY, stored);
     history.replaceState(null, '', `/?token=${incoming}`);
 
     session.restoreToken();
-
-    expect(session.token()).toBe(incoming);
+    const confirm = vi.fn().mockReturnValue(false);
+    const resolving = session.resolveUrlToken(confirm);
+    http.expectOne('/_api/auth/session-preview').flush({ uid: 42, username: 'account' });
+    await resolving;
+    expect(confirm).toHaveBeenCalledWith({ uid: 42, username: 'account' });
+    expect(session.token()).toBe(stored);
   });
 
-  it('keeps URL precedence when its payload cannot be compared', () => {
+  it('retains the stored token when candidate verification fails', async () => {
     const stored = sessionToken(42, 7);
     const incoming = 'header.!.signature';
     localStorage.setItem(TOKEN_KEY, stored);
     history.replaceState(null, '', `/?token=${incoming}&example=preserved#install`);
 
     session.restoreToken();
-
-    expect(session.token()).toBe(incoming);
+    const confirm = vi.fn();
+    const resolving = session.resolveUrlToken(confirm);
+    http.expectOne('/_api/auth/session-preview').flush('', { status: 401, statusText: 'Unauthorized' });
+    await resolving;
+    expect(confirm).not.toHaveBeenCalled();
+    expect(session.token()).toBe(stored);
     expect(location.pathname + location.search + location.hash).toBe('/?example=preserved#install');
+  });
+
+  it('ignores a candidate preview that returns after logout', async () => {
+    const stored = sessionToken(1, 1);
+    const candidate = sessionToken(2, 1);
+    localStorage.setItem(TOKEN_KEY, stored);
+    history.replaceState(null, '', `/?token=${candidate}`);
+    session.restoreToken();
+    const confirm = vi.fn().mockReturnValue(true);
+    const resolving = session.resolveUrlToken(confirm);
+    const preview = http.expectOne('/_api/auth/session-preview');
+    session.logout();
+    preview.flush({ uid: 2, username: 'account' });
+    await resolving;
+    expect(confirm).not.toHaveBeenCalled();
+    expect(session.token()).toBeUndefined();
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
   });
 
   it.each([
@@ -839,7 +877,7 @@ describe('SessionStore', () => {
     { urlToken: undefined, storedToken: undefined, cookieToken: 'cookie-token', expected: 'cookie-token' },
     { urlToken: undefined, storedToken: 'stored-token', cookieToken: undefined, expected: 'stored-token' },
     { urlToken: undefined, storedToken: 'stored-token', cookieToken: 'old-cookie-token', expected: 'stored-token' },
-    { urlToken: 'url-token', storedToken: 'stored-token', cookieToken: 'cookie-token', expected: 'url-token' },
+    { urlToken: 'url-token', storedToken: 'stored-token', cookieToken: 'cookie-token', expected: 'stored-token' },
   ])(
     'uses URL, localStorage, cookie, then the development fallback (%s)',
     async ({ urlToken, storedToken, cookieToken, expected }) => {
@@ -899,7 +937,7 @@ describe('SessionStore', () => {
   it('saves a landing token synchronously without requests and preserves other URL fields', () => {
     history.replaceState(null, '', '/landing?token=landing-token&example=preserved#install');
 
-    expect(session.restoreToken()).toBeUndefined();
+    session.restoreToken();
     expect(session.token()).toBe('landing-token');
     expect(localStorage.getItem(TOKEN_KEY)).toBe('landing-token');
     expect(document.cookie).toContain(`${COOKIE_KEY}=landing-token`);

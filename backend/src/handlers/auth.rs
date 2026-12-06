@@ -4,8 +4,9 @@ use axum::{
 };
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use crate::dto::auth::{AuthTokenResponse, DevSessionRequest};
+use crate::dto::auth::{AuthTokenResponse, DevSessionRequest, SessionPreview};
 use crate::errors::AppError;
+use crate::extractors::DbConn;
 use crate::utils::auth::{BearerSession, X_CLIENT_ID};
 use crate::AppState;
 
@@ -24,6 +25,34 @@ async fn post_refresh(
     State(state): State<AppState>,
 ) -> Result<Json<AuthTokenResponse>, AppError> {
     crate::services::api::auth::post_refresh(&session, &state.auth_token_service).map(Json)
+}
+
+#[utoipa::path(
+    get,
+    path = "/session-preview",
+    tag = "auth",
+    responses(
+        (status = 200, description = "Verified account identity", body = SessionPreview),
+        (status = 401, description = "Missing or invalid bearer token")
+    ),
+    security(("bearer_jwt" = []))
+)]
+async fn get_session_preview(
+    BearerSession(session): BearerSession,
+    conn: DbConn,
+) -> Result<Json<SessionPreview>, AppError> {
+    conn.run(move |mut conn| async move {
+        let profiles = crate::services::user::lookup_user_profiles(&mut conn, &[session.uid])?;
+        let username = profiles
+            .get(&session.uid)
+            .and_then(|profile| profile.username.clone())
+            .unwrap_or_else(|| "Unknown".to_string());
+        Ok(Json(SessionPreview {
+            uid: session.uid,
+            username,
+        }))
+    })
+    .await
 }
 
 #[utoipa::path(
@@ -67,6 +96,7 @@ async fn post_dev_session(
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(get_session_preview))
         .routes(routes!(post_refresh))
         .routes(routes!(post_dev_session))
 }
@@ -74,6 +104,16 @@ pub fn router() -> OpenApiRouter<AppState> {
 #[cfg(test)]
 mod tests {
     use super::router;
+
+    #[test]
+    fn session_preview_is_in_openapi() {
+        assert!(router()
+            .get_openapi()
+            .paths
+            .paths
+            .contains_key("/session-preview"));
+    }
+
     #[test]
     fn development_session_is_in_openapi() {
         assert!(router()

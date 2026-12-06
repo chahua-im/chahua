@@ -1,5 +1,6 @@
 {
   "app": {
+    "switchAccount": "Switch to this account?",
     "updateReady": "A new version is ready",
     "updateLater": "Not now",
     "updateNow": "Update now",

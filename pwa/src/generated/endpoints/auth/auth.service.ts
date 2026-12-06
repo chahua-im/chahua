@@ -12,7 +12,7 @@ import { Injectable, inject } from '@angular/core';
 
 import type { Observable } from 'rxjs';
 
-import type { AuthTokenResponse, DevSessionRequest } from '../../models';
+import type { AuthTokenResponse, DevSessionRequest, SessionPreview } from '../../models';
 
 import type { HttpHeaders, HttpResponse as AngularHttpResponse } from '@angular/common/http';
 
@@ -113,6 +113,33 @@ export class AuthService {
     }
 
     return this.http.post<TData>(`${this.baseUrl}/auth/refresh`, undefined, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+    });
+  }
+  getSessionPreview<TData = SessionPreview>(options?: HttpClientBodyOptions): Observable<TData>;
+  getSessionPreview<TData = SessionPreview>(options?: HttpClientEventOptions): Observable<HttpEvent<TData>>;
+  getSessionPreview<TData = SessionPreview>(
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  getSessionPreview<TData = SessionPreview>(
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.get<TData>(`${this.baseUrl}/auth/session-preview`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+      });
+    }
+
+    if (options?.observe === 'response') {
+      return this.http.get<TData>(`${this.baseUrl}/auth/session-preview`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+      });
+    }
+
+    return this.http.get<TData>(`${this.baseUrl}/auth/session-preview`, {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
     });

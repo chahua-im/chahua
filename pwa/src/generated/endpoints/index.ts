@@ -25,6 +25,7 @@ export type {
 } from './attachments/attachments.resource';
 export { applyOrvalRequestExtension, toResourceState } from './attachments/attachments.resource';
 export * from './attachments/attachments.resource';
+export * from './auth/auth.resource';
 export * from './blocks/blocks.resource';
 export * from './chats/chats.resource';
 export * from './external-sessions/external-sessions.resource';

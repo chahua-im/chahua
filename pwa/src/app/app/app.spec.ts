@@ -1,3 +1,5 @@
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -6,6 +8,9 @@ import { getPlatforms, IonRouterOutlet } from '@ionic/angular';
 import { afterAll, vi } from 'vitest';
 import { TimeoutError } from 'rxjs';
 import { testUser } from '../api/testing';
+import { provideChahuaBaseUrl } from '../../generated/endpoints/chahua.base-url';
+import { authInterceptor } from '../api/auth.interceptor';
+import { provideRpcTesting } from '../api/rpc-testing';
 import { RpcError, RpcErrorCode, RpcTransportError } from '../api/rpc-error';
 import { ListTab } from '../chats/list-tabs';
 import { PushNotifications } from '../pwa/push-notifications';
@@ -458,6 +463,58 @@ describe('App', () => {
       expect(fixture.nativeElement.querySelector('ion-spinner')).toBeNull();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('incoming account confirmation UI', () => {
+  it.each([false, true])('keeps or switches the verified account on the user choice: %s', async (accept) => {
+    const token = (uid: number) => `header.${btoa(JSON.stringify({ uid, gen: 1 }))}.signature`;
+    const stored = token(1);
+    const candidate = token(2);
+    const cookie = `jwt_token_${encodeURIComponent(window.location.origin)}`;
+    localStorage.setItem('jwt_token', stored);
+    history.replaceState(null, '', `/landing?token=${candidate}&other=kept#install`);
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {} }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(accept);
+    try {
+      await TestBed.configureTestingModule({
+        imports: [App],
+        providers: [
+          provideRouter([]),
+          provideChahuaBaseUrl('/_api'),
+          provideRpcTesting(),
+          provideHttpClient(withInterceptors([authInterceptor])),
+          provideHttpClientTesting(),
+          { provide: AppUpdates, useValue: { promptOpen: signal(false), setInteractive: vi.fn() } },
+          { provide: PushNotifications, useValue: { start: vi.fn(), shouldPrompt: () => false } },
+        ],
+      })
+        .overrideComponent(App, { set: { template: '' } })
+        .compileComponents();
+      const fixture = TestBed.createComponent(App);
+      const session = TestBed.inject(SessionStore);
+      const http = TestBed.inject(HttpTestingController);
+      const request = http.expectOne('/_api/auth/session-preview');
+      expect(request.request.headers.get('Authorization')).toBe(`Bearer ${candidate}`);
+      expect(session.token()).toBe(stored);
+      expect(localStorage.getItem('jwt_token')).toBe(stored);
+      expect(confirm).not.toHaveBeenCalled();
+      request.flush({ uid: 2, username: 'Verified account' });
+      await fixture.whenStable();
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('UID: 2'));
+      expect(session.token()).toBe(accept ? candidate : stored);
+      expect(localStorage.getItem('jwt_token')).toBe(accept ? candidate : stored);
+      expect(location.pathname + location.search + location.hash).toBe('/landing?other=kept#install');
+      expect(TestBed.inject(PushNotifications).start).not.toHaveBeenCalled();
+      http.verify();
+    } finally {
+      TestBed.resetTestingModule();
+      confirm.mockRestore();
+      vi.unstubAllGlobals();
+      localStorage.removeItem('jwt_token');
+      document.cookie = `${cookie}=; Path=/; Max-Age=0`;
+      history.replaceState(null, '', '/');
     }
   });
 });

@@ -92,7 +92,7 @@ AccountStorage 在服务端确认身份后接续迁移 localStorage：所有有�
 
 ## 身份、协议与入口
 
-SessionStore 先按 localStorage、Cookie（当前键优先于旧键）和开发预设读取已有凭据，再处理 URL token。若两者的 JWT payload 都能解析出安全整数 `uid`、`gen`，且这两个字段分别相同，保留原 token，不因 `cid`、`ver`、`iat` 或签名字符串不同而替换；用户或代际变化时采用 URL token。没有已有凭据或任一 payload 无法比较时仍优先采用 URL token，交给服务端校验。无论采用还是忽略 URL token，均从地址栏移除该参数，保留其他参数、fragment 和历史状态。此处解码仅用于选择凭据，不验证签名、不证明登录有效；服务端在首个 `session.open` 中验证签名与当前代际，后续操作继续检查当前授权。
+SessionStore 先按 localStorage、Cookie（当前键优先于旧键）和开发预设读取已有凭据，再处理 URL token。若两者的 JWT payload 都能解析出安全整数 `uid`、`gen`，且字段分别相同，保留原 token；无已有凭据时直接采用 URL token。其他情况先通过独立 HTTP 后端以候选 Bearer 请求 `GET /auth/session-preview`，由服务端验证签名与当前代际并返回 UID 和用户名，不经过客户端拦截器或服务端活动追踪，也不绑定会话。服务端确认的 UID 与可解析的已有凭据 UID 相同时采用候选凭据，否则展示用户名及 UID 并等待用户确认；已有凭据无法解析时也须确认。取消、验证失败或原凭据已改变时保留原凭据。无论采用还是忽略 URL token，均从地址栏移除该参数，保留其他参数、fragment 和历史状态。
 
 本地后端开发构建没有显式 URL 凭据或开发预设时，每次页面加载先匿名 `session.open`，再调用 `auth.createDevSession({uid, clientId})`，以 sessionStorage 的 `uid`（默认 1）和本机持久化 clientId 换取并绑定身份；显式 URL token 即使因身份相同而保留旧凭据，也不触发开发会话创建。开发凭据在 `auth.refresh` 前保存并设置为下一次重连凭据。
 
@@ -104,7 +104,7 @@ iOS/iPadOS 17.2+ 与 macOS Safari 安装网页应用时复制 Cookie，不复制
 
 默认 API 基地址为 `/_api`；跨域生产构建通过 `CHAHUA_API_BASE` 使用 `https://chahui.app/_api`，HTTP 与 WebSocket 共用该地址，凭据来自页面源的身份存储。构建与资源部署约定见 [README](../README.md#开发)。SnowflakeID 是有意使用的可排序无损 number 编码，RPC／HTTP／路由边界无损转换为十进制字符串，包含服务令牌 ID；普通 UID、计数与请求关联号不转换。null/undefined 原样保留；仅 UpdateChatBody.avatarImageId 与 PatchInviteBody.expiresAt 显式允许请求 null 表达清除，邀请有效期省略仍为 BadRequest。JSON 拦截器保留 FormData，二进制上传不按 JSON 转换。
 
-App 先调用 SessionStore.restoreToken 同步读取并保存 token，后续 initialize 及登录重试复用内存中的 token；没有 token 时，生产构建显示前往发布帖重新进入的文字指引，不启动登录请求；开发构建在业务路径先获取开发会话，普通浏览器的 `/landing` 无凭证时仍显示该指引。有 token 时，普通浏览器的 `/landing` 只恢复 token，不刷新凭据、不获取用户、不启动通知或打开邀请预览。已安装 PWA 的 `/landing` 由同步路由 guard 重定向到 `/chats` 并替换历史记录，App 正常初始化登录。其他业务页面由 App 的身份加载/错误状态控制，进入时才执行登录请求。
+App 先调用 SessionStore.restoreToken 同步读取并保存 token，后续 initialize 及登录重试复用内存中的 token；没有 token 时，生产构建显示前往发布帖重新进入的文字指引，不启动登录请求；开发构建在业务路径先获取开发会话，普通浏览器的 `/landing` 无凭证时仍显示该指引。有 token 时，普通浏览器的 `/landing` 不刷新凭据、不获取用户、不启动通知或打开邀请预览；已有凭据且 URL token 不同时先执行上述身份预览与确认。已安装 PWA 的 `/landing` 由同步路由 guard 重定向到 `/chats` 并替换历史记录，App 正常初始化登录。其他业务页面由 App 的身份加载/错误状态控制，进入时才执行登录请求。
 
 RpcTransport 的请求截止时间从订阅开始计为 30 秒，包含排队；普通请求最多 16 个已发送、64 个未发送，序列化总字节最多 64 MiB，控制命令使用独立的 8 槽串行通道。退订只移除客户端等待，不新增服务端取消协议；迟到结果不再交给消费者。普通请求发送后仍占用并发槽位，收到响应才释放；从发送起满 90 秒仍无响应则重建连接并回收槽位，消费者超时或退订不取消此期限。断线同时失败所有已发送和未发送请求，重连不重放请求，也不回退 HTTP 或旧 WS。只有 MessageOutbox 保留既有的操作级消息重试。协议错误先终止连接及请求调度，再统一失败所有等待者，清理期间不释放槽位发送排队写请求。账号切换先关闭旧连接、失效请求与事件代际，再接收新身份的数据；同账号后台校准保留已知内容。
 

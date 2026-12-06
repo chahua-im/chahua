@@ -477,6 +477,11 @@ export const jsonOperations: JsonOperationCodec[] = [
   },
   {
     method: 'GET',
+    path: '/auth/session-preview',
+    response: 'SessionPreview',
+  },
+  {
+    method: 'GET',
     path: '/blocks',
     response: 'ListBlocksResponse',
   },

@@ -117,6 +117,7 @@ export class App {
   protected readonly updateReady = translateSignal('app.updateReady');
   private readonly updateLater = translateSignal('app.updateLater');
   private readonly updateNow = translateSignal('app.updateNow');
+  private readonly switchAccount = translateSignal('app.switchAccount');
   protected readonly updateButtons = computed(() => [
     { text: this.updateLater(), role: 'cancel' },
     { text: this.updateNow(), handler: this.updates.reload },
@@ -130,12 +131,23 @@ export class App {
       if (event instanceof NavigationEnd) void this.panels.dismissTransientOverlays();
     });
     afterRenderEffect(() => this.updates.setInteractive(!this.landingPage() && !!this.session.user()));
-    this.session.restoreToken();
-    if ((!this.session.token() && !isDevMode()) || (this.landingPage() && !isPlatform('pwa'))) {
+    const needsConfirmation = this.session.restoreToken();
+    if (needsConfirmation) {
+      void this.resolveIncomingToken();
+    } else if ((!this.session.token() && !isDevMode()) || (this.landingPage() && !isPlatform('pwa'))) {
       this.loading.set(false);
     } else {
       void this.initialize();
     }
+  }
+
+  private async resolveIncomingToken() {
+    this.loading.set(true);
+    await this.session.resolveUrlToken(({ uid, username }) =>
+      window.confirm(`${this.switchAccount()}\nUID: ${uid}\n${JSON.stringify(username)}`),
+    );
+    this.loading.set(false);
+    if (!this.landingPage() || isPlatform('pwa')) await this.initialize();
   }
 
   protected prepareTransition(outlet: IonRouterOutlet) {

@@ -730,31 +730,35 @@ pub async fn track_client_activity(
     request: Request<axum::body::Body>,
     next: Next,
 ) -> Response {
-    let request =
-        if !is_websocket_upgrade_request(request.method(), request.uri().path(), request.headers())
-            && request
-                .headers()
-                .contains_key(axum::http::header::AUTHORIZATION)
-            && should_record_client_activity(request.headers())
+    let request = if !is_session_preview(request.method(), request.uri().path())
+        && !is_websocket_upgrade_request(request.method(), request.uri().path(), request.headers())
+        && request
+            .headers()
+            .contains_key(axum::http::header::AUTHORIZATION)
+        && should_record_client_activity(request.headers())
+    {
+        match tokio::task::spawn_blocking(move || {
+            let result = record_header_activity(&state, request.headers());
+            (request, result)
+        })
+        .await
         {
-            match tokio::task::spawn_blocking(move || {
-                let result = record_header_activity(&state, request.headers());
-                (request, result)
-            })
-            .await
-            {
-                Ok((request, Ok(()))) => request,
-                Ok((_, Err(error))) => return error.into_response(),
-                Err(error) => {
-                    error!(?error, "client activity worker failed");
-                    return AppError::Internal("Failed to record client activity").into_response();
-                }
+            Ok((request, Ok(()))) => request,
+            Ok((_, Err(error))) => return error.into_response(),
+            Err(error) => {
+                error!(?error, "client activity worker failed");
+                return AppError::Internal("Failed to record client activity").into_response();
             }
-        } else {
-            request
-        };
+        }
+    } else {
+        request
+    };
 
     next.run(request).await
+}
+
+fn is_session_preview(method: &Method, path: &str) -> bool {
+    method == Method::GET && path == "/auth/session-preview"
 }
 
 pub(crate) fn should_record_client_activity(headers: &HeaderMap) -> bool {
@@ -802,6 +806,17 @@ fn app_version_from_headers(headers: &HeaderMap) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_session_preview_get_is_exempt_from_tracking() {
+        assert!(is_session_preview(&Method::GET, "/auth/session-preview"));
+        assert!(!is_session_preview(&Method::POST, "/auth/session-preview"));
+        assert!(!is_session_preview(&Method::GET, "/users/me"));
+        assert!(!is_session_preview(
+            &Method::GET,
+            "/auth/session-preview/other"
+        ));
+    }
 
     #[test]
     fn client_binding_does_not_advance_last_seen() {
