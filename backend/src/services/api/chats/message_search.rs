@@ -121,6 +121,9 @@ async fn run_search(
     sort: MessageSearchSort,
 ) -> Result<SearchMessagesResponse, AppError> {
     validate_search_shape(&params)?;
+    // Authorize once before querying the index so ranking and paging use only
+    // the requester's chats. Revocation during an in-flight search takes effect
+    // on the next request; candidate hydration does not recheck membership.
     let chat_ids = resolve_search_chats(conn, uid, &params)?;
     let query = params
         .q
