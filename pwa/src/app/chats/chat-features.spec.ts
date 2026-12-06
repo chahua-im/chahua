@@ -101,7 +101,7 @@ describe('Chat feature requests', () => {
     release();
   });
 
-  it('fills the search page when only Ionic overscroll extends beyond the viewport', async () => {
+  it('paginates single-character search when only Ionic overscroll extends beyond the viewport', async () => {
     const fixture = TestBed.createComponent(ChatSearch);
     fixture.componentRef.setInput('chatId', testChat.id);
     fixture.detectChanges();
@@ -109,10 +109,10 @@ describe('Chat feature requests', () => {
     const scroll = document.createElement('div');
     Object.defineProperties(scroll, { clientHeight: { value: 600 }, scrollHeight: { value: 601 } });
     vi.spyOn(content, 'getScrollElement').mockResolvedValue(scroll);
-    fixture.componentInstance['query'].set('消息');
+    fixture.componentInstance['query'].set(' 消 ');
     fixture.detectChanges();
     (
-      await peer.expectAsync('messages.search', (params) => params['q'] === '消息' && !Object.hasOwn(params, 'offset'))
+      await peer.expectAsync('messages.search', (params) => params['q'] === '消' && !Object.hasOwn(params, 'offset'))
     ).flush({
       chatSettings: { showMembershipMessages: true },
       messages: [],
@@ -121,9 +121,12 @@ describe('Chat feature requests', () => {
     await vi.waitFor(() => {
       fixture.detectChanges();
       peer
-        .expect('messages.search', (params) => params['q'] === '消息' && params['offset'] === 40)
+        .expect('messages.search', (params) => params['q'] === '消' && params['offset'] === 40)
         .flush({ chatSettings: { showMembershipMessages: true }, messages: [] });
     });
+    await fixture.whenStable();
+    fixture.componentInstance['query'].set(' \t ');
+    fixture.detectChanges();
     await fixture.whenStable();
     peer.expectNone('messages.search');
   });

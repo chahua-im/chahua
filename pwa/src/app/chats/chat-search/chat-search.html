@@ -37,9 +37,7 @@
       <ion-infinite-scroll-content />
     </ion-infinite-scroll>
   }
-  @if (queryLength() === 1) {
-    <p class="ion-padding ion-text-center">{{ 'chats.search.tooShort' | transloco }}</p>
-  } @else if (loading() && !messages().length) {
+  @if (loading() && !messages().length) {
     <div class="page-loading"><ion-spinner /></div>
   } @else if (error()) {
     <app-load-error

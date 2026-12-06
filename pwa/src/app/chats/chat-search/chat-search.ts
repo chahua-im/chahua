@@ -59,7 +59,6 @@ export class ChatSearch {
   readonly chatId = input.required<SnowflakeID>();
   protected readonly panels = inject(PanelNavigation);
   protected readonly query = signal('');
-  protected readonly queryLength = computed(() => Array.from(this.query().trim()).length);
   protected readonly sort = signal(MessageSearchSort.relevance);
   protected readonly Sort = MessageSearchSort;
   protected readonly messages = signal<MessageResponse[]>([]);
@@ -113,7 +112,7 @@ export class ChatSearch {
       this.recalledHits.clear();
     }
     this.error.set(false);
-    const canSearch = this.queryLength() >= 2;
+    const canSearch = q.length > 0;
     this.loading.set(canSearch);
     if (!canSearch) return;
     // The index may remove the recalled hits before or after this read.

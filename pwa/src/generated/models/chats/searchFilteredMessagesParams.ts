@@ -10,7 +10,7 @@ import type { MessageSearchSort } from './messageSearchSort';
 
 export type SearchFilteredMessagesParams = {
   /**
-   * Keyword, at least 2 characters after normalization. Omit for a filter-only search.
+   * Keyword, non-empty after normalization. Omit for a filter-only search.
    */
   q?: string;
   /**

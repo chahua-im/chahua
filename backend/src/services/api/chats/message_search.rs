@@ -13,7 +13,7 @@ use crate::services::api::members::check_membership;
 use crate::services::avatars::AvatarService;
 use crate::services::media::MediaStore;
 use crate::services::message_search::{
-    filter_authoritative_hits_with_counts, validate_search_query, MessageSearchFilter,
+    filter_authoritative_hits_with_counts, normalize_search_text, MessageSearchFilter,
     MessageSearchMetrics, MessageSearchService, MessageSearchSort, SearchCandidateDropCounts,
     ThreadScope,
 };
@@ -128,9 +128,10 @@ async fn run_search(
     let query = params
         .q
         .as_deref()
-        .map(validate_search_query)
-        .transpose()
-        .map_err(|_| AppError::BadRequest("Search query must be at least 2 characters"))?;
+        .map(|q| {
+            normalize_search_text(q).ok_or(AppError::BadRequest("Search query must not be empty"))
+        })
+        .transpose()?;
     let limit = search_limit(params.limit);
     let offset = search_offset(params.offset, limit)?;
 

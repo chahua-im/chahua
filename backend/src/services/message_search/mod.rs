@@ -272,11 +272,6 @@ impl MessageSearchSort {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SearchQueryError {
-    TooShort,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ThreadScope {
     #[default]
@@ -932,14 +927,6 @@ pub fn normalize_search_text(input: &str) -> Option<String> {
     (!result.is_empty()).then_some(result)
 }
 
-pub fn validate_search_query(input: &str) -> Result<String, SearchQueryError> {
-    let normalized = normalize_search_text(input).ok_or(SearchQueryError::TooShort)?;
-    if normalized.chars().count() < 2 {
-        return Err(SearchQueryError::TooShort);
-    }
-    Ok(normalized)
-}
-
 fn searchable_message_text(text: &str, mentions_everyone: bool) -> Option<String> {
     if mentions_everyone {
         normalize_search_text(&super::all_mentions::replace(text, ""))
@@ -1145,10 +1132,10 @@ mod tests {
 
     use super::{
         filter_authoritative_hits_with_counts, normalize_search_text, orphan_ids,
-        plan_index_writes, project_message_document, validate_search_query, MessageSearchConfig,
-        MessageSearchDocument, MessageSearchError, MessageSearchFilter, MessageSearchMetrics,
-        MessageSearchService, SearchHitCandidate, ThreadScope, UpsertBatch, RANKING_RULES,
-        SETUP_TASK_WAIT_TIMEOUT, TASK_WAIT_TIMEOUT,
+        plan_index_writes, project_message_document, MessageSearchConfig, MessageSearchDocument,
+        MessageSearchError, MessageSearchFilter, MessageSearchMetrics, MessageSearchService,
+        SearchHitCandidate, ThreadScope, UpsertBatch, RANKING_RULES, SETUP_TASK_WAIT_TIMEOUT,
+        TASK_WAIT_TIMEOUT,
     };
 
     fn message(id: i64, text: Option<&str>) -> Message {
@@ -1316,9 +1303,10 @@ mod tests {
     }
 
     #[test]
-    fn query_validation_rejects_one_character_and_accepts_two_cjk_characters() {
-        assert!(validate_search_query("你").is_err());
-        assert_eq!(validate_search_query("你好").unwrap(), "你好");
+    fn normalization_accepts_one_character_but_not_blank_or_mention_only_text() {
+        assert_eq!(normalize_search_text(" 你 ").as_deref(), Some("你"));
+        assert_eq!(normalize_search_text(" \t "), None);
+        assert_eq!(normalize_search_text("@[uid:7]"), None);
     }
 
     #[test]

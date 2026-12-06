@@ -722,7 +722,7 @@ impl SearchMessagesQuery {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct FilteredSearchMessagesQuery {
-    /// Keyword, at least 2 characters after normalization. Omit for a filter-only search.
+    /// Keyword, non-empty after normalization. Omit for a filter-only search.
     pub q: Option<String>,
     /// One chat the requester belongs to. Omit to search all of the requester's chats.
     #[serde(
