@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, openSync, closeSync } from 'node:fs';
+import { existsSync, readFileSync, openSync, closeSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { assertPortsFree, configure, paths, withLock } from './config.mjs';
@@ -8,8 +9,10 @@ import { Processes } from './processes.mjs';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const root = resolve(directory, '..');
+const composeFile = resolve(directory, 'docker-compose.yml');
+const seedStateFile = 'seed-state.json';
 const [command, ...args] = process.argv.slice(2);
-const commands = ['init', 'dev', 'backend', 'pwa', 'up', 'infra-stop', 'seed', 'reindex', 'compose'];
+const commands = ['init', 'dev', 'backend', 'pwa', 'up', 'infra-stop', 'reset', 'seed', 'reindex', 'compose'];
 if (!commands.includes(command)) {
   console.log(
     `Usage: node runspace/dev.mjs <${commands.join('|')}>\n  pwa [--online] [Angular serve options]\n  dev [Angular serve options]\n  compose <Docker Compose arguments>`,
@@ -19,6 +22,65 @@ if (!commands.includes(command)) {
 const processes = new Processes();
 
 try {
+  await main();
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = processes.interrupted ? 130 : 1;
+} finally {
+  processes.dispose();
+}
+
+function composeRunner(sharedEnv, options) {
+  return (...args) => processes.run('docker', ['compose', '--env-file', sharedEnv, '-f', composeFile, ...args], options);
+}
+
+async function confirmReset(project) {
+  console.log(
+    `Reset shared Compose project "${project}" for all worktrees.\n` +
+      'This permanently deletes the PostgreSQL database, Meilisearch indexes, RustFS attachments, and seed progress.\n' +
+      'Stop local development processes in all worktrees before continuing.',
+  );
+  const prompt = createInterface({ input: process.stdin });
+  const close = () => prompt.close();
+  process.once('SIGINT', close);
+  process.once('SIGTERM', close);
+  try {
+    process.stdout.write('Type reset to continue: ');
+    for await (const answer of prompt) return answer === 'reset';
+    return false;
+  } finally {
+    close();
+    process.off('SIGINT', close);
+    process.off('SIGTERM', close);
+  }
+}
+
+async function reset({ shared, sharedEnv }) {
+  if (args.length) throw new Error('Usage: node runspace/dev.mjs reset');
+  if (!process.stdin.isTTY) throw new Error('Reset requires an interactive terminal.');
+  if (!existsSync(sharedEnv)) throw new Error('No shared runspace to reset. Run node runspace/dev.mjs init first.');
+  const config = parseEnv(readFileSync(sharedEnv, 'utf8'));
+  const project = config.COMPOSE_PROJECT_NAME;
+  if (!project) throw new Error(`Missing COMPOSE_PROJECT_NAME in ${sharedEnv}.`);
+  const confirmed = await confirmReset(project);
+  if (processes.interrupted) throw new Error('Reset interrupted.');
+  if (!confirmed) {
+    console.log('Reset cancelled.');
+    return;
+  }
+
+  const compose = composeRunner(sharedEnv, { cwd: directory, env: { ...process.env, ...config } });
+  await withLock(resolve(shared, 'init.lock'), async () => {
+    await compose('--project-name', project, 'down', '--volumes');
+    rmSync(resolve(shared, seedStateFile), { force: true });
+    rmSync(resolve(shared, 'seed-state.tmp'), { force: true });
+  });
+  console.log('Reset complete. Run node runspace/dev.mjs init for fixtures, or dev for an empty database.');
+}
+
+async function main() {
+  const locations = paths(root);
+  if (command === 'reset') return reset(locations);
   if (args.includes('--online') && command !== 'pwa') {
     throw new Error('Online mode is available through: node runspace/dev.mjs pwa --online');
   }
@@ -41,7 +103,7 @@ try {
       throw new Error('The proxy target is selected by pwa / pwa --online.');
     }
   }
-  const context = await configure(paths(root), {
+  const context = await configure(locations, {
     initialize: command === 'init' || command === 'up',
     online,
     pwaPort,
@@ -49,8 +111,7 @@ try {
   const { shared, sharedEnv, config, api } = context;
   const environment = { ...process.env, ...config };
   const options = { cwd: directory, env: environment };
-  const composeArgs = ['compose', '--env-file', sharedEnv, '-f', resolve(directory, 'docker-compose.yml')];
-  const compose = (...argv) => processes.run('docker', [...composeArgs, ...argv], options);
+  const compose = composeRunner(sharedEnv, options);
 
   async function waitFor(url, task) {
     const deadline = Date.now() + 120_000;
@@ -81,7 +142,7 @@ try {
   function seed() {
     return processes.run(
       'python3',
-      [resolve(directory, 'seed.py'), '--api-url', api, '--state-file', resolve(shared, 'seed-state.json')],
+      [resolve(directory, 'seed.py'), '--api-url', api, '--state-file', resolve(shared, seedStateFile)],
       {
         ...options,
         env: { ...environment, RUNSPACE_SHARED_ENV: sharedEnv },
@@ -213,9 +274,4 @@ try {
       );
       break;
   }
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = processes.interrupted ? 130 : 1;
-} finally {
-  processes.dispose();
 }

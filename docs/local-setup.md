@@ -52,11 +52,19 @@ To verify the backend without starting shared services, run `cargo build` and `c
 | `pwa --online`                      | Start an HTTPS frontend targeting production; no local backend or shared services required                  |
 | `up`                                | Create missing configuration and start shared services/configure the bucket, without migrations or fixtures |
 | `infra-stop`                        | Stop shared services for **all worktrees**, retaining data                                                  |
+| `reset`                             | After confirmation, delete the shared database, search indexes, stored files, and seed progress            |
 | `seed`                              | Seed/resume fixtures; shared services and this worktree's backend must be running                           |
 | `reindex`                           | Apply pending migrations and rebuild the shared search index; PostgreSQL and Meilisearch must be running    |
 | `compose …`                         | Run Compose with the shared project/configuration, e.g. `compose ps` or `compose logs postgres`             |
 
 In `pwa/`, `npm start` and `npm run dev` invoke `pwa`; `npm run dev:online` invokes `pwa --online`. These start **only the frontend**. Online mode connects to production and must not be used for write tests.
+
+To start fresh, stop local development processes in **all worktrees**, then run
+`node runspace/dev.mjs reset` in a terminal and type `reset` to confirm. This removes
+the shared Docker volumes, including attachments, and leaves the services stopped.
+Shared settings, keys, and worktree ports are kept. Run `node runspace/dev.mjs init`
+to recreate the services and seed fixtures, or `node runspace/dev.mjs dev` to start
+with an empty database.
 
 ## Worktrees and configuration
 

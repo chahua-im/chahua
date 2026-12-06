@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { createServer as httpServer } from 'node:http';
 import { once } from 'node:events';
@@ -275,6 +275,82 @@ test('dev uses shared Compose, isolates targets, and cleans up on Ctrl+C; online
     assert.ok(!invalid.output().includes('CLI_ARGS'));
   }
   assert.equal(readFileSync(composeLog, 'utf8').trim().split('\n').length, calls.length);
+});
+
+test('reset only clears shared data after terminal confirmation and successful Compose teardown', async (t) => {
+  const { root, parent, git } = fixture(t);
+  const context = await configure(paths(root), { initialize: true });
+  const sharedEnv = readFileSync(context.sharedEnv, 'utf8');
+  const localEnv = readFileSync(context.localEnv, 'utf8');
+  const other = resolve(parent, 'other checkout');
+  git('worktree', 'add', '--detach', other);
+  const progress = resolve(context.shared, 'seed-state.json');
+  const temporaryProgress = resolve(context.shared, 'seed-state.tmp');
+  writeFileSync(progress, 'saved progress');
+  writeFileSync(temporaryProgress, 'incomplete progress');
+  const composeLog = resolve(parent, 'compose.jsonl');
+  writeFileSync(
+    resolve(parent, 'docker'),
+    `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(composeLog)}, JSON.stringify(process.argv.slice(2))+'\\n');\nprocess.exit(Number(process.env.TEST_COMPOSE_STATUS ?? 0));\n`,
+    { mode: 0o755 },
+  );
+  const command = [process.execPath, resolve(other, 'runspace/dev.mjs'), 'reset'];
+  const options = {
+    cwd: other,
+    env: { ...process.env, PATH: `${parent}:${process.env.PATH}`, COMPOSE_PROJECT_NAME: 'wrong-project' },
+    encoding: 'utf8',
+    timeout: 5000,
+  };
+  const runInTerminal = (answer, composeStatus = 0) =>
+    spawnSync(
+      'python3',
+      [
+        '-c',
+        'import os, pty, subprocess, sys\nmaster, slave = pty.openpty()\nos.write(master, sys.argv[1].encode())\nsys.exit(subprocess.call(sys.argv[2:], stdin=slave, timeout=4))',
+        answer,
+        ...command,
+      ],
+      { ...options, env: { ...options.env, TEST_COMPOSE_STATUS: String(composeStatus) } },
+    );
+
+  const piped = spawnSync(command[0], command.slice(1), { ...options, input: 'reset\n' });
+  assert.equal(piped.status, 1, piped.stderr);
+  assert.match(piped.stderr, /interactive terminal/);
+  for (const answer of ['\n', 'yes\n', '\x04']) {
+    const cancelled = runInTerminal(answer);
+    assert.equal(cancelled.status, 0, cancelled.stderr);
+    assert.match(cancelled.stdout, /Type reset to continue: Reset cancelled\./);
+  }
+  assert.equal(existsSync(composeLog), false);
+
+  const failed = runInTerminal('reset\n', 1);
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /docker failed/);
+  assert.equal(readFileSync(progress, 'utf8'), 'saved progress');
+  assert.equal(readFileSync(temporaryProgress, 'utf8'), 'incomplete progress');
+  assert.doesNotMatch(failed.stdout, /Reset complete/);
+
+  const reset = runInTerminal('reset\n');
+  assert.equal(reset.status, 0, reset.stderr);
+  assert.ok(reset.stdout.includes(`"${context.config.COMPOSE_PROJECT_NAME}" for all worktrees`));
+  assert.match(reset.stdout, /Reset complete/);
+  const down = [
+    'compose',
+    '--env-file',
+    context.sharedEnv,
+    '-f',
+    resolve(other, 'runspace/docker-compose.yml'),
+    '--project-name',
+    context.config.COMPOSE_PROJECT_NAME,
+    'down',
+    '--volumes',
+  ];
+  assert.deepEqual(readFileSync(composeLog, 'utf8').trim().split('\n').map(JSON.parse), [down, down]);
+  assert.equal(existsSync(progress), false);
+  assert.equal(existsSync(temporaryProgress), false);
+  assert.equal(readFileSync(context.sharedEnv, 'utf8'), sharedEnv);
+  assert.equal(readFileSync(context.localEnv, 'utf8'), localEnv);
+  assert.equal(existsSync(resolve(other, 'runspace/.env')), false);
 });
 
 test(
