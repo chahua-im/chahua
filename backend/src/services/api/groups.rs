@@ -403,33 +403,19 @@ pub async fn patch_group(
     ws_registry: &ConnectionRegistry,
 ) -> Result<GroupInfoResponse, AppError> {
     require_admin_role(conn, chat_id, uid)?;
-    let current_group: crate::models::Group = groups::table
-        .filter(groups::id.eq(chat_id))
-        .select(crate::models::Group::as_select())
-        .first(conn)
-        .optional()?
-        .ok_or(AppError::NotFound("Chat not found"))?;
-    if body.membership_message_visibility.is_some() && current_group.kind != GroupKind::Group {
-        return Err(AppError::BadRequest(
-            "Membership message visibility is only available for groups",
-        ));
+    let broadcast_visibility = body.membership_message_visibility.is_some();
+    update_group(conn, chat_id, body)?;
+    if broadcast_visibility {
+        crate::services::system_messages::broadcast_policy(conn, ws_registry, chat_id)?;
     }
-    if let Some(Some(image_id)) = body.avatar_image_id {
-        let owned_image_exists = media::table
-            .filter(
-                media::id
-                    .eq(image_id)
-                    .and(media::purpose.eq(MediaPurpose::Avatar))
-                    .and(media::deleted_at.is_null()),
-            )
-            .count()
-            .get_result::<i64>(conn)?;
-        if owned_image_exists == 0 {
-            return Err(AppError::BadRequest("Invalid avatar image"));
-        }
-    }
+    load_group_info(conn, media_store, avatars, chat_id, uid)
+}
 
-    use crate::schema::groups::dsl as groups_dsl;
+fn update_group(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    body: UpdateChatBody,
+) -> Result<(), AppError> {
     let changeset = UpdateGroup {
         name: body.name,
         description: body.description,
@@ -438,36 +424,63 @@ pub async fn patch_group(
     let has_metadata_changes = changeset.name.is_some()
         || changeset.description.is_some()
         || changeset.visibility.is_some();
-    conn.transaction::<_, diesel::result::Error, _>(|conn| {
+    conn.transaction::<_, AppError, _>(|conn| {
+        let current_group: crate::models::Group = groups::table
+            .find(chat_id)
+            .for_update()
+            .select(crate::models::Group::as_select())
+            .first(conn)
+            .optional()?
+            .ok_or(AppError::NotFound("Chat not found"))?;
+        if body.membership_message_visibility.is_some() && current_group.kind != GroupKind::Group {
+            return Err(AppError::BadRequest(
+                "Membership message visibility is only available for groups",
+            ));
+        }
+        let reference = chat_id.to_string();
+        if let Some(Some(image_id)) = body.avatar_image_id {
+            let owned_image = media::table
+                .filter(media::id.eq(image_id))
+                .filter(media::purpose.eq(MediaPurpose::Avatar))
+                .filter(media::reference.eq(&reference))
+                .filter(media::deleted_at.is_null())
+                .for_update()
+                .select(media::id)
+                .first::<i64>(conn)
+                .optional()?;
+            if owned_image.is_none() {
+                return Err(AppError::BadRequest("Invalid avatar image"));
+            }
+        }
         if let Some(visibility) = body.membership_message_visibility {
             diesel::update(groups::table.find(chat_id))
                 .set(groups::membership_message_visibility.eq(visibility))
                 .execute(conn)?;
         }
         if has_metadata_changes {
-            diesel::update(groups::table.filter(groups_dsl::id.eq(chat_id)))
+            diesel::update(groups::table.find(chat_id))
                 .set(&changeset)
                 .execute(conn)?;
         }
         if let Some(next_avatar_image_id) = body.avatar_image_id {
-            diesel::update(groups::table.filter(groups_dsl::id.eq(chat_id)))
-                .set(groups_dsl::avatar_image_id.eq(next_avatar_image_id))
+            diesel::update(groups::table.find(chat_id))
+                .set(groups::avatar_image_id.eq(next_avatar_image_id))
                 .execute(conn)?;
             if let Some(previous_avatar_image_id) = current_group.avatar_image_id {
                 if Some(previous_avatar_image_id) != next_avatar_image_id {
-                    diesel::update(media::table.filter(media::id.eq(previous_avatar_image_id)))
-                        .set(media::deleted_at.eq(Some(Utc::now())))
-                        .execute(conn)?;
+                    diesel::update(
+                        media::table
+                            .filter(media::id.eq(previous_avatar_image_id))
+                            .filter(media::purpose.eq(MediaPurpose::Avatar))
+                            .filter(media::reference.eq(&reference)),
+                    )
+                    .set(media::deleted_at.eq(Some(Utc::now())))
+                    .execute(conn)?;
                 }
             }
         }
         Ok(())
-    })?;
-
-    if body.membership_message_visibility.is_some() {
-        crate::services::system_messages::broadcast_policy(conn, ws_registry, chat_id)?;
-    }
-    load_group_info(conn, media_store, avatars, chat_id, uid)
+    })
 }
 
 pub async fn put_mute(
@@ -549,4 +562,67 @@ pub async fn put_speaking_mode(
         crate::services::speaking::update_group_mode(conn, chat_id, uid, body.speaking_mode)?;
     crate::services::speaking::broadcast_group_mode(conn, ws_registry, chat_id)?;
     Ok(updated)
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    use super::*;
+    use diesel::connection::SimpleConnection;
+
+    fn patch(avatar_image_id: Option<i64>) -> UpdateChatBody {
+        UpdateChatBody {
+            name: None,
+            description: None,
+            avatar_image_id: Some(avatar_image_id),
+            visibility: None,
+            membership_message_visibility: None,
+        }
+    }
+
+    #[test]
+    fn avatar_updates_enforce_ownership_and_preserve_foreign_records() {
+        let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+            eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
+            return;
+        };
+        let mut conn = PgConnection::establish(&url).unwrap();
+        conn.test_transaction::<_, AppError, _>(|conn| {
+            conn.batch_execute(
+                "CREATE TEMP TABLE groups (LIKE public.groups INCLUDING ALL);
+                 CREATE TEMP TABLE media (LIKE public.media INCLUDING ALL);
+                 INSERT INTO groups (id, name) VALUES (1, 'one'), (2, 'two');
+                 INSERT INTO media (id, content_type, storage_key, size, created_at, file_name, purpose, reference)
+                 VALUES (11, 'image/png', 'one', 1, NOW(), 'one', 'avatar', '1'),
+                        (12, 'image/png', 'two', 1, NOW(), 'two', 'avatar', '2'),
+                        (13, 'image/png', 'other', 1, NOW(), 'other', 'generic', '1'),
+                        (14, 'image/png', 'next', 1, NOW(), 'next', 'avatar', '1');
+                 UPDATE groups SET avatar_image_id = 12 WHERE id = 2;",
+            )?;
+
+            for invalid in [12, 13] {
+                let mut body = patch(Some(invalid));
+                body.name = Some("changed".into());
+                assert!(matches!(
+                    update_group(conn, 1, body),
+                    Err(AppError::BadRequest("Invalid avatar image"))
+                ));
+            }
+            let group = groups::table.find(1).select(crate::models::Group::as_select()).first(conn)?;
+            assert_eq!(group.name, "one");
+            assert_eq!(group.avatar_image_id, None);
+
+            update_group(conn, 1, patch(Some(11)))?;
+            update_group(conn, 1, patch(Some(14)))?;
+            assert!(media::table.find(11).select(media::deleted_at).first::<Option<chrono::DateTime<Utc>>>(conn)?.is_some());
+
+            // A legacy cross-group pointer can be replaced or cleared without retiring its owner.
+            diesel::update(groups::table.find(1)).set(groups::avatar_image_id.eq(Some(12_i64))).execute(conn)?;
+            update_group(conn, 1, patch(Some(14)))?;
+            diesel::update(groups::table.find(1)).set(groups::avatar_image_id.eq(Some(12_i64))).execute(conn)?;
+            update_group(conn, 1, patch(None))?;
+            assert!(media::table.find(12).select(media::deleted_at).first::<Option<chrono::DateTime<Utc>>>(conn)?.is_none());
+            assert_eq!(groups::table.find(2).select(groups::avatar_image_id).first::<Option<i64>>(conn)?, Some(12));
+            Ok(())
+        });
+    }
 }
