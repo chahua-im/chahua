@@ -314,6 +314,19 @@ export type CreateStickerFromMessageBody = {
 };
 export type EmptyResult = {};
 export type ExceptionsQuery = { after?: Shared.SnowflakeID; kind: Shared.GroupKind; limit?: number };
+export type FilteredSearchMessagesQuery = {
+  after?: string;
+  before?: string;
+  chatId?: Shared.SnowflakeID;
+  hasAttachment?: boolean;
+  hasLink?: boolean;
+  limit?: number;
+  offset?: number;
+  q?: string;
+  senderUid?: number;
+  sort?: Shared.MessageSearchSort;
+  threadId?: Shared.SnowflakeID;
+};
 export type ForwardPlaceholder = 'pendingAudio' | 'nestedForward' | 'groupInvite';
 export type ForwardTarget = { chatId: Shared.SnowflakeID; clientGeneratedId: string; threadId?: Shared.SnowflakeID };
 export type FriendsAcceptRequestParams = { requestId: Shared.SnowflakeID };
@@ -490,13 +503,6 @@ export type MessagesListParams = {
   threadId?: Shared.SnowflakeID;
 };
 export type MessagesPreviewLinksParams = { chatId: Shared.SnowflakeID; urls: Array<string> };
-export type MessagesSearchParams = {
-  chatId: Shared.SnowflakeID;
-  limit?: number;
-  offset?: number;
-  q: string;
-  sort?: Shared.MessageSearchSort;
-};
 export type MessagesSendForwardParams = {
   chatId: Shared.SnowflakeID;
   clientGeneratedId: string;
@@ -589,7 +595,6 @@ export type SavedMessagesListForwardedBundleMessagesParams = {
 export type SavedMessagesListForwardedMessagesParams = { savedMessageId: Shared.SnowflakeID };
 export type SavedMessagesListParams = { before?: Shared.SnowflakeID; limit?: number };
 export type SavedMessagesSaveParams = { messageId: Shared.SnowflakeID };
-export type SearchMessagesQuery = { limit?: number; offset?: number; q: string; sort?: Shared.MessageSearchSort };
 export type SearchUsersQuery = { excludeMemberOf?: Shared.SnowflakeID; limit?: number; q?: string };
 export type SendForwardResponse = { message?: Shared.MessageResponse; messageId: Shared.SnowflakeID };
 export type ServiceTokensCreateParams = { name: string; policyIds?: Array<string> };

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Instant;
 
 use chrono::Utc;
 use diesel::prelude::*;
@@ -7,8 +6,7 @@ use diesel::PgConnection;
 
 use crate::dto::messages::{
     BulkDeleteMessagesBody, CreateMessageBody, ForwardMessageBody, ForwardMessagesBody,
-    ListMessagesQuery, ListMessagesResponse, MessageResponse, SearchMessagesQuery,
-    SearchMessagesResponse, UpdateMessageBody,
+    ListMessagesQuery, ListMessagesResponse, MessageResponse, UpdateMessageBody,
 };
 use crate::dto::ws::{BulkDeletedPayload, NotificationPayload, NotificationType, ServerWsMessage};
 use crate::errors::AppError;
@@ -25,10 +23,7 @@ use crate::services::avatars::AvatarService;
 use crate::services::forwarding::prepare_forward_message;
 use crate::services::link_previews::{LinkPreviewJob, LinkPreviewService};
 use crate::services::media::MediaStore;
-use crate::services::message_search::{
-    filter_authoritative_hits_with_counts, validate_search_query, MessageSearchMetrics,
-    MessageSearchService, MessageSearchSort, SearchCandidateDropCounts,
-};
+use crate::services::message_search::MessageSearchService;
 use crate::services::message_visibility::{history_query, MessageVisibility};
 use crate::services::messages::{
     attach_metadata, authorize_message_send, insert_attachment_links, load_username_by_uid,
@@ -117,33 +112,7 @@ pub struct BulkDeleteMessagesDeps<'a> {
     pub ws_registry: &'a Arc<ConnectionRegistry>,
     pub message_search: &'a Option<Arc<MessageSearchService>>,
 }
-pub struct SearchMessagesDeps<'a> {
-    pub media: &'a MediaStore,
-    pub avatars: &'a Arc<AvatarService>,
-    pub metrics: &'a Arc<Metrics>,
-    pub message_search: &'a Option<Arc<MessageSearchService>>,
-}
 
-const DEFAULT_SEARCH_LIMIT: i64 = 20;
-const MAX_SEARCH_RESULT_WINDOW: usize = 1_000;
-fn search_limit(limit: Option<i64>) -> usize {
-    validate_limit(
-        Some(limit.unwrap_or(DEFAULT_SEARCH_LIMIT)),
-        MAX_MESSAGES_LIMIT,
-    ) as usize
-}
-
-fn search_offset(offset: Option<usize>, limit: usize) -> Result<usize, AppError> {
-    let offset = offset.unwrap_or(0);
-    if offset.saturating_add(limit) > MAX_SEARCH_RESULT_WINDOW {
-        return Err(AppError::BadRequest("Search offset is too large"));
-    }
-    Ok(offset)
-}
-
-fn search_next_offset(next_offset: Option<usize>, limit: usize) -> Option<usize> {
-    next_offset.filter(|offset| offset.saturating_add(limit) <= MAX_SEARCH_RESULT_WINDOW)
-}
 pub async fn get_messages(
     uid: i32,
     chat_id: i64,
@@ -296,137 +265,7 @@ pub async fn get_messages(
         newer_cursor: None,
     })
 }
-pub async fn search_messages(
-    uid: i32,
-    chat_id: i64,
-    params: SearchMessagesQuery,
-    conn: &mut PgConnection,
-    deps: SearchMessagesDeps<'_>,
-) -> Result<SearchMessagesResponse, AppError> {
-    let SearchMessagesDeps {
-        media,
-        avatars,
-        metrics,
-        message_search,
-    } = deps;
-    let started_at = Instant::now();
-    let sort = params.sort.unwrap_or(MessageSearchSort::Relevance);
-    let sort_label = sort.as_str();
 
-    if let Err(err) = check_membership(conn, chat_id, uid) {
-        record_search_query_metrics(&metrics.message_search, sort_label, "failure", started_at);
-        return Err(err);
-    }
-
-    let query = match validate_search_query(&params.q) {
-        Ok(query) => query,
-        Err(_) => {
-            record_search_query_metrics(&metrics.message_search, sort_label, "failure", started_at);
-            return Err(AppError::BadRequest(
-                "Search query must be at least 2 characters",
-            ));
-        }
-    };
-    let limit = search_limit(params.limit);
-    let offset = match search_offset(params.offset, limit) {
-        Ok(offset) => offset,
-        Err(err) => {
-            record_search_query_metrics(&metrics.message_search, sort_label, "failure", started_at);
-            return Err(err);
-        }
-    };
-
-    let Some(search_service) = message_search.as_ref() else {
-        record_search_query_metrics(&metrics.message_search, sort_label, "failure", started_at);
-        return Err(AppError::ServiceUnavailable("Message search unavailable"));
-    };
-
-    let candidate_page = match search_service
-        .search_candidates(&query, chat_id, sort, limit, offset)
-        .await
-    {
-        Ok(page) => page,
-        Err(err) => {
-            record_search_query_metrics(&metrics.message_search, sort_label, "failure", started_at);
-            tracing::warn!(
-                chat_id,
-                sort = sort_label,
-                ?err,
-                "message search query failed"
-            );
-            return Err(AppError::ServiceUnavailable("Message search unavailable"));
-        }
-    };
-    metrics
-        .message_search
-        .observe_candidates(sort_label, candidate_page.candidates.len());
-    let next_offset = search_next_offset(candidate_page.next_offset, limit);
-
-    if candidate_page.candidates.is_empty() {
-        metrics.message_search.observe_results(sort_label, 0);
-        record_search_query_metrics(&metrics.message_search, sort_label, "success", started_at);
-        return Ok(SearchMessagesResponse {
-            messages: Vec::new(),
-            next_offset,
-        });
-    }
-
-    let candidate_ids = candidate_page
-        .candidates
-        .iter()
-        .map(|candidate| candidate.message_id)
-        .collect::<Vec<_>>();
-    let rows = match messages::table
-        .filter(dsl::id.eq_any(&candidate_ids))
-        .select(Message::as_select())
-        .load::<Message>(conn)
-    {
-        Ok(rows) => rows,
-        Err(err) => {
-            record_search_query_metrics(&metrics.message_search, sort_label, "failure", started_at);
-            return Err(err.into());
-        }
-    };
-
-    let authoritative_hits =
-        filter_authoritative_hits_with_counts(chat_id, &candidate_page.candidates, rows);
-    record_search_candidate_drops(&metrics.message_search, authoritative_hits.drops);
-    let messages = match attach_metadata(conn, authoritative_hits.messages, media, avatars, uid)
-        .await
-    {
-        Ok(messages) => messages,
-        Err(error) => {
-            record_search_query_metrics(&metrics.message_search, sort_label, "failure", started_at);
-            return Err(error);
-        }
-    };
-    metrics
-        .message_search
-        .observe_results(sort_label, messages.len());
-
-    record_search_query_metrics(&metrics.message_search, sort_label, "success", started_at);
-
-    Ok(SearchMessagesResponse {
-        messages,
-        next_offset,
-    })
-}
-fn record_search_query_metrics(
-    metrics: &MessageSearchMetrics,
-    sort_label: &str,
-    result: &str,
-    started_at: Instant,
-) {
-    metrics.record_query(sort_label, result);
-    metrics.record_query_duration(sort_label, result, started_at.elapsed().as_secs_f64());
-}
-
-fn record_search_candidate_drops(metrics: &MessageSearchMetrics, drops: SearchCandidateDropCounts) {
-    metrics.record_candidate_drop("missing_db_row", drops.missing_db_row);
-    metrics.record_candidate_drop("wrong_chat", drops.wrong_chat);
-    metrics.record_candidate_drop("not_searchable", drops.not_searchable);
-    metrics.record_candidate_drop("stale_version", drops.stale_version);
-}
 pub async fn get_message(
     uid: i32,
     chat_id: i64,
@@ -461,52 +300,6 @@ pub async fn get_message(
     let response = messages_vec.into_iter().next().unwrap();
 
     Ok(response)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn search_limit_defaults_to_twenty_and_caps_to_message_max() {
-        assert_eq!(search_limit(None), 20);
-        assert_eq!(search_limit(Some(500)), 100);
-        assert_eq!(search_limit(Some(0)), 1);
-    }
-
-    #[test]
-    fn search_offset_rejects_requests_outside_result_window() {
-        assert_eq!(search_offset(None, 20).unwrap(), 0);
-        assert_eq!(
-            search_offset(Some(MAX_SEARCH_RESULT_WINDOW - 20), 20).unwrap(),
-            980
-        );
-        assert!(matches!(
-            search_offset(Some(MAX_SEARCH_RESULT_WINDOW - 19), 20),
-            Err(AppError::BadRequest("Search offset is too large"))
-        ));
-    }
-
-    #[test]
-    fn search_next_offset_stops_at_result_window() {
-        assert_eq!(
-            search_next_offset(Some(MAX_SEARCH_RESULT_WINDOW - 20), 20),
-            Some(980)
-        );
-        assert_eq!(
-            search_next_offset(Some(MAX_SEARCH_RESULT_WINDOW - 19), 20),
-            None
-        );
-        assert_eq!(search_next_offset(None, 20), None);
-    }
-
-    #[test]
-    fn search_sort_rejects_unknown_values() {
-        assert!(serde_json::from_str::<MessageSearchSort>("\"oldest\"").is_err());
-        assert_eq!(
-            serde_json::from_str::<MessageSearchSort>("\"newest\"").unwrap(),
-            MessageSearchSort::Newest
-        );
-    }
 }
 
 pub fn get_forwarded_messages(
@@ -659,7 +452,7 @@ pub async fn post_message(
                 ));
             }
             if let Some(search_service) = deps.message_search {
-                search_service.upsert_message_best_effort(send_result.inserted_message);
+                search_service.index_messages(vec![send_result.inserted_message.id]);
             }
             if matches!(send_result.response.message_type, MessageType::Audio) {
                 crate::services::audio_transcode::enqueue_message(send_result.response.id);
@@ -940,7 +733,7 @@ pub async fn forward_message(
         .side_effects
         .fire(deps.ws_registry, deps.push_service);
     if let Some(search) = deps.message_search {
-        search.upsert_response_best_effort(&created.response);
+        search.index_messages(vec![created.inserted_message.id]);
     }
     if receipt_advanced {
         crate::services::read_receipts::broadcast_read_receipt_changed_if_dm(
@@ -1114,7 +907,7 @@ pub async fn post_thread_message(
         ));
     }
     if let Some(search_service) = deps.message_search {
-        search_service.upsert_response_best_effort(&response);
+        search_service.index_messages(vec![response.id]);
     }
     if matches!(response.message_type, MessageType::Audio) {
         crate::services::audio_transcode::enqueue_message(response.id);
@@ -1323,7 +1116,7 @@ pub async fn patch_message(
             Ok((updated_message, added_mention_uids, previews))
         })?;
     if let Some(search_service) = deps.message_search {
-        search_service.upsert_message_best_effort(updated_message.clone());
+        search_service.index_messages(vec![updated_message.id]);
     }
     let edited_thread_root_id = updated_message.reply_root_id;
     let preview_job = (!previews.work.is_empty())
@@ -1452,7 +1245,7 @@ pub async fn delete_message(
         Ok(deleted_message)
     })?;
     if let Some(search_service) = deps.message_search {
-        search_service.delete_message_best_effort(message_id);
+        search_service.index_messages(vec![message_id]);
     }
     let is_membership = deleted_message
         .system_kind
@@ -1549,7 +1342,7 @@ pub async fn bulk_delete_messages(
         ),
     };
     if let Some(search) = deps.message_search {
-        search.delete_message_ids_best_effort(ids);
+        search.index_messages(ids);
     }
     deps.ws_registry.broadcast_to_uids(
         &deletion.member_uids,

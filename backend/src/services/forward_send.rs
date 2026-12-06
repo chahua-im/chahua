@@ -243,7 +243,7 @@ async fn notify_forward(
     deps.metrics.chat.record_message(params.chat_id, chat_kind);
     sent.side_effects.fire(deps.ws_registry, deps.push_service);
     if let Some(search) = deps.message_search {
-        search.upsert_response_best_effort(&sent.response);
+        search.index_messages(vec![sent.response.id]);
     }
     if let Some(thread_id) = params.thread_id {
         for changed_uid in subscription_changes {

@@ -1,4 +1,5 @@
 pub mod chat_attachments;
+pub mod message_search;
 pub mod messages;
 pub mod reactions;
 pub mod saved_messages;

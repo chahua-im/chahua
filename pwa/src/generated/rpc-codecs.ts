@@ -27,6 +27,7 @@ import type {
   CreateStickerFromMessageBody,
   EmptyResult,
   ExceptionsQuery,
+  FilteredSearchMessagesQuery,
   ForwardPlaceholder,
   ForwardTarget,
   FriendsAcceptRequestParams,
@@ -92,7 +93,6 @@ import type {
   MessagesListForwardedMessagesParams,
   MessagesListParams,
   MessagesPreviewLinksParams,
-  MessagesSearchParams,
   MessagesSendForwardParams,
   MessagesSendInThreadParams,
   MessagesSendParams,
@@ -126,7 +126,6 @@ import type {
   SavedMessagesListForwardedMessagesParams,
   SavedMessagesListParams,
   SavedMessagesSaveParams,
-  SearchMessagesQuery,
   SearchUsersQuery,
   SendForwardResponse,
   ServiceTokensCreateParams,
@@ -363,6 +362,11 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   FavoriteStickerListResponse: {
     stickers: ['StickerSummary'],
+  },
+  FilteredSearchMessagesQuery: {
+    chatId: 1,
+    sort: 'MessageSearchSort',
+    threadId: 1,
   },
   ForwardMessageBody: {
     sourceChatId: 1,
@@ -860,10 +864,6 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   MessagesPreviewLinksParams: {
     chatId: 1,
   },
-  MessagesSearchParams: {
-    chatId: 1,
-    sort: 'MessageSearchSort',
-  },
   MessagesSendForwardParams: {
     chatId: 1,
     messageIds: [1],
@@ -1096,9 +1096,6 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   SavedStickerSnapshot: {
     id: 1,
-  },
-  SearchMessagesQuery: {
-    sort: 'MessageSearchSort',
   },
   SearchMessagesResponse: {
     messages: ['MessageResponse'],
@@ -1456,7 +1453,7 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
     result: 'MessageResponse',
   },
   'messages.search': {
-    params: 'MessagesSearchParams',
+    params: 'FilteredSearchMessagesQuery',
     result: 'SearchMessagesResponse',
   },
   'messages.get': {

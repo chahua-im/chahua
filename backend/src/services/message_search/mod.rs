@@ -1,22 +1,24 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use diesel::prelude::*;
-use diesel::r2d2::{ConnectionManager, Pool};
 use diesel::PgConnection;
 use meilisearch_sdk::client::Client;
+use meilisearch_sdk::documents::DocumentsQuery;
 use meilisearch_sdk::errors::Error as MeiliError;
 use meilisearch_sdk::search::Selectors;
 use meilisearch_sdk::task_info::TaskInfo;
 use meilisearch_sdk::tasks::Task;
 use serde::{Deserialize, Serialize};
+use tokio::{runtime::Handle, sync::mpsc, task::spawn_blocking};
 
-use crate::dto::messages::MessageResponse;
 use crate::models::{Message, MessageType};
 use crate::schema::messages;
+use crate::state::DbPool;
 mod metrics;
 pub use metrics::MessageSearchMetrics;
 
@@ -24,7 +26,15 @@ pub const DEFAULT_INDEX_UID: &str = "messages_v1";
 pub const REINDEX_BATCH_SIZE: i64 = 500;
 
 const SEARCHABLE_ATTRIBUTES: &[&str] = &["text"];
-const FILTERABLE_ATTRIBUTES: &[&str] = &["chatId"];
+const FILTERABLE_ATTRIBUTES: &[&str] = &[
+    "chatId",
+    "messageId",
+    "replyRootId",
+    "senderUid",
+    "createdAtMillis",
+    "hasAttachment",
+    "hasLink",
+];
 const SORTABLE_ATTRIBUTES: &[&str] = &["createdAtMillis"];
 const RANKING_RULES: &[&str] = &[
     // `sort` is ignored for relevance searches that do not pass a sort parameter,
@@ -64,6 +74,12 @@ pub struct MessageSearchService {
     index_uid: String,
     metrics: Arc<MessageSearchMetrics>,
     setup_ready: Arc<AtomicBool>,
+    indexer: Arc<OnceLock<mpsc::UnboundedSender<IndexRequest>>>,
+}
+
+struct IndexRequest {
+    message_ids: Vec<i64>,
+    enqueued_at: Instant,
 }
 
 #[derive(Debug)]
@@ -71,6 +87,7 @@ pub enum MessageSearchError {
     Meili(MeiliError),
     Db(diesel::result::Error),
     Pool(diesel::r2d2::PoolError),
+    Join(tokio::task::JoinError),
     TaskFailed(String),
     InvalidPrimaryKey(Option<String>),
     NotReady,
@@ -82,6 +99,7 @@ impl fmt::Display for MessageSearchError {
             Self::Meili(err) => write!(f, "meilisearch error: {err}"),
             Self::Db(err) => write!(f, "database error: {err}"),
             Self::Pool(err) => write!(f, "database pool error: {err}"),
+            Self::Join(err) => write!(f, "message search blocking task failed: {err}"),
             Self::TaskFailed(task) => write!(f, "meilisearch task failed: {task}"),
             Self::InvalidPrimaryKey(key) => {
                 write!(
@@ -121,8 +139,11 @@ pub struct MessageSearchDocument {
     pub message_id: String,
     pub chat_id: String,
     pub reply_root_id: Option<String>,
+    pub sender_uid: i32,
     pub created_at_millis: i64,
     pub version: i64,
+    pub has_attachment: bool,
+    pub has_link: bool,
     pub text: String,
 }
 
@@ -151,6 +172,7 @@ pub struct SearchCandidateDropCounts {
     pub wrong_chat: usize,
     pub not_searchable: usize,
     pub stale_version: usize,
+    pub filter_mismatch: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -180,6 +202,86 @@ pub enum SearchQueryError {
     TooShort,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ThreadScope {
+    #[default]
+    Any,
+    MainTimeline,
+    Thread(i64),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MessageSearchFilter {
+    /// Sorted, deduplicated chats the requester may search; never empty when searching.
+    pub chat_ids: Vec<i64>,
+    pub thread: ThreadScope,
+    pub sender_uid: Option<i32>,
+    pub created_from_millis: Option<i64>,
+    pub created_before_millis: Option<i64>,
+    pub has_attachment: bool,
+    pub has_link: bool,
+}
+
+impl MessageSearchFilter {
+    fn meili_expression(&self) -> String {
+        let mut expression = String::from("chatId IN [");
+        for (index, chat_id) in self.chat_ids.iter().enumerate() {
+            if index != 0 {
+                expression.push_str(", ");
+            }
+            write!(expression, r#""{chat_id}""#).unwrap();
+        }
+        expression.push(']');
+
+        match self.thread {
+            ThreadScope::Any => {}
+            ThreadScope::MainTimeline => expression.push_str(" AND replyRootId IS NULL"),
+            ThreadScope::Thread(id) => write!(
+                expression,
+                r#" AND (replyRootId = "{id}" OR messageId = "{id}")"#
+            )
+            .unwrap(),
+        }
+        if let Some(uid) = self.sender_uid {
+            write!(expression, " AND senderUid = {uid}").unwrap();
+        }
+        if let Some(from) = self.created_from_millis {
+            write!(expression, " AND createdAtMillis >= {from}").unwrap();
+        }
+        if let Some(before) = self.created_before_millis {
+            write!(expression, " AND createdAtMillis < {before}").unwrap();
+        }
+        if self.has_attachment {
+            expression.push_str(" AND hasAttachment = true");
+        }
+        if self.has_link {
+            expression.push_str(" AND hasLink = true");
+        }
+        expression
+    }
+
+    fn matches(&self, document: &MessageSearchDocument) -> bool {
+        let thread_matches = match self.thread {
+            ThreadScope::Any => true,
+            ThreadScope::MainTimeline => document.reply_root_id.is_none(),
+            ThreadScope::Thread(id) => {
+                let id = id.to_string();
+                document.message_id == id || document.reply_root_id.as_deref() == Some(id.as_str())
+            }
+        };
+        thread_matches
+            && self.sender_uid.is_none_or(|uid| document.sender_uid == uid)
+            && self
+                .created_from_millis
+                .is_none_or(|from| document.created_at_millis >= from)
+            && self
+                .created_before_millis
+                .is_none_or(|before| document.created_at_millis < before)
+            && (!self.has_attachment || document.has_attachment)
+            && (!self.has_link || document.has_link)
+    }
+}
+
 impl MessageSearchService {
     pub fn new(
         config: MessageSearchConfig,
@@ -191,6 +293,7 @@ impl MessageSearchService {
             index_uid: config.index_uid,
             metrics,
             setup_ready: Arc::new(AtomicBool::new(false)),
+            indexer: Arc::new(OnceLock::new()),
         })
     }
 
@@ -244,8 +347,8 @@ impl MessageSearchService {
 
     pub async fn search_candidates(
         &self,
-        query: &str,
-        chat_id: i64,
+        query: Option<&str>,
+        filter: &MessageSearchFilter,
         sort: MessageSearchSort,
         limit: usize,
         offset: usize,
@@ -254,15 +357,15 @@ impl MessageSearchService {
             return Err(MessageSearchError::NotReady);
         }
 
-        let filter = format!(r#"chatId = "{}""#, chat_id);
+        let expression = filter.meili_expression();
         let sort_fields = ["createdAtMillis:desc"];
         let attributes_to_retrieve = DISPLAYED_ATTRIBUTES;
         let index = self.index();
         let mut search = index.search();
 
         search
-            .with_query(query)
-            .with_filter(&filter)
+            .with_query(query.unwrap_or(""))
+            .with_filter(&expression)
             .with_limit(limit)
             .with_offset(offset)
             .with_attributes_to_retrieve(Selectors::Some(attributes_to_retrieve));
@@ -294,53 +397,87 @@ impl MessageSearchService {
         })
     }
 
-    pub fn upsert_message_best_effort(self: &Arc<Self>, message: Message) {
-        match project_message_document(&message) {
-            Some(document) => self.upsert_document_best_effort(document),
-            None => self.delete_message_best_effort(message.id),
-        }
-    }
-
-    pub fn upsert_response_best_effort(self: &Arc<Self>, response: &MessageResponse) {
-        if let Some(document) = project_message_response_document(response) {
-            self.upsert_document_best_effort(document);
-        }
-    }
-
-    pub fn delete_message_best_effort(self: &Arc<Self>, message_id: i64) {
-        let service = self.clone();
-        let started_at = Instant::now();
-        tokio::spawn(async move {
-            service.record_index_result(
-                "delete",
-                1,
-                started_at,
-                service.delete_message(message_id).await,
-            );
-        });
-    }
-
-    pub fn delete_message_ids_best_effort(self: &Arc<Self>, message_ids: Vec<i64>) {
+    pub fn index_messages(&self, message_ids: Vec<i64>) {
         if message_ids.is_empty() {
             return;
         }
 
-        let service = self.clone();
-        let document_count = message_ids.len();
-        let started_at = Instant::now();
+        let count = message_ids.len();
+        let request = IndexRequest {
+            message_ids,
+            enqueued_at: Instant::now(),
+        };
+        if self
+            .indexer
+            .get()
+            .is_none_or(|sender| sender.send(request).is_err())
+        {
+            tracing::error!(count, "message search indexer is not running");
+        }
+    }
+
+    pub fn start_indexer(self: &Arc<Self>, db: DbPool) {
+        let (sender, mut receiver) = mpsc::unbounded_channel::<IndexRequest>();
+        if self.indexer.set(sender).is_err() {
+            return;
+        }
+
+        let service = Arc::clone(self);
         tokio::spawn(async move {
-            service.record_index_result(
-                "delete_batch",
-                document_count,
-                started_at,
-                service.delete_message_ids(message_ids).await,
-            );
+            while let Some(IndexRequest {
+                mut message_ids,
+                enqueued_at,
+            }) = receiver.recv().await
+            {
+                let mut started_at = enqueued_at;
+                while let Ok(request) = receiver.try_recv() {
+                    started_at = started_at.min(request.enqueued_at);
+                    message_ids.extend(request.message_ids);
+                }
+
+                // A settings rebuild can take longer than a document write may wait.
+                while !service.is_setup_ready() {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+
+                message_ids.sort_unstable();
+                message_ids.dedup();
+                for chunk in message_ids.chunks(REINDEX_BATCH_SIZE as usize) {
+                    let count = chunk.len();
+                    let ids = chunk.to_vec();
+                    let service = Arc::clone(&service);
+                    let db = db.clone();
+                    let runtime = Handle::current();
+                    let result = spawn_blocking(move || {
+                        let mut conn = db.get()?;
+                        conn.transaction::<_, MessageSearchError, _>(|conn| {
+                            acquire_write_lock(conn)?;
+                            let rows = messages::table
+                                .filter(messages::id.eq_any(&ids))
+                                .select(Message::as_select())
+                                .load(conn)?;
+                            let (documents, deletes) = plan_index_writes(&ids, rows);
+                            runtime.block_on(service.apply_writes(documents, deletes, started_at))
+                        })
+                    })
+                    .await;
+                    match result {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => {
+                            tracing::error!(?err, count, "message search index update failed")
+                        }
+                        Err(err) => {
+                            tracing::error!(?err, count, "message search index update failed")
+                        }
+                    }
+                }
+            }
         });
     }
 
     pub async fn run_reindex(
         &self,
-        db: &Pool<ConnectionManager<PgConnection>>,
+        db: &DbPool,
         batch_size: i64,
     ) -> Result<usize, MessageSearchError> {
         let started_at = Instant::now();
@@ -359,46 +496,123 @@ impl MessageSearchService {
 
     async fn run_reindex_inner(
         &self,
-        db: &Pool<ConnectionManager<PgConnection>>,
+        db: &DbPool,
         batch_size: i64,
     ) -> Result<usize, MessageSearchError> {
-        self.ensure_index_exists().await?;
-        self.apply_settings().await?;
-        self.wait_for_task(self.index().delete_all_documents().await?)
-            .await?;
+        self.ensure_index_and_settings().await?;
 
-        let mut last_id = 0_i64;
-        let mut indexed = 0_usize;
-        loop {
-            let rows = {
-                let conn = &mut db.get()?;
-                load_reindex_batch(conn, last_id, batch_size)?
+        let boundary = {
+            let db = db.clone();
+            spawn_blocking(move || {
+                let mut conn = db.get()?;
+                let boundary = messages::table
+                    .select(diesel::dsl::max(messages::id))
+                    .first::<Option<i64>>(&mut conn)?;
+                Ok::<_, MessageSearchError>(boundary)
+            })
+            .await
+            .map_err(MessageSearchError::Join)??
+        };
+        let Some(boundary) = boundary else {
+            return Ok(0);
+        };
+        tracing::info!(boundary, "message search reindex started");
+
+        let mut after_id = i64::MIN;
+        let mut indexed = 0;
+        while after_id < boundary {
+            let started_at = Instant::now();
+            let service = self.clone();
+            let db = db.clone();
+            let runtime = Handle::current();
+            let batch = spawn_blocking(move || {
+                let mut conn = db.get()?;
+                conn.transaction::<_, MessageSearchError, _>(|conn| {
+                    acquire_write_lock(conn)?;
+                    let rows = load_reindex_batch(conn, after_id, boundary, batch_size)?;
+                    let Some(last) = rows.last() else {
+                        return Ok(None);
+                    };
+                    let hi = last.id;
+                    let mut min_created_ms = last.created_at.timestamp_millis();
+                    let mut max_created_ms = min_created_ms;
+                    let ids: Vec<_> = rows
+                        .iter()
+                        .map(|row| {
+                            let created_ms = row.created_at.timestamp_millis();
+                            min_created_ms = min_created_ms.min(created_ms);
+                            max_created_ms = max_created_ms.max(created_ms);
+                            row.id
+                        })
+                        .collect();
+                    let row_ids: HashSet<_> = ids.iter().copied().collect();
+                    let (documents, mut deletes) = plan_index_writes(&ids, rows);
+                    let upserted = documents.len();
+                    runtime.block_on(async {
+                        // Allow for time skew between nodes that assign message IDs.
+                        const MARGIN_MS: i64 = 60_000;
+                        let indexed = service
+                            .document_ids_created_between(
+                                min_created_ms - MARGIN_MS,
+                                max_created_ms + MARGIN_MS,
+                            )
+                            .await?;
+                        deletes.extend(orphan_ids(after_id, hi, &row_ids, indexed));
+                        service.apply_writes(documents, deletes, started_at).await
+                    })?;
+                    Ok(Some((hi, upserted)))
+                })
+            })
+            .await
+            .map_err(MessageSearchError::Join)??;
+
+            let Some((hi, upserted)) = batch else {
+                break;
             };
-
-            if rows.is_empty() {
-                break;
-            }
-
-            last_id = rows.last().map(|message| message.id).unwrap_or(last_id);
-            let documents = rows
-                .iter()
-                .filter_map(project_message_document)
-                .collect::<Vec<_>>();
-
-            if !documents.is_empty() {
-                let task = self.index().add_documents(&documents, Some("id")).await?;
-                self.wait_for_task(task).await?;
-                indexed += documents.len();
-            }
-
-            tracing::info!(last_id, indexed, "message search reindex batch completed");
-
-            if (rows.len() as i64) < batch_size {
-                break;
-            }
+            after_id = hi;
+            indexed += upserted;
+            tracing::info!(
+                last_id = hi,
+                indexed,
+                "message search reindex batch completed"
+            );
         }
 
         Ok(indexed)
+    }
+
+    async fn document_ids_created_between(
+        &self,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Result<Vec<i64>, MessageSearchError> {
+        #[derive(Deserialize)]
+        struct IndexedId {
+            id: String,
+        }
+
+        const PAGE_SIZE: usize = 1_000;
+        let index = self.index();
+        let filter = format!("createdAtMillis >= {from_ms} AND createdAtMillis <= {to_ms}");
+        let mut query = DocumentsQuery::new(&index);
+        query
+            .with_filter(&filter)
+            .with_fields(["id"])
+            .with_limit(PAGE_SIZE);
+        let mut ids = Vec::new();
+        for offset in (0..).step_by(PAGE_SIZE) {
+            let page = query.with_offset(offset).execute::<IndexedId>().await?;
+            let last_page = page.results.len() < PAGE_SIZE;
+            ids.extend(
+                page.results
+                    .into_iter()
+                    .filter_map(|document| document.id.parse::<i64>().ok()),
+            );
+            if last_page {
+                break;
+            }
+        }
+        Ok(ids)
     }
 
     async fn ensure_index_exists(&self) -> Result<(), MessageSearchError> {
@@ -447,39 +661,33 @@ impl MessageSearchService {
         Ok(())
     }
 
-    async fn upsert_document(
+    async fn apply_writes(
         &self,
-        document: MessageSearchDocument,
+        documents: Vec<MessageSearchDocument>,
+        deletes: Vec<i64>,
+        started_at: Instant,
     ) -> Result<(), MessageSearchError> {
-        self.wait_for_task(self.index().add_documents(&[document], Some("id")).await?)
-            .await
-    }
-
-    async fn delete_message(&self, message_id: i64) -> Result<(), MessageSearchError> {
-        self.wait_for_task(self.index().delete_document(message_id.to_string()).await?)
-            .await
-    }
-
-    async fn delete_message_ids(&self, message_ids: Vec<i64>) -> Result<(), MessageSearchError> {
-        let ids = message_ids
-            .into_iter()
-            .map(|id| id.to_string())
-            .collect::<Vec<_>>();
-        self.wait_for_task(self.index().delete_documents(&ids).await?)
-            .await
-    }
-
-    fn upsert_document_best_effort(self: &Arc<Self>, document: MessageSearchDocument) {
-        let service = self.clone();
-        let started_at = Instant::now();
-        tokio::spawn(async move {
-            service.record_index_result(
-                "upsert",
-                1,
-                started_at,
-                service.upsert_document(document).await,
-            );
-        });
+        let index = self.index();
+        if !documents.is_empty() {
+            let result = async {
+                let task = index.add_documents(&documents, Some("id")).await?;
+                self.wait_for_task(task).await
+            }
+            .await;
+            self.record_index_result("upsert", documents.len(), started_at, &result);
+            result?;
+        }
+        if !deletes.is_empty() {
+            let ids: Vec<_> = deletes.into_iter().map(|id| id.to_string()).collect();
+            let result = async {
+                let task = index.delete_documents(&ids).await?;
+                self.wait_for_task(task).await
+            }
+            .await;
+            self.record_index_result("delete", ids.len(), started_at, &result);
+            result?;
+        }
+        Ok(())
     }
 
     fn record_index_result(
@@ -487,7 +695,7 @@ impl MessageSearchService {
         operation: &'static str,
         document_count: usize,
         started_at: Instant,
-        result: Result<(), MessageSearchError>,
+        result: &Result<(), MessageSearchError>,
     ) {
         let duration_seconds = started_at.elapsed().as_secs_f64();
         match result {
@@ -510,7 +718,12 @@ impl MessageSearchService {
                 );
                 self.metrics
                     .record_index_documents(operation, "failure", document_count);
-                tracing::warn!(operation, ?err, "message search indexing operation failed");
+                tracing::error!(
+                    operation,
+                    document_count,
+                    ?err,
+                    "message search index update failed"
+                );
             }
         }
     }
@@ -590,29 +803,37 @@ fn searchable_message_text(text: &str, mentions_everyone: bool) -> Option<String
 pub fn project_message_document(message: &Message) -> Option<MessageSearchDocument> {
     if message.deleted_at.is_some()
         || !message.is_published
-        || message.message_type != MessageType::Text
+        || !matches!(
+            message.message_type,
+            MessageType::Text | MessageType::File | MessageType::Audio
+        )
     {
         return None;
     }
 
-    let text = searchable_message_text(
-        message.message.as_deref()?,
-        super::all_mentions::active(message.metadata.as_ref()),
-    )?;
+    let raw_text = message.message.as_deref();
+    let text = raw_text
+        .and_then(|text| {
+            searchable_message_text(text, super::all_mentions::active(message.metadata.as_ref()))
+        })
+        .unwrap_or_default();
 
     Some(MessageSearchDocument {
         id: message.id.to_string(),
         message_id: message.id.to_string(),
         chat_id: message.chat_id.to_string(),
         reply_root_id: message.reply_root_id.map(|id| id.to_string()),
+        sender_uid: message.sender_uid,
         created_at_millis: message.created_at.timestamp_millis(),
         version: message_version(message),
+        has_attachment: message.has_attachments,
+        has_link: raw_text.is_some_and(super::link_previews::contains_link),
         text,
     })
 }
 
 pub fn filter_authoritative_hits_with_counts(
-    chat_id: i64,
+    filter: &MessageSearchFilter,
     candidates: &[SearchHitCandidate],
     rows: Vec<Message>,
 ) -> AuthoritativeSearchHits {
@@ -630,7 +851,7 @@ pub fn filter_authoritative_hits_with_counts(
                 return None;
             };
 
-            if message.chat_id != chat_id {
+            if filter.chat_ids.binary_search(&message.chat_id).is_err() {
                 drops.wrong_chat += 1;
                 return None;
             }
@@ -644,6 +865,10 @@ pub fn filter_authoritative_hits_with_counts(
                 drops.stale_version += 1;
                 return None;
             }
+            if !filter.matches(&document) {
+                drops.filter_mismatch += 1;
+                return None;
+            }
 
             Some(message)
         })
@@ -652,28 +877,36 @@ pub fn filter_authoritative_hits_with_counts(
     AuthoritativeSearchHits { messages, drops }
 }
 
-fn project_message_response_document(response: &MessageResponse) -> Option<MessageSearchDocument> {
-    if response.is_deleted || response.message_type != MessageType::Text {
-        return None;
+fn acquire_write_lock(conn: &mut PgConnection) -> QueryResult<()> {
+    #[derive(diesel::QueryableByName)]
+    struct AdvisoryLockAcquired {
+        #[diesel(sql_type = diesel::sql_types::Integer)]
+        _lock_acquired: i32,
     }
 
-    let text = searchable_message_text(
-        response.message.as_deref()?,
-        response
-            .metadata
-            .as_ref()
-            .is_some_and(|m| m.mentions_everyone),
-    )?;
+    // Serialize the row read and the index write with every other writer.
+    let _ = diesel::sql_query(
+        "SELECT 1 AS _lock_acquired \
+         FROM pg_advisory_xact_lock(hashtextextended('message_search_write', 0))",
+    )
+    .get_result::<AdvisoryLockAcquired>(conn)?;
+    Ok(())
+}
 
-    Some(MessageSearchDocument {
-        id: response.id.to_string(),
-        message_id: response.id.to_string(),
-        chat_id: response.chat_id.to_string(),
-        reply_root_id: response.reply_root_id.map(|id| id.to_string()),
-        created_at_millis: response.created_at.timestamp_millis(),
-        version: response.created_at.timestamp_micros(),
-        text,
-    })
+fn plan_index_writes(ids: &[i64], rows: Vec<Message>) -> (Vec<MessageSearchDocument>, Vec<i64>) {
+    let mut rows_by_id: HashMap<_, _> = rows.into_iter().map(|row| (row.id, row)).collect();
+    let mut documents = Vec::new();
+    let mut deletes = Vec::new();
+    for &id in ids {
+        match rows_by_id
+            .remove(&id)
+            .and_then(|row| project_message_document(&row))
+        {
+            Some(document) => documents.push(document),
+            None => deletes.push(id),
+        }
+    }
+    (documents, deletes)
 }
 
 fn message_version(message: &Message) -> i64 {
@@ -686,19 +919,24 @@ fn message_version(message: &Message) -> i64 {
 fn load_reindex_batch(
     conn: &mut PgConnection,
     after_id: i64,
+    through_id: i64,
     batch_size: i64,
 ) -> QueryResult<Vec<Message>> {
     use crate::schema::messages::dsl;
 
     messages::table
-        .filter(dsl::id.gt(after_id))
-        .filter(dsl::deleted_at.is_null())
-        .filter(dsl::is_published.eq(true))
-        .filter(dsl::message_type.eq(MessageType::Text))
+        .filter(dsl::id.gt(after_id).and(dsl::id.le(through_id)))
         .order(dsl::id.asc())
         .limit(batch_size)
         .select(Message::as_select())
         .load(conn)
+}
+
+fn orphan_ids(after_id: i64, through_id: i64, rows: &HashSet<i64>, indexed: Vec<i64>) -> Vec<i64> {
+    indexed
+        .into_iter()
+        .filter(|id| after_id < *id && *id <= through_id && !rows.contains(id))
+        .collect()
 }
 
 fn ensure_task_success(task: Task) -> Result<(), MessageSearchError> {
@@ -758,9 +996,10 @@ mod tests {
     use crate::models::{Message, MessageType, TranscodeStatus};
 
     use super::{
-        filter_authoritative_hits_with_counts, normalize_search_text, project_message_document,
-        validate_search_query, MessageSearchConfig, MessageSearchMetrics, MessageSearchService,
-        SearchHitCandidate, RANKING_RULES, SETUP_TASK_WAIT_TIMEOUT, TASK_WAIT_TIMEOUT,
+        filter_authoritative_hits_with_counts, normalize_search_text, orphan_ids,
+        plan_index_writes, project_message_document, validate_search_query, MessageSearchConfig,
+        MessageSearchFilter, MessageSearchMetrics, MessageSearchService, SearchHitCandidate,
+        ThreadScope, RANKING_RULES, SETUP_TASK_WAIT_TIMEOUT, TASK_WAIT_TIMEOUT,
     };
 
     fn message(id: i64, text: Option<&str>) -> Message {
@@ -790,6 +1029,42 @@ mod tests {
             transcode_status: TranscodeStatus::None,
             forwarded_bundle_id: None,
         }
+    }
+
+    #[test]
+    fn index_write_plan_uses_current_rows_and_deletes_recalled_or_missing_messages() {
+        let visible = message(1, Some("visible"));
+        let mut recalled = message(2, Some("recalled"));
+        recalled.deleted_at = Some(recalled.created_at);
+        let mut edited = message(3, Some("edited text"));
+        let updated_at = edited.created_at + chrono::TimeDelta::seconds(1);
+        edited.updated_at = Some(updated_at);
+
+        let (documents, deletes) =
+            plan_index_writes(&[1, 2, 3, 4], vec![edited, recalled, visible]);
+        assert_eq!(
+            documents
+                .iter()
+                .map(|doc| doc.id.as_str())
+                .collect::<Vec<_>>(),
+            ["1", "3"]
+        );
+        assert_eq!(documents[1].text, "edited text");
+        assert_eq!(documents[1].version, updated_at.timestamp_micros());
+        assert_eq!(deletes, [2, 4]);
+    }
+
+    #[test]
+    fn orphan_discovery_keeps_only_missing_ids_inside_the_batch() {
+        assert_eq!(
+            orphan_ids(
+                10,
+                20,
+                &[11, 15].into_iter().collect(),
+                vec![9, 10, 11, 12, 20, 21]
+            ),
+            [12, 20]
+        );
     }
 
     #[test]
@@ -838,7 +1113,7 @@ mod tests {
     }
 
     #[test]
-    fn projection_indexes_only_visible_text_messages() {
+    fn projection_indexes_visible_text_files_and_audio() {
         let visible = message(1, Some("hello 你好"));
         assert_eq!(
             project_message_document(&visible).unwrap().text,
@@ -849,19 +1124,53 @@ mod tests {
         deleted.deleted_at = Some(Utc::now());
         assert!(project_message_document(&deleted).is_none());
 
-        let mut unpublished = message(3, Some("draft"));
-        unpublished.is_published = false;
-        assert!(project_message_document(&unpublished).is_none());
+        let mut file = message(3, None);
+        file.message_type = MessageType::File;
+        file.has_attachments = true;
+        let document = project_message_document(&file).unwrap();
+        assert_eq!(document.text, "");
+        assert!(document.has_attachment);
 
-        let mut non_text = message(4, Some("audio"));
-        non_text.message_type = MessageType::Audio;
-        assert!(project_message_document(&non_text).is_none());
+        let mut audio = message(4, None);
+        audio.message_type = MessageType::Audio;
+        assert!(project_message_document(&audio).is_some());
+        audio.is_published = false;
+        assert!(project_message_document(&audio).is_none());
 
-        assert!(project_message_document(&message(5, Some("@[uid:7]"))).is_none());
+        for kind in [
+            MessageType::Sticker,
+            MessageType::System,
+            MessageType::Forwarded,
+            MessageType::Invite,
+            MessageType::Placeholder,
+        ] {
+            let mut excluded = message(5, Some("not indexed"));
+            excluded.message_type = kind;
+            assert!(project_message_document(&excluded).is_none());
+        }
+
+        for (text, expected) in [
+            ("see https://example.com/a", true),
+            ("http://example.com", false),
+            ("plain", false),
+        ] {
+            assert_eq!(
+                project_message_document(&message(5, Some(text)))
+                    .unwrap()
+                    .has_link,
+                expected
+            );
+        }
+        assert_eq!(
+            project_message_document(&message(5, Some("@[uid:7]")))
+                .unwrap()
+                .text,
+            ""
+        );
         let mut broadcast = message(6, Some("@[all]"));
         assert_eq!(project_message_document(&broadcast).unwrap().text, "@[all]");
         broadcast.metadata = Some(serde_json::json!({"mentionsEveryone": true}));
-        assert!(project_message_document(&broadcast).is_none());
+        assert_eq!(project_message_document(&broadcast).unwrap().text, "");
         broadcast.message = Some("通知 @[all] @[uid:7] 示例 `@[all]`".into());
         assert_eq!(
             project_message_document(&broadcast).unwrap().text,
@@ -905,7 +1214,11 @@ mod tests {
             },
         ];
 
-        let filtered = filter_authoritative_hits_with_counts(10, &candidates, rows).messages;
+        let filter = MessageSearchFilter {
+            chat_ids: vec![10],
+            ..Default::default()
+        };
+        let filtered = filter_authoritative_hits_with_counts(&filter, &candidates, rows).messages;
 
         assert_eq!(
             filtered
@@ -957,7 +1270,11 @@ mod tests {
             },
         ];
 
-        let result = filter_authoritative_hits_with_counts(10, &candidates, rows);
+        let filter = MessageSearchFilter {
+            chat_ids: vec![10],
+            ..Default::default()
+        };
+        let result = filter_authoritative_hits_with_counts(&filter, &candidates, rows);
 
         assert_eq!(
             result
@@ -971,5 +1288,85 @@ mod tests {
         assert_eq!(result.drops.wrong_chat, 1);
         assert_eq!(result.drops.not_searchable, 1);
         assert_eq!(result.drops.stale_version, 1);
+    }
+
+    #[test]
+    fn filter_expression_combines_every_field_and_thread_scope() {
+        let mut filter = MessageSearchFilter {
+            chat_ids: vec![10, 11],
+            thread: ThreadScope::Thread(20),
+            sender_uid: Some(7),
+            created_from_millis: Some(1000),
+            created_before_millis: Some(2000),
+            has_attachment: true,
+            has_link: true,
+        };
+        assert_eq!(
+            filter.meili_expression(),
+            concat!(
+                r#"chatId IN ["10", "11"] AND (replyRootId = "20" OR messageId = "20")"#,
+                " AND senderUid = 7 AND createdAtMillis >= 1000 AND createdAtMillis < 2000",
+                " AND hasAttachment = true AND hasLink = true",
+            )
+        );
+        filter.thread = ThreadScope::MainTimeline;
+        assert_eq!(
+            filter.meili_expression(),
+            concat!(
+                r#"chatId IN ["10", "11"] AND replyRootId IS NULL"#,
+                " AND senderUid = 7 AND createdAtMillis >= 1000 AND createdAtMillis < 2000",
+                " AND hasAttachment = true AND hasLink = true",
+            )
+        );
+    }
+
+    #[test]
+    fn authoritative_filter_checks_chat_link_and_main_timeline_against_current_rows() {
+        let candidate = |row: &Message| SearchHitCandidate {
+            message_id: row.id,
+            version: row.created_at.timestamp_micros(),
+        };
+        let mut root = message(1, Some("https://example.com/"));
+        root.has_thread = true;
+        let mut no_link = message(2, Some("plain"));
+        no_link.chat_id = 11;
+        let mut wrong_chat = message(3, Some("https://example.com/"));
+        wrong_chat.chat_id = 12;
+        let mut reply = message(4, Some("https://example.com/"));
+        reply.reply_root_id = Some(root.id);
+
+        let filter = MessageSearchFilter {
+            chat_ids: vec![10, 11],
+            has_link: true,
+            ..Default::default()
+        };
+        let candidates = [
+            candidate(&root),
+            candidate(&no_link),
+            candidate(&wrong_chat),
+        ];
+        let result = filter_authoritative_hits_with_counts(
+            &filter,
+            &candidates,
+            vec![root.clone(), no_link, wrong_chat],
+        );
+        assert_eq!(result.drops.wrong_chat, 1);
+        assert_eq!(result.drops.filter_mismatch, 1);
+        assert_eq!(
+            result.messages.iter().map(|row| row.id).collect::<Vec<_>>(),
+            [root.id]
+        );
+
+        let filter = MessageSearchFilter {
+            thread: ThreadScope::MainTimeline,
+            ..filter
+        };
+        let candidates = [candidate(&reply), candidate(&root)];
+        let result = filter_authoritative_hits_with_counts(&filter, &candidates, vec![root, reply]);
+        assert_eq!(result.drops.filter_mismatch, 1);
+        assert_eq!(
+            result.messages.iter().map(|row| row.id).collect::<Vec<_>>(),
+            [1]
+        );
     }
 }

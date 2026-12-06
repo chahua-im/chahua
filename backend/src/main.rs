@@ -141,6 +141,7 @@ async fn main() {
             .filter(|_| config.message_search_enabled)
             .cloned(),
         metrics.message_search.clone(),
+        pool.clone(),
     )
     .expect("Failed to initialize message search service");
 
@@ -441,6 +442,7 @@ fn write_schema_file<T: serde::Serialize>(path: &Path, document: &T) -> std::io:
 fn build_message_search_service(
     config: Option<services::message_search::MessageSearchConfig>,
     metrics: Arc<services::message_search::MessageSearchMetrics>,
+    pool: DbPool,
 ) -> Result<
     Option<Arc<services::message_search::MessageSearchService>>,
     services::message_search::MessageSearchError,
@@ -455,6 +457,7 @@ fn build_message_search_service(
         config, metrics,
     )?);
     service.start_setup_best_effort();
+    service.start_indexer(pool);
     info!(
         index_uid,
         "Message search enabled; index setup running in background"
@@ -469,7 +472,6 @@ async fn run_message_search_reindex(
 ) -> Result<(), services::message_search::MessageSearchError> {
     let index_uid = config.index_uid.clone();
     let service = services::message_search::MessageSearchService::new(config, metrics)?;
-    service.ensure_ready().await?;
     let indexed = service
         .run_reindex(&pool, services::message_search::REINDEX_BATCH_SIZE)
         .await?;

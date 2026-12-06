@@ -563,7 +563,7 @@ pub struct MessagePreview {
 
 #[cfg(test)]
 mod tests {
-    use super::{ForwardMessagesBody, ListMessagesResponse};
+    use super::{FilteredSearchMessagesQuery, ForwardMessagesBody, ListMessagesResponse};
     use serde_json::json;
 
     #[test]
@@ -637,6 +637,22 @@ mod tests {
         json["threadId"] = "invalid".into();
         assert!(serde_json::from_value::<ForwardMessagesBody>(json).is_err());
     }
+
+    #[test]
+    fn filtered_search_json_accepts_string_ids_and_omitted_fields() {
+        let params: FilteredSearchMessagesQuery = serde_json::from_value(json!({
+            "chatId": "1", "threadId": "0", "q": "hi", "hasLink": true
+        }))
+        .unwrap();
+        assert_eq!(params.chat_id, Some(1));
+        assert_eq!(params.thread_id, Some(0));
+        assert_eq!(params.q.as_deref(), Some("hi"));
+        assert!(params.has_link);
+
+        let params: FilteredSearchMessagesQuery = serde_json::from_value(json!({})).unwrap();
+        assert!(params.q.is_none() && params.chat_id.is_none() && params.thread_id.is_none());
+        assert!(!params.has_attachment && !params.has_link);
+    }
 }
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -683,6 +699,61 @@ pub struct ListMessagesQuery {
 #[serde(rename_all = "camelCase")]
 pub struct SearchMessagesQuery {
     pub q: String,
+    #[serde(default)]
+    pub sort: Option<MessageSearchSort>,
+    pub limit: Option<i64>,
+    pub offset: Option<usize>,
+}
+
+impl SearchMessagesQuery {
+    pub fn into_filtered(self, chat_id: i64) -> FilteredSearchMessagesQuery {
+        FilteredSearchMessagesQuery {
+            q: Some(self.q),
+            chat_id: Some(chat_id),
+            sort: self.sort,
+            limit: self.limit,
+            offset: self.offset,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct FilteredSearchMessagesQuery {
+    /// Keyword, at least 2 characters after normalization. Omit for a filter-only search.
+    pub q: Option<String>,
+    /// One chat the requester belongs to. Omit to search all of the requester's chats.
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_i64_string::opt::deserialize"
+    )]
+    #[param(value_type = Option<String>)]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub chat_id: Option<i64>,
+    /// Omit for no thread restriction. "0": main timeline only (thread roots included).
+    /// Any other id: that thread's root and replies; requires chatId.
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_i64_string::opt::deserialize"
+    )]
+    #[param(value_type = Option<String>)]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub thread_id: Option<i64>,
+    /// Only messages sent by this user.
+    pub sender_uid: Option<i32>,
+    /// Inclusive lower bound on createdAt, RFC 3339, millisecond precision.
+    pub after: Option<DateTime<Utc>>,
+    /// Exclusive upper bound on createdAt, RFC 3339, millisecond precision.
+    pub before: Option<DateTime<Utc>>,
+    /// Only messages with attachments. Only true applies this filter.
+    #[serde(default)]
+    pub has_attachment: bool,
+    /// Only messages whose text contains a link. Only true applies this filter.
+    #[serde(default)]
+    pub has_link: bool,
+    /// Defaults to relevance with q. Without q, results are always newest first.
     #[serde(default)]
     pub sort: Option<MessageSearchSort>,
     pub limit: Option<i64>,

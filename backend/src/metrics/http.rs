@@ -85,6 +85,7 @@ fn canonical_api(method: &Method, path: Option<&str>) -> &'static str {
         ("GET", "/chats/{chat_id}/messages") => "messages.list",
         ("POST", "/chats/{chat_id}/messages") => "messages.send",
         ("GET", "/chats/{chat_id}/messages/search") => "messages.search",
+        ("GET", "/messages/search") => "messages.search",
         ("GET", "/chats/{chat_id}/messages/{message_id}") => "messages.get",
         ("PATCH", "/chats/{chat_id}/messages/{message_id}") => "messages.edit",
         ("DELETE", "/chats/{chat_id}/messages/{message_id}") => "messages.delete",

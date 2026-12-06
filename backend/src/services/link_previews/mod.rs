@@ -91,6 +91,15 @@ pub fn select_urls(text: &str) -> Vec<String> {
     selected
 }
 
+/// Search counts a link exactly when preview extraction would select one.
+pub fn contains_link(text: &str) -> bool {
+    let mut finder = LinkFinder::new();
+    finder.kinds(&[LinkKind::Url]);
+    finder
+        .links(text)
+        .any(|token| validate_url(token.as_str()).is_some())
+}
+
 pub fn prepare(
     text: Option<&str>,
     input: Option<&MessageMetadataInput>,
@@ -386,6 +395,19 @@ mod tests {
         LinkPreviewInput {
             status: Some(status),
             ..input(url, None, None)
+        }
+    }
+
+    #[test]
+    fn contains_link_agrees_with_preview_selection() {
+        for text in [
+            "https://a.example/x",
+            "http://a.example",
+            "https://127.0.0.1/",
+            "plain text",
+            "",
+        ] {
+            assert_eq!(contains_link(text), !select_urls(text).is_empty(), "{text}");
         }
     }
 

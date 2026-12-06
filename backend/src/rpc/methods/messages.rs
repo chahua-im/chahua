@@ -1,18 +1,19 @@
 use crate::dto::{
     messages::{
-        ForwardedMessagesResponse, ListMessagesResponse, MessageResponse, SearchMessagesResponse,
+        FilteredSearchMessagesQuery, ForwardedMessagesResponse, ListMessagesResponse,
+        MessageResponse, SearchMessagesResponse,
     },
     rpc::messages::{
         MessagesDeleteManyParams, MessagesDeleteParams, MessagesEditParams,
         MessagesForwardOneParams, MessagesForwardParams, MessagesGetParams,
         MessagesListForwardedBundleMessagesParams, MessagesListForwardedMessagesParams,
-        MessagesListParams, MessagesSearchParams, MessagesSendInThreadParams, MessagesSendParams,
+        MessagesListParams, MessagesSendInThreadParams, MessagesSendParams,
     },
     ws::BulkDeletedPayload,
 };
 use crate::errors::AppError;
 use crate::rpc::{RpcCallContext, RpcServices};
-use crate::services::api::chats::messages as api;
+use crate::services::api::chats::{message_search, messages as api};
 
 pub async fn list(
     context: &RpcCallContext,
@@ -70,17 +71,15 @@ pub async fn send(
 pub async fn search(
     context: &RpcCallContext,
     services: &RpcServices,
-    params: MessagesSearchParams,
+    params: FilteredSearchMessagesQuery,
 ) -> Result<SearchMessagesResponse, AppError> {
-    let MessagesSearchParams { chat_id, query } = params;
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
-    api::search_messages(
+    message_search::search_messages(
         uid,
-        chat_id,
-        query,
+        params,
         &mut conn,
-        api::SearchMessagesDeps {
+        message_search::SearchMessagesDeps {
             media: &services.media,
             avatars: &services.avatars,
             metrics: &services.metrics,

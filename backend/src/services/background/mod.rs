@@ -230,7 +230,7 @@ fn process_bulk_delete(
         }
 
         if let Some(search_service) = message_search {
-            search_service.delete_message_ids_best_effort(batch.message_ids.clone());
+            search_service.index_messages(batch.message_ids.clone());
         }
         ws_registry.broadcast_to_uids(
             &member_uids,

@@ -31,6 +31,7 @@ import type {
   CreateStickerFromMessageBody,
   EmptyResult,
   ExceptionsQuery,
+  FilteredSearchMessagesQuery,
   ForwardPlaceholder,
   ForwardTarget,
   FriendsAcceptRequestParams,
@@ -96,7 +97,6 @@ import type {
   MessagesListForwardedMessagesParams,
   MessagesListParams,
   MessagesPreviewLinksParams,
-  MessagesSearchParams,
   MessagesSendForwardParams,
   MessagesSendInThreadParams,
   MessagesSendParams,
@@ -130,7 +130,6 @@ import type {
   SavedMessagesListForwardedMessagesParams,
   SavedMessagesListParams,
   SavedMessagesSaveParams,
-  SearchMessagesQuery,
   SearchUsersQuery,
   SendForwardResponse,
   ServiceTokensCreateParams,
@@ -235,7 +234,8 @@ export class RpcApi {
         }>
       >('messages.previewLinks', params),
     send: (params: MessagesSendParams) => this.#call<Shared.MessageResponse>('messages.send', params),
-    search: (params: MessagesSearchParams) => this.#call<Shared.SearchMessagesResponse>('messages.search', params),
+    search: (params: FilteredSearchMessagesQuery = {}) =>
+      this.#call<Shared.SearchMessagesResponse>('messages.search', params),
     get: (params: MessagesGetParams) => this.#call<Shared.MessageResponse>('messages.get', params),
     edit: (params: MessagesEditParams) => this.#call<Shared.MessageResponse>('messages.edit', params),
     delete: (params: MessagesDeleteParams) => this.#call<null>('messages.delete', params),

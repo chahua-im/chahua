@@ -398,6 +398,9 @@ async fn process_message(state: AppState, message_id: i64) -> Result<(), AppErro
             Ok(updated_message)
         })?
     };
+    if let Some(search) = &state.message_search {
+        search.index_messages(vec![updated_message.id]);
+    }
     if let (
         Some(previous),
         AudioPublishOutcome::Done {

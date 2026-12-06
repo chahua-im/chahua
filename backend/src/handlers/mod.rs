@@ -8,6 +8,7 @@ pub mod groups;
 mod http_error;
 pub mod invites;
 pub mod members;
+pub mod messages;
 mod notification_preferences;
 pub mod pins;
 pub mod push;
@@ -27,6 +28,7 @@ pub fn api_router() -> OpenApiRouter<AppState> {
         .nest("/auth", auth::router())
         .nest("/ws", ws::router())
         .nest("/chats", chats::router())
+        .nest("/messages", messages::router())
         .nest("/threads", threads::router())
         .nest("/group", groups::router())
         .nest("/invites", invites::router())

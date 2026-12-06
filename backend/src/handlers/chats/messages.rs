@@ -108,12 +108,11 @@ async fn search_messages(
     Query(params): Query<SearchMessagesQuery>,
 ) -> Result<Json<SearchMessagesResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        crate::services::api::chats::messages::search_messages(
+        crate::services::api::chats::message_search::search_messages(
             uid,
-            chat_id,
-            params,
+            params.into_filtered(chat_id),
             &mut conn,
-            crate::services::api::chats::messages::SearchMessagesDeps {
+            crate::services::api::chats::message_search::SearchMessagesDeps {
                 media: &state.media,
                 avatars: &state.avatars,
                 metrics: &state.metrics,

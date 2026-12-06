@@ -25,6 +25,7 @@ import type {
   ReactionDetailResponse,
   ReadReceiptResponse,
   ReadStateResponse,
+  SearchFilteredMessagesParams,
   SearchMessagesParams,
   SearchMessagesResponse,
   SnowflakeID,
@@ -586,6 +587,32 @@ export function getChatUnreadCountResource(
     options,
   );
 }
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function searchFilteredMessagesResource(
+  params: Signal<SearchFilteredMessagesParams> | undefined,
+  options: OrvalHttpResourceOptions<SearchMessagesResponse, unknown> & {
+    defaultValue: NoInfer<SearchMessagesResponse>;
+  },
+): HttpResourceRef<SearchMessagesResponse>;
+export function searchFilteredMessagesResource(
+  params?: Signal<SearchFilteredMessagesParams>,
+  options?: OrvalHttpResourceOptions<SearchMessagesResponse, unknown>,
+): HttpResourceRef<SearchMessagesResponse | undefined>;
+export function searchFilteredMessagesResource(
+  params?: Signal<SearchFilteredMessagesParams>,
+  options?: OrvalHttpResourceOptions<SearchMessagesResponse, unknown>,
+): HttpResourceRef<SearchMessagesResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<SearchMessagesResponse>(() => {
+    const request = {
+      url: `${baseUrl}/messages/search`,
+      params: filterParams(params?.() ?? {}, new Set<string>([])),
+    };
+    return applyOrvalRequestExtension(request, options);
+  }, options);
+}
 export type GetChatsResourceResult = NonNullable<ListChatsResponse>;
 export type GetDifferenceResourceResult = NonNullable<ListSyncResponse>;
 export type GetUnreadCountResourceResult = NonNullable<UnreadCountResponse>;
@@ -601,6 +628,7 @@ export type GetChatReactionsResourceResult = NonNullable<UnreadReactionIdsRespon
 export type GetChatReadReceiptResourceResult = NonNullable<ReadReceiptResponse>;
 export type ListChatSavedMessagesResourceResult = NonNullable<ListSavedMessagesResponse>;
 export type GetChatUnreadCountResourceResult = NonNullable<ReadStateResponse>;
+export type SearchFilteredMessagesResourceResult = NonNullable<SearchMessagesResponse>;
 /**
  * Utility type for httpResource results with status tracking.
  * Inspired by @angular-architects/ngrx-toolkit withResource pattern.

@@ -40,6 +40,7 @@ export * from './messageSearchSort';
 export * from './reactionDetailGroup';
 export * from './reactionDetailResponse';
 export * from './readReceiptResponse';
+export * from './searchFilteredMessagesParams';
 export * from './searchMessagesParams';
 export * from './searchMessagesResponse';
 export * from './unreadCountResponse';

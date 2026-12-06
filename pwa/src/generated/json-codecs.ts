@@ -929,6 +929,15 @@ export const jsonOperations: JsonOperationCodec[] = [
     response: 'ReadReceiptSettingsResponse',
   },
   {
+    method: 'GET',
+    path: '/messages/search',
+    response: 'SearchMessagesResponse',
+    query: {
+      chatId: 1,
+      threadId: 1,
+    },
+  },
+  {
     method: 'POST',
     path: '/push/subscribe',
     body: 'SubscribeBody',

@@ -574,13 +574,13 @@ request volume.
 
 | Family | Type / labels | Meaning and recording boundary | Buckets / cardinality |
 | --- | --- | --- | --- |
-| `message_search_index_operations_total` | Counter; `operation`, `result` | Index operations completed by the best-effort index work. | `operation` is `upsert`, `delete`, or `delete_batch`; result is success/failure. |
+| `message_search_index_operations_total` | Counter; `operation`, `result` | Index operations completed by the live indexer or reindex. | `operation` is `upsert` or `delete`; result is success/failure. |
 | `message_search_queries_total` | Counter; `sort`, `result` | Message search queries completed. | `sort` is `relevance` or `newest`; result is success/failure. |
 | `message_search_query_duration_seconds` | Histogram; `sort`, `result` | Message-search request latency, in seconds. | `H1`; bounded sort/result labels. |
-| `message_search_index_operation_duration_seconds` | Histogram; `operation`, `result` | Index operation latency from enqueue to Meilisearch task completion, in seconds. | `H7`; bounded operation/result labels. |
+| `message_search_index_operation_duration_seconds` | Histogram; `operation`, `result` | Index operation latency from the earliest queued update request (live) or batch start (reindex) to Meilisearch task completion, in seconds. | `H7`; bounded operation/result labels. |
 | `message_search_candidates_per_query` | Histogram; `sort` | Meilisearch candidate hits per query. | `H8`; bounded sort label. |
 | `message_search_results_per_query` | Histogram; `sort` | Authoritative messages returned after database filtering, per query. | `H8`; bounded sort label. |
-| `message_search_candidates_dropped_total` | Counter; `reason` | Candidate hits dropped during database authority checks. | Reasons are `missing_db_row`, `wrong_chat`, `not_searchable`, and `stale_version`. |
+| `message_search_candidates_dropped_total` | Counter; `reason` | Candidate hits dropped during database authority checks. | Reasons are `missing_db_row`, `wrong_chat`, `not_searchable`, `stale_version`, and `filter_mismatch`. |
 | `message_search_index_documents_total` | Counter; `operation`, `result` | Documents affected by index operations; zero-document operations do not increment it. | Bounded operation/result labels. |
 | `message_search_reindex_duration_seconds` | Histogram; `result` | Full reindex job latency, in seconds. | `H9`; success/failure labels. |
 | `message_search_reindex_documents_total` | Counter; `result` | Documents indexed by full reindex jobs; zero-document jobs do not increment it. | Success/failure labels. |

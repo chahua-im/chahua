@@ -37,6 +37,7 @@ import type {
   ReactionDetailResponse,
   ReadReceiptResponse,
   ReadStateResponse,
+  SearchFilteredMessagesParams,
   SearchMessagesParams,
   SearchMessagesResponse,
   SnowflakeID,
@@ -1428,6 +1429,46 @@ export class ChatsService {
     return this.http.post<TData>(`${this.baseUrl}/chats/${decodeId(chatId)}/unread`, nullMarkAsUnreadBody, {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
+    });
+  }
+  /**
+   * @summary GET /messages/search — Search messages across the requester's chats with combinable filters.
+   */
+  searchFilteredMessages<TData = SearchMessagesResponse>(
+    params?: SearchFilteredMessagesParams,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  searchFilteredMessages<TData = SearchMessagesResponse>(
+    params?: SearchFilteredMessagesParams,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  searchFilteredMessages<TData = SearchMessagesResponse>(
+    params?: SearchFilteredMessagesParams,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  searchFilteredMessages<TData = SearchMessagesResponse>(
+    params?: SearchFilteredMessagesParams,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    const filteredParams = filterParams({ ...params, ...options?.params }, new Set<string>([]));
+    if (options?.observe === 'events') {
+      return this.http.get<TData>(`${this.baseUrl}/messages/search`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+        params: filteredParams,
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.get<TData>(`${this.baseUrl}/messages/search`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+        params: filteredParams,
+      });
+    }
+    return this.http.get<TData>(`${this.baseUrl}/messages/search`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+      params: filteredParams,
     });
   }
 }

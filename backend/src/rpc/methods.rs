@@ -111,7 +111,7 @@ register_methods! {
 ("messages.list", crate::dto::rpc::messages::MessagesListParams, crate::dto::messages::ListMessagesResponse, Read, messages::list),
 ("messages.previewLinks", crate::dto::rpc::messages::MessagesPreviewLinksParams, Vec<crate::dto::link_previews::LinkPreviewResponse>, Read, messages::preview_links),
 ("messages.send", crate::dto::rpc::messages::MessagesSendParams, crate::dto::messages::MessageResponse, Mutation, messages::send),
-("messages.search", crate::dto::rpc::messages::MessagesSearchParams, crate::dto::messages::SearchMessagesResponse, Read, messages::search),
+("messages.search", crate::dto::messages::FilteredSearchMessagesQuery, crate::dto::messages::SearchMessagesResponse, Read, messages::search),
 ("messages.get", crate::dto::rpc::messages::MessagesGetParams, crate::dto::messages::MessageResponse, Read, messages::get),
 ("messages.edit", crate::dto::rpc::messages::MessagesEditParams, crate::dto::messages::MessageResponse, Mutation, messages::edit),
 ("messages.delete", crate::dto::rpc::messages::MessagesDeleteParams, (), Mutation, messages::delete),

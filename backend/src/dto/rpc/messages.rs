@@ -5,7 +5,7 @@ use utoipa::ToSchema;
 
 use crate::dto::messages::{
     BulkDeleteMessagesBody, CreateMessageBody, ForwardMessageBody, ForwardMessagesBody,
-    ListMessagesQuery, SearchMessagesQuery, UpdateMessageBody,
+    ListMessagesQuery, UpdateMessageBody,
 };
 use crate::models::ForwardPlaceholder;
 
@@ -29,16 +29,6 @@ pub struct MessagesSendParams {
     pub mark_read: Option<bool>,
     #[serde(flatten)]
     pub body: CreateMessageBody,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MessagesSearchParams {
-    #[serde(deserialize_with = "crate::dto::rpc::deserialize_id")]
-    #[schema(schema_with = crate::serde_i64_string::schema)]
-    pub chat_id: i64,
-    #[serde(flatten)]
-    pub query: SearchMessagesQuery,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
