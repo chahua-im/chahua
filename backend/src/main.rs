@@ -2,6 +2,7 @@ use axum::body::{Body, Bytes};
 use axum::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
 use axum::http::{Method, Request};
 use axum::{middleware, routing::get, Router};
+use clap::{Parser, Subcommand};
 use diesel::r2d2::ConnectionManager;
 use diesel::PgConnection;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
@@ -61,14 +62,13 @@ pub const MAX_CHAT_ATTACHMENTS_LIMIT: i64 = 100;
 pub const MAX_MESSAGES_LIMIT: i64 = 100;
 pub const MAX_MEMBERS_LIMIT: i64 = 100;
 const MAX_REQUEST_BODY_BYTES: usize = 50 * 1024 * 1024;
-const MESSAGE_SEARCH_REINDEX_COMMAND: &str = "message-search-reindex";
 
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
 
-    let command = read_command();
-    if let Some(BackendCommand::ExportApiSchemas(directory)) = command.as_ref() {
+    let cli = BackendCli::parse();
+    if let Some(directory) = cli.export_api_schemas.as_deref() {
         if let Err(error) = export_api_schemas(directory) {
             eprintln!("failed to export API schemas: {error}");
             std::process::exit(1);
@@ -112,16 +112,20 @@ async fn main() {
             .expect("Failed to run database migrations");
     }
 
-    if matches!(command, Some(BackendCommand::MessageSearchReindex)) {
+    if let Some(BackendCommand::MessageSearchReindex { max_batch_size }) = cli.command {
         let Some(search_config) = config.message_search.clone() else {
             tracing::error!(
                 "MEILI_URL/message_search.meili_url and MEILI_MASTER_KEY are required for reindex"
             );
             std::process::exit(1);
         };
-        if let Err(err) =
-            run_message_search_reindex(pool.clone(), metrics.message_search.clone(), search_config)
-                .await
+        if let Err(err) = run_message_search_reindex(
+            pool,
+            metrics.message_search.clone(),
+            search_config,
+            max_batch_size,
+        )
+        .await
         {
             tracing::error!(?err, "message search reindex failed");
             std::process::exit(1);
@@ -393,35 +397,29 @@ async fn build_media_store(config: &AppConfig) -> services::media::MediaStore {
     )
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum BackendCommand {
-    MessageSearchReindex,
-    ExportApiSchemas(PathBuf),
+#[derive(Parser)]
+#[command(
+    about = "Chahua chat backend",
+    version,
+    args_conflicts_with_subcommands = true
+)]
+struct BackendCli {
+    /// Write OpenAPI and OpenRPC schemas to DIRECTORY and exit.
+    #[arg(long, value_name = "DIRECTORY")]
+    export_api_schemas: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<BackendCommand>,
 }
 
-fn read_command() -> Option<BackendCommand> {
-    let mut args = std::env::args().skip(1);
-    let command = args.next()?;
-
-    match command.as_str() {
-        MESSAGE_SEARCH_REINDEX_COMMAND => {
-            if args.next().is_some() {
-                panic!("backend commands do not accept extra arguments");
-            }
-            Some(BackendCommand::MessageSearchReindex)
-        }
-        "--export-api-schemas" => {
-            let directory = args
-                .next()
-                .map(PathBuf::from)
-                .expect("--export-api-schemas requires exactly one directory argument");
-            if args.next().is_some() {
-                panic!("--export-api-schemas requires exactly one directory argument");
-            }
-            Some(BackendCommand::ExportApiSchemas(directory))
-        }
-        _ => panic!("unknown backend command: {command}"),
-    }
+#[derive(Subcommand)]
+enum BackendCommand {
+    /// Backfill the configured Meilisearch index in place, then exit.
+    MessageSearchReindex {
+        /// Maximum documents per batch. Upserts split sooner at 64 MiB of serialized data.
+        #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..=10_000))]
+        max_batch_size: u32,
+    },
 }
 
 fn export_api_schemas(directory: &Path) -> std::io::Result<()> {
@@ -469,12 +467,15 @@ async fn run_message_search_reindex(
     pool: DbPool,
     metrics: Arc<services::message_search::MessageSearchMetrics>,
     config: services::message_search::MessageSearchConfig,
+    max_batch_size: u32,
 ) -> Result<(), services::message_search::MessageSearchError> {
     let index_uid = config.index_uid.clone();
     let service = services::message_search::MessageSearchService::new(config, metrics)?;
-    let indexed = service
-        .run_reindex(&pool, services::message_search::REINDEX_BATCH_SIZE)
-        .await?;
+    info!(
+        index_uid,
+        max_batch_size, "preparing message search reindex"
+    );
+    let indexed = service.run_reindex(&pool, max_batch_size).await?;
     info!(index_uid, indexed, "message search reindex completed");
     Ok(())
 }

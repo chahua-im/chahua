@@ -572,9 +572,11 @@ request volume.
 
 ## Message search
 
+The `message search reindex batch completed` log reports `rows_per_second`, an exponentially weighted rate with a one-minute half-life. It counts all database rows processed, including rows not indexed, and includes time spent waiting for Meilisearch.
+
 | Family | Type / labels | Meaning and recording boundary | Buckets / cardinality |
 | --- | --- | --- | --- |
-| `message_search_index_operations_total` | Counter; `operation`, `result` | Write batches handled by the live indexer or reindex. Batches contain at most 200 documents, and upsert payloads are capped at 64 MiB. | `operation` is `upsert` or `delete`; result is success/failure. |
+| `message_search_index_operations_total` | Counter; `operation`, `result` | Write batches handled by the live indexer or reindex. Live batches contain at most 200 documents; reindex batches default to at most 1,000, configurable with `--max-batch-size`. Upsert payloads are capped at 64 MiB. | `operation` is `upsert` or `delete`; result is success/failure. |
 | `message_search_queries_total` | Counter; `sort`, `result` | Message search queries completed. | `sort` is `relevance` or `newest`; result is success/failure. |
 | `message_search_query_duration_seconds` | Histogram; `sort`, `result` | Message-search request latency, in seconds. | `H1`; bounded sort/result labels. |
 | `message_search_index_operation_duration_seconds` | Histogram; `operation`, `result` | Index operation latency from the earliest queued update request (live) or batch start (reindex) to Meilisearch task completion, in seconds. | `H7`; bounded operation/result labels. |

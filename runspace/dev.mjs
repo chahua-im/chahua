@@ -15,7 +15,7 @@ const [command, ...args] = process.argv.slice(2);
 const commands = ['init', 'dev', 'backend', 'pwa', 'up', 'infra-stop', 'reset', 'seed', 'reindex', 'compose'];
 if (!commands.includes(command)) {
   console.log(
-    `Usage: node runspace/dev.mjs <${commands.join('|')}>\n  pwa [--online] [Angular serve options]\n  dev [Angular serve options]\n  compose <Docker Compose arguments>`,
+    `Usage: node runspace/dev.mjs <${commands.join('|')}>\n  pwa [--online] [Angular serve options]\n  dev [Angular serve options]\n  reindex [--max-batch-size N]\n  compose <Docker Compose arguments>`,
   );
   process.exit(command === '--help' || !command ? 0 : 1);
 }
@@ -269,7 +269,7 @@ async function main() {
     case 'reindex':
       await processes.run(
         'cargo',
-        ['run', '--locked', '--manifest-path', '../backend/Cargo.toml', '--', 'message-search-reindex'],
+        ['run', '--locked', '--manifest-path', '../backend/Cargo.toml', '--', 'message-search-reindex', ...args],
         options,
       );
       break;

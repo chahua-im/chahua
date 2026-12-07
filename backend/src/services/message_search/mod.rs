@@ -26,7 +26,7 @@ mod metrics;
 pub use metrics::MessageSearchMetrics;
 
 pub const DEFAULT_INDEX_UID: &str = "messages_v1";
-pub const REINDEX_BATCH_SIZE: i64 = 200;
+const LIVE_BATCH_SIZE: usize = 200;
 
 // Leave room below the default Meilisearch request limit (100 MB).
 const MAX_INDEX_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
@@ -105,6 +105,7 @@ impl UpsertBatch {
     fn push(
         &mut self,
         document: MessageSearchDocument,
+        max_documents: usize,
         max_bytes: usize,
     ) -> Result<Option<Self>, MessageSearchError> {
         let start = self.body.len();
@@ -121,7 +122,7 @@ impl UpsertBatch {
                 bytes,
             });
         }
-        if self.body.len() > max_bytes || self.document_count == REINDEX_BATCH_SIZE as usize {
+        if self.body.len() > max_bytes || self.document_count == max_documents {
             let next_body = self.body.split_off(start);
             return Ok(Some(std::mem::replace(
                 self,
@@ -512,7 +513,7 @@ impl MessageSearchService {
 
                 message_ids.sort_unstable();
                 message_ids.dedup();
-                for chunk in message_ids.chunks(REINDEX_BATCH_SIZE as usize) {
+                for chunk in message_ids.chunks(LIVE_BATCH_SIZE) {
                     let count = chunk.len();
                     let ids = chunk.to_vec();
                     let worker = Arc::clone(&service);
@@ -527,7 +528,11 @@ impl MessageSearchService {
                                 .select(Message::as_select())
                                 .load(conn)?;
                             let (documents, deletes) = plan_index_writes(&ids, rows);
-                            Ok(runtime.block_on(worker.submit_writes(documents, deletes)))
+                            Ok(runtime.block_on(worker.submit_writes(
+                                documents,
+                                deletes,
+                                LIVE_BATCH_SIZE,
+                            )))
                         })
                     })
                     .await;
@@ -547,7 +552,7 @@ impl MessageSearchService {
     pub async fn run_reindex(
         &self,
         db: &DbPool,
-        batch_size: i64,
+        batch_size: u32,
     ) -> Result<usize, MessageSearchError> {
         let started_at = Instant::now();
         let result = self.run_reindex_inner(db, batch_size).await;
@@ -566,7 +571,7 @@ impl MessageSearchService {
     async fn run_reindex_inner(
         &self,
         db: &DbPool,
-        batch_size: i64,
+        batch_size: u32,
     ) -> Result<usize, MessageSearchError> {
         self.ensure_index_and_settings().await?;
 
@@ -589,6 +594,7 @@ impl MessageSearchService {
 
         let mut after_id = i64::MIN;
         let mut indexed = 0;
+        let mut rows_per_second = None;
         while after_id < boundary {
             let started_at = Instant::now();
             let service = self.clone();
@@ -598,7 +604,7 @@ impl MessageSearchService {
                 let mut conn = db.get()?;
                 conn.transaction::<_, MessageSearchError, _>(|conn| {
                     acquire_write_lock(conn)?;
-                    let rows = load_reindex_batch(conn, after_id, boundary, batch_size)?;
+                    let rows = load_reindex_batch(conn, after_id, boundary, i64::from(batch_size))?;
                     let Some(last) = rows.last() else {
                         return Ok(None);
                     };
@@ -614,6 +620,7 @@ impl MessageSearchService {
                             row.id
                         })
                         .collect();
+                    let row_count = ids.len();
                     let row_ids: HashSet<_> = ids.iter().copied().collect();
                     let (documents, mut deletes) = plan_index_writes(&ids, rows);
                     let upserted = documents.len();
@@ -630,23 +637,30 @@ impl MessageSearchService {
                         .await
                         .map_err(|_| MeiliError::Timeout)??;
                         deletes.extend(orphan_ids(after_id, hi, &row_ids, indexed));
-                        Ok::<_, MessageSearchError>(service.submit_writes(documents, deletes).await)
+                        Ok::<_, MessageSearchError>(
+                            service
+                                .submit_writes(documents, deletes, batch_size as usize)
+                                .await,
+                        )
                     })?;
-                    Ok(Some((hi, upserted, writes)))
+                    Ok(Some((hi, row_count, upserted, writes)))
                 })
             })
             .await
             .map_err(MessageSearchError::Join)??;
 
-            let Some((hi, upserted, writes)) = batch else {
+            let Some((hi, row_count, upserted, writes)) = batch else {
                 break;
             };
             self.finish_writes(writes, started_at).await?;
+            let rate = reindex_rows_per_second(rows_per_second, row_count, started_at.elapsed());
+            rows_per_second = Some(rate);
             after_id = hi;
             indexed += upserted;
             tracing::info!(
                 last_id = hi,
                 indexed,
+                rows_per_second = rate,
                 "message search reindex batch completed"
             );
         }
@@ -740,6 +754,7 @@ impl MessageSearchService {
         &self,
         documents: Vec<MessageSearchDocument>,
         deletes: Vec<i64>,
+        max_documents: usize,
     ) -> Vec<IndexWrite> {
         let index = self.index();
         let mut writes = Vec::with_capacity(2);
@@ -754,7 +769,7 @@ impl MessageSearchService {
         };
         let mut batch = UpsertBatch::default();
         for document in documents {
-            match batch.push(document, MAX_INDEX_PAYLOAD_BYTES) {
+            match batch.push(document, max_documents, MAX_INDEX_PAYLOAD_BYTES) {
                 Ok(Some(full)) => writes.push(submit(full).await),
                 Ok(None) => {}
                 Err(err) => writes.push(IndexWrite {
@@ -770,7 +785,7 @@ impl MessageSearchService {
 
         // Give deletes their own budget even when an upsert failed or timed out.
         let deadline = TokioInstant::now() + INDEX_REQUEST_TIMEOUT;
-        for chunk in deletes.chunks(REINDEX_BATCH_SIZE as usize) {
+        for chunk in deletes.chunks(max_documents) {
             let ids: Vec<_> = chunk.iter().map(i64::to_string).collect();
             writes.push(
                 submit_index_write("delete", ids.len(), deadline, index.delete_documents(&ids))
@@ -858,6 +873,17 @@ impl MessageSearchService {
         .map_err(|_| MeiliError::Timeout)??;
         ensure_task_success(task)
     }
+}
+
+fn reindex_rows_per_second(previous: Option<f64>, rows: usize, elapsed: Duration) -> f64 {
+    let seconds = elapsed.as_secs_f64();
+    if seconds == 0.0 {
+        return previous.unwrap_or_default();
+    }
+    let sample = rows as f64 / seconds;
+    // A one-minute half-life, independent of how often batches finish.
+    let weight = -(-std::f64::consts::LN_2 * seconds / 60.0).exp_m1();
+    previous.map_or(sample, |rate| rate + weight * (sample - rate))
 }
 
 async fn submit_index_write(
@@ -1127,15 +1153,16 @@ mod tests {
     use chrono::{TimeZone, Utc};
 
     use std::sync::Arc;
+    use std::time::Duration;
 
     use crate::models::{Message, MessageType, TranscodeStatus};
 
     use super::{
         filter_authoritative_hits_with_counts, normalize_search_text, orphan_ids,
-        plan_index_writes, project_message_document, MessageSearchConfig, MessageSearchDocument,
-        MessageSearchError, MessageSearchFilter, MessageSearchMetrics, MessageSearchService,
-        SearchHitCandidate, ThreadScope, UpsertBatch, RANKING_RULES, SETUP_TASK_WAIT_TIMEOUT,
-        TASK_WAIT_TIMEOUT,
+        plan_index_writes, project_message_document, reindex_rows_per_second, MessageSearchConfig,
+        MessageSearchDocument, MessageSearchError, MessageSearchFilter, MessageSearchMetrics,
+        MessageSearchService, SearchHitCandidate, ThreadScope, UpsertBatch, RANKING_RULES,
+        SETUP_TASK_WAIT_TIMEOUT, TASK_WAIT_TIMEOUT,
     };
 
     fn message(id: i64, text: Option<&str>) -> Message {
@@ -1168,14 +1195,31 @@ mod tests {
     }
 
     #[test]
+    fn reindex_speed_decays_by_elapsed_time_not_batch_count() {
+        let initial = reindex_rows_per_second(None, 200, Duration::from_secs(2));
+        assert_eq!(initial, 100.0);
+        let after_minute = reindex_rows_per_second(Some(initial), 3000, Duration::from_secs(60));
+        assert!((after_minute - 75.0).abs() < 1e-10);
+
+        let halfway = reindex_rows_per_second(Some(initial), 1500, Duration::from_secs(30));
+        let after_two_batches =
+            reindex_rows_per_second(Some(halfway), 1500, Duration::from_secs(30));
+        assert!((after_two_batches - after_minute).abs() < 1e-10);
+        assert_eq!(
+            reindex_rows_per_second(Some(initial), 10, Duration::ZERO),
+            initial,
+        );
+    }
+
+    #[test]
     fn upsert_batches_use_exact_encoded_bytes_and_preserve_documents() {
         let document =
             |id| project_message_document(&message(id, Some(r#"quote=" slash=\ 你好"#))).unwrap();
         let limit = (serde_json::to_vec(&document(1)).unwrap().len() + 1) * 2;
         let mut batch = UpsertBatch::default();
-        assert!(batch.push(document(1), limit).unwrap().is_none());
-        assert!(batch.push(document(2), limit).unwrap().is_none());
-        let full = batch.push(document(3), limit).unwrap().unwrap();
+        assert!(batch.push(document(1), 1000, limit).unwrap().is_none());
+        assert!(batch.push(document(2), 1000, limit).unwrap().is_none());
+        let full = batch.push(document(3), 1000, limit).unwrap().unwrap();
         assert_eq!(full.body.len(), limit);
 
         let decode = |body: Vec<u8>| {
@@ -1186,10 +1230,10 @@ mod tests {
         };
         let oversized = project_message_document(&message(4, Some(&"x".repeat(limit)))).unwrap();
         assert!(matches!(
-            batch.push(oversized, limit),
+            batch.push(oversized, 1000, limit),
             Err(MessageSearchError::DocumentTooLarge { id, .. }) if id == "4"
         ));
-        assert!(batch.push(document(5), limit).unwrap().is_none());
+        assert!(batch.push(document(5), 1000, limit).unwrap().is_none());
         assert_eq!(decode(full.body), ["1", "2"]);
         assert_eq!(decode(batch.body), ["3", "5"]);
     }
@@ -1212,10 +1256,13 @@ mod tests {
                         })
                         .collect();
                     if docs.first().is_some_and(|id| id == "1") {
-                        assert_eq!(docs, (1..=200).map(|id| id.to_string()).collect::<Vec<_>>());
+                        assert_eq!(
+                            docs,
+                            (1..=1000).map(|id| id.to_string()).collect::<Vec<_>>()
+                        );
                         StatusCode::PAYLOAD_TOO_LARGE.into_response()
                     } else {
-                        assert_eq!(docs, ["201"]);
+                        assert_eq!(docs, ["1001"]);
                         (StatusCode::ACCEPTED, Json(json!({
                         "taskUid": 21, "indexUid": "messages_test", "status": "enqueued",
                         "type": "documentAdditionOrUpdate", "enqueuedAt": "2026-01-01T00:00:00Z"
@@ -1226,7 +1273,7 @@ mod tests {
             .route(
                 "/indexes/messages_test/documents/delete-batch",
                 post(|Json(ids): Json<Vec<String>>| async move {
-                    assert_eq!(ids, ["202"]);
+                    assert_eq!(ids, ["1002"]);
                     (
                         StatusCode::ACCEPTED,
                         Json(json!({
@@ -1247,10 +1294,10 @@ mod tests {
         )
         .unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let documents = (1..=201)
+        let documents = (1..=1001)
             .map(|id| project_message_document(&message(id, Some("hello"))).unwrap())
             .collect();
-        let writes = service.submit_writes(documents, vec![202]).await;
+        let writes = service.submit_writes(documents, vec![1002], 1000).await;
         server.abort();
 
         assert!(matches!(&writes[0].task, Err(MessageSearchError::Meili(_))));

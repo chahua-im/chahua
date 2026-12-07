@@ -54,7 +54,7 @@ To verify the backend without starting shared services, run `cargo build` and `c
 | `infra-stop`                        | Stop shared services for **all worktrees**, retaining data                                                  |
 | `reset`                             | After confirmation, delete the shared database, search indexes, stored files, and seed progress            |
 | `seed`                              | Seed/resume fixtures; shared services and this worktree's backend must be running                           |
-| `reindex`                           | Apply pending migrations and rebuild the shared search index; PostgreSQL and Meilisearch must be running    |
+| `reindex [--max-batch-size N]`      | Apply pending migrations and backfill the shared search index in place. Requires PostgreSQL and Meilisearch. The default is 1,000 documents per batch; the serialized request limit can make a batch smaller. |
 | `compose …`                         | Run Compose with the shared project/configuration, e.g. `compose ps` or `compose logs postgres`             |
 
 In `pwa/`, `npm start` and `npm run dev` invoke `pwa`; `npm run dev:online` invokes `pwa --online`. These start **only the frontend**. Online mode connects to production and must not be used for write tests.
