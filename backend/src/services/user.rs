@@ -11,7 +11,7 @@ use crate::{
     models::{GroupKind, GroupRole, MembershipMessageVisibility, SpeakingMode},
 };
 
-fn quoted_discuz_schema(conn: &mut PgConnection) -> String {
+pub fn quoted_discuz_schema(conn: &mut PgConnection) -> String {
     let schema = crate::metrics::queries::connection_discuz_schema(conn);
     debug_assert!(crate::config::validate_discuz_schema(&schema).is_ok());
     format!("\"{schema}\"")

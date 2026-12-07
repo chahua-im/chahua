@@ -24,6 +24,7 @@ export type {
   ChatListItem,
   ChatMembershipChangedPayload,
   ChatNotificationSettingResponse,
+  ChatSearchItem,
   ChatSettings,
   ConversationCategory,
   ConversationRef,
@@ -188,6 +189,7 @@ export type {
   SavedMessageResponse,
   SavedSenderSnapshot,
   SavedStickerSnapshot,
+  SearchChatsResponse,
   SearchMessagesResponse,
   SearchUsersResponse,
   SendInviteMessageBody,
@@ -595,6 +597,7 @@ export type SavedMessagesListForwardedBundleMessagesParams = {
 export type SavedMessagesListForwardedMessagesParams = { savedMessageId: Shared.SnowflakeID };
 export type SavedMessagesListParams = { before?: Shared.SnowflakeID; limit?: number };
 export type SavedMessagesSaveParams = { messageId: Shared.SnowflakeID };
+export type SearchChatsQuery = { q?: string };
 export type SearchUsersQuery = { excludeMemberOf?: Shared.SnowflakeID; limit?: number; q?: string };
 export type SendForwardResponse = { message?: Shared.MessageResponse; messageId: Shared.SnowflakeID };
 export type ServiceTokensCreateParams = { name: string; policyIds?: Array<string> };

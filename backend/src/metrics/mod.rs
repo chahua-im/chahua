@@ -12,6 +12,7 @@ use prometheus::{Encoder, Registry, TextEncoder};
 use std::sync::Arc;
 
 use crate::handlers::chats::ChatMetrics;
+use crate::services::api::chats::search::ChatSearchMetrics;
 use crate::services::audio_transcode::AudioTranscodeMetrics;
 use crate::services::avatars::AvatarMetrics;
 use crate::services::background::BackgroundMetrics;
@@ -34,6 +35,7 @@ pub struct Metrics {
     pub avatars: Arc<AvatarMetrics>,
     pub client_tracking: Arc<ClientTrackingMetrics>,
     pub message_search: Arc<MessageSearchMetrics>,
+    pub chat_search: Arc<ChatSearchMetrics>,
     pub background: Arc<BackgroundMetrics>,
     pub audio_transcode: Arc<AudioTranscodeMetrics>,
     pub queries: Arc<queries::QueryMetrics>,
@@ -57,6 +59,7 @@ impl Metrics {
             avatars: Arc::new(AvatarMetrics::new(&registry)),
             client_tracking: Arc::new(ClientTrackingMetrics::new(&registry)),
             message_search: Arc::new(MessageSearchMetrics::new(&registry)),
+            chat_search: Arc::new(ChatSearchMetrics::new(&registry)),
             background: Arc::new(BackgroundMetrics::new(&registry)),
             audio_transcode: Arc::new(AudioTranscodeMetrics::new(&registry)),
             queries: Arc::new(queries::QueryMetrics::new(&registry)),

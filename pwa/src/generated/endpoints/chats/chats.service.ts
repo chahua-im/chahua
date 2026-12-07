@@ -37,6 +37,8 @@ import type {
   ReactionDetailResponse,
   ReadReceiptResponse,
   ReadStateResponse,
+  SearchChatsParams,
+  SearchChatsResponse,
   SearchFilteredMessagesParams,
   SearchMessagesParams,
   SearchMessagesResponse,
@@ -226,6 +228,46 @@ export class ChatsService {
       });
     }
     return this.http.get<TData>(`${this.baseUrl}/chats/difference`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+      params: filteredParams,
+    });
+  }
+  /**
+   * @summary List or search the requester's joined groups and direct messages without inbox details.
+   */
+  searchChats<TData = SearchChatsResponse>(
+    params?: SearchChatsParams,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  searchChats<TData = SearchChatsResponse>(
+    params?: SearchChatsParams,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  searchChats<TData = SearchChatsResponse>(
+    params?: SearchChatsParams,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  searchChats<TData = SearchChatsResponse>(
+    params?: SearchChatsParams,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    const filteredParams = filterParams({ ...params, ...options?.params }, new Set<string>([]));
+    if (options?.observe === 'events') {
+      return this.http.get<TData>(`${this.baseUrl}/chats/search`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+        params: filteredParams,
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.get<TData>(`${this.baseUrl}/chats/search`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+        params: filteredParams,
+      });
+    }
+    return this.http.get<TData>(`${this.baseUrl}/chats/search`, {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
       params: filteredParams,

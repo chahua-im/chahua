@@ -586,6 +586,16 @@ request volume.
 | `message_search_reindex_documents_total` | Counter; `result` | Documents indexed by full reindex jobs; zero-document jobs do not increment it. | Success/failure labels. |
 | `message_search_reindex_last_success_timestamp_seconds` | Gauge | Unix timestamp in seconds of the last successful full reindex. | No labels. |
 
+## Chat search
+
+`chats.search` records database query time and keyword ranking time in `api_stage_duration_seconds` as `membership_lookup` and `rank_matches`, respectively. The regular API metrics include rejected and failed requests.
+
+| Family | Type / labels | Meaning and recording boundary | Buckets / cardinality |
+| --- | --- | --- | --- |
+| `chat_search_responses_total` | Counter; `mode`, `outcome` | Successful requests: `empty`, `complete` for non-empty results within the limit, or `truncated` when more options matched than could be returned. | Mode is `list` or `search`. |
+| `chat_search_candidates_per_request` | Histogram; `mode` | Number of chat memberships loaded on each successful request. The blank list loads at most 21; keyword search loads all of the requester's chat memberships. | `H8`; bounded mode label. |
+| `chat_search_results_per_request` | Histogram; `mode` | Number of options returned on each successful request, including empty results. | `H8`; bounded mode label. |
+
 ## Background jobs
 
 | Family | Type / labels | Meaning and recording boundary | Buckets / cardinality |

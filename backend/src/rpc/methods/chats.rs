@@ -1,6 +1,6 @@
 use crate::dto::chats::{
-    ListChatsResponse, UnreadCountResponse, UnreadMentionIdsResponse, UnreadReactionIdsResponse,
-    UnreadReactionsAckResponse,
+    ListChatsResponse, SearchChatsQuery, SearchChatsResponse, UnreadCountResponse,
+    UnreadMentionIdsResponse, UnreadReactionIdsResponse, UnreadReactionsAckResponse,
 };
 use crate::dto::conversations::ReadStateResponse;
 use crate::dto::read_receipts::ReadReceiptResponse;
@@ -28,6 +28,25 @@ pub async fn list(
         stages,
     )
     .await
+}
+
+pub async fn search(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: SearchChatsQuery,
+) -> Result<SearchChatsResponse, AppError> {
+    let uid = context.uid()?;
+    let stages = services.metrics.api.stages("rpc", "chats.search");
+    let pool = stages.start("pool_acquire");
+    let mut conn = services.db.get()?;
+    drop(pool);
+    crate::services::api::chats::search::search(
+        uid,
+        params,
+        &mut conn,
+        &services.metrics.chat_search,
+        stages,
+    )
 }
 
 pub async fn get_total_unread_count(

@@ -72,6 +72,7 @@ fn canonical_api(method: &Method, path: Option<&str>) -> &'static str {
         ("GET", "/ws/clients") => "sessions.listClients",
         ("GET", "/users/auth-token") => "users.getAuthToken",
         ("GET", "/chats") => "chats.list",
+        ("GET", "/chats/search") => "chats.search",
         ("GET", "/chats/unread") => "chats.getTotalUnreadCount",
         ("PUT", "/chats/{chat_id}/archive") => "chats.archive",
         ("DELETE", "/chats/{chat_id}/archive") => "chats.unarchive",
@@ -279,6 +280,10 @@ mod tests {
         assert_eq!(
             canonical_api(&Method::GET, Some("/chats/{chat_id}/messages/")),
             "messages.list"
+        );
+        assert_eq!(
+            canonical_api(&Method::GET, Some("/chats/search")),
+            "chats.search"
         );
         assert_eq!(
             canonical_api(&Method::POST, Some("/chats/{chat_id}/messages")),

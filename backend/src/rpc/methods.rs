@@ -139,6 +139,7 @@ register_methods! {
 ("savedMessages.listForwardedMessages", crate::dto::rpc::saved_messages::SavedMessagesListForwardedMessagesParams, crate::dto::messages::ForwardedMessagesResponse, Read, saved_messages::list_forwarded_messages),
 ("savedMessages.listForwardedBundleMessages", crate::dto::rpc::saved_messages::SavedMessagesListForwardedBundleMessagesParams, crate::dto::messages::ForwardedMessagesResponse, Read, saved_messages::list_forwarded_bundle_messages),
 ("chats.list", crate::dto::rpc::chats::ChatsListParams, crate::dto::chats::ListChatsResponse, Read, chats::list),
+("chats.search", crate::dto::chats::SearchChatsQuery, crate::dto::chats::SearchChatsResponse, Read, chats::search),
 ("chats.getTotalUnreadCount", crate::dto::rpc::chats::ChatsGetTotalUnreadCountParams, crate::dto::chats::UnreadCountResponse, Read, chats::get_total_unread_count),
 ("chats.archive", crate::dto::rpc::chats::ChatsArchiveParams, (), Mutation, chats::archive),
 ("chats.unarchive", crate::dto::rpc::chats::ChatsUnarchiveParams, (), Mutation, chats::unarchive),

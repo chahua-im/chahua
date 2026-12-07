@@ -26,6 +26,33 @@ pub struct ListChatsQuery {
     pub archived: Option<bool>,
 }
 
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct SearchChatsQuery {
+    /// Literal, case-insensitive keyword (up to 100 characters). Omit or leave blank for recently joined chats.
+    pub q: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSearchItem {
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub chat_id: i64,
+    pub kind: GroupKind,
+    /// Group name or the other participant's username for a DM. Absent if that username is unavailable.
+    pub name: Option<String>,
+    pub archived: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchChatsResponse {
+    /// Up to 20 joined groups and direct messages, ordered by match quality, then by most recently joined.
+    pub items: Vec<ChatSearchItem>,
+}
+
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MarkAsReadBody {

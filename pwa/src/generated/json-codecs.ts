@@ -44,6 +44,9 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   ChatNotificationSettingResponse: {
     chatId: 1,
   },
+  ChatSearchItem: {
+    chatId: 1,
+  },
   ConversationRef: {
     chatId: 1,
     threadId: 1,
@@ -359,6 +362,9 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   SavedStickerSnapshot: {
     id: 1,
   },
+  SearchChatsResponse: {
+    items: ['ChatSearchItem'],
+  },
   SearchMessagesResponse: {
     messages: ['MessageResponse'],
   },
@@ -498,6 +504,11 @@ export const jsonOperations: JsonOperationCodec[] = [
     method: 'GET',
     path: '/chats/difference',
     response: 'ListSyncResponse',
+  },
+  {
+    method: 'GET',
+    path: '/chats/search',
+    response: 'SearchChatsResponse',
   },
   {
     method: 'GET',

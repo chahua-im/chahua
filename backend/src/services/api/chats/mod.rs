@@ -3,6 +3,7 @@ pub mod message_search;
 pub mod messages;
 pub mod reactions;
 pub mod saved_messages;
+pub mod search;
 
 use crate::dto::messages::MessagePreview;
 use std::{collections::HashMap, sync::Arc};

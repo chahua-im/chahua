@@ -126,6 +126,7 @@ import type {
   SavedMessagesListForwardedMessagesParams,
   SavedMessagesListParams,
   SavedMessagesSaveParams,
+  SearchChatsQuery,
   SearchUsersQuery,
   SendForwardResponse,
   ServiceTokensCreateParams,
@@ -241,6 +242,10 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     chatId: 1,
   },
   ChatNotificationSettingResponse: {
+    chatId: 1,
+    kind: 'GroupKind',
+  },
+  ChatSearchItem: {
     chatId: 1,
     kind: 'GroupKind',
   },
@@ -1097,6 +1102,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   SavedStickerSnapshot: {
     id: 1,
   },
+  SearchChatsResponse: {
+    items: ['ChatSearchItem'],
+  },
   SearchMessagesResponse: {
     messages: ['MessageResponse'],
   },
@@ -1557,6 +1565,10 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
     params: 'ChatsListParams',
     result: 'ListChatsResponse',
   },
+  'chats.search': {
+    params: 'SearchChatsQuery',
+    result: 'SearchChatsResponse',
+  },
   'chats.getTotalUnreadCount': {
     params: 'ChatsGetTotalUnreadCountParams',
     result: 'UnreadCountResponse',
@@ -1999,6 +2011,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'savedMessages.listForwardedMessages': 'read',
   'savedMessages.listForwardedBundleMessages': 'read',
   'chats.list': 'read',
+  'chats.search': 'read',
   'chats.getTotalUnreadCount': 'read',
   'chats.archive': 'mutation',
   'chats.unarchive': 'mutation',

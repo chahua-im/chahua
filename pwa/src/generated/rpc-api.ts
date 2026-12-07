@@ -130,6 +130,7 @@ import type {
   SavedMessagesListForwardedMessagesParams,
   SavedMessagesListParams,
   SavedMessagesSaveParams,
+  SearchChatsQuery,
   SearchUsersQuery,
   SendForwardResponse,
   ServiceTokensCreateParams,
@@ -286,6 +287,7 @@ export class RpcApi {
 
   readonly chats = {
     list: (params: ChatsListParams = {}) => this.#call<Shared.ListChatsResponse>('chats.list', params),
+    search: (params: SearchChatsQuery = {}) => this.#call<Shared.SearchChatsResponse>('chats.search', params),
     getTotalUnreadCount: (params: ChatsGetTotalUnreadCountParams = {}) =>
       this.#call<Shared.UnreadCountResponse>('chats.getTotalUnreadCount', params),
     archive: (params: ChatsArchiveParams) => this.#call<null>('chats.archive', params),

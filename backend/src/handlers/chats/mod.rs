@@ -98,6 +98,37 @@ async fn get_chats(
     Ok(Json(response))
 }
 
+/// List or search the requester's joined groups and direct messages without inbox details.
+#[utoipa::path(
+    get,
+    path = "/search",
+    tag = "chats",
+    params(crate::dto::chats::SearchChatsQuery),
+    responses(
+        (status = 200, body = crate::dto::chats::SearchChatsResponse),
+        (status = 400, description = "Invalid search query"),
+    ),
+    security(("bearer_jwt" = [])),
+)]
+async fn search_chats(
+    CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
+    conn: DbConn,
+    Query(params): Query<crate::dto::chats::SearchChatsQuery>,
+) -> Result<Json<crate::dto::chats::SearchChatsResponse>, AppError> {
+    conn.run(move |mut conn| async move {
+        crate::services::api::chats::search::search(
+            uid,
+            params,
+            &mut conn,
+            &state.metrics.chat_search,
+            state.metrics.api.stages("http", "chats.search"),
+        )
+        .map(Json)
+    })
+    .await
+}
+
 /// GET /chats/difference — Synchronize the current user's conversation list.
 #[utoipa::path(
     get,
@@ -517,6 +548,7 @@ async fn unarchive_chat(
 pub fn router() -> OpenApiRouter<crate::AppState> {
     OpenApiRouter::new()
         .routes(utoipa_axum::routes!(get_chats))
+        .routes(utoipa_axum::routes!(search_chats))
         .routes(utoipa_axum::routes!(get_unread_count))
         .routes(utoipa_axum::routes!(get_difference))
         .nest(
