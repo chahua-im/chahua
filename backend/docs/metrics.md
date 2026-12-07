@@ -574,6 +574,8 @@ request volume.
 
 The `message search reindex batch completed` log reports `rows_per_second`, an exponentially weighted rate with a one-minute half-life. It counts all database rows processed, including rows not indexed, and includes time spent waiting for Meilisearch.
 
+Reindex allows 120 seconds for each Meilisearch phase: orphan lookup, upsert submission, delete submission, and each task wait. It logs incomplete batch ranges and continues, then logs a warning summary. A run with incomplete batches exits normally but records a failed reindex and does not update the last-success timestamp. Setup and database errors still abort the run.
+
 | Family | Type / labels | Meaning and recording boundary | Buckets / cardinality |
 | --- | --- | --- | --- |
 | `message_search_index_operations_total` | Counter; `operation`, `result` | Write batches handled by the live indexer or reindex. Live batches contain at most 200 documents; reindex batches default to at most 1,000, configurable with `--max-batch-size`. Upsert payloads are capped at 64 MiB. | `operation` is `upsert` or `delete`; result is success/failure. |
@@ -585,7 +587,7 @@ The `message search reindex batch completed` log reports `rows_per_second`, an e
 | `message_search_candidates_dropped_total` | Counter; `reason` | Candidate hits dropped during database authority checks. | Reasons are `missing_db_row`, `wrong_chat`, `not_searchable`, `stale_version`, and `filter_mismatch`. |
 | `message_search_index_documents_total` | Counter; `operation`, `result` | Documents affected by index operations; zero-document operations do not increment it. | Bounded operation/result labels. |
 | `message_search_reindex_duration_seconds` | Histogram; `result` | Full reindex job latency, in seconds. | `H9`; success/failure labels. |
-| `message_search_reindex_documents_total` | Counter; `result` | Documents indexed by full reindex jobs; zero-document jobs do not increment it. | Success/failure labels. |
+| `message_search_reindex_documents_total` | Counter; `result` | Documents from fully completed batches in a reindex that reached its boundary, including partial runs labeled `failure`; zero-document jobs do not increment it. | Success/failure labels. |
 | `message_search_reindex_last_success_timestamp_seconds` | Gauge | Unix timestamp in seconds of the last successful full reindex. | No labels. |
 
 ## Chat search

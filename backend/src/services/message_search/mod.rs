@@ -66,6 +66,7 @@ const DISPLAYED_ATTRIBUTES: &[&str] = &[
 const INDEX_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const TASK_WAIT_INTERVAL: Duration = Duration::from_millis(50);
 const TASK_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
+const REINDEX_TIMEOUT: Duration = Duration::from_secs(120);
 const SETUP_TASK_WAIT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone)]
@@ -532,12 +533,17 @@ impl MessageSearchService {
                                 documents,
                                 deletes,
                                 LIVE_BATCH_SIZE,
+                                INDEX_REQUEST_TIMEOUT,
                             )))
                         })
                     })
                     .await;
                     let result = match result {
-                        Ok(Ok(writes)) => service.finish_writes(writes, started_at).await,
+                        Ok(Ok(writes)) => {
+                            service
+                                .finish_writes(writes, started_at, TASK_WAIT_TIMEOUT)
+                                .await
+                        }
                         Ok(Err(err)) => Err(err),
                         Err(err) => Err(MessageSearchError::Join(err)),
                     };
@@ -557,7 +563,15 @@ impl MessageSearchService {
         let started_at = Instant::now();
         let result = self.run_reindex_inner(db, batch_size).await;
         let (result_label, document_count) = match &result {
-            Ok(indexed) => ("success", *indexed),
+            Ok((indexed, 0)) => ("success", *indexed),
+            Ok((indexed, failed_batches)) => {
+                tracing::warn!(
+                    indexed,
+                    failed_batches,
+                    "message search reindex finished with incomplete batches"
+                );
+                ("failure", *indexed)
+            }
             Err(_) => ("failure", 0),
         };
         self.metrics.record_reindex(
@@ -565,14 +579,14 @@ impl MessageSearchService {
             started_at.elapsed().as_secs_f64(),
             document_count,
         );
-        result
+        result.map(|(indexed, _)| indexed)
     }
 
     async fn run_reindex_inner(
         &self,
         db: &DbPool,
         batch_size: u32,
-    ) -> Result<usize, MessageSearchError> {
+    ) -> Result<(usize, usize), MessageSearchError> {
         self.ensure_index_and_settings().await?;
 
         let boundary = {
@@ -588,12 +602,13 @@ impl MessageSearchService {
             .map_err(MessageSearchError::Join)??
         };
         let Some(boundary) = boundary else {
-            return Ok(0);
+            return Ok((0, 0));
         };
         tracing::info!(boundary, "message search reindex started");
 
         let mut after_id = i64::MIN;
         let mut indexed = 0;
+        let mut failed_batches = 0;
         let mut rows_per_second = None;
         while after_id < boundary {
             let started_at = Instant::now();
@@ -628,7 +643,7 @@ impl MessageSearchService {
                         // Allow for time skew between nodes that assign message IDs.
                         const MARGIN_MS: i64 = 60_000;
                         let indexed = tokio::time::timeout(
-                            INDEX_REQUEST_TIMEOUT,
+                            REINDEX_TIMEOUT,
                             service.document_ids_created_between(
                                 min_created_ms - MARGIN_MS,
                                 max_created_ms + MARGIN_MS,
@@ -639,10 +654,15 @@ impl MessageSearchService {
                         deletes.extend(orphan_ids(after_id, hi, &row_ids, indexed));
                         Ok::<_, MessageSearchError>(
                             service
-                                .submit_writes(documents, deletes, batch_size as usize)
+                                .submit_writes(
+                                    documents,
+                                    deletes,
+                                    batch_size as usize,
+                                    REINDEX_TIMEOUT,
+                                )
                                 .await,
                         )
-                    })?;
+                    });
                     Ok(Some((hi, row_count, upserted, writes)))
                 })
             })
@@ -652,20 +672,39 @@ impl MessageSearchService {
             let Some((hi, row_count, upserted, writes)) = batch else {
                 break;
             };
-            self.finish_writes(writes, started_at).await?;
+            let outcome = match writes {
+                Ok(writes) => {
+                    self.finish_writes(writes, started_at, REINDEX_TIMEOUT)
+                        .await
+                }
+                Err(err) => Err(err),
+            };
+            match outcome {
+                Ok(()) => indexed += upserted,
+                Err(err) => {
+                    failed_batches += 1;
+                    tracing::error!(
+                        after_id,
+                        last_id = hi,
+                        row_count,
+                        ?err,
+                        "message search reindex batch failed; continuing"
+                    );
+                }
+            }
             let rate = reindex_rows_per_second(rows_per_second, row_count, started_at.elapsed());
             rows_per_second = Some(rate);
             after_id = hi;
-            indexed += upserted;
             tracing::info!(
                 last_id = hi,
                 indexed,
+                failed_batches,
                 rows_per_second = rate,
                 "message search reindex batch completed"
             );
         }
 
-        Ok(indexed)
+        Ok((indexed, failed_batches))
     }
 
     async fn document_ids_created_between(
@@ -755,10 +794,11 @@ impl MessageSearchService {
         documents: Vec<MessageSearchDocument>,
         deletes: Vec<i64>,
         max_documents: usize,
+        timeout: Duration,
     ) -> Vec<IndexWrite> {
         let index = self.index();
         let mut writes = Vec::with_capacity(2);
-        let deadline = TokioInstant::now() + INDEX_REQUEST_TIMEOUT;
+        let deadline = TokioInstant::now() + timeout;
         let submit = |batch: UpsertBatch| {
             submit_index_write(
                 "upsert",
@@ -784,7 +824,7 @@ impl MessageSearchService {
         }
 
         // Give deletes their own budget even when an upsert failed or timed out.
-        let deadline = TokioInstant::now() + INDEX_REQUEST_TIMEOUT;
+        let deadline = TokioInstant::now() + timeout;
         for chunk in deletes.chunks(max_documents) {
             let ids: Vec<_> = chunk.iter().map(i64::to_string).collect();
             writes.push(
@@ -799,11 +839,12 @@ impl MessageSearchService {
         &self,
         writes: Vec<IndexWrite>,
         started_at: Instant,
+        timeout: Duration,
     ) -> Result<(), MessageSearchError> {
         let mut result = Ok(());
         for write in writes {
             let outcome = match write.task {
-                Ok(task) => self.wait_for_task(task).await,
+                Ok(task) => self.wait_for_task_with_timeout(task, timeout).await,
                 Err(err) => Err(err),
             };
             self.record_index_result(write.operation, write.document_count, started_at, &outcome);
@@ -848,11 +889,6 @@ impl MessageSearchService {
                 );
             }
         }
-    }
-
-    async fn wait_for_task(&self, task: TaskInfo) -> Result<(), MessageSearchError> {
-        self.wait_for_task_with_timeout(task, TASK_WAIT_TIMEOUT)
-            .await
     }
 
     async fn wait_for_setup_task(&self, task: TaskInfo) -> Result<(), MessageSearchError> {
@@ -911,12 +947,15 @@ async fn submit_index_write(
 #[cfg(test)]
 #[tokio::test(start_paused = true)]
 async fn stalled_index_submission_reports_unknown_outcome() {
-    let deadline = TokioInstant::now() + INDEX_REQUEST_TIMEOUT;
-    let write = submit_index_write("upsert", 1, deadline, std::future::pending()).await;
-    assert!(matches!(
-        write.task,
-        Err(MessageSearchError::SubmissionTimedOut)
-    ));
+    for timeout in [INDEX_REQUEST_TIMEOUT, REINDEX_TIMEOUT] {
+        let start = TokioInstant::now();
+        let write = submit_index_write("upsert", 1, start + timeout, std::future::pending()).await;
+        assert!(matches!(
+            write.task,
+            Err(MessageSearchError::SubmissionTimedOut)
+        ));
+        assert_eq!(start.elapsed(), timeout);
+    }
 }
 
 pub fn normalize_search_text(input: &str) -> Option<String> {
@@ -1297,7 +1336,9 @@ mod tests {
         let documents = (1..=1001)
             .map(|id| project_message_document(&message(id, Some("hello"))).unwrap())
             .collect();
-        let writes = service.submit_writes(documents, vec![1002], 1000).await;
+        let writes = service
+            .submit_writes(documents, vec![1002], 1000, super::REINDEX_TIMEOUT)
+            .await;
         server.abort();
 
         assert!(matches!(&writes[0].task, Err(MessageSearchError::Meili(_))));
