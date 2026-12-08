@@ -40,10 +40,11 @@ function latch() {
 /** One tab owns each local message until handoff, cancellation, or page teardown. */
 export class OutboxRecord {
   private writes: Promise<unknown>;
+  private hasSaved = false;
   constructor(
     readonly expiresAt: number,
     private readonly key: Key,
-    private readonly database: Promise<IDBPDatabase<Database>>,
+    private readonly database: () => Promise<IDBPDatabase<Database>>,
     acquired: Promise<void>,
     private readonly unlock: () => void,
   ) {
@@ -51,14 +52,38 @@ export class OutboxRecord {
   }
 
   async read() {
-    return (await this.database).get('outgoing', this.key);
+    const value = await (await this.database()).get('outgoing', this.key);
+    this.hasSaved = value != null;
+    return value;
   }
 
   save(value: SavedOutgoing) {
-    const previous = value.cancelled ? this.writes.catch(() => {}) : this.writes;
+    return this.write(async () => {
+      // Check after earlier writes settle, while still holding the record lock.
+      if (value.cancelled && !value.frozen && value.serverId == null && !this.hasSaved) return;
+      await (await this.database()).put('outgoing', { ...value, key: this.key });
+      this.hasSaved = true;
+    }, value.cancelled);
+  }
+
+  pauseAfterSaveFailure() {
+    return this.write(async () => {
+      if (!this.hasSaved) return undefined;
+      const transaction = (await this.database()).transaction('outgoing', 'readwrite');
+      const pause = transaction.store.get(this.key).then(async (record) => {
+        if (record) await transaction.store.put({ ...record, failed: true, retryable: false });
+        return record?.revision;
+      });
+      const [revision] = await Promise.all([pause, transaction.done]);
+      return revision;
+    }, true);
+  }
+
+  private write<T>(update: () => Promise<T>, afterFailure: boolean) {
+    const previous = afterFailure ? this.writes.catch(() => {}) : this.writes;
     const writing = previous.then(async () => {
       if (Date.now() >= this.expiresAt) throw new Error('Outbox record expired');
-      await (await this.database).put('outgoing', { ...value, key: this.key });
+      return update();
     });
     this.writes = writing;
     // Already queued dependent writes share the failure. A new manual attempt can start afresh.
@@ -71,7 +96,7 @@ export class OutboxRecord {
   async close(remove: boolean) {
     try {
       await this.writes.catch(() => {});
-      if (remove) await (await this.database).delete('outgoing', this.key);
+      if (remove && this.hasSaved) await (await this.database()).delete('outgoing', this.key);
     } finally {
       this.unlock();
     }
@@ -130,9 +155,7 @@ export class OutboxStorage {
       .catch(acquired.reject);
     this.locks.add(lock);
     void lock.finally(() => this.locks.delete(lock));
-    const database = acquired.promise.then(() => this.open());
-    // The owner may be destroyed before its first write.
-    void database.catch(() => {});
+    const database = () => acquired.promise.then(() => this.open());
     return new OutboxRecord(expiresAt, key, database, acquired.promise, hold.resolve);
   }
 

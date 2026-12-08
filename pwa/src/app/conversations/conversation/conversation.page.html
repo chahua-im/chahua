@@ -222,7 +222,7 @@
           [delivery]="row.outgoing?.delivery()"
           [busy]="row.message.id != null && menu()?.busyMessageId() === row.message.id"
           [uploads]="row.outgoing?.uploads ?? []"
-          [retryDisabled]="realtime.failure() != null"
+          [retryDisabled]="realtime.failure() != null && !row.outgoing?.saveFailed?.()"
           [localRecallRetry]="!!row.outgoing?.recallSaveFailed?.()"
           (retry)="row.outgoing && outbox.retryFromBubble(row.outgoing)"
           (retryUpload)="row.outgoing && outbox.retryUpload(row.outgoing, $event)"
@@ -243,12 +243,16 @@
           (react)="row.confirmed && menu()?.reactTo(row.confirmed, $event)"
           (jump)="navigateReply($event, row.message.id)"
           (openThread)="openThread($event)"></app-message>
-        @if (row.outgoing?.groupChatWriteRejected?.()) {
-          <p class="speaking-error ion-padding-horizontal ion-text-right">
+        @if (row.outgoing?.saveFailed?.()) {
+          <p class="message-error ion-padding-horizontal ion-text-right">
+            {{ 'messages.outboxSaveFailed' | transloco }}
+          </p>
+        } @else if (row.outgoing?.groupChatWriteRejected?.()) {
+          <p class="message-error ion-padding-horizontal ion-text-right">
             {{ 'speaking.groupChatWriteRestricted' | transloco }}
           </p>
         } @else if (row.outgoing?.speakingRestriction?.(); as mode) {
-          <p class="speaking-error ion-padding-horizontal ion-text-right">
+          <p class="message-error ion-padding-horizontal ion-text-right">
             {{ 'speaking.blocked.' + mode | transloco }}
           </p>
         }

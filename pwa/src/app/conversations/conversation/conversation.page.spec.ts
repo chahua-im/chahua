@@ -62,6 +62,7 @@ import { VoicePlayback, type VoiceDock } from '../../messages/voice-player/voice
 import { VoicePlayer } from '../../messages/voice-player/voice-player';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
+import { OutboxStorage, type OutboxRecord } from '../../storage/outbox-storage';
 import { ConversationNavigation, ConversationTargetKind } from '../conversation-navigation';
 import { ConversationError, PageDirection } from '../conversation-store';
 import { DraftStore } from '../draft-store';
@@ -3263,28 +3264,47 @@ describe('ConversationPage', () => {
     },
   );
 
-  it.each(['saved', 'changed', 'failed', 'left'])('protects the draft until the outbox commit (%s)', async (mode) => {
-    realtime.connected.set(false);
-    const outbox = TestBed.inject(MessageOutbox);
-    const enqueue = outbox.enqueue.bind(outbox);
-    const gate = deferred<boolean>();
-    const calls = vi.spyOn(outbox, 'enqueue').mockImplementation((...args) => {
-      const item = enqueue(...args);
-      item.saved = gate.promise;
-      return item;
-    });
-    component['updateDraft']('提交中');
-    const sending = component['sendMessage']();
-    await component['sendMessage']();
-    expect(calls).toHaveBeenCalledTimes(1);
-    expect(component['draft']()).toBe('提交中');
-    if (mode === 'changed') component['updateDraft']('下一条');
-    if (mode === 'left') component.ionViewDidLeave();
-    gate.resolve(mode !== 'failed');
-    await sending;
-    if (mode === 'left') expect(TestBed.inject(DraftStore).get(testChat.id)).toBeUndefined();
-    else expect(component['draft']()).toBe(mode === 'changed' ? '下一条' : mode === 'failed' ? '提交中' : '');
-  });
+  it.each(['Enter', 'send button'])(
+    'clears on %s while the outbox writes and preserves the next draft',
+    async (submit) => {
+      realtime.connected.set(false);
+      const outbox = TestBed.inject(MessageOutbox);
+      const storage = TestBed.inject(OutboxStorage);
+      const write = deferred<void>();
+      const record = {
+        save: vi.fn().mockReturnValueOnce(write.promise).mockResolvedValue(undefined),
+        pauseAfterSaveFailure: vi.fn().mockResolvedValue(undefined),
+        close: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.spyOn(storage, 'available', 'get').mockReturnValue(true);
+      vi.spyOn(storage, 'create').mockReturnValue(record as unknown as OutboxRecord);
+      typeText('提交中');
+      const textarea = fixture.debugElement.query(By.directive(IonTextarea));
+      if (submit === 'Enter')
+        textarea.nativeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      else (fixture.nativeElement.querySelector('.send-button') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      const [item] = outbox.items();
+      expect(item.message().message).toBe('提交中');
+      expect(textarea.componentInstance.value).toBe('');
+      typeText('下一条');
+
+      write.reject(new Error('Could not write to IndexedDB'));
+      expect(await item.saved).toBe(false);
+      if (submit === 'Enter') realtime.failure.set(RpcConnectionFailure.Failed);
+      fixture.detectChanges();
+      expect(outbox.items()).toEqual([item]);
+      expect(textarea.componentInstance.value).toBe('下一条');
+      expect(fixture.nativeElement.querySelector('.message-error')).not.toBeNull();
+      (fixture.nativeElement.querySelector('.retry-button') as HTMLButtonElement).click();
+      await vi.waitFor(() => expect(outbox.hasVolatileChanges()).toBe(false));
+      realtime.failure.set(undefined);
+      fixture.detectChanges();
+      expect(item.delivery()).toBe(MessageDelivery.Sending);
+      expect(textarea.componentInstance.value).toBe('下一条');
+      expect(fixture.nativeElement.querySelector('.message-error')).toBeNull();
+    },
+  );
 
   it('restores a draft after leaving and clears persisted text as soon as it is enqueued', async () => {
     component['updateDraft']('保留草稿');
