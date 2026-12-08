@@ -69,20 +69,22 @@ async function processMedia(
   const size = await mediaDimensions(file, signal).catch(() => ({}) as { width?: number; height?: number });
   const dimensions = size.width && size.height ? { width: size.width, height: size.height } : undefined;
   signal.throwIfAborted();
+  const isImage = file.type.startsWith('image/');
   try {
-    return await (file.type.startsWith('image/') ? compressImage : compressVideo)(file, dimensions, {
+    const prepared = await (isImage ? compressImage : compressVideo)(file, dimensions, {
       signal,
       ...options,
       onProgress: (value) => {
         if (signal.aborted) return;
         options.onProgress?.(value);
         // Image milestones keep the processing deadline alive, but are not measurable progress.
-        if (file.type.startsWith('video/')) onVideoProgress?.(value);
+        if (!isImage) onVideoProgress?.(value);
       },
     });
+    return { ...prepared, originalImage: isImage && prepared.file === file };
   } catch {
     signal.throwIfAborted();
-    return { file, dimensions };
+    return { file, dimensions, originalImage: isImage };
   }
 }
 

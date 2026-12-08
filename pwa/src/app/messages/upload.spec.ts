@@ -11,6 +11,8 @@ import { AttachmentUploads, AttachmentUpload, UploadStatus, uploadBlob } from '.
 import { UploadErrorCode, UploadStage } from './upload-error';
 import { Diagnostics } from '../pwa/diagnostics';
 
+const signatureMismatch = '<Error><Code>SignatureDoesNotMatch</Code></Error>';
+
 class FakeUpload {
   static requests: FakeUpload[] = [];
   status = 200;
@@ -45,6 +47,28 @@ class FakeUpload {
 
   progress(loaded: number, total: number) {
     this.upload.onprogress?.({ lengthComputable: true, loaded, total });
+  }
+}
+
+class FakeFileReader {
+  static readonly LOADING = 1;
+  static readonly DONE = 2;
+  static reads: FakeFileReader[] = [];
+  readyState = 0;
+  result: ArrayBuffer | null = null;
+  onload: (() => void) | null = null;
+  readAsArrayBuffer = vi.fn((_file: File) => {
+    this.readyState = FakeFileReader.LOADING;
+    FakeFileReader.reads.push(this);
+  });
+  abort = vi.fn(() => {
+    this.readyState = FakeFileReader.DONE;
+  });
+
+  finish(bytes: ArrayBuffer) {
+    this.readyState = FakeFileReader.DONE;
+    this.result = bytes;
+    this.onload?.();
   }
 }
 
@@ -182,6 +206,8 @@ describe('Attachment upload tasks', () => {
 
   beforeEach(() => {
     sessionStorage.removeItem('chahua.diagnostics');
+    FakeFileReader.reads = [];
+    vi.stubGlobal('FileReader', FakeFileReader);
     user.set({ uid: 1 });
     TestBed.configureTestingModule({ providers: [provideRpcTesting(), { provide: SessionStore, useValue: { user } }] });
     peer = TestBed.inject(RpcTestPeer);
@@ -288,6 +314,11 @@ describe('Attachment upload tasks', () => {
     return FakeUpload.requests.at(-1)!;
   }
 
+  async function expectFileRead() {
+    await vi.waitFor(() => expect(FakeFileReader.reads).toHaveLength(1));
+    return FakeFileReader.reads[0];
+  }
+
   it.each([AttachmentUploadPurpose.file, AttachmentUploadPurpose.voice])(
     'starts %s immediately, shares the pending promise and reuses a successful ID',
     async (purpose) => {
@@ -386,6 +417,126 @@ describe('Attachment upload tasks', () => {
     expect(task.state()).toMatchObject({ status: UploadStatus.Ready, width: 1866, height: 1400 });
     expect(task.url).toBe('blob:mock-1');
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(task.url);
+  });
+
+  it.each(['image/jpeg', ''])(
+    'retries an original JPEG with MIME %j using the same signature and bytes',
+    async (type) => {
+      const bytes = new Uint8Array(100).fill(42);
+      bytes.set([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
+      const file = new File([bytes], 'photo.jpg', { type });
+      convertToBlob.mockResolvedValue(new Blob([bytes], { type: 'image/webp' }));
+      const task = create(AttachmentUploadPurpose.media, file);
+      const pending = task.retry();
+      config();
+      const first = await sign();
+      const original = first.send.mock.calls[0][0] as File;
+      expect(original).toBeInstanceOf(File);
+      expect(original).toMatchObject({ name: 'photo.jpg', type: 'image/jpeg' });
+      first.finish(403, signatureMismatch);
+      const reader = await expectFileRead();
+      expect(reader.readAsArrayBuffer).toHaveBeenCalledExactlyOnceWith(original);
+      reader.finish(await original.arrayBuffer());
+      await vi.waitFor(() => expect(FakeUpload.requests).toHaveLength(2));
+      const second = FakeUpload.requests[1];
+      expect(reader.abort).not.toHaveBeenCalled();
+      expect(second.open.mock.calls).toEqual(first.open.mock.calls);
+      expect(second.setRequestHeader.mock.calls).toEqual(first.setRequestHeader.mock.calls);
+      expect(second.send).toHaveBeenCalledOnce();
+      const body = second.send.mock.calls[0][0] as Blob;
+      expect(body).toBeInstanceOf(Blob);
+      expect(body).not.toBeInstanceOf(File);
+      expect(body.type).toBe(original.type);
+      expect(new Uint8Array(await body.arrayBuffer())).toEqual(bytes);
+      expect(task.state()).toMatchObject({ status: UploadStatus.Uploading, progress: 0 });
+      second.finish();
+      await expect(pending).resolves.toBe(encodeId('100'));
+      expect(task.state()).toMatchObject({ status: UploadStatus.Ready, progress: 1 });
+      peer.expectNone('attachments.createUploadUrl');
+    },
+  );
+
+  it.each([
+    { reason: 'compression was adopted', original: false, uploaded: 0, code: 'SignatureDoesNotMatch' },
+    { reason: 'some bytes were sent', original: true, uploaded: 1, code: 'SignatureDoesNotMatch' },
+    { reason: 'storage returned a different code', original: true, uploaded: 0, code: 'AccessDenied' },
+  ])('keeps the storage rejection when $reason', async ({ original, uploaded, code }) => {
+    const file = photo();
+    if (original) convertToBlob.mockResolvedValue(new Blob([file], { type: 'image/webp' }));
+    const task = create(AttachmentUploadPurpose.media, file);
+    const pending = task.retry();
+    config();
+    const xhr = await sign();
+    if (uploaded) xhr.upload.onprogress?.({ lengthComputable: false, loaded: uploaded, total: 0 });
+    expect(task.state().progress).toBe(0);
+    xhr.finish(403, `<Error><Code>${code}</Code></Error>`);
+    await expect(pending).resolves.toBeUndefined();
+    expect(task.state().error?.storage).toMatchObject({ status: 403, code });
+    expect(FakeUpload.requests).toHaveLength(1);
+  });
+
+  it('reports a second signature rejection without repeating the Blob upload', async () => {
+    const file = photo();
+    convertToBlob.mockResolvedValue(new Blob([file], { type: 'image/webp' }));
+    const task = create(AttachmentUploadPurpose.media, file);
+    const pending = task.retry();
+    config();
+    (await sign()).finish(403, signatureMismatch);
+    (await expectFileRead()).finish(await file.arrayBuffer());
+    await vi.waitFor(() => expect(FakeUpload.requests).toHaveLength(2));
+    FakeUpload.requests[1].finish(403, signatureMismatch);
+    await expect(pending).resolves.toBeUndefined();
+    expect(task.state().error).toMatchObject({
+      code: UploadErrorCode.StorageRejected,
+      autoRetry: false,
+      canRetry: true,
+    });
+    expect(FakeUpload.requests).toHaveLength(2);
+  });
+
+  it('aborts the Blob read when disposed and discards a late result', async () => {
+    const file = photo();
+    convertToBlob.mockResolvedValue(new Blob([file], { type: 'image/webp' }));
+    const task = create(AttachmentUploadPurpose.media, file);
+    const pending = task.retry();
+    config();
+    (await sign()).finish(403, signatureMismatch);
+    const reader = await expectFileRead();
+    task.dispose();
+    await expect(pending).resolves.toBeUndefined();
+    expect(reader.abort).toHaveBeenCalledOnce();
+    reader.finish(new ArrayBuffer(file.size));
+    await Promise.resolve();
+    expect(FakeUpload.requests).toHaveLength(1);
+  });
+
+  it('aborts a stalled Blob read and waits for a manual retry before signing again', async () => {
+    vi.useFakeTimers();
+    const file = photo();
+    convertToBlob.mockResolvedValue(new Blob([file], { type: 'image/webp' }));
+    const task = create(AttachmentUploadPurpose.media, file);
+    const pending = task.retry();
+    config();
+    (await sign()).finish(403, signatureMismatch);
+    const reader = await expectFileRead();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(pending).resolves.toBeUndefined();
+    expect(reader.abort).toHaveBeenCalledOnce();
+    expect(task.state().error).toMatchObject({
+      code: UploadErrorCode.ProcessingTimeout,
+      autoRetry: false,
+      canRetry: true,
+    });
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    peer.expectNone('attachments.createUploadUrl');
+    expect(FakeUpload.requests).toHaveLength(1);
+
+    const retry = task.retry();
+    await sign(encodeId('101'));
+    await vi.waitFor(() => expect(FakeUpload.requests).toHaveLength(2));
+    FakeUpload.requests[1].finish();
+    await expect(retry).resolves.toBe(encodeId('101'));
   });
 
   it('contains failures and reuses prepared media and the preview URL on retry', async () => {
