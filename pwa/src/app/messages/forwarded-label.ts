@@ -6,9 +6,10 @@ import { arrowRedoOutline } from 'ionicons/icons';
 @Component({
   selector: 'app-forwarded-label',
   imports: [IonIcon, TranslocoPipe],
-  template: `<ion-icon [icon]="icon" />{{
-      'messages.forward.from' | transloco: { name: name() ?? ('messages.forward.unknown' | transloco) }
-    }}`,
+  template: `
+    <ion-icon [icon]="icon" />
+    <span>{{ 'messages.forward.from' | transloco: { name: name() ?? ('messages.forward.unknown' | transloco) } }}</span>
+  `,
   styles: `
     :host {
       display: inline-flex;
@@ -25,6 +26,11 @@ import { arrowRedoOutline } from 'ionicons/icons';
       flex-shrink: 0;
       width: 1em;
       height: 1em;
+    }
+    span {
+      white-space: var(--forward-label-white-space, normal);
+      overflow: var(--forward-label-overflow, visible);
+      text-overflow: ellipsis;
     }
   `,
 })

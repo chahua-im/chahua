@@ -54,9 +54,15 @@
   height: 14px;
 }
 
-.bubble:has(app-message-attachments.visual) > .bubble-surface {
-  // Composite media and its backing before the rounded clip, so edge antialiasing runs once.
-  filter: opacity(1);
+.bubble:has(app-message-attachments.visual) {
+  --reply-summary-contain: inline-size;
+  --forward-label-white-space: nowrap;
+  --forward-label-overflow: hidden;
+
+  > .bubble-surface {
+    // Composite media and its backing before the rounded clip, so edge antialiasing runs once.
+    filter: opacity(1);
+  }
 }
 
 .message-body {
