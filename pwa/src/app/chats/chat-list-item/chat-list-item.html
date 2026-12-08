@@ -43,22 +43,34 @@
         <ng-content select="[slot=preview]"></ng-content>
       </p>
     </ion-label>
+    @let pendingIndicator = pendingAction()?.indicator;
+    @let pendingUnreadCount = pendingIndicator?.unreadCount;
+    @let pendingWithoutBadge = pendingIndicator && !pendingUnreadCount;
+    @let unreadCount = pendingUnreadCount || entry().unreadCount;
     @if (
       !actionsAlwaysVisible() &&
       (entry().delivery != null ||
         entry().time ||
-        entry().unreadCount ||
+        unreadCount ||
         entry().unreadMentions ||
-        entry().unreadReactions)
+        entry().unreadReactions ||
+        pendingWithoutBadge)
     ) {
       <div slot="end" class="meta">
-        @if (entry().delivery != null || entry().time) {
+        @if (entry().delivery != null || entry().time || pendingWithoutBadge) {
           <div class="timestamp">
             @if (entry().delivery != null) {
               <app-message-status [delivery]="entry().delivery" [read]="entry().read ?? false" />
             }
-            @if (entry().time) {
-              <span>{{ entry().time | chatDate }}</span>
+            @if (entry().time; as time) {
+              <span class="row-indicator-slot">
+                <span [class.row-indicator-hidden]="pendingWithoutBadge">{{ time | chatDate }}</span>
+                @if (pendingWithoutBadge) {
+                  <ion-spinner class="row-indicator-spinner" name="circular" />
+                }
+              </span>
+            } @else if (pendingWithoutBadge) {
+              <ion-spinner class="row-indicator-spinner" name="circular" />
             }
           </div>
         }
@@ -75,10 +87,16 @@
               <ion-icon [icon]="reactionIcon"></ion-icon>
             </ion-badge>
           }
-          @if (entry().unreadCount; as count) {
+          @if (unreadCount) {
             <ion-badge
+              class="unread-badge row-indicator-slot"
               [color]="entry().unreadColor ?? (active.isActive ? 'light' : entry().muted ? 'medium' : 'primary')">
-              {{ count >= 1000 ? '999+' : count }}
+              <span [class.row-indicator-hidden]="pendingUnreadCount">
+                {{ unreadCount >= 1000 ? '999+' : unreadCount }}
+              </span>
+              @if (pendingUnreadCount) {
+                <ion-spinner class="row-indicator-spinner" name="circular" />
+              }
             </ion-badge>
           }
         </div>
@@ -90,9 +108,6 @@
           [ngTemplateOutlet]="inlineButtons"
           [ngTemplateOutletContext]="{ $implicit: 'end' }"></ng-container>
       </ion-buttons>
-    }
-    @if (pendingAction() && !actionsAlwaysVisible()) {
-      <ion-spinner slot="end"></ion-spinner>
     }
     <ng-content select="[slot=end]"></ng-content>
   </ion-item>
@@ -148,15 +163,16 @@
 </ng-template>
 <ng-template #inlineButtons let-side>
   @for (action of side === 'start' ? startActions() : endActions(); track action.label) {
+    @let showSpinner = pendingAction()?.indicator && pendingAction()?.label === action.label;
     <ion-button
       size="small"
       [color]="action.color ?? 'primary'"
       [disabled]="!!pendingAction()"
       [title]="action.label"
       (click)="perform(action, $event)">
-      <span class="action-content icon-content" [class.busy]="pendingAction()?.label === action.label">
+      <span class="action-content icon-content" [class.busy]="showSpinner">
         <ion-icon class="action-label" [icon]="action.icon"></ion-icon>
-        @if (pendingAction()?.label === action.label) {
+        @if (showSpinner) {
           <ion-spinner></ion-spinner>
         }
       </span>

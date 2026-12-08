@@ -467,10 +467,6 @@ ion-list > app-chat-list-item:last-child ion-item {
   --border-width: 0;
 }
 
-.action-sheet-button.mute-permanent {
-  color: var(--ion-color-danger);
-}
-
 // Toasts belong to the page, not to the component that declares them, and stay a compact centered
 // pill clear of the footer; the composer publishes its height for the bottom offset.
 ion-toast {

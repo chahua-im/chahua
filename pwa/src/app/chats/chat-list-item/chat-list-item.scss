@@ -45,6 +45,27 @@ ion-item:not(.ion-color) .timestamp {
   line-height: 1;
 }
 
+.row-indicator-slot {
+  position: relative;
+
+  > .row-indicator-spinner {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+  }
+}
+
+.row-indicator-hidden {
+  visibility: hidden;
+}
+
+.row-indicator-spinner {
+  --color: currentColor;
+  width: var(--app-font-micro);
+  height: var(--app-font-micro);
+  pointer-events: none;
+}
+
 ion-item.ion-color app-chat-avatar {
   --avatar-badge-border: var(--ion-color-primary);
 }

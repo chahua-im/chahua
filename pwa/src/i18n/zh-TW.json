@@ -284,10 +284,10 @@
       },
       "mute": {
         "title": "靜音通知",
-        "oneHour": "靜音 1 小時",
-        "eightHours": "靜音 8 小時",
-        "oneDay": "靜音 1 天",
-        "sevenDays": "靜音 7 天",
+        "oneHour": "1 小時",
+        "eightHours": "8 小時",
+        "oneDay": "1 天",
+        "sevenDays": "7 天",
         "forever": "永久"
       }
     },
@@ -904,12 +904,15 @@
   },
   "notificationPreferences": {
     "chatSettings": "通知設定",
+    "muteAction": "靜音…",
+    "temporaryMute": "暫時靜音",
+    "inheritMuted": "恢復預設（靜音）",
     "thisDevice": "本機通知",
     "groupChats": "群組",
     "directChats": "私聊",
     "inherit": "恢復預設",
-    "alwaysMuted": "一律靜音",
-    "alwaysUnmuted": "一律通知",
+    "alwaysMuted": "永久靜音",
+    "alwaysUnmuted": "永久通知",
     "archived": "已封存",
     "noExceptions": "尚無例外",
     "loadFailed": "通知設定載入失敗",

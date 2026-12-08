@@ -246,7 +246,6 @@ describe('ChatListContent', () => {
     vi.spyOn(IonItemSliding.prototype, 'close').mockResolvedValue();
     vi.spyOn(IonActionSheet.prototype, 'present').mockResolvedValue();
     vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockResolvedValue({
-      role: 'selected',
       data: { mode: 'temporarilyMuted', durationSeconds: 3600 },
     });
     outbox.items.set([]);
@@ -509,7 +508,7 @@ describe('ChatListContent', () => {
       '/chats/chat/9007199254740993',
     );
     expect(options('start').map((item) => item.nativeElement.textContent.trim())).toEqual(['标为已读']);
-    expect(options('end').map((item) => item.nativeElement.textContent.trim())).toEqual(['通知设置', '归档']);
+    expect(options('end').map((item) => item.nativeElement.textContent.trim())).toEqual(['静音…', '归档']);
     options('start')[0].triggerEventHandler('click', new Event('click'));
     await fixture.whenStable();
     expect(data.markRead).toHaveBeenCalledWith(testChat.id, testMessage.id);
@@ -526,18 +525,112 @@ describe('ChatListContent', () => {
     chats.items.set([{ ...testChat, lastMessage, unreadCount: 0, mutedUntil: '9999-12-31T23:59:59Z' }]);
     fixture.detectChanges();
     expect(options('start')[0].nativeElement.textContent.trim()).toBe('标为未读');
-    expect(options('end')[0].nativeElement.textContent.trim()).toBe('通知设置');
+    expect(options('end')[0].nativeElement.textContent.trim()).toBe('取消静音');
     options('start')[0].triggerEventHandler('click', new Event('click'));
     await fixture.whenStable();
     expect(data.markUnread).toHaveBeenCalledWith(testChat.id);
-    vi.mocked(IonActionSheet.prototype.onDidDismiss).mockResolvedValueOnce({
-      role: 'selected',
-      data: { mode: 'alwaysUnmuted' },
-    });
     options('end')[0].triggerEventHandler('click', new Event('click'));
     await fixture.whenStable();
+    expect(IonActionSheet.prototype.present).toHaveBeenCalledOnce();
     expect(data.setNotificationSetting).toHaveBeenLastCalledWith(testChat.id, { mode: 'alwaysUnmuted' });
   });
+
+  it('keeps the unread badge and timestamp visible while choosing and saving notification settings', async () => {
+    type Choice = { data: { mode: 'temporarilyMuted'; durationSeconds: number } };
+    let choose!: (choice: Choice) => void;
+    const choice = new Promise<Choice>((resolve) => (choose = resolve));
+    const dismiss = vi.mocked(IonActionSheet.prototype.onDidDismiss).mockReturnValueOnce(choice);
+    let reject!: (reason: Error) => void;
+    const saving = new Promise<void>((_, fail) => (reject = fail));
+    data.setNotificationSetting.mockReturnValueOnce(saving);
+    const row = conversationRow();
+    const element: HTMLElement = row.nativeElement;
+    const badge = element.querySelector('.unread-badge');
+    const timestamp = element.querySelector('.timestamp');
+    expect(badge).not.toBeNull();
+    expect(timestamp).not.toBeNull();
+
+    function expectVisibleMetadata() {
+      fixture.detectChanges();
+      expect(element.querySelector('ion-spinner, .row-indicator-hidden')).toBeNull();
+      expect(element.querySelector('.unread-badge')).toBe(badge);
+      expect(element.querySelector('.timestamp')).toBe(timestamp);
+    }
+
+    options('end')[0].triggerEventHandler('click', new Event('click'));
+    await vi.waitFor(() => expect(dismiss).toHaveBeenCalledOnce());
+    expectVisibleMetadata();
+    expect(data.setNotificationSetting).not.toHaveBeenCalled();
+    choose({ data: { mode: 'temporarilyMuted', durationSeconds: 3600 } });
+    await vi.waitFor(() => expect(data.setNotificationSetting).toHaveBeenCalledOnce());
+    expectVisibleMetadata();
+    expect(row.query(By.directive(IonItemSliding)).componentInstance.disabled).toBeTruthy();
+
+    reject(new Error('Save failed'));
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(row.query(By.directive(IonItemSliding)).componentInstance.disabled).toBeFalsy();
+    });
+    expectVisibleMetadata();
+    expect(element.querySelector('ion-label[color="danger"]')).not.toBeNull();
+  });
+
+  it.each(['cleared', 'new unread', 'failed', 'topic'] as const)(
+    'keeps the unread badge in place while marking as read (%s)',
+    async (result) => {
+      const isTopic = result === 'topic';
+      const chat = { ...testChat, lastMessage, unreadCount: 123, unreadMentions: 1, unreadReactions: 1 };
+      const topic = { ...thread, unreadCount: 123, unreadMentions: 1, unreadReactions: 1 };
+      chats.items.set(isTopic ? [] : [chat]);
+      if (isTopic) {
+        preferences.showThreadsInMessages.set(true);
+        threads.items.set([topic]);
+      }
+      const run = isTopic ? inbox.markThreadRead : data.markRead;
+      let finish!: () => void;
+      run.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            finish = result === 'failed' ? () => reject(new Error('Read failed')) : resolve;
+          }),
+      );
+      fixture.detectChanges();
+      const element: HTMLElement = fixture.nativeElement;
+      const badge = element.querySelector('.unread-badge')!;
+      const mention = element.querySelector('.mention-badge')!;
+      const reaction = element.querySelector('.reaction-badge')!;
+      expect(badge.textContent?.trim()).toBe('123');
+      expect(mention).not.toBeNull();
+      expect(reaction).not.toBeNull();
+
+      options('start')[0].triggerEventHandler('click', new Event('click'));
+      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+      fixture.detectChanges();
+      expect(element.querySelector('.unread-badge')).toBe(badge);
+      expect(badge.querySelector('.row-indicator-hidden')?.textContent?.trim()).toBe('123');
+      expect(badge.querySelector('ion-spinner')).not.toBeNull();
+      expect(element.querySelector('ion-spinner[slot="end"]')).toBeNull();
+      expect(element.querySelector('.mention-badge')).toBe(mention);
+      expect(element.querySelector('.reaction-badge')).toBe(reaction);
+
+      if (isTopic) threads.items.set([{ ...topic, unreadCount: 0 }]);
+      else if (result !== 'failed') chats.items.set([{ ...chat, unreadCount: result === 'cleared' ? 0 : 1 }]);
+      fixture.detectChanges();
+      expect(element.querySelector('.unread-badge')).toBe(badge);
+      expect(badge.querySelector('.row-indicator-hidden')?.textContent?.trim()).toBe('123');
+
+      finish();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(element.querySelector('.unread-badge ion-spinner')).toBeNull();
+      const current = element.querySelector('.unread-badge');
+      if (result === 'failed' || result === 'new unread') {
+        expect(current).toBe(badge);
+        expect(current?.textContent?.trim()).toBe(result === 'failed' ? '123' : '1');
+        expect(current?.querySelector('.row-indicator-hidden')).toBeNull();
+      } else expect(current).toBeNull();
+    },
+  );
 
   it('merges topics into Messages by activity and releases them when the preference is disabled', async () => {
     threads.items.set([{ ...thread, lastReplyAt: '2099-01-01T00:00:00Z' }]);

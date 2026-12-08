@@ -121,7 +121,7 @@ export class NotificationCategory {
     this.saveError.set(false);
     try {
       if (restore) await this.store.setNotificationSetting(chatId, { mode: NotificationSettingMode.inherit });
-      else await this.menu().toggle(chatId);
+      else await this.menu().edit(chatId);
     } catch {
       if (this.session.user()?.uid === uid) this.saveError.set(true);
     } finally {

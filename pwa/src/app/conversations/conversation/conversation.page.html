@@ -513,6 +513,7 @@
       class="mute-action"
       [class.collapsed-action]="group && groupVisibleActions() < 2"
       [disabled]="muteBusy()"
+      [title]="(muted() ? 'conversation.actions.unmute' : 'notificationPreferences.muteAction') | transloco"
       (click)="toggleMute()">
       <ion-icon
         class="action-icon"
@@ -566,7 +567,7 @@
             slot="start"
             [icon]="muted() ? toolbarIcons.notificationsOffOutline : toolbarIcons.notificationsOutline" />
           <ion-label>
-            {{ 'notificationPreferences.chatSettings' | transloco }}
+            {{ (muted() ? 'conversation.actions.unmute' : 'notificationPreferences.muteAction') | transloco }}
           </ion-label>
         </ion-item>
       }
