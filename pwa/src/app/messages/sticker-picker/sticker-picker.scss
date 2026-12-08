@@ -19,9 +19,34 @@
   overflow-y: auto;
   overflow-anchor: none;
   position: relative;
-  &:not(.grouped) {
+  &.swipeable {
+    overflow-x: hidden;
     touch-action: pan-y;
   }
+}
+.pack-track {
+  display: contents;
+}
+.swipeable .pack-track {
+  display: block;
+  position: relative;
+}
+.pack-track.swiping {
+  pointer-events: none;
+}
+.pack-previous,
+.pack-next {
+  position: absolute;
+  top: var(--pack-preview-top);
+  width: 100%;
+  height: var(--pack-preview-height);
+  overflow: clip;
+}
+.pack-previous {
+  right: 100%;
+}
+.pack-next {
+  left: 100%;
 }
 .sticker-item {
   position: relative;

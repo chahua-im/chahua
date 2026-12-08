@@ -3,6 +3,7 @@ import { LoadError } from '../../ui/load-error/load-error';
 import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import {
+  afterNextRender,
   afterRenderEffect,
   Component,
   computed,
@@ -10,6 +11,7 @@ import {
   effect,
   ElementRef,
   inject,
+  Injector,
   input,
   linkedSignal,
   output,
@@ -67,6 +69,8 @@ import { StickerLibraryScroll } from './sticker-library-scroll';
 import { appendSticker, removePackSticker, StickerUpdates } from '../sticker-updates';
 import { detectFileMimeType, isHeicLikeMedia, withDetectedMimeType } from '../media-processing/file-type';
 
+const SWIPE_PREFETCH_MAX_AGE_MS = 5_000;
+
 interface StickerGroup {
   id?: SnowflakeID;
   name?: string;
@@ -77,9 +81,23 @@ interface StickerGroup {
   uploadError: boolean;
   loading: boolean;
   error: boolean;
+  preview?: -1 | 1;
 }
 
 type StickerContent = StickerPackDetailResponse | { stickers: StickerSummary[] };
+interface PackTab {
+  id?: SnowflakeID;
+}
+interface PackSwipe {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  horizontal: boolean;
+  lastX: number;
+  lastTime: number;
+  velocity: number;
+}
 
 @Component({
   selector: 'app-sticker-picker',
@@ -127,7 +145,14 @@ export class StickerPicker {
   private readonly baseUrl = inject(CHAHUA_BASE_URL);
   protected readonly menu = signal<{ sticker: StickerSummary; event: Event } | undefined>(undefined);
   private hold?: { timer: ReturnType<typeof setTimeout>; x: number; y: number };
-  private swipe?: { id: number; x: number; y: number; horizontal: boolean };
+  private swipe?: PackSwipe;
+  private swipeFrame?: number;
+  private swipeOffset = 0;
+  private swipeAnimation?: Animation;
+  protected readonly previewTileCount = signal(0);
+  protected readonly swipeable = computed(() => this.embedded() && !this.grouped() && this.selectable());
+  private readonly hasTouchInput = signal(navigator.maxTouchPoints > 0);
+  private readonly injector = inject(Injector);
   private longPressed = false;
   readonly packId = input<SnowflakeID>();
   readonly stickerId = input<SnowflakeID>();
@@ -150,11 +175,13 @@ export class StickerPicker {
   private readonly groupErrors = signal(new Set<SnowflakeID>());
   private readonly uploadErrors = signal(new Set<SnowflakeID>());
   private readonly packRequests = new Map<SnowflakeID, Promise<boolean>>();
+  private readonly swipePrefetchExpiresAt = new Map<SnowflakeID, number>();
   private readonly libraryReads = new Set<Map<SnowflakeID, StickerPackSummary>>();
   private selectionVersion = 0;
   private favoritesLoaded = false;
   private readonly libraryLoading = signal(false);
   private readonly libraryScroll = viewChild<ElementRef<HTMLElement>>('libraryScroll');
+  private readonly packTrack = viewChild<ElementRef<HTMLElement>>('packTrack');
   private readonly groupElements = viewChildren<ElementRef<HTMLElement>>('groupSection');
   private readonly packTabViewport = viewChild<ElementRef<HTMLElement>>('packTabViewport');
   protected readonly packTabWidth = signal<number | undefined>(undefined);
@@ -163,9 +190,17 @@ export class StickerPicker {
     const ids = this.packs().map((pack) => pack.id);
     return this.selectable() ? [undefined, ...ids] : ids;
   });
+  private readonly adjacentTabs = computed(() => {
+    const ids = this.tabIds();
+    const index = ids.indexOf(this.activeId());
+    return {
+      previous: index > 0 ? { id: ids[index - 1] } : undefined,
+      next: index >= 0 && index < ids.length - 1 ? { id: ids[index + 1] } : undefined,
+    };
+  });
   protected readonly groups = computed<StickerGroup[]>(() => {
-    if (!this.grouped())
-      return [
+    if (!this.grouped()) {
+      const groups: StickerGroup[] = [
         {
           id: this.activeId(),
           content: this.contents().get(this.activeId()),
@@ -177,6 +212,13 @@ export class StickerPicker {
           ownerUid: this.pack()?.ownerUid,
         },
       ];
+      if (this.previewTileCount()) {
+        const { previous, next } = this.adjacentTabs();
+        if (previous) groups.push(this.previewGroup(previous.id, -1));
+        if (next) groups.push(this.previewGroup(next.id, 1));
+      }
+      return groups;
+    }
     return [
       {
         id: undefined,
@@ -203,6 +245,20 @@ export class StickerPicker {
       })),
     ];
   });
+
+  private previewGroup(id: SnowflakeID | undefined, preview: -1 | 1): StickerGroup {
+    const content = this.contents().get(id);
+    const error = id != null && this.groupErrors().has(id);
+    return {
+      id,
+      content,
+      preview,
+      error,
+      loading: !content && !error,
+      uploadError: id != null && this.uploadErrors().has(id),
+      ownerUid: id == null ? undefined : this.packs().find((pack) => pack.id === id)?.ownerUid,
+    };
+  }
 
   private setContent(content: StickerContent) {
     const id = 'id' in content ? content.id : undefined;
@@ -239,6 +295,7 @@ export class StickerPicker {
       this.activeId.set(id);
     },
     approach: (id) => void this.loadGroup(id),
+    resize: () => this.cancelGesture(),
   });
 
   protected scrollPacks(event: WheelEvent) {
@@ -301,6 +358,8 @@ export class StickerPicker {
     this.updates.removed.pipe(takeUntilDestroyed()).subscribe(({ id, deleted }) => {
       // Unsubscribing removes a library entry but keeps an explicitly opened detail available.
       if (!deleted && (this.packId() || this.stickerId())) return;
+      this.cancelGesture();
+      this.swipePrefetchExpiresAt.delete(id);
       const packs = this.packs();
       const index = packs.findIndex((pack) => pack.id === id);
       this.libraryPacks.set(packs.filter((pack) => pack.id !== id));
@@ -363,10 +422,21 @@ export class StickerPicker {
         if (summary?.previewSticker?.id === stickerId)
           this.updatePackSummary({ ...summary, previewSticker: undefined });
         // A summary may already include this deletion. Read membership instead of subtracting twice.
-        if (summary || this.libraryReads.size || this.packRequests.has(packId)) void this.loadGroup(packId, true);
+        if (summary || this.libraryReads.size || this.packRequests.has(packId)) void this.loadGroup(packId, 'refresh');
       }
     });
-    inject(DestroyRef).onDestroy(() => this.cancelHold());
+    this.destroyRef.onDestroy(() => this.cancelGesture());
+    effect(() => {
+      if (!this.swipeable()) {
+        untracked(() => this.cancelGesture());
+        return;
+      }
+      if (!this.hasTouchInput()) return;
+      const { previous, next } = this.adjacentTabs();
+      untracked(() => {
+        for (const tab of [previous, next]) if (tab?.id != null) void this.loadGroup(tab.id, 'prefetch');
+      });
+    });
     effect(() => {
       const pack = this.packId();
       const sticker = this.stickerId();
@@ -401,19 +471,25 @@ export class StickerPicker {
   }
 
   protected selectFavorites() {
+    this.cancelGesture();
     if (this.grouped()) return this.jumpToGroup();
+    return this.openFavorites();
+  }
+
+  private openFavorites() {
     this.beginSelection();
     this.retryPackId = undefined;
     this.error.set(false);
     this.activeId.set(undefined);
-    if (!this.contents().has(undefined) && !this.libraryLoading()) return this.load();
+    return !this.contents().has(undefined) && !this.libraryLoading() ? this.load() : undefined;
   }
 
-  protected loadGroup(id: SnowflakeID, refresh = false): Promise<boolean> {
+  protected loadGroup(id: SnowflakeID, mode: 'cached' | 'refresh' | 'prefetch' = 'cached'): Promise<boolean> {
     const pending = this.packRequests.get(id);
     if (pending) return pending;
-    if (!refresh && (this.contents().has(id) || this.groupErrors().has(id)))
+    if (mode !== 'refresh' && (this.contents().has(id) || this.groupErrors().has(id)))
       return Promise.resolve(this.contents().has(id));
+    if (mode === 'prefetch') this.swipePrefetchExpiresAt.set(id, Date.now() + SWIPE_PREFETCH_MAX_AGE_MS);
     const request = this.readPack(id);
     this.packRequests.set(id, request);
     return request;
@@ -458,7 +534,7 @@ export class StickerPicker {
 
   protected retryGroup(group: StickerGroup) {
     if (!this.grouped()) return this.retry();
-    return group.id != null ? this.loadGroup(group.id, true) : this.load();
+    return group.id != null ? this.loadGroup(group.id, 'refresh') : this.load();
   }
   protected async upload(event: Event, packId = this.pack()?.id) {
     const input = event.target as HTMLInputElement;
@@ -607,16 +683,21 @@ export class StickerPicker {
     }
   }
   protected selectPack(id: SnowflakeID) {
+    this.cancelGesture();
     if (this.grouped()) return this.jumpToGroup(id);
     return this.embedded() || this.selectable() ? this.openPack(id) : this.router.navigate(['/stickers', decodeId(id)]);
   }
 
-  private async openPack(id: SnowflakeID) {
+  private async openPack(id: SnowflakeID, fromSwipe = false) {
+    const freshPrefetch =
+      fromSwipe && (this.swipePrefetchExpiresAt.get(id) ?? 0) > Date.now() && !this.groupErrors().has(id);
+    // A nearby prefetch can satisfy the first swipe. Revisits refresh the displayed cache.
+    this.swipePrefetchExpiresAt.delete(id);
     this.retryPackId = id;
     const selection = this.beginSelection();
     this.activeId.set(id);
     this.error.set(false);
-    const loaded = await this.loadGroup(id, true);
+    const loaded = await this.loadGroup(id, freshPrefetch ? 'cached' : 'refresh');
     if (this.destroyRef.destroyed || selection !== this.selectionVersion) return;
     if (!loaded && !this.grouped()) this.error.set(true);
   }
@@ -629,7 +710,7 @@ export class StickerPicker {
       const pack = sticker.packs[0];
       this.retryPackId = pack?.id;
       if (pack) {
-        if (await this.loadGroup(pack.id, true)) this.activeId.set(pack.id);
+        if (await this.loadGroup(pack.id, 'refresh')) this.activeId.set(pack.id);
         else this.error.set(true);
       } else this.setContent({ stickers: [sticker] });
       this.libraryPacks.set(sticker.packs);
@@ -745,6 +826,7 @@ export class StickerPicker {
     }
   }
   protected send(sticker: StickerSummary, sourceId: SnowflakeID | null = this.pack()?.id ?? null) {
+    if (this.previewTileCount()) return;
     if (this.longPressed) {
       this.longPressed = false;
       return;
@@ -777,50 +859,136 @@ export class StickerPicker {
     }
   }
   protected press(sticker: StickerSummary, event: PointerEvent) {
-    if (!this.selectable()) return;
+    if (!this.selectable() || this.previewTileCount()) return;
     this.cancelHold();
     this.longPressed = false;
     if (event.pointerType !== 'touch' || !event.isPrimary) return;
     this.hold = { x: event.clientX, y: event.clientY, timer: setTimeout(() => this.showMenu(sticker, event), 400) };
   }
   protected startPackSwipe(event: PointerEvent) {
-    this.swipe =
-      this.embedded() && !this.grouped() && this.selectable() && event.pointerType === 'touch' && event.isPrimary
-        ? { id: event.pointerId, x: event.clientX, y: event.clientY, horizontal: false }
-        : undefined;
+    if (!this.swipeable() || this.busy() || this.swipeAnimation || event.pointerType !== 'touch') return;
+    if (!event.isPrimary) {
+      this.cancelGesture();
+      return;
+    }
+    const width = (event.currentTarget as HTMLElement).clientWidth;
+    if (!width) return;
+    this.swipe = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      width,
+      horizontal: false,
+      lastX: event.clientX,
+      lastTime: event.timeStamp,
+      velocity: 0,
+    };
   }
   protected move(event: PointerEvent) {
     if (this.hold && (Math.abs(event.clientX - this.hold.x) > 10 || Math.abs(event.clientY - this.hold.y) > 10))
       this.cancelHold();
     const swipe = this.swipe;
-    if (!swipe || swipe.id !== event.pointerId || swipe.horizontal) return;
-    const dx = Math.abs(event.clientX - swipe.x);
-    const dy = Math.abs(event.clientY - swipe.y);
-    if (Math.max(dx, dy) <= 10) return;
-    if (dy >= dx) {
-      this.swipe = undefined;
-      return;
+    if (!swipe || swipe.id !== event.pointerId) return;
+    const dx = event.clientX - swipe.x;
+    if (!swipe.horizontal) {
+      const dy = Math.abs(event.clientY - swipe.y);
+      if (Math.max(Math.abs(dx), dy) <= 10) return;
+      if (dy >= Math.abs(dx)) {
+        this.swipe = undefined;
+        return;
+      }
+      swipe.horizontal = true;
+      const viewport = event.currentTarget as HTMLElement;
+      // Capture on the viewport so releasing the swipe never clicks a sticker.
+      viewport.setPointerCapture(event.pointerId);
+      const track = this.packTrack()!.nativeElement;
+      track.style.setProperty('--pack-preview-top', `${viewport.scrollTop}px`);
+      track.style.setProperty('--pack-preview-height', `${viewport.clientHeight}px`);
+      this.previewTileCount.set(Math.max(1, Math.ceil(swipe.width / 84) * Math.ceil(viewport.clientHeight / 84)));
+      this.hasTouchInput.set(true);
     }
-    swipe.horizontal = true;
-    // Capture on the grid so the click following a drag cannot activate a tile, even at the first or last tab.
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    swipe.velocity = (event.clientX - swipe.lastX) / Math.max(event.timeStamp - swipe.lastTime, 16);
+    swipe.lastX = event.clientX;
+    swipe.lastTime = event.timeStamp;
+    const { previous, next } = this.adjacentTabs();
+    this.swipeOffset = Math.max(next ? -swipe.width : 0, Math.min(previous ? swipe.width : 0, dx));
+    this.swipeFrame ??= requestAnimationFrame(() => {
+      this.swipeFrame = undefined;
+      this.packTrack()!.nativeElement.style.transform = `translateX(${this.swipeOffset}px)`;
+    });
   }
   protected endPackSwipe(event: PointerEvent) {
     const swipe = this.swipe;
-    this.cancelGesture();
-    if (!swipe?.horizontal || swipe.id !== event.pointerId || this.grouped() || this.busy()) return;
+    this.cancelHold();
+    if (!swipe || swipe.id !== event.pointerId) return;
+    this.swipe = undefined;
+    if (!swipe.horizontal) return;
     const dx = event.clientX - swipe.x;
-    if (Math.abs(dx) < 48) return;
-    const ids = this.tabIds();
-    const index = ids.indexOf(this.activeId());
-    const next = index + (dx < 0 ? 1 : -1);
-    if (index < 0 || next < 0 || next >= ids.length) return;
-    const id = ids[next];
-    if (id == null) void this.selectFavorites();
-    else void this.selectPack(id);
+    const direction = Math.sign(dx);
+    const flick = Math.abs(dx) >= 32 && event.timeStamp - swipe.lastTime < 80 && direction * swipe.velocity >= 0.5;
+    const { previous, next } = this.adjacentTabs();
+    const target =
+      Math.abs(dx) >= Math.max(48, swipe.width / 4) || flick ? (direction < 0 ? next : previous) : undefined;
+    this.settlePackSwipe(target ? direction * swipe.width : 0, target);
+  }
+  protected cancelPackPointer(event: PointerEvent) {
+    // A touch starts captured by its tile. Moving capture to the viewport releases that tile first.
+    if (event.type === 'lostpointercapture' && event.target !== event.currentTarget) return;
+    this.cancelHold();
+    if (event.pointerId !== this.swipe?.id) return;
+    const horizontal = this.swipe.horizontal;
+    this.swipe = undefined;
+    if (horizontal) this.settlePackSwipe(0);
+  }
+  private settlePackSwipe(destination: number, target?: PackTab) {
+    if (this.swipeFrame != null) cancelAnimationFrame(this.swipeFrame);
+    this.swipeFrame = undefined;
+    if (!this.swipeable() || this.busy() || (!target && this.swipeOffset === 0)) {
+      this.cancelGesture();
+      return;
+    }
+    const track = this.packTrack()!.nativeElement;
+    const animation = track.animate(
+      [{ transform: `translateX(${this.swipeOffset}px)` }, { transform: `translateX(${destination}px)` }],
+      { duration: 200, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' },
+    );
+    this.swipeAnimation = animation;
+    animation.onfinish = () => {
+      if (this.swipeAnimation !== animation) return;
+      if (!target) {
+        this.cancelGesture();
+        return;
+      }
+      const { previous, next } = this.adjacentTabs();
+      const neighbor = destination < 0 ? next : previous;
+      if (!neighbor || target.id !== neighbor.id) {
+        this.cancelGesture();
+        return;
+      }
+      this.previewTileCount.set(0);
+      if (target.id == null) void this.openFavorites();
+      else void this.openPack(target.id, true);
+      this.scroll.jump(target.id);
+      // Keep the incoming grid in place until it becomes the active section in the same render.
+      afterNextRender(
+        {
+          write: () => {
+            if (this.swipeAnimation === animation) this.cancelGesture();
+          },
+        },
+        { injector: this.injector },
+      );
+    };
   }
   protected cancelGesture() {
     this.swipe = undefined;
+    if (this.swipeFrame != null) cancelAnimationFrame(this.swipeFrame);
+    this.swipeFrame = undefined;
+    this.swipeAnimation?.cancel();
+    this.swipeAnimation = undefined;
+    this.swipeOffset = 0;
+    this.previewTileCount.set(0);
+    this.packTrack()?.nativeElement.style.removeProperty('transform');
     this.cancelHold();
   }
   protected cancelHold() {
@@ -829,7 +997,7 @@ export class StickerPicker {
   }
   protected showMenu(sticker: StickerSummary, event: Event) {
     event.preventDefault();
-    if (!this.selectable()) return;
+    if (!this.selectable() || this.previewTileCount()) return;
     this.cancelGesture();
     this.longPressed = true;
     this.menu.set({ sticker, event });

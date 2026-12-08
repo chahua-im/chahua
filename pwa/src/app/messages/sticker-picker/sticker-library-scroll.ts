@@ -14,6 +14,7 @@ interface StickerLibraryView {
   tabIds: Signal<readonly (SnowflakeID | undefined)[]>;
   select: (id?: SnowflakeID) => void;
   approach: (id: SnowflakeID) => void;
+  resize: () => void;
 }
 
 /** Owns the picker viewport, proximity window and anchors across layout/content changes. */
@@ -56,6 +57,7 @@ export class StickerLibraryScroll {
       this.scrollHeight = scroll.clientHeight;
       const observer = new ResizeObserver(() => {
         if (scroll.clientWidth === this.scrollWidth && scroll.clientHeight === this.scrollHeight) return;
+        this.view.resize();
         this.restoreScrollAnchor();
       });
       observer.observe(scroll);
