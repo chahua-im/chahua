@@ -57,6 +57,13 @@ To verify the backend without starting shared services, run `cargo build` and `c
 | `reindex [--max-batch-size N]`      | Apply pending migrations and backfill the shared search index in place. Requires PostgreSQL and Meilisearch. The default is 1,000 documents per batch; the serialized request limit can make a batch smaller. |
 | `compose …`                         | Run Compose with the shared project/configuration, e.g. `compose ps` or `compose logs postgres`             |
 
+When upgrading an existing message search index, replace all backends
+running the old release, then run `wetty-chat-backend message-search-reindex`
+with the new release and the same index name (or `node runspace/dev.mjs reindex`
+locally). Keep the new backend running so it indexes live writes. Main-timeline
+and thread searches miss old documents until they are backfilled. Check that
+no batches failed; an incomplete run can exit normally. No index recreation is needed.
+
 In `pwa/`, `npm start` and `npm run dev` invoke `pwa`; `npm run dev:online` invokes `pwa --online`. These start **only the frontend**. Online mode connects to production and must not be used for write tests.
 
 To start fresh, stop local development processes in **all worktrees**, then run

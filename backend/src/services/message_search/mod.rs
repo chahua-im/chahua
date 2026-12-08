@@ -13,6 +13,9 @@ use meilisearch_sdk::client::Client;
 use meilisearch_sdk::documents::DocumentsQuery;
 use meilisearch_sdk::errors::Error as MeiliError;
 use meilisearch_sdk::search::Selectors;
+use meilisearch_sdk::settings::{
+    FilterFeatureModes, FilterFeatures, FilterableAttribute, FilterableAttributesSettings, Settings,
+};
 use meilisearch_sdk::task_info::TaskInfo;
 use meilisearch_sdk::tasks::Task;
 use serde::{Deserialize, Serialize};
@@ -32,15 +35,6 @@ const LIVE_BATCH_SIZE: usize = 200;
 const MAX_INDEX_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
 
 const SEARCHABLE_ATTRIBUTES: &[&str] = &["text"];
-const FILTERABLE_ATTRIBUTES: &[&str] = &[
-    "chatId",
-    "messageId",
-    "replyRootId",
-    "senderUid",
-    "createdAtMillis",
-    "hasAttachment",
-    "hasLink",
-];
 const SORTABLE_ATTRIBUTES: &[&str] = &["createdAtMillis"];
 const RANKING_RULES: &[&str] = &[
     // `sort` is ignored for relevance searches that do not pass a sort parameter,
@@ -55,19 +49,62 @@ const RANKING_RULES: &[&str] = &[
     // Default relevance search should use recency only after text relevance ties.
     "createdAtMillis:desc",
 ];
-const DISPLAYED_ATTRIBUTES: &[&str] = &[
-    "id",
-    "messageId",
-    "chatId",
-    "replyRootId",
-    "createdAtMillis",
-    "version",
-];
+const DISPLAYED_ATTRIBUTES: &[&str] = &["id", "messageId", "chatId", "createdAtMillis", "version"];
 const INDEX_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const TASK_WAIT_INTERVAL: Duration = Duration::from_millis(50);
 const TASK_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 const REINDEX_TIMEOUT: Duration = Duration::from_secs(120);
 const SETUP_TASK_WAIT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+fn settings_update(current: Settings) -> Option<Settings> {
+    fn changed<T: PartialEq>(current: Option<T>, desired: T) -> Option<T> {
+        (current.as_ref() != Some(&desired)).then_some(desired)
+    }
+
+    let equality_fields = [
+        "chatId",
+        "senderUid",
+        "hasAttachment",
+        "hasLink",
+        "timelineScopes",
+    ];
+    let strings = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect();
+    let rule = |names: &[&str], equality| {
+        FilterableAttribute::Settings(FilterableAttributesSettings {
+            attribute_patterns: strings(names),
+            features: FilterFeatures {
+                facet_search: false,
+                filter: FilterFeatureModes {
+                    equality,
+                    comparison: !equality,
+                },
+            },
+        })
+    };
+    let update = Settings {
+        searchable_attributes: changed(
+            current.searchable_attributes,
+            strings(SEARCHABLE_ATTRIBUTES),
+        ),
+        filterable_attributes: changed(
+            current.filterable_attributes,
+            vec![
+                rule(&equality_fields, true),
+                rule(&["createdAtMillis"], false),
+            ],
+        ),
+        sortable_attributes: changed(current.sortable_attributes, strings(SORTABLE_ATTRIBUTES)),
+        ranking_rules: changed(current.ranking_rules, strings(RANKING_RULES)),
+        displayed_attributes: changed(current.displayed_attributes, strings(DISPLAYED_ATTRIBUTES)),
+        ..Settings::default()
+    };
+    (update.searchable_attributes.is_some()
+        || update.filterable_attributes.is_some()
+        || update.sortable_attributes.is_some()
+        || update.ranking_rules.is_some()
+        || update.displayed_attributes.is_some())
+    .then_some(update)
+}
 
 #[derive(Clone)]
 pub struct MessageSearchConfig {
@@ -215,7 +252,7 @@ pub struct MessageSearchDocument {
     pub id: String,
     pub message_id: String,
     pub chat_id: String,
-    pub reply_root_id: Option<String>,
+    pub timeline_scopes: Vec<String>,
     pub sender_uid: i32,
     pub created_at_millis: i64,
     pub version: i64,
@@ -307,12 +344,10 @@ impl MessageSearchFilter {
 
         match self.thread {
             ThreadScope::Any => {}
-            ThreadScope::MainTimeline => expression.push_str(" AND replyRootId IS NULL"),
-            ThreadScope::Thread(id) => write!(
-                expression,
-                r#" AND (replyRootId = "{id}" OR messageId = "{id}")"#
-            )
-            .unwrap(),
+            ThreadScope::MainTimeline => expression.push_str(r#" AND timelineScopes = "main""#),
+            ThreadScope::Thread(id) => {
+                write!(expression, r#" AND timelineScopes = "{id}""#).unwrap()
+            }
         }
         if let Some(uid) = self.sender_uid {
             write!(expression, " AND senderUid = {uid}").unwrap();
@@ -335,11 +370,10 @@ impl MessageSearchFilter {
     fn matches(&self, document: &MessageSearchDocument) -> bool {
         let thread_matches = match self.thread {
             ThreadScope::Any => true,
-            ThreadScope::MainTimeline => document.reply_root_id.is_none(),
-            ThreadScope::Thread(id) => {
-                let id = id.to_string();
-                document.message_id == id || document.reply_root_id.as_deref() == Some(id.as_str())
+            ThreadScope::MainTimeline => {
+                document.timeline_scopes.iter().any(|scope| scope == "main")
             }
+            ThreadScope::Thread(id) => document.timeline_scopes.contains(&id.to_string()),
         };
         thread_matches
             && self.sender_uid.is_none_or(|uid| document.sender_uid == uid)
@@ -524,11 +558,7 @@ impl MessageSearchService {
                         let mut conn = db.get()?;
                         conn.transaction::<_, MessageSearchError, _>(|conn| {
                             acquire_write_lock(conn)?;
-                            let rows = messages::table
-                                .filter(messages::id.eq_any(&ids))
-                                .select(Message::as_select())
-                                .load(conn)?;
-                            let (documents, deletes) = plan_index_writes(&ids, rows);
+                            let (documents, deletes) = plan_live_index_writes(conn, ids)?;
                             Ok(runtime.block_on(worker.submit_writes(
                                 documents,
                                 deletes,
@@ -766,24 +796,11 @@ impl MessageSearchService {
 
     async fn apply_settings(&self) -> Result<(), MessageSearchError> {
         let index = self.index();
-        self.wait_for_setup_task(
-            index
-                .set_searchable_attributes(SEARCHABLE_ATTRIBUTES)
-                .await?,
-        )
-        .await?;
-        self.wait_for_setup_task(
-            index
-                .set_filterable_attributes(FILTERABLE_ATTRIBUTES)
-                .await?,
-        )
-        .await?;
-        self.wait_for_setup_task(index.set_sortable_attributes(SORTABLE_ATTRIBUTES).await?)
-            .await?;
-        self.wait_for_setup_task(index.set_ranking_rules(RANKING_RULES).await?)
-            .await?;
-        self.wait_for_setup_task(index.set_displayed_attributes(DISPLAYED_ATTRIBUTES).await?)
-            .await?;
+        let current = index.get_settings().await?;
+        if let Some(update) = settings_update(current) {
+            self.wait_for_setup_task(index.set_settings(&update).await?)
+                .await?;
+        }
         Ok(())
     }
 
@@ -1022,7 +1039,11 @@ pub fn project_message_document(message: &Message) -> Option<MessageSearchDocume
         id: message.id.to_string(),
         message_id: message.id.to_string(),
         chat_id: message.chat_id.to_string(),
-        reply_root_id: message.reply_root_id.map(|id| id.to_string()),
+        timeline_scopes: match message.reply_root_id {
+            Some(root) => vec![root.to_string()],
+            None if message.has_thread => vec!["main".into(), message.id.to_string()],
+            None => vec!["main".into()],
+        },
         sender_uid: message.sender_uid,
         created_at_millis: message.created_at.timestamp_millis(),
         version: message_version(message),
@@ -1091,6 +1112,35 @@ fn acquire_write_lock(conn: &mut PgConnection) -> QueryResult<()> {
     )
     .get_result::<AdvisoryLockAcquired>(conn)?;
     Ok(())
+}
+
+fn plan_live_index_writes(
+    conn: &mut PgConnection,
+    mut ids: Vec<i64>,
+) -> QueryResult<(Vec<MessageSearchDocument>, Vec<i64>)> {
+    let mut rows: Vec<Message> = messages::table
+        .filter(messages::id.eq_any(&ids))
+        .select(Message::as_select())
+        .load(conn)?;
+    // Any reply update can follow a publish or recall. Re-read its root under
+    // the same write lock so the root's timeline membership follows Postgres.
+    let mut roots: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row.reply_root_id)
+        .filter(|root| ids.binary_search(root).is_err())
+        .collect();
+    if !roots.is_empty() {
+        roots.sort_unstable();
+        roots.dedup();
+        rows.extend(
+            messages::table
+                .filter(messages::id.eq_any(&roots))
+                .select(Message::as_select())
+                .load::<Message>(conn)?,
+        );
+        ids.extend(roots);
+    }
+    Ok(plan_index_writes(&ids, rows))
 }
 
 fn plan_index_writes(ids: &[i64], rows: Vec<Message>) -> (Vec<MessageSearchDocument>, Vec<i64>) {
@@ -1429,6 +1479,81 @@ mod tests {
     }
 
     #[test]
+    fn settings_update_skips_matching_settings_and_replaces_legacy_filters() {
+        use meilisearch_sdk::settings::Settings;
+        let desired = super::settings_update(Settings::default()).unwrap();
+        assert!(super::settings_update(desired.clone()).is_none());
+        let legacy = desired.with_filterable_attributes(["messageId", "replyRootId"]);
+        let patch = serde_json::to_value(super::settings_update(legacy).unwrap()).unwrap();
+        assert_eq!(
+            patch,
+            serde_json::json!({
+                "filterableAttributes": [
+                    {"attributePatterns": ["chatId", "senderUid", "hasAttachment", "hasLink", "timelineScopes"],
+                     "features": {"facetSearch": false, "filter": {"equality": true, "comparison": false}}},
+                    {"attributePatterns": ["createdAtMillis"],
+                     "features": {"facetSearch": false, "filter": {"equality": false, "comparison": true}}}
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn timeline_scopes_preserve_roots_in_the_main_timeline() {
+        let id = 104550883917824000;
+        let mut root = message(1, Some("root"));
+        root.id = id;
+        assert_eq!(
+            project_message_document(&root).unwrap().timeline_scopes,
+            ["main"]
+        );
+        root.has_thread = true;
+        let mut reply = message(2, Some("reply"));
+        reply.reply_root_id = Some(id);
+        assert_eq!(
+            project_message_document(&root).unwrap().timeline_scopes,
+            ["main", "104550883917824000"]
+        );
+        assert_eq!(
+            project_message_document(&reply).unwrap().timeline_scopes,
+            ["104550883917824000"]
+        );
+    }
+
+    #[test]
+    fn live_reply_indexing_refreshes_the_root_scope_after_publish_and_recall() {
+        use diesel::{connection::SimpleConnection, Connection, PgConnection};
+        let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+            return;
+        };
+        let mut conn = PgConnection::establish(&url).unwrap();
+        conn.test_transaction::<_, diesel::result::Error, _>(|conn| {
+            let root = 9876762301_i64;
+            let reply = 9876762302;
+            conn.batch_execute(
+                "INSERT INTO groups (id, name) VALUES (9876762300, 'search scope test');
+                 INSERT INTO messages (id, chat_id, sender_uid, message_type, message, client_generated_id, created_at, reply_root_id, has_thread)
+                 VALUES (9876762301, 9876762300, 1, 'text', 'root', 'index-scope-root', now(), NULL, true),
+                        (9876762302, 9876762300, 1, 'text', 'reply', 'index-scope-reply', now(), 9876762301, false);",
+            )?;
+            let (docs, deleted) = super::plan_live_index_writes(conn, vec![reply])?;
+            assert!(deleted.is_empty());
+            assert_eq!(docs[0].timeline_scopes, ["9876762301"]);
+            assert_eq!(docs[1].timeline_scopes, ["main", "9876762301"]);
+
+            conn.batch_execute(
+                "UPDATE messages SET deleted_at = now() WHERE id = 9876762302;
+                 UPDATE messages SET has_thread = false WHERE id = 9876762301;",
+            )?;
+            let (docs, deleted) = super::plan_live_index_writes(conn, vec![reply])?;
+            assert_eq!(deleted, [reply]);
+            assert_eq!(docs[0].id, root.to_string());
+            assert_eq!(docs[0].timeline_scopes, ["main"]);
+            Ok(())
+        });
+    }
+
+    #[test]
     fn projection_indexes_visible_text_files_and_audio() {
         let visible = message(1, Some("hello 你好"));
         assert_eq!(
@@ -1620,7 +1745,7 @@ mod tests {
         assert_eq!(
             filter.meili_expression(),
             concat!(
-                r#"chatId IN ["10", "11"] AND (replyRootId = "20" OR messageId = "20")"#,
+                r#"chatId IN ["10", "11"] AND timelineScopes = "20""#,
                 " AND senderUid = 7 AND createdAtMillis >= 1000 AND createdAtMillis < 2000",
                 " AND hasAttachment = true AND hasLink = true",
             )
@@ -1629,7 +1754,7 @@ mod tests {
         assert_eq!(
             filter.meili_expression(),
             concat!(
-                r#"chatId IN ["10", "11"] AND replyRootId IS NULL"#,
+                r#"chatId IN ["10", "11"] AND timelineScopes = "main""#,
                 " AND senderUid = 7 AND createdAtMillis >= 1000 AND createdAtMillis < 2000",
                 " AND hasAttachment = true AND hasLink = true",
             )
