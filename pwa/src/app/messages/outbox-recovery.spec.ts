@@ -234,6 +234,42 @@ describe('durable new messages', () => {
     next.peer.expectNone('messages.send');
   });
 
+  it.each([1, 2])('retries the same bubble after storage write %i aborts before sending', async (attempt) => {
+    const first = page(true);
+    const put = IDBObjectStore.prototype.put;
+    let writes = 0;
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value) {
+      const request = put.call(this, value);
+      if (++writes === attempt) this.transaction.abort();
+      return request;
+    });
+    const item = first.outbox.enqueue(testChat.id, undefined, 'retry storage', text);
+    await vi.waitFor(() => expect(item.saveFailed?.()).toBe(true));
+    await item.operation;
+    expect(item.delivery()).toBe(MessageDelivery.Failed);
+    expect(first.outbox.items()).toEqual([item]);
+    expect(first.outbox.hasVolatileChanges()).toBe(attempt === 1);
+    expect(writes).toBe(attempt === 2 ? 3 : 1);
+    first.resync.next();
+    first.peer.expectNone('messages.send');
+
+    first.connection.connected.set(false);
+    await first.outbox.retryFromBubble(item);
+    expect(item.delivery()).toBe(MessageDelivery.Sending);
+    expect(first.outbox.hasVolatileChanges()).toBe(false);
+    first.peer.expectNone('messages.send');
+    expect(await records()).toMatchObject([{ body: { clientGeneratedId: item.clientGeneratedId } }]);
+
+    first.connection.connected.set(true);
+    first.resync.next();
+    const send = await first.peer.expectAsync('messages.send');
+    expect(send.params).toMatchObject({ clientGeneratedId: item.clientGeneratedId, message: 'retry storage' });
+    expect(await records()).toMatchObject([{ frozen: { body: { clientGeneratedId: item.clientGeneratedId } } }]);
+    send.flush({ ...wireMessage, clientGeneratedId: item.clientGeneratedId, message: 'retry storage' });
+    await vi.waitFor(async () => expect(await records()).toEqual([]));
+    first.peer.verify();
+  });
+
   it('holds an unsaved cancellation across reconnect and retries the cancellation from the bubble', async () => {
     const first = page(false);
     const item = first.outbox.enqueue(testChat.id, undefined, 'do not deliver', text);

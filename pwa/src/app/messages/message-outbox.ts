@@ -58,6 +58,7 @@ export interface OutgoingMessage {
   readonly confirmed: WritableSignal<MessageResponse | undefined>;
   readonly published: WritableSignal<boolean>;
   readonly cancelled: Signal<boolean>;
+  readonly saveFailed?: Signal<boolean>;
   readonly recallSaveFailed?: Signal<boolean>;
   readonly body: CreateMessageBody;
   readonly speakingRestriction?: WritableSignal<SpeakingMode | undefined>;
@@ -97,6 +98,7 @@ interface Task {
   deletion?: Promise<void>;
   recallRetryable: boolean;
   unfinished: Signal<boolean>;
+  saveFailed: WritableSignal<boolean>;
   failedRevision: WritableSignal<number | undefined>;
   cancelledBeforePublication?: boolean;
   checking?: boolean;
@@ -262,7 +264,11 @@ export class MessageOutbox {
           const message = item.confirmed();
           if (task.serverId && !message) void this.checkPublished(item, task.serverId);
           if (message && !item.published()) void this.checkPublished(item, message.id);
-          if (item.cancelled() ? !task.recallRetryable : !task.retryable || this.groupChatWriteRestricted(item))
+          if (
+            item.cancelled()
+              ? !task.recallRetryable
+              : task.saveFailed() || !task.retryable || this.groupChatWriteRestricted(item)
+          )
             continue;
           task.reconnect = !!(item.operation || task.deletion);
           this.armRetry(item, task);
@@ -335,6 +341,26 @@ export class MessageOutbox {
       },
     );
     return writing;
+  }
+
+  private saveBeforeSend(item: OutgoingMessage, frozen?: SavedSubmission) {
+    const task = this.tasks.get(item)!;
+    return this.checkpoint(item, frozen)!.then(
+      () => true,
+      async () => {
+        if (!item.disposed && !item.confirmed() && !item.cancelled() && !localRecall(task) && !task.saveFailed()) {
+          task.saveFailed.set(true);
+          clearTimeout(task.timer);
+          void this.notice('messages.outboxSaveFailed');
+          const record = task.record!;
+          const writing = task.writing;
+          const revision = await record.pauseAfterSaveFailure().catch(() => undefined);
+          if (task.record === record && task.writing === writing && revision === task.intent().revision)
+            task.durable.set(true);
+        }
+        return false;
+      },
+    );
   }
 
   private closeRecord(task: Task, remove: boolean) {
@@ -644,6 +670,7 @@ export class MessageOutbox {
       () => recall() === RecallState.Saving || recall() === RecallState.Pending || recall() === RecallState.Deleted,
     );
     const failedRevision = signal<number | undefined>(undefined);
+    const saveFailed = signal(false);
     const unfinished = computed(
       () =>
         recall() !== RecallState.Deleted &&
@@ -686,10 +713,14 @@ export class MessageOutbox {
       confirmed,
       published,
       cancelled,
+      saveFailed: saveFailed.asReadonly(),
       recallSaveFailed: computed(() => recall() === RecallState.SaveFailed),
       delivery: computed(() => {
         if (!unfinished()) return MessageDelivery.Sent;
-        return recall() === RecallState.SaveFailed || failedRevision() != null || this.connection.failure() != null
+        return saveFailed() ||
+          recall() === RecallState.SaveFailed ||
+          failedRevision() != null ||
+          this.connection.failure() != null
           ? MessageDelivery.Failed
           : MessageDelivery.Sending;
       }),
@@ -700,6 +731,7 @@ export class MessageOutbox {
       intent,
       acknowledged,
       unfinished,
+      saveFailed,
       failedRevision,
       recall,
       recallRetryable: true,
@@ -735,23 +767,7 @@ export class MessageOutbox {
       if (this.storage.available && (initial.body.message?.trim() || initial.body.messageType === MessageType.sticker))
         task.record = this.storage.create(initial.local.sender.uid, item.clientGeneratedId, task.expiresAt);
     }
-    if (task.record && !restored) {
-      const saving = this.checkpoint(item)!;
-      item.saved = saving.then(
-        () => true,
-        () => {
-          if (!item.disposed && !localRecall(task)) {
-            if (initial.body.markRead === false) {
-              // A forwarded comment has no input to return to. Keep its failed row for manual retry.
-              task.retryable = false;
-              task.failedRevision.set(initial.revision);
-            } else this.remove(item);
-            void this.notice('messages.outboxSaveFailed');
-          }
-          return false;
-        },
-      );
-    }
+    if (task.record && !restored) item.saved = this.saveBeforeSend(item);
     if (task.expiresAt != null)
       task.expiry = setTimeout(() => this.expire(item), Math.max(0, task.expiresAt - Date.now()));
 
@@ -762,7 +778,8 @@ export class MessageOutbox {
   }
 
   retryFromBubble(item: OutgoingMessage) {
-    if (!item.confirmed() && !localRecall(this.tasks.get(item)!)) {
+    const task = this.tasks.get(item)!;
+    if (!item.confirmed() && !task.saveFailed() && !localRecall(task)) {
       for (const upload of item.uploads) {
         const error = upload.state().error;
         if (error && !error.canRetry)
@@ -778,10 +795,13 @@ export class MessageOutbox {
     if (localRecall(task)) return this.cancel(item);
     if (this.groupChatWriteRestricted(item)) return Promise.resolve();
     this.armRetry(item, task);
-    this.checkpoint(item);
+    task.saveFailed.set(false);
+    let saving: Promise<boolean> | undefined;
+    if (task.record && !item.cancelled() && !item.confirmed()) saving = this.saveBeforeSend(item);
+    else this.checkpoint(item);
     if (item.cancelled()) return this.delete(item);
     if (!item.operation) this.pump();
-    return item.operation ?? Promise.resolve();
+    return item.operation ?? saving?.then(() => {}) ?? Promise.resolve();
   }
 
   private armRetry(item: OutgoingMessage, task: Task) {
@@ -912,19 +932,12 @@ export class MessageOutbox {
       if (task.record && id == null) {
         // Commit the exact request before it can reach the socket. An edit/cancel
         // during this write still owns an unsent create unless an earlier send was ambiguous.
-        try {
-          await this.checkpoint(item, submitted);
-        } catch {
-          if (!item.disposed && !localRecall(task)) {
-            task.failedRevision.set(submitted.revision);
-            task.retryable = false;
-          }
-          return;
-        }
+        if (!(await this.saveBeforeSend(item, submitted))) return;
         if (
           item.disposed ||
           item.cancelled() ||
           localRecall(task) ||
+          task.saveFailed() ||
           task.failedRevision() != null ||
           this.expire(item) ||
           !this.connection.connected() ||
@@ -1006,7 +1019,7 @@ export class MessageOutbox {
       if (!item.cancelled() && this.connection.connected()) this.schedule(item);
     } finally {
       task.inflight = undefined;
-      if (!item.disposed && !item.confirmed()) this.checkpoint(item);
+      if (!item.disposed && !item.confirmed() && !task.saveFailed()) this.checkpoint(item);
       this.cleanUploads(item);
     }
   }
@@ -1036,6 +1049,7 @@ export class MessageOutbox {
     item.confirmed.set(task.recall() === RecallState.Deleted ? tombstone(response) : response);
     task.acknowledged.set(submission.revision);
     if (published) item.published.set(true);
+    task.saveFailed.set(false);
     const failed = task.failedRevision();
     if (failed != null && failed <= submission.revision) task.failedRevision.set(undefined);
     if (!item.cancelled()) clearTimeout(task.timer);
@@ -1134,7 +1148,12 @@ export class MessageOutbox {
   private schedule(item: OutgoingMessage) {
     const task = this.tasks.get(item)!;
     clearTimeout(task.timer);
-    if (item.disposed || localRecall(task) || !(item.cancelled() ? task.recallRetryable : task.retryable)) return;
+    if (
+      item.disposed ||
+      localRecall(task) ||
+      !(item.cancelled() ? task.recallRetryable : task.retryable && !task.saveFailed())
+    )
+      return;
     task.timer = setTimeout(() => void this.retry(item), task.reconnect ? 0 : task.retryDelay);
     task.reconnect = false;
     task.retryDelay = Math.min(task.retryDelay * 2, 30_000);

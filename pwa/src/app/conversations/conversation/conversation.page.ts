@@ -2859,13 +2859,6 @@ export class ConversationPage implements OnDestroy {
     }
   }
 
-  private savingDraft?: {
-    entry: ConversationEntry;
-    text: string;
-    replyTo?: SnowflakeID;
-    links: readonly LinkPreviewInput[];
-  };
-
   protected async sendMessage(composition: Composition = { messageType: MessageType.text, attachmentIds: [] }) {
     if (this.groupChatWriteDisabled() || this.speakingRestriction()) return;
     const target = this.editTarget();
@@ -2918,22 +2911,6 @@ export class ConversationPage implements OnDestroy {
       this.cancelEdit();
       return item.operation;
     }
-    const entry = this.entryKey();
-    const draft = this.draft();
-    const links = this.draftLinks();
-    const replyTo = this.replyTo()?.id ?? this.savedReplyId();
-    const owner = this.session.user()?.uid;
-    const saving = this.savingDraft;
-    if (
-      composition.messageType === MessageType.text &&
-      saving?.entry === entry &&
-      saving.text === draft &&
-      saving.replyTo === replyTo &&
-      saving.links === links &&
-      !composition.uploads?.length &&
-      !composition.attachmentIds.length
-    )
-      return;
     const item = this.outbox.enqueue(
       this.id(),
       this.threadId(),
@@ -2943,28 +2920,6 @@ export class ConversationPage implements OnDestroy {
       this.replyTo()?.id ?? this.savedReplyId(),
       this.savedReplyDeleted(),
     );
-    if (item.saved) {
-      const submission = { entry, text: draft, links, replyTo };
-      if (composition.messageType === MessageType.text) this.savingDraft = submission;
-      const saved = await item.saved;
-      if (this.savingDraft === submission) this.savingDraft = undefined;
-      if (!saved || owner !== this.session.user()?.uid) return;
-      if (this.destroyRef.destroyed || entry !== this.entryKey()) {
-        // Leaving saves the composer while the enqueue transaction can still be pending.
-        const stored = this.drafts.get(entry.chatId, entry.threadId);
-        if (
-          composition.messageType === MessageType.text &&
-          stored?.text === draft &&
-          stored.replyTo === (replyTo == null ? undefined : decodeId(replyTo)) &&
-          JSON.stringify(stored.linkPreviews ?? []) === JSON.stringify(links)
-        )
-          this.drafts.clear(entry.chatId, entry.threadId);
-        return;
-      }
-      if (composition.messageType === MessageType.text && (draft !== this.draft() || links !== this.draftLinks()))
-        return;
-      if (replyTo !== (this.replyTo()?.id ?? this.savedReplyId())) return;
-    }
     if (composition.messageType === MessageType.text) {
       this.draft.set('');
       this.draftLinks.set([]);
