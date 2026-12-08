@@ -63,86 +63,96 @@
     [appScrollbars]="embedded()"
     class="sticker-library"
     [class.grouped]="grouped()"
+    [class.swipeable]="swipeable()"
     (pointerdown)="startPackSwipe($event)"
     (pointermove)="move($event)"
     (pointerup)="endPackSwipe($event)"
-    (pointercancel)="cancelGesture()"
+    (pointercancel)="cancelPackPointer($event)"
+    (lostpointercapture)="cancelPackPointer($event)"
     (scroll)="scroll.onScroll()">
-    @for (group of groups(); track group.id) {
-      @let renderGroup = scroll.renders(group.id);
-      @let canAdd = selectable() && group.id != null && group.ownerUid === session.user()?.uid;
-      <section #groupSection class="sticker-group">
-        @if (grouped()) {
-          <h3 class="group-title">{{ group.name ?? ('stickers.favorites' | transloco) }}</h3>
-        }
-        <div class="sticker-grid" [class.failed]="grouped() && group.id != null && group.error && !group.content">
-          @if (renderGroup && canAdd && group.content) {
-            <input #stickerFile type="file" accept="image/*,video/webm" hidden (change)="upload($event, group.id)" />
-            <button
-              type="button"
-              class="sticker-item sticker-add"
-              [title]="'stickers.add' | transloco"
-              [disabled]="busy()"
-              (click)="stickerFile.click()">
-              <ion-icon [icon]="icons.addOutline" />
-            </button>
+    <div #packTrack class="pack-track" [class.swiping]="previewTileCount() > 0">
+      @for (group of groups(); track group.id) {
+        @let renderGroup = scroll.renders(group.id);
+        @let canAdd = selectable() && group.id != null && group.ownerUid === session.user()?.uid;
+        @let tiles = renderGroup ? (group.content?.stickers ?? []) : [];
+        <section
+          #groupSection
+          class="sticker-group"
+          [class.pack-previous]="group.preview === -1"
+          [class.pack-next]="group.preview === 1"
+          [inert]="!!group.preview">
+          @if (grouped()) {
+            <h3 class="group-title">{{ group.name ?? ('stickers.favorites' | transloco) }}</h3>
           }
-          @for (sticker of renderGroup ? (group.content?.stickers ?? []) : []; track sticker.id) {
-            <button
-              type="button"
-              class="sticker-item"
-              [class.selected]="!selectable() && chosen()?.id === sticker.id"
-              (click)="send(sticker, group.id ?? null)"
-              (pointerdown)="press(sticker, $event)"
-              (contextmenu)="showMenu(sticker, $event)">
-              <span class="sticker-tile-skeleton skeleton-block"></span>
-              @if (sticker.media.contentType.startsWith('video/')) {
-                <video
-                  appMediaLoaded
-                  [src]="sticker.media.url"
-                  autoplay
-                  loop
-                  [muted]="true"
-                  playsinline
-                  preload="metadata"></video>
-              } @else {
-                <img appMediaLoaded [src]="sticker.media.url" loading="lazy" decoding="async" />
-              }
-            </button>
-          }
-          @if (
-            grouped() &&
-            ((group.id != null && !group.content) || (!renderGroup && (group.content?.stickers?.length || canAdd)))
-          ) {
-            <div class="group-placeholder" [style.--placeholder-rows]="group.placeholderRows">
-              @if (group.fetching && !group.content) {
-                @for (slot of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; track slot) {
-                  @if (slot < group.placeholderRows! * 4) {
-                    <span class="skeleton-block sticker-skeleton"></span>
+          <div class="sticker-grid" [class.failed]="grouped() && group.id != null && group.error && !group.content">
+            @if (renderGroup && canAdd && group.content) {
+              <input #stickerFile type="file" accept="image/*,video/webm" hidden (change)="upload($event, group.id)" />
+              <button
+                type="button"
+                class="sticker-item sticker-add"
+                [title]="'stickers.add' | transloco"
+                [disabled]="busy()"
+                (click)="stickerFile.click()">
+                <ion-icon [icon]="icons.addOutline" />
+              </button>
+            }
+            @for (sticker of group.preview ? tiles.slice(0, previewTileCount()) : tiles; track sticker.id) {
+              <button
+                type="button"
+                class="sticker-item"
+                [class.selected]="!selectable() && chosen()?.id === sticker.id"
+                (click)="send(sticker, group.id ?? null)"
+                (pointerdown)="press(sticker, $event)"
+                (contextmenu)="showMenu(sticker, $event)">
+                <span class="sticker-tile-skeleton skeleton-block"></span>
+                @if (sticker.media.contentType.startsWith('video/')) {
+                  <video
+                    appMediaLoaded
+                    [src]="sticker.media.url"
+                    autoplay
+                    loop
+                    [muted]="true"
+                    playsinline
+                    preload="metadata"></video>
+                } @else {
+                  <img appMediaLoaded [src]="sticker.media.url" loading="lazy" decoding="async" />
+                }
+              </button>
+            }
+            @if (
+              grouped() &&
+              ((group.id != null && !group.content) || (!renderGroup && (group.content?.stickers?.length || canAdd)))
+            ) {
+              <div class="group-placeholder" [style.--placeholder-rows]="group.placeholderRows">
+                @if (group.fetching && !group.content) {
+                  @for (slot of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; track slot) {
+                    @if (slot < group.placeholderRows! * 4) {
+                      <span class="skeleton-block sticker-skeleton"></span>
+                    }
                   }
                 }
+              </div>
+            } @else if (group.loading && !group.content) {
+              @for (slot of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; track slot) {
+                <span class="skeleton-block sticker-skeleton"></span>
               }
-            </div>
-          } @else if (group.loading && !group.content) {
-            @for (slot of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; track slot) {
-              <span class="skeleton-block sticker-skeleton"></span>
             }
+            @if (group.error) {
+              <app-load-error
+                class="group-error"
+                compact
+                [message]="(group.id != null ? 'stickers.packLoadFailed' : 'stickers.loadFailed') | transloco"
+                (retry)="retryGroup(group)" />
+            } @else if (!canAdd && (group.content || !group.loading) && !group.content?.stickers?.length) {
+              <p class="empty">{{ 'stickers.empty' | transloco }}</p>
+            }
+          </div>
+          @if (group.uploadError) {
+            <p class="empty upload-error">{{ 'stickers.addFailed' | transloco }}</p>
           }
-          @if (group.error) {
-            <app-load-error
-              class="group-error"
-              compact
-              [message]="(group.id != null ? 'stickers.packLoadFailed' : 'stickers.loadFailed') | transloco"
-              (retry)="retryGroup(group)" />
-          } @else if (!canAdd && (group.content || !group.loading) && !group.content?.stickers?.length) {
-            <p class="empty">{{ 'stickers.empty' | transloco }}</p>
-          }
-        </div>
-        @if (group.uploadError) {
-          <p class="empty upload-error">{{ 'stickers.addFailed' | transloco }}</p>
-        }
-      </section>
-    }
+        </section>
+      }
+    </div>
   </div>
   @if (selectable() || packs().length > 1) {
     <div class="pack-bar">

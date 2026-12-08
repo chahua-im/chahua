@@ -161,7 +161,7 @@ describe('StickerPicker selection during requests', () => {
       if (lateReads) {
         api.getMyFavorites.mockReturnValueOnce(favorites);
         api.getPack.mockReturnValueOnce(packRead);
-        reads = [sidebar['load'](), sidebar['loadGroup'](pack.id, true)];
+        reads = [sidebar['load'](), sidebar['loadGroup'](pack.id, 'refresh')];
       }
       await picker['favorite'](sticker);
       expect(sidebar['groups']()[0].content?.stickers).toEqual([{ ...sticker, isFavorited: true }, other]);
@@ -175,7 +175,7 @@ describe('StickerPicker selection during requests', () => {
       if (lateReads) {
         api.getMyFavorites.mockReturnValueOnce(favorites);
         api.getPack.mockReturnValueOnce(packRead);
-        reads = [sidebar['load'](), sidebar['loadGroup'](pack.id, true)];
+        reads = [sidebar['load'](), sidebar['loadGroup'](pack.id, 'refresh')];
       }
       await picker['favorite'](picker['chosen']()!);
       if (lateReads) {
@@ -292,7 +292,7 @@ describe('StickerPicker selection during requests', () => {
       const survivingTile = grid.querySelectorAll('.sticker-item')[1];
       const staleRead = new Subject<StickerPackDetailResponse>();
       api.getPack.mockReturnValueOnce(staleRead);
-      const pending = picker['loadGroup'](pack.id, true);
+      const pending = picker['loadGroup'](pack.id, 'refresh');
       const detail = TestBed.createComponent(StickerPackDetail);
       detail.componentRef.setInput('packId', pack.id);
       detail.detectChanges();
@@ -818,21 +818,34 @@ describe('StickerPicker selection during requests', () => {
     expect(fixture.componentInstance['packs']().find((item) => item.id === newPack.id)?.stickerCount).toBe(1);
   });
 
+  function gridPointer(target: HTMLElement, type: string, [clientX, clientY]: [number, number]) {
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        pointerId: 1,
+        isPrimary: true,
+        pointerType: 'touch',
+        clientX,
+        clientY,
+      }),
+    );
+  }
+
   function dragGrid(target: HTMLElement, points: [number, number][], end = 'pointerup') {
-    const pointer = (type: string, [clientX, clientY]: [number, number]) =>
-      target.dispatchEvent(
-        new PointerEvent(type, {
-          bubbles: true,
-          pointerId: 1,
-          isPrimary: true,
-          pointerType: 'touch',
-          clientX,
-          clientY,
-        }),
-      );
-    pointer('pointerdown', points[0]);
-    for (const point of points.slice(1)) pointer('pointermove', point);
-    pointer(end, points.at(-1)!);
+    gridPointer(target, 'pointerdown', points[0]);
+    for (const point of points.slice(1)) gridPointer(target, 'pointermove', point);
+    gridPointer(target, end, points.at(-1)!);
+  }
+
+  function mockPackAnimations(grid: HTMLElement) {
+    vi.spyOn(grid, 'clientWidth', 'get').mockReturnValue(250);
+    vi.spyOn(grid, 'clientHeight', 'get').mockReturnValue(210);
+    grid.setPointerCapture = vi.fn();
+    const track = grid.querySelector<HTMLElement>('.pack-track')!;
+    const animate = vi.fn((_keyframes: Keyframe[]) => ({ onfinish: () => {}, cancel: vi.fn() }));
+    track.animate = animate as unknown as HTMLElement['animate'];
+    const finish = () => animate.mock.results.at(-1)?.value?.onfinish();
+    return { track, animate, finish };
   }
 
   it('swipes through favorites and adjacent tabs while a pack loads, stopping at both ends', async () => {
@@ -841,8 +854,7 @@ describe('StickerPicker selection during requests', () => {
     const grid: HTMLElement = fixture.nativeElement.querySelector('.sticker-library');
     const bar: HTMLElement = fixture.nativeElement.querySelector('.pack-tabs');
     const tabs = bar.querySelectorAll('button');
-    const capture = vi.fn();
-    grid.setPointerCapture = capture;
+    const { finish } = mockPackAnimations(grid);
     vi.spyOn(bar, 'clientWidth', 'get').mockReturnValue(90);
     vi.spyOn(tabs[2], 'offsetLeft', 'get').mockReturnValue(96);
     vi.spyOn(tabs[2], 'offsetWidth', 'get').mockReturnValue(44);
@@ -853,6 +865,8 @@ describe('StickerPicker selection during requests', () => {
         [100, 50],
         [100 + direction * 65, 54],
       ]);
+      fixture.detectChanges();
+      finish();
       fixture.detectChanges();
       expect(bar.querySelector('.selected')).toBe(tabs[tab]);
     };
@@ -868,25 +882,26 @@ describe('StickerPicker selection during requests', () => {
     swipeTo(1, 1);
     swipeTo(1, 0);
     expect(bar.scrollLeft).toBe(0);
-    expect(capture).toHaveBeenCalledTimes(6);
+    expect(grid.setPointerCapture).toHaveBeenCalledTimes(6);
     expect(selected).not.toHaveBeenCalled();
   });
 
   it('keeps vertical drags, short drags and cancelled swipes in the current pack and allows the next tap', async () => {
     const { fixture, button, pointer, selected } = await render();
     const grid: HTMLElement = fixture.nativeElement.querySelector('.sticker-library');
-    const capture = vi.fn();
-    grid.setPointerCapture = capture;
+    const { animate, finish } = mockPackAnimations(grid);
     dragGrid(button, [
       [100, 50],
       [96, 72],
       [35, 80],
     ]);
-    expect(capture).not.toHaveBeenCalled();
+    expect(grid.setPointerCapture).not.toHaveBeenCalled();
     dragGrid(button, [
       [100, 50],
       [76, 53],
     ]);
+    expect(animate.mock.lastCall?.[0].at(-1)).toEqual({ transform: 'translateX(0px)' });
+    finish();
     dragGrid(
       button,
       [
@@ -895,12 +910,105 @@ describe('StickerPicker selection during requests', () => {
       ],
       'pointercancel',
     );
-    expect(api.getPack).not.toHaveBeenCalled();
+    expect(animate.mock.lastCall?.[0].at(-1)).toEqual({ transform: 'translateX(0px)' });
+    finish();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['activeId']()).toBeUndefined();
     expect(selected).not.toHaveBeenCalled();
     pointer('pointerdown');
     pointer('pointerup');
     button.click();
     expect(selected).toHaveBeenCalledExactlyOnceWith(sticker);
+  });
+
+  it('moves the loaded neighbor with the finger and keeps its tiles when the slide commits', async () => {
+    const neighborSticker = {
+      ...sticker,
+      id: encodeId('120'),
+      media: { ...sticker.media, url: 'https://example.test/neighbor.png' },
+    };
+    api.getPack.mockReturnValue(of({ ...pack, stickers: [neighborSticker] }));
+    const { fixture, button, selected } = await render();
+    fixture.componentInstance['hasTouchInput'].set(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const grid = fixture.nativeElement.querySelector('.sticker-library') as HTMLElement;
+    const { track, animate, finish } = mockPackAnimations(grid);
+    expect(api.getPack).toHaveBeenCalledExactlyOnceWith(pack.id);
+    grid.scrollTop = 84;
+    gridPointer(button, 'pointerdown', [150, 60]);
+    gridPointer(button, 'pointermove', [120, 60]);
+    gridPointer(button, 'lostpointercapture', [120, 60]);
+    gridPointer(button, 'pointermove', [70, 60]);
+    fixture.detectChanges();
+    await new Promise(requestAnimationFrame);
+    expect(track.style.transform).toBe('translateX(-80px)');
+    expect(track.style.getPropertyValue('--pack-preview-top')).toBe('84px');
+    const preview = grid.querySelector('.pack-next') as HTMLElement;
+    const incoming = preview.querySelector<HTMLElement>('.sticker-item')!;
+    expect(incoming.querySelector('img')?.src).toBe(neighborSticker.media.url);
+    expect(preview.inert).toBe(true);
+    expect(grid.querySelector('.sticker-item')).toBe(button);
+    button.click();
+    expect(selected).not.toHaveBeenCalled();
+    gridPointer(grid, 'pointerup', [70, 60]);
+    expect(animate.mock.lastCall?.[0]).toEqual([
+      { transform: 'translateX(-80px)' },
+      { transform: 'translateX(-250px)' },
+    ]);
+    expect(fixture.componentInstance['activeId']()).toBeUndefined();
+    finish();
+    fixture.detectChanges();
+    expect(grid.querySelector('.sticker-item')).toBe(incoming);
+    expect(preview.inert).toBe(false);
+    expect(grid.scrollTop).toBe(0);
+    expect(track.style.transform).toBe('');
+    expect(api.getPack).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['revisiting a pack', 'using an old prefetch'])('refreshes after swiping in when %s', async (scenario) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const { fixture } = await render();
+    const picker = fixture.componentInstance;
+    picker['hasTouchInput'].set(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const grid = fixture.nativeElement.querySelector('.sticker-library') as HTMLElement;
+    const { finish } = mockPackAnimations(grid);
+    const swipe = () => {
+      dragGrid(grid.querySelector('.sticker-item')!, [
+        [180, 50],
+        [40, 50],
+      ]);
+      fixture.detectChanges();
+      const tile = grid.querySelector('.pack-next .sticker-item');
+      expect(tile).not.toBeNull();
+      finish();
+      fixture.detectChanges();
+      expect(picker['activeId']()).toBe(pack.id);
+      expect(grid.querySelector('.sticker-item')).toBe(tile);
+    };
+    if (scenario === 'revisiting a pack') {
+      swipe();
+      await picker['selectFavorites']();
+      fixture.detectChanges();
+    } else {
+      clock.mockReturnValue(now + 6_000);
+    }
+    expect(api.getPack).toHaveBeenCalledExactlyOnceWith(pack.id);
+
+    const response = new Subject<StickerPackDetailResponse>();
+    api.getPack.mockReturnValueOnce(response);
+    swipe();
+    expect(api.getPack).toHaveBeenCalledTimes(2);
+    expect(grid.querySelector('.sticker-skeleton')).toBeNull();
+    response.next({ ...pack, stickerCount: 0, stickers: [] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(picker['activeId']()).toBe(pack.id);
+    expect(grid.querySelector('.sticker-item')).toBeNull();
   });
 
   it('scrolls the pack strip horizontally with vertical wheels in pixel, line and page units', async () => {
@@ -1223,7 +1331,7 @@ describe('StickerPicker selection during requests', () => {
       await fixture.whenStable();
       const response = new Subject<StickerPackDetailResponse>();
       api.getPack.mockReturnValueOnce(response);
-      const pendingPack = picker['loadGroup'](pack.id, true);
+      const pendingPack = picker['loadGroup'](pack.id, 'refresh');
       const library = new Subject<{ packs: StickerPackDetailResponse[] }>();
       api.getMySubscribedPacks.mockReturnValueOnce(library);
       const pendingLibrary = picker['load']();
@@ -1414,7 +1522,7 @@ describe('StickerPicker selection during requests', () => {
     await picker['load']();
     expect(picker['groups']()[0].content!.stickers).toEqual([sticker, restored]);
     api.getPack.mockReturnValueOnce(of({ ...pack, stickers: [restored] }));
-    await picker['loadGroup'](pack.id, true);
+    await picker['loadGroup'](pack.id, 'refresh');
     expect(picker['groups']()[1].content!.stickers).toEqual([restored]);
   });
 
