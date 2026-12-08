@@ -61,6 +61,7 @@ export class StorageUploadError extends Error {
   constructor(
     readonly status: number,
     responseText: string,
+    readonly uploadedBytes: number,
   ) {
     super('上传失败');
     this.storage = { status };

@@ -1,5 +1,16 @@
 import { computed, inject, Service, signal } from '@angular/core';
-import { AsyncSubject, defer, share, type Observable, firstValueFrom, from, fromEvent, takeUntil, timeout } from 'rxjs';
+import {
+  AsyncSubject,
+  defer,
+  firstValueFrom,
+  from,
+  fromEvent,
+  Observable,
+  share,
+  takeUntil,
+  throwError,
+  timeout,
+} from 'rxjs';
 import { RpcApi } from '../../generated/rpc-api';
 import { AttachmentUploadPurpose, type AttachmentConfigResponse, type SnowflakeID } from '../../generated/models';
 import { SessionStore } from '../session/session-store';
@@ -180,10 +191,14 @@ export class AttachmentUpload {
           from(detectFileMimeType(this.file)).pipe(timeout(IDLE_TIMEOUT), takeUntil(aborted)),
         );
         signal.throwIfAborted();
-        this.prepared = { file: withDetectedMimeType(this.file, contentType) };
+        this.prepared = { file: withDetectedMimeType(this.file, contentType), originalImage: false };
         this.uploadState.update((state) => ({ ...state, contentType }));
       }
-      const { file, dimensions } = this.prepared ?? { file: this.file, dimensions: undefined };
+      const { file, dimensions, originalImage } = this.prepared ?? {
+        file: this.file,
+        dimensions: undefined,
+        originalImage: false,
+      };
       changeStage(UploadStage.Signing);
       if (file.size > config.maxFileSizeBytes) {
         throw new UploadError(UploadErrorCode.TooLarge);
@@ -208,7 +223,40 @@ export class AttachmentUpload {
       signal.throwIfAborted();
       changeStage(UploadStage.Storage);
       progress(0);
-      await uploadBlob(response.uploadUrl, file, response.uploadHeaders, signal, progress);
+      try {
+        await uploadBlob(response.uploadUrl, file, response.uploadHeaders, signal, progress);
+      } catch (error) {
+        if (
+          !originalImage ||
+          !(error instanceof StorageUploadError) ||
+          error.status !== 403 ||
+          error.storage.code !== 'SignatureDoesNotMatch' ||
+          error.uploadedBytes !== 0
+        ) {
+          throw error;
+        }
+        signal.throwIfAborted();
+        this.diagnostics.record('upload.retry.blob', {
+          ...this.attemptDetails(),
+          state: stage,
+          errorStatus: error.status,
+          storageCode: error.storage.code,
+          requestId: error.storage.requestId,
+        });
+        // WebKit can send a disk-backed File as an empty body. Pass the bytes directly on retry.
+        const bytes = await firstValueFrom(
+          readFileBytes(file).pipe(
+            timeout({
+              first: IDLE_TIMEOUT,
+              with: () => throwError(() => new UploadError(UploadErrorCode.ProcessingTimeout)),
+            }),
+            takeUntil(aborted),
+          ),
+        );
+        signal.throwIfAborted();
+        const body = new Blob([bytes], { type: file.type });
+        await uploadBlob(response.uploadUrl, body, response.uploadHeaders, signal, progress);
+      }
       signal.throwIfAborted();
       this.uploadState.update((state) => ({
         ...state,
@@ -250,6 +298,23 @@ export class AttachmentUpload {
       return undefined;
     }
   }
+}
+
+function readFileBytes(file: File): Observable<ArrayBuffer> {
+  return new Observable((subscriber) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      subscriber.next(reader.result as ArrayBuffer);
+      subscriber.complete();
+    };
+    reader.onerror = () => subscriber.error(reader.error);
+    reader.readAsArrayBuffer(file);
+    return () => {
+      reader.onload = null;
+      reader.onerror = null;
+      if (reader.readyState === FileReader.LOADING) reader.abort();
+    };
+  });
 }
 
 export function uploadBlob(
@@ -299,7 +364,11 @@ export function uploadBlob(
       sent = true;
     };
     xhr.onload = () =>
-      finish(xhr.status >= 200 && xhr.status < 300 ? undefined : new StorageUploadError(xhr.status, xhr.responseText));
+      finish(
+        xhr.status >= 200 && xhr.status < 300
+          ? undefined
+          : new StorageUploadError(xhr.status, xhr.responseText, loaded),
+      );
     xhr.onerror = () => finish(new UploadError(UploadErrorCode.Network));
     xhr.onabort = () => finish(new DOMException('上传取消', 'AbortError'));
     if (signal?.aborted) {
