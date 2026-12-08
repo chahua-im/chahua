@@ -44,6 +44,7 @@ export interface ChatListAction {
   label: string;
   icon: string;
   color?: string;
+  showPendingIndicator?: boolean;
   run: () => void | Promise<unknown>;
 }
 
@@ -90,7 +91,9 @@ export class ChatListItem {
   );
   protected readonly menuEvent = signal<MouseEvent | undefined>(undefined);
   readonly selected = output<void>();
-  protected readonly pendingAction = signal<ChatListAction | undefined>(undefined);
+  protected readonly pendingAction = signal<{ label: string; indicator?: { unreadCount?: number } } | undefined>(
+    undefined,
+  );
   protected readonly error = signal(false);
   private readonly sliding = viewChild(IonItemSliding);
   private readonly menu = viewChild(IonPopover);
@@ -106,7 +109,10 @@ export class ChatListItem {
     event.preventDefault();
     event.stopPropagation();
     if (this.pendingAction()) return;
-    this.pendingAction.set(action);
+    this.pendingAction.set({
+      label: action.label,
+      indicator: action.showPendingIndicator === false ? undefined : { unreadCount: this.entry().unreadCount },
+    });
     this.error.set(false);
     try {
       const menu = this.menu();

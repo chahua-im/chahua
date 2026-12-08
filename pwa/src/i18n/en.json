@@ -284,10 +284,10 @@
       },
       "mute": {
         "title": "Mute notifications",
-        "oneHour": "Mute for 1 hour",
-        "eightHours": "Mute for 8 hours",
-        "oneDay": "Mute for 1 day",
-        "sevenDays": "Mute for 7 days",
+        "oneHour": "1 hour",
+        "eightHours": "8 hours",
+        "oneDay": "1 day",
+        "sevenDays": "7 days",
         "forever": "Forever"
       }
     },
@@ -904,6 +904,9 @@
   },
   "notificationPreferences": {
     "chatSettings": "Notification settings",
+    "muteAction": "Mute…",
+    "temporaryMute": "Temporarily mute",
+    "inheritMuted": "Use default (muted)",
     "thisDevice": "Notifications on this device",
     "groupChats": "Groups",
     "directChats": "Private chats",

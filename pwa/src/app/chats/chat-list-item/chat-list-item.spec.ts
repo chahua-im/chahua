@@ -186,12 +186,19 @@ describe('ChatListItem', () => {
     expect(fixture.nativeElement.querySelector('.chat-entry').classList.contains('menu-open')).toBe(false);
   });
 
-  it('dismisses the menu before running an action and blocks repeat actions until failure settles', async () => {
+  it.each([
+    { slot: '.unread-badge', unreadCount: 123, time: entry.time },
+    { slot: '.timestamp .row-indicator-slot', unreadCount: 0, time: entry.time },
+    { slot: '.timestamp', unreadCount: 0, time: undefined },
+  ])('uses $slot while archiving and restores the row on failure', async ({ slot, unreadCount, time }) => {
     const { archive } = desktopActions();
+    fixture.componentRef.setInput('entry', { ...entry, unreadCount, time });
     let reject!: (error: Error) => void;
     archive.run.mockImplementation(() => new Promise<void>((_, fail) => (reject = fail)));
     component['openMenu'](new MouseEvent('contextmenu', { cancelable: true }));
     fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    const original = element.querySelector(slot);
     const menu = fixture.debugElement.query(By.directive(IonPopover)).componentInstance as IonPopover;
     const dismiss = vi.spyOn(menu, 'dismiss').mockImplementation(async () => {
       expect(archive.run).not.toHaveBeenCalled();
@@ -202,7 +209,9 @@ describe('ChatListItem', () => {
     await vi.waitFor(() => expect(archive.run).toHaveBeenCalledOnce());
     fixture.detectChanges();
     expect(dismiss).toHaveBeenCalledOnce();
-    expect(fixture.nativeElement.querySelector('ion-spinner[slot="end"]')).not.toBeNull();
+    expect(element.querySelector(slot + ' > ion-spinner.row-indicator-spinner')).not.toBeNull();
+    expect(element.querySelector('ion-spinner[slot="end"]')).toBeNull();
+    if (original) expect(element.querySelector(slot)).toBe(original);
     component['openMenu'](new MouseEvent('contextmenu'));
     await component['perform'](archive, new Event('click'));
     expect(component['menuEvent']()).toBeUndefined();
@@ -210,8 +219,10 @@ describe('ChatListItem', () => {
     reject(new Error('offline'));
     await pending;
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('ion-spinner[slot="end"]')).toBeNull();
-    expect(fixture.nativeElement.querySelector('ion-label[color="danger"]')).not.toBeNull();
+    expect(element.querySelector('.row-indicator-spinner')).toBeNull();
+    expect(element.querySelector('.row-indicator-hidden')).toBeNull();
+    expect(element.querySelector(slot)).toBe(original);
+    expect(element.querySelector('ion-label[color="danger"]')).not.toBeNull();
   });
 
   it('preserves mobile swipes and native context menus, and excludes always-visible actions', () => {

@@ -181,9 +181,11 @@
                     ? []
                     : [
                         {
-                          label: 'notificationPreferences.chatSettings' | transloco,
+                          label:
+                            (row.muted ? 'chats.content.unmute' : 'notificationPreferences.muteAction') | transloco,
                           icon: row.muted ? unmutedIcon : mutedIcon,
                           color: 'medium',
+                          showPendingIndicator: false,
                           run: row.toggleMuted,
                         },
                       ]),

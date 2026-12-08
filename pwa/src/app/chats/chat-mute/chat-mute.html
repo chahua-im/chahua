@@ -1,34 +1,57 @@
+@let cancel = { text: ('common.cancel' | transloco), role: 'cancel' };
 <ion-action-sheet
-  [header]="'notificationPreferences.chatSettings' | transloco"
+  [header]="
+    (durationMenu()
+      ? 'notificationPreferences.temporaryMute'
+      : editingException()
+        ? 'notificationPreferences.chatSettings'
+        : 'chats.list.mute.title'
+    ) | transloco
+  "
   [buttons]="
-    notificationButtons([
-      { text: ('notificationPreferences.inherit' | transloco), role: 'selected', data: { mode: Mode.inherit } },
-      {
-        text: ('notificationPreferences.alwaysUnmuted' | transloco),
-        role: 'selected',
-        data: { mode: Mode.alwaysUnmuted },
-      },
-      { text: ('notificationPreferences.alwaysMuted' | transloco), role: 'selected', data: { mode: Mode.alwaysMuted } },
-      {
-        text: ('chats.list.mute.oneHour' | transloco),
-        role: 'selected',
-        data: { mode: Mode.temporarilyMuted, durationSeconds: 3600 },
-      },
-      {
-        text: ('chats.list.mute.eightHours' | transloco),
-        role: 'selected',
-        data: { mode: Mode.temporarilyMuted, durationSeconds: 28800 },
-      },
-      {
-        text: ('chats.list.mute.oneDay' | transloco),
-        role: 'selected',
-        data: { mode: Mode.temporarilyMuted, durationSeconds: 86400 },
-      },
-      {
-        text: ('chats.list.mute.sevenDays' | transloco),
-        role: 'selected',
-        data: { mode: Mode.temporarilyMuted, durationSeconds: 604800 },
-      },
-      { text: ('common.cancel' | transloco), role: 'cancel' },
-    ])
+    durationMenu()
+      ? [
+          {
+            text: ('chats.list.mute.oneHour' | transloco),
+            data: { mode: Mode.temporarilyMuted, durationSeconds: 3600 },
+          },
+          {
+            text: ('chats.list.mute.eightHours' | transloco),
+            data: { mode: Mode.temporarilyMuted, durationSeconds: 28800 },
+          },
+          {
+            text: ('chats.list.mute.oneDay' | transloco),
+            data: { mode: Mode.temporarilyMuted, durationSeconds: 86400 },
+          },
+          {
+            text: ('chats.list.mute.sevenDays' | transloco),
+            data: { mode: Mode.temporarilyMuted, durationSeconds: 604800 },
+          },
+          { text: ('common.back' | transloco), handler: backToOptions },
+          cancel,
+        ]
+      : notificationButtons({
+          inherit: {
+            text: ('notificationPreferences.inherit' | transloco),
+            data: { mode: Mode.inherit },
+          },
+          inheritMuted: {
+            text: ('notificationPreferences.inheritMuted' | transloco),
+            data: { mode: Mode.inherit },
+          },
+          alwaysNotify: {
+            text: ('notificationPreferences.alwaysUnmuted' | transloco),
+            data: { mode: Mode.alwaysUnmuted },
+          },
+          alwaysMute: {
+            text: ('notificationPreferences.alwaysMuted' | transloco),
+            data: { mode: Mode.alwaysMuted },
+          },
+          temporary: {
+            text: ('notificationPreferences.temporaryMute' | transloco),
+            handler: showDurations,
+          },
+          unmuteLabel: ('chats.content.unmute' | transloco),
+          cancel: cancel,
+        })
   " />

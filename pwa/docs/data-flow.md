@@ -395,7 +395,7 @@ ChatListStore.viewUnread 使用连接级 `conversations.watchUnread` 订阅内�
 
 ChatStore 使用 SessionStore 当前账号的两个默认值，集中按「有效临时静音 > 会话 muteOverride > 群聊／私聊默认值」计算静音。列表图标、行内提醒和在线通知共用该规则；服务端 isMuted 是响应时刻的快照，不作为长期缓存。有限静音复用最近到期计时器，到期恢复例外或默认值，不修改已读状态。
 
-ChatMute 的通知菜单调用 `groups.updateNotificationSetting`，支持 inherit、alwaysMuted、alwaysUnmuted 和 temporarilyMuted。归档与静音字段分别维护版本；省略字段保留原值，显式 null 清除。保存期间，列表、详情和例外读取不覆盖该操作正在修改的字段；其他字段照常合并。RPC 结果和失败回滚只修改仍属于该操作的字段，较晚的通知或用户选择优先。保存结束推进字段版本，包括归档的 null 成功结果，拒绝保存期间发起的迟到读取。账号切换立即隔离聊天偏好，旧账号响应不能写入当前账号。
+ChatMute 的通知操作调用 `groups.updateNotificationSetting`，支持 inherit、alwaysMuted、alwaysUnmuted 和 temporarilyMuted。归档与静音字段分别维护版本；省略字段保留原值，显式 null 清除。保存期间，列表、详情和例外读取不覆盖该操作正在修改的字段；其他字段照常合并。RPC 结果和失败回滚只修改仍属于该操作的字段，较晚的通知或用户选择优先。保存结束推进字段版本，包括归档的 null 成功结果，拒绝保存期间发起的迟到读取。账号切换立即隔离聊天偏好，旧账号响应不能写入当前账号。
 
 `notificationSettingsChanged` 更新账号默认值，已加载聊天直接重新计算，不逐聊天发请求；`chatNotificationSettingChanged` 合并完整会话偏好。兼容的 `chatArchiveStateChanged` 只合并携带字段。重连通过 `users.getNotificationSettings` 校准默认值，聊天沿用列表／详情刷新；详情同时返回当前用户的 archived，在线通知无需预先加载归档列表就能判断归档。健康连接回到前台不重新读取默认值。保存期间的重连读取延后执行，读取期间再次重连会补读，迟到快照不覆盖新选择。服务端集合未读订阅负责角标校准，不增加静音轮询。
 
@@ -485,7 +485,7 @@ PanelUrlSerializer 按原始参数顺序解析，兼容绝对路径、重复 pan
 
 话题信息面板优先复用当前 ConversationPage 中同一聊天、同一话题的根消息，并继续接收其更新；只有来源不匹配或缺少根消息时才读取消息接口。面板遮挡会话时使在途表态快照失效，保留当前会话、已有跳转目标及已访问记录；关闭面板恢复可见后重新读取并合并，整体确认时机见表态已读数据流。
 
-ChatMute 隐藏当前已生效的长期偏好选项；存在有效临时静音时保留长期偏好操作，以便提前结束临时静音。跟随默认与显式例外按 muteOverride 区分，不按最终静音结果推断。菜单订阅 ChatStore 的临时静音到期时钟，保持打开时到期也会刷新选项。
+ChatMute 读取 ChatStore 的分类默认、muteOverride 和临时静音到期状态。直接取消临时静音时，如果长期偏好本身会通知，则用对应的 inherit 或 alwaysUnmuted 清除时长并保留长期偏好。例外编辑器沿用 muteOverride 区分跟随默认与显式例外；有有效临时静音时也显示当前长期偏好，选择后提前结束临时静音。打开的菜单订阅 ChatStore 的临时静音到期时钟和通知偏好。
 
 话题页所属聊天入口不依赖进入来源，通过 navigateForward 导航至父聊天并定位话题根消息，保留当前话题的浏览器历史条目；它是前往新目的地的入口，随后返回仍可回到来源话题。移动端左上角沿真实历史返回，无历史时替换当前条目进入兜底页面。
 

@@ -2,23 +2,27 @@ import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { IonActionSheet } from '@ionic/angular';
+import type { ActionSheetButton, OverlayEventDetail } from '@ionic/core';
 import { vi } from 'vitest';
-import { GroupKind, NotificationSettingMode } from '../../../generated/models';
+import { GroupKind, NotificationSettingMode, type UpdateNotificationSettingRequest } from '../../../generated/models';
 import { testChat, testUser } from '../../api/testing';
 import { SessionStore } from '../../session/session-store';
 import { ChatStore } from '../chat-store';
 import { ChatMute } from './chat-mute';
 
-describe('chat notification menu', () => {
+const Mode = NotificationSettingMode;
+
+type Selection = OverlayEventDetail<UpdateNotificationSettingRequest>;
+
+describe('chat notification actions', () => {
   const user = signal(testUser);
   const kind = signal(GroupKind.group);
   const state = signal<{ muteOverride?: boolean; mutedUntil?: string }>({});
   const now = signal(Date.now());
   const save = vi.fn().mockResolvedValue(undefined);
   beforeEach(() => {
-    user.set(testUser);
+    defaults(GroupKind.group, false);
     save.mockClear();
-    kind.set(GroupKind.group);
     state.set({});
     now.set(Date.now());
     TestBed.configureTestingModule({
@@ -37,134 +41,169 @@ describe('chat notification menu', () => {
       ],
     });
     vi.spyOn(IonActionSheet.prototype, 'present').mockResolvedValue();
+    vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockResolvedValue({ role: 'cancel' });
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it.each([
-    NotificationSettingMode.inherit,
-    NotificationSettingMode.alwaysMuted,
-    NotificationSettingMode.alwaysUnmuted,
-  ])('submits %s only after a selection', async (mode) => {
-    vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockResolvedValue({ role: 'selected', data: { mode } });
+  function defaults(chatKind: GroupKind, muted: boolean) {
+    kind.set(chatKind);
+    user.set({
+      ...testUser,
+      muteGroupChatsByDefault: chatKind === GroupKind.group ? muted : !muted,
+      muteDirectChatsByDefault: chatKind === GroupKind.dm ? muted : !muted,
+    });
+  }
+
+  function render() {
     const fixture = TestBed.createComponent(ChatMute);
     fixture.detectChanges();
-    await fixture.componentInstance.toggle(testChat.id);
-    expect(save).toHaveBeenCalledExactlyOnceWith(testChat.id, { mode });
+    const sheet = fixture.debugElement.query(By.directive(IonActionSheet)).componentInstance as IonActionSheet;
+    const buttons = () => sheet.buttons as ActionSheetButton<UpdateNotificationSettingRequest>[];
+    return { fixture, sheet, buttons, component: fixture.componentInstance };
+  }
+
+  function holdSheet() {
+    let finish!: (result: Selection) => void;
+    const result = new Promise<Selection>((resolve) => (finish = resolve));
+    vi.mocked(IonActionSheet.prototype.onDidDismiss).mockReturnValueOnce(result);
+    return finish;
+  }
+
+  it.each([
+    [GroupKind.group, true, undefined, false, Mode.alwaysUnmuted],
+    [GroupKind.group, true, true, false, Mode.alwaysUnmuted],
+    [GroupKind.dm, true, false, true, Mode.alwaysUnmuted],
+    [GroupKind.dm, false, true, false, Mode.inherit],
+    [GroupKind.group, false, undefined, true, Mode.inherit],
+    [GroupKind.dm, false, false, true, Mode.alwaysUnmuted],
+  ] as const)(
+    'unmutes %s directly (default muted %s, override %s, temporary %s) with %s',
+    async (chatKind, defaultMuted, muteOverride, temporary, mode) => {
+      defaults(chatKind, defaultMuted);
+      state.set({ muteOverride, mutedUntil: temporary ? new Date(now() + 3600000).toISOString() : undefined });
+      const { component } = render();
+      await component.toggle(testChat.id);
+      expect(IonActionSheet.prototype.present).not.toHaveBeenCalled();
+      expect(save).toHaveBeenCalledExactlyOnceWith(testChat.id, { mode });
+    },
+  );
+
+  it.each([
+    [GroupKind.dm, true, false, '恢复默认（静音）', Mode.inherit],
+    [GroupKind.group, false, undefined, '永久静音', Mode.alwaysMuted],
+    [GroupKind.dm, false, false, '永久静音', Mode.alwaysMuted],
+  ] as const)(
+    'offers %s mute choices with the correct permanent option',
+    async (chatKind, defaultMuted, muteOverride, label, mode) => {
+      defaults(chatKind, defaultMuted);
+      state.set({ muteOverride });
+      const { component, buttons } = render();
+      const opening = component.toggle(testChat.id);
+      expect(buttons().map((button) => button.text)).toEqual([label, '临时静音', '取消']);
+      expect(buttons().map((button) => button.role)).toEqual([undefined, undefined, 'cancel']);
+      expect(buttons()[0].data).toEqual({ mode });
+      expect(buttons()[1].data).toBeUndefined();
+      await opening;
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
+
+  it('switches to the duration choices and back without closing or saving', async () => {
+    const finish = holdSheet();
+    const { fixture, sheet, buttons, component } = render();
+    const opening = component.toggle(testChat.id);
+    expect(buttons()[1].handler?.()).toBe(false);
+    fixture.detectChanges();
+    expect(sheet.header).toBe('临时静音');
+    expect(buttons().map((button) => button.text)).toEqual(['1 小时', '8 小时', '1 天', '7 天', '返回', '取消']);
+    expect(
+      buttons()
+        .map((button) => button.data?.durationSeconds)
+        .slice(0, 4),
+    ).toEqual([3600, 28800, 86400, 604800]);
+    expect(buttons()[4].handler?.()).toBe(false);
+    fixture.detectChanges();
+    expect(buttons().map((button) => button.text)).toEqual(['永久静音', '临时静音', '取消']);
+    expect(IonActionSheet.prototype.present).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+
+    buttons()[1].handler?.();
+    fixture.detectChanges();
+    finish({ data: buttons()[1].data });
+    await opening;
+    expect(save).toHaveBeenCalledExactlyOnceWith(testChat.id, { mode: Mode.temporarilyMuted, durationSeconds: 28800 });
   });
 
-  it('cancels without changing notification preferences', async () => {
-    vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockResolvedValue({ role: 'cancel' });
-    const fixture = TestBed.createComponent(ChatMute);
+  it('keeps the current state when the duration menu is dismissed', async () => {
+    const finish = holdSheet();
+    const { fixture, component, buttons } = render();
+    const opening = component.toggle(testChat.id);
+    buttons()[1].handler?.();
     fixture.detectChanges();
-    await fixture.componentInstance.toggle(testChat.id);
+    expect(buttons()[0].text).toBe('1 小时');
+    finish({ role: 'backdrop' });
+    await opening;
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('updates an open menu when account defaults or the chat exception change', async () => {
+    state.set({ muteOverride: false });
+    const finish = holdSheet();
+    const { fixture, component, buttons } = render();
+    const opening = component.toggle(testChat.id);
+    expect(buttons()[0].text).toBe('永久静音');
+    defaults(GroupKind.group, true);
+    fixture.detectChanges();
+    expect(buttons()[0].text).toBe('恢复默认（静音）');
+    buttons()[1].handler?.();
+    fixture.detectChanges();
+    expect(buttons()[0].text).toBe('1 小时');
+    state.set({ muteOverride: true });
+    fixture.detectChanges();
+    expect(buttons().map((button) => button.text)).toEqual(['取消静音', '取消']);
+    finish({ role: 'cancel' });
+    await opening;
     expect(save).not.toHaveBeenCalled();
   });
 
   it('ignores duplicate taps and a selection made after switching accounts', async () => {
-    let dismiss!: (value: { role: string; data: { mode: NotificationSettingMode } }) => void;
-    const result = new Promise<{ role: string; data: { mode: NotificationSettingMode } }>((resolve) => {
-      dismiss = resolve;
-    });
-    vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockReturnValue(result);
-    const fixture = TestBed.createComponent(ChatMute);
-    fixture.detectChanges();
-    const opening = fixture.componentInstance.toggle(testChat.id);
-    await fixture.componentInstance.toggle(testChat.id);
+    const finish = holdSheet();
+    const { component } = render();
+    const opening = component.toggle(testChat.id);
+    await component.toggle(testChat.id);
     expect(IonActionSheet.prototype.present).toHaveBeenCalledOnce();
     user.set({ ...testUser, uid: 2 });
-    dismiss({ role: 'selected', data: { mode: NotificationSettingMode.alwaysMuted } });
+    finish({ data: { mode: Mode.alwaysMuted } });
     await opening;
     expect(save).not.toHaveBeenCalled();
   });
-  it.each([
-    [GroupKind.group, undefined, true, false],
-    [GroupKind.group, false, true, true],
-    [GroupKind.group, true, false, false],
-    [GroupKind.group, undefined, false, true],
-    [GroupKind.dm, undefined, false, true],
-    [GroupKind.dm, true, false, false],
-    [GroupKind.dm, undefined, true, false],
-    [GroupKind.dm, false, true, true],
-  ] as const)(
-    'filters temporary options before presenting %s, override %s, default %s',
-    async (chatKind, override, defaultMuted, visible) => {
-      kind.set(chatKind);
-      state.set({ muteOverride: override, mutedUntil: new Date(Date.now() + 3600000).toISOString() });
-      user.set({ ...testUser, muteGroupChatsByDefault: defaultMuted, muteDirectChatsByDefault: defaultMuted });
-      vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockResolvedValue({ role: 'cancel' });
-      vi.spyOn(IonActionSheet.prototype, 'present').mockImplementation(async function (this: IonActionSheet) {
-        const temporary = this.buttons.filter(
-          (button) => typeof button !== 'string' && button.data?.mode === NotificationSettingMode.temporarilyMuted,
-        );
-        expect(temporary.map((button) => (typeof button === 'string' ? button : button.text))).toEqual(
-          visible ? ['静音 1 小时', '静音 8 小时', '静音 1 天', '静音 7 天'] : [],
-        );
-        expect(this.buttons).toHaveLength(visible ? 8 : 4);
-      });
-      const fixture = TestBed.createComponent(ChatMute);
-      fixture.detectChanges();
-      await fixture.componentInstance.toggle(testChat.id);
-    },
-  );
 
-  it.each([undefined, false, true])('hides only the current preference for override %s', async (override) => {
-    state.set({ muteOverride: override, mutedUntil: new Date(Date.now() - 1000).toISOString() });
-    vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockResolvedValue({ role: 'cancel' });
-    vi.spyOn(IonActionSheet.prototype, 'present').mockImplementation(async function (this: IonActionSheet) {
-      const modes = this.buttons.flatMap((button) => (typeof button === 'string' ? [] : [button.data?.mode]));
-      expect(modes.includes(NotificationSettingMode.inherit)).toBe(override != null);
-      expect(modes.includes(NotificationSettingMode.alwaysMuted)).toBe(override !== true);
-      expect(modes.includes(NotificationSettingMode.alwaysUnmuted)).toBe(override !== false);
+  it('opens the exception editor even for a muted chat, with a way to restore its default', async () => {
+    state.set({ muteOverride: true });
+    vi.mocked(IonActionSheet.prototype.onDidDismiss).mockResolvedValue({
+      data: { mode: Mode.inherit },
     });
-    const fixture = TestBed.createComponent(ChatMute);
-    fixture.detectChanges();
-    await fixture.componentInstance.toggle(testChat.id);
+    const { component, sheet, buttons } = render();
+    const editing = component.edit(testChat.id);
+    expect(IonActionSheet.prototype.present).toHaveBeenCalledOnce();
+    expect(sheet.header).toBe('通知设置');
+    expect(buttons().map((button) => button.text)).toEqual(['恢复默认', '永久通知', '取消']);
+    await editing;
+    expect(save).toHaveBeenCalledExactlyOnceWith(testChat.id, { mode: Mode.inherit });
   });
 
-  it('hides the current preference when a temporary mute expires while the menu is open', async () => {
-    const expires = Date.now() + 1000;
+  it('keeps the current long-term preference available in the exception editor until the temporary mute expires', async () => {
+    const expires = now() + 1000;
     state.set({ mutedUntil: new Date(expires).toISOString() });
-    let dismiss!: (value: { role: string }) => void;
-    vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockReturnValue(
-      new Promise((resolve) => {
-        dismiss = resolve;
-      }),
-    );
-    const fixture = TestBed.createComponent(ChatMute);
-    fixture.detectChanges();
-    const opening = fixture.componentInstance.toggle(testChat.id);
-    const sheet = fixture.debugElement.query(By.directive(IonActionSheet)).componentInstance as IonActionSheet;
-    const inherits = () =>
-      sheet.buttons.some(
-        (button) => typeof button !== 'string' && button.data?.mode === NotificationSettingMode.inherit,
-      );
-    expect(inherits()).toBe(true);
+    const finish = holdSheet();
+    const { fixture, component, buttons } = render();
+    const opening = component.edit(testChat.id);
+    expect(buttons().some((button) => button.data?.mode === Mode.inherit)).toBe(true);
     now.set(expires);
     fixture.detectChanges();
-    expect(inherits()).toBe(false);
-    dismiss({ role: 'cancel' });
-    await opening;
-  });
-
-  it('updates an open menu when account defaults or the chat exception change', async () => {
-    let dismiss!: (value: { role: string }) => void;
-    vi.spyOn(IonActionSheet.prototype, 'onDidDismiss').mockReturnValue(
-      new Promise((resolve) => {
-        dismiss = resolve;
-      }),
-    );
-    const fixture = TestBed.createComponent(ChatMute);
-    fixture.detectChanges();
-    const opening = fixture.componentInstance.toggle(testChat.id);
-    const sheet = fixture.debugElement.query(By.directive(IonActionSheet)).componentInstance as IonActionSheet;
-    expect(sheet.buttons).toHaveLength(3);
-    user.set({ ...testUser, muteGroupChatsByDefault: false });
-    fixture.detectChanges();
-    expect(sheet.buttons).toHaveLength(7);
-    state.set({ muteOverride: true });
-    fixture.detectChanges();
-    expect(sheet.buttons).toHaveLength(3);
-    dismiss({ role: 'cancel' });
+    expect(buttons().some((button) => button.data?.mode === Mode.inherit)).toBe(false);
+    expect(buttons().some((button) => button.text === '临时静音')).toBe(true);
+    finish({ role: 'cancel' });
     await opening;
   });
 });
