@@ -231,6 +231,35 @@ describe('Panel preloading', () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
+  it.each(['/sticker/405', '/stickers/405'])('binds %s sending to the active conversation and topic', (path) => {
+    const id = signal(encodeId('406'));
+    const threadId = signal(encodeId('407'));
+    const canSendSticker = signal(true);
+    const sendSticker = vi.fn().mockReturnValue(true);
+    const source = Object.assign(Object.create(ConversationPage.prototype), {
+      id,
+      threadId,
+      canSendSticker,
+      sendSticker,
+    });
+    const sticker = { id: encodeId('405') } as Parameters<ConversationPage['sendSticker']>[0];
+    const fixture = TestBed.createComponent(PanelPage);
+    fixture.componentRef.setInput('source', source);
+    fixture.componentRef.setInput('path', path);
+    fixture.detectChanges();
+    const send = fixture.componentInstance['inputs']()['sendToConversation'] as typeof source.sendSticker;
+    expect(send(sticker)).toBe(true);
+    expect(sendSticker).toHaveBeenCalledExactlyOnceWith(sticker);
+
+    threadId.set(encodeId('408'));
+    expect(send(sticker)).toBe(false);
+    id.set(encodeId('409'));
+    expect(send(sticker)).toBe(false);
+    canSendSticker.set(false);
+    expect(fixture.componentInstance['inputs']()['sendToConversation']).toBeUndefined();
+    expect(sendSticker).toHaveBeenCalledOnce();
+  });
+
   it('opens an already loaded request with its peer and full verification snapshot', () => {
     requests.set([request]);
     const fixture = TestBed.createComponent(PanelPage);

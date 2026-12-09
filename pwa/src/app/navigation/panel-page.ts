@@ -18,7 +18,7 @@ import { IonButton, IonButtons, IonContent, IonHeader, IonSpinner, IonToolbar } 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../generated/rpc-api';
-import { FriendRequestDirection } from '../../generated/models';
+import { FriendRequestDirection, type StickerSummary } from '../../generated/models';
 import { ContentScrollbars } from '../scrolling/content-scrollbars';
 import { encodeId } from '../api/snowflake-id';
 import { ChatDetails, DetailView } from '../chats/chat-details/chat-details';
@@ -32,6 +32,7 @@ import {
   type StickerPreviewSelection,
   type ViewerMedia,
 } from '../messages/media-viewer/media-viewer';
+import { StickerPicker } from '../messages/sticker-picker/sticker-picker';
 import { panelComponents } from '../panel-routes';
 import { matchPanel, PanelContent, panelInputs } from './panel-definitions';
 import { PanelNavigation, panelIdentity } from './panel-navigation';
@@ -111,6 +112,22 @@ export class PanelPage {
       if (props['chatId'] === context.chatId && props['threadId'] === context.threadId) {
         props = { ...props, threadRoot: context.threadRoot ?? props['threadRoot'] };
       }
+    }
+    if (this.content()?.component === StickerPicker && source instanceof ConversationPage) {
+      const chatId = source.id();
+      const threadId = source.threadId();
+      props = {
+        ...props,
+        sendToConversation:
+          this.active() && source.canSendSticker()
+            ? (sticker: StickerSummary) =>
+                this.active() &&
+                this.source() === source &&
+                source.id() === chatId &&
+                source.threadId() === threadId &&
+                source.sendSticker(sticker)
+            : undefined,
+      };
     }
     const view = this.router.parseUrl(this.path()).queryParams['view'];
     return view == null || this.content()?.component !== ChatDetails

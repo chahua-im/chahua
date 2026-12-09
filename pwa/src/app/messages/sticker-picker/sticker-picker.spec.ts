@@ -8,6 +8,7 @@ import { vi } from 'vitest';
 import { RpcApi } from '../../../generated/rpc-api';
 import { StickerPackVisibility, type StickerPackDetailResponse, StickerSummary } from '../../../generated/models';
 import { encodeId, type SnowflakeID } from '../../api/snowflake-id';
+import { PanelNavigation } from '../../navigation/panel-navigation';
 import { StickerPreferences } from '../../settings/sticker-preferences';
 import { StickerPackDetail } from '../../settings/sticker-pack-detail/sticker-pack-detail';
 import { StickerPicker } from './sticker-picker';
@@ -1663,9 +1664,21 @@ describe('StickerPicker selection during requests', () => {
   }
 
   it('opens the whole pack, selects the message sticker and changes selection without sending', async () => {
-    const other = { ...sticker, id: encodeId('104'), isFavorited: true };
-    api.getPack.mockReturnValueOnce(of({ ...pack, stickers: [other, sticker], stickerCount: 2 }));
+    const described = { ...sticker, description: '喝茶时间', name: '茶杯' };
+    const other = {
+      ...sticker,
+      id: encodeId('104'),
+      isFavorited: true,
+      emoji: '😼',
+      description: ' ',
+      name: '偷乐',
+      media: { ...sticker.media, url: 'https://example.test/other.png' },
+    };
+    api.getPack.mockReturnValueOnce(of({ ...pack, stickers: [other, described], stickerCount: 2 }));
     const fixture = await renderDetails();
+    const send = vi.fn().mockReturnValue(true);
+    fixture.componentRef.setInput('sendToConversation', send);
+    fixture.detectChanges();
     expect(api.getSticker).toHaveBeenCalledWith(sticker.id);
     expect(api.getPack).toHaveBeenCalledWith(pack.id);
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('Tea');
@@ -1674,23 +1687,35 @@ describe('StickerPicker selection during requests', () => {
     const items = fixture.nativeElement.querySelectorAll('.sticker-item');
     expect(items).toHaveLength(2);
     expect(items[1].classList.contains('selected')).toBe(true);
+    expect(fixture.nativeElement.querySelector('.sticker-hero img').src).toBe(sticker.media.url);
+    const caption = fixture.nativeElement.querySelector('.sticker-hero-caption');
+    expect(caption.textContent).toContain(sticker.emoji);
+    expect(caption.querySelector('.sticker-hero-description').textContent).toBe('喝茶时间');
     items[0].click();
     fixture.detectChanges();
     expect(items[0].classList.contains('selected')).toBe(true);
+    expect(fixture.nativeElement.querySelector('.sticker-hero img').src).toBe(other.media.url);
+    expect(caption.textContent).toContain(other.emoji);
+    expect(caption.querySelector('.sticker-hero-description').textContent).toBe('偷乐');
+    expect(send).not.toHaveBeenCalled();
     expect(modals.dismiss).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('.pack-bar')).toBeNull();
-    const favorite = fixture.nativeElement.querySelector('ion-footer ion-button');
+    const [favorite, sendButton] = fixture.nativeElement.querySelectorAll('.sticker-hero-actions ion-button');
+    expect(favorite.fill).toBe('outline');
+    expect(sendButton.fill).toBe('solid');
     expect(favorite.textContent).toContain('取消收藏');
     expect(favorite.color).toBe('danger');
     favorite.click();
     await fixture.whenStable();
     expect(api.deleteFavorite).toHaveBeenCalledWith(other.id);
-    expect(favorite.textContent).toContain('收藏贴纸');
+    expect(favorite.textContent.trim()).toBe('收藏');
     expect(favorite.color).toBe('primary');
     favorite.click();
     await fixture.whenStable();
     expect(api.putFavorite).toHaveBeenCalledWith(other.id);
-    const subscribe = fixture.nativeElement.querySelectorAll('ion-footer ion-button')[1];
+    const footerButtons = fixture.nativeElement.querySelectorAll('ion-footer ion-button');
+    expect(footerButtons).toHaveLength(1);
+    const [subscribe] = footerButtons;
     subscribe.click();
     await fixture.whenStable();
     expect(api.putSubscription).toHaveBeenCalledWith(pack.id);
@@ -1702,6 +1727,44 @@ describe('StickerPicker selection during requests', () => {
     expect(api.deleteSubscription).toHaveBeenCalledWith(pack.id);
     expect(subscribe.textContent).toContain('订阅贴纸包');
     expect(subscribe.color).toBe('primary');
+
+    const close = vi.spyOn(TestBed.inject(PanelNavigation), 'close').mockResolvedValue(true);
+    sendButton.click();
+    sendButton.click();
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: other.id }));
+    expect(close).toHaveBeenCalledOnce();
+    close.mockRestore();
+  });
+
+  it.each([20, 21, undefined])('records details usage by the account pack position (%s)', async (position) => {
+    preferences.autoSortPacksEnabled.mockReturnValueOnce(true);
+    const order = Array.from({ length: (position ?? 21) - 1 }, (_, index) => ({
+      stickerPackId: encodeId(String(900 + index)),
+      lastUsedOn: index + 1,
+    }));
+    if (position != null) order.unshift({ stickerPackId: pack.id, lastUsedOn: 0 });
+    preferences.packOrder.mockReturnValue(order);
+    const fixture = await renderDetails();
+    const send = vi.fn().mockReturnValue(true);
+    fixture.componentRef.setInput('sendToConversation', send);
+    vi.spyOn(TestBed.inject(PanelNavigation), 'close').mockResolvedValue(true);
+    fixture.detectChanges();
+
+    const [, sendButton] = fixture.nativeElement.querySelectorAll('.sticker-hero-actions ion-button');
+    sendButton.click();
+    sendButton.click();
+
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: sticker.id }));
+    expect(api.getMySubscribedPacks).not.toHaveBeenCalled();
+    expect(api.getMyOwnedPacks).not.toHaveBeenCalled();
+    if (position === 20) {
+      const item = { stickerPackId: pack.id, lastUsedOn: expect.any(Number) };
+      expect(preferences.upsertPackOrderItem).toHaveBeenCalledExactlyOnceWith(item);
+      expect(preferences.syncPackOrder).toHaveBeenCalledExactlyOnceWith([{ ...item, isAutoSort: true }]);
+    } else {
+      expect(preferences.upsertPackOrderItem).not.toHaveBeenCalled();
+      expect(preferences.syncPackOrder).not.toHaveBeenCalled();
+    }
   });
 
   it('retries a failed pack lookup without switching to the favorites library', async () => {
@@ -1719,9 +1782,13 @@ describe('StickerPicker selection during requests', () => {
     const fixture = await renderDetails();
     expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
     expect(api.getPack).not.toHaveBeenCalled();
-    const actions = fixture.nativeElement.querySelectorAll('ion-footer ion-button');
-    expect(actions[0].disabled).toBe(false);
-    expect(actions[1].disabled).toBe(true);
+    const caption = fixture.nativeElement.querySelector('.sticker-hero-caption');
+    expect(caption.textContent.trim()).toBe(sticker.emoji);
+    expect(caption.querySelector('.sticker-hero-description')).toBeNull();
+    const [favorite, send] = fixture.nativeElement.querySelectorAll('.sticker-hero-actions ion-button');
+    expect(favorite.disabled).toBe(false);
+    expect(send.disabled).toBe(true);
+    expect(fixture.nativeElement.querySelector('ion-footer ion-button').disabled).toBe(true);
   });
 
   it('shows sticker skeletons instead of a spinner while the library loads', async () => {

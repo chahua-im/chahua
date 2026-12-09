@@ -1,15 +1,23 @@
 @if (!embedded()) {
+  @let details = !selectable();
   <ion-header>
     <ion-toolbar>
-      @if (!selectable() && panels.paths().length > 1) {
+      @if (details && panels.paths().length > 1) {
         <ion-buttons slot="start">
           <app-modal-button back (pressed)="panels.back()" />
         </ion-buttons>
       }
       <ion-title>
-        {{ pack()?.name || ((packId() ? 'settings.stickerPack.title' : 'stickers.title') | transloco) }}
-        @if (!selectable() && pack(); as pack) {
-          <p class="subtitle">{{ 'stickers.count' | transloco: { count: pack.stickerCount } }}</p>
+        {{ pack()?.name || ('stickers.title' | transloco) }}
+        @if (details && pack(); as pack) {
+          @let creator = pack.ownerName?.trim() || ('chats.content.userWithUid' | transloco: { uid: pack.ownerUid });
+          <p class="subtitle">
+            <span class="pack-meta">
+              <span>{{ 'stickers.packCreator' | transloco }}</span>
+              <a [routerLink]="['/profile', pack.ownerUid]" [title]="creator">{{ creator }}</a>
+              <span>· {{ 'stickers.count' | transloco: { count: pack.stickerCount } }}</span>
+            </span>
+          </p>
         }
       </ion-title>
       <ion-buttons slot="end">
@@ -17,22 +25,56 @@
       </ion-buttons>
     </ion-toolbar>
   </ion-header>
-  <ion-content appScrollbars><ng-container [ngTemplateOutlet]="library" /></ion-content>
-  @if (!selectable()) {
+  <ion-content appScrollbars>
+    @let sticker = chosen();
+    @if (details && (sticker || (!pack() && !error()))) {
+      <div class="sticker-hero">
+        <div class="sticker-hero-media">
+          @if (sticker) {
+            @for (item of [sticker]; track item.id) {
+              <app-sticker-media [media]="item.media" [eager]="true" />
+            }
+          } @else {
+            <span class="sticker-hero-skeleton skeleton-block"></span>
+          }
+        </div>
+        <p class="sticker-hero-caption">
+          @if (sticker?.emoji?.trim(); as emoji) {
+            <span>{{ emoji }}</span>
+          }
+          @if (sticker?.description?.trim() || sticker?.name?.trim(); as description) {
+            <span class="sticker-hero-description" [title]="description">{{ description }}</span>
+          }
+        </p>
+        <div class="sticker-hero-actions">
+          <ion-button
+            size="small"
+            fill="outline"
+            [color]="sticker?.isFavorited ? 'danger' : 'primary'"
+            [disabled]="!sticker || busy()"
+            (click)="favorite(sticker!)">
+            {{ (sticker?.isFavorited ? 'stickers.unfavorite' : 'stickers.favorite') | transloco }}
+          </ion-button>
+          <ion-button
+            size="small"
+            fill="solid"
+            [disabled]="!sticker || busy() || sending() || !sendToConversation()"
+            (click)="sendChosen()">
+            {{ 'stickers.send' | transloco }}
+          </ion-button>
+        </div>
+      </div>
+    }
+    @if (!details || stickerId() == null || activeId() != null || !sticker) {
+      <ng-container [ngTemplateOutlet]="library" />
+    }
+  </ion-content>
+  @if (details) {
     <ion-footer>
       <ion-toolbar>
         <ion-grid>
           <ion-row>
-            <ion-col size="6">
-              <ion-button
-                expand="block"
-                [color]="chosen()?.isFavorited ? 'danger' : 'primary'"
-                [disabled]="busy() || !chosen()"
-                (click)="favorite(chosen()!)">
-                {{ (chosen()?.isFavorited ? 'stickers.unfavoriteOne' : 'stickers.favoriteOne') | transloco }}
-              </ion-button>
-            </ion-col>
-            <ion-col size="6">
+            <ion-col size="12">
               <ion-button
                 expand="block"
                 [color]="pack()?.isSubscribed ? 'danger' : 'primary'"

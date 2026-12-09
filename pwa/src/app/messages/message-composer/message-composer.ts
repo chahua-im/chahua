@@ -328,6 +328,14 @@ export class MessageComposer {
         ((this.attachmentsLocked() || !this.error()) &&
           (!!this.text().trim() || !!this.existing().length || !!this.selectedUploads().length))),
   );
+  readonly canSendSticker = computed(
+    () =>
+      !this.forwarding() &&
+      !this.editing() &&
+      !this.voiceActive() &&
+      !this.writeDisabled() &&
+      this.relationship()?.canDm !== false,
+  );
   protected readonly visualUploads = computed(() =>
     this.selectedUploads().filter((u) => u.purpose !== AttachmentUploadPurpose.voice),
   );
@@ -763,10 +771,11 @@ export class MessageComposer {
     else if (voice) this.handoff(MessageType.audio, [voice]);
     else this.handoff(MessageType.text, uploads);
   }
-  protected sticker(sticker: StickerSummary) {
-    if (this.forwarding() || !this.canWrite()) return;
+  sticker(sticker: StickerSummary) {
+    if (!this.canWrite() || !this.canSendSticker()) return false;
     if (!this.dockStickers()) this.panel.set(Panel.None);
     this.submitted.emit({ messageType: MessageType.sticker, attachmentIds: [], sticker });
+    return true;
   }
   protected sendVoice(file: File) {
     if (this.editing() || !this.canWrite()) return;
