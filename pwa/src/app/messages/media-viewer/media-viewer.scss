@@ -40,6 +40,10 @@
 .tools .icon-button {
   pointer-events: auto;
 }
+.tools .send-sticker {
+  pointer-events: auto;
+  margin: 0;
+}
 .tools .close {
   --modal-button-color: currentColor;
   --modal-button-highlight: currentColor;
@@ -89,6 +93,10 @@
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+}
+:host(.sticker-preview) .canvas video {
+  width: var(--sticker-preview-size);
+  height: var(--sticker-preview-size);
 }
 .canvas img {
   width: var(--media-width, auto);

@@ -115,6 +115,7 @@ import {
 import { MessageActions } from '../../messages/message-actions';
 import { isMessageChange, recalledMessageIds, redactDeletedMessage } from '../../messages/message-change';
 import { MessageComposer, type Composition } from '../../messages/message-composer/message-composer';
+import type { StickerPreviewSelection } from '../../messages/media-viewer/media-viewer';
 import { AvatarMention } from '../../messages/avatar-mention';
 import { allMentionOffsets } from '../../markdown/mentions';
 import { MessageDatePipe } from '../../messages/message-date.pipe';
@@ -779,6 +780,9 @@ export class ConversationPage implements OnDestroy {
   protected readonly composer = viewChild(MessageComposer);
   draftAttachmentPreview(id: SnowflakeID) {
     return this.composer()?.draftAttachmentPreview(id);
+  }
+  stickerPreview(selection: StickerPreviewSelection) {
+    return this.composer()?.stickerPreview(selection);
   }
   private readonly unreadSeparator = viewChild<ElementRef<HTMLElement>>('unreadSeparator');
   protected readonly menu = viewChild(MessageMenu);

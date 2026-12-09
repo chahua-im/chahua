@@ -110,6 +110,43 @@ describe('StickerDiscovery', () => {
     expect(api.getPacks).toHaveBeenLastCalledWith({ q: '茶', sort: StickerPackSort.subscribers, limit: 20, offset: 0 });
   });
 
+  it('replaces pack skeletons with per-media placeholders until the previews settle', async () => {
+    const response = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(response);
+    const fixture = TestBed.createComponent(StickerDiscovery);
+    const element: HTMLElement = fixture.nativeElement;
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.pack-skeleton .preview > .skeleton-block')).toHaveLength(16);
+
+    const image = pack.previewStickers[0];
+    const video = {
+      ...image,
+      id: encodeId('104'),
+      media: {
+        ...image.media,
+        id: encodeId('105'),
+        contentType: 'video/webm',
+        url: 'https://example.test/sticker.webm',
+      },
+    };
+    response.next({ ...page, packs: [{ ...pack, previewStickers: [image, video] }] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(element.querySelector('.pack-skeleton')).toBeNull();
+    const imagePreview = element.querySelector('.preview img')!;
+    const videoPreview = element.querySelector('.preview video')!;
+    const placeholders = element.querySelectorAll('.preview .sticker-media-skeleton');
+    expect(placeholders).toHaveLength(2);
+    imagePreview.dispatchEvent(new Event('loadstart'));
+    videoPreview.dispatchEvent(new Event('loadedmetadata'));
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.preview .loaded')).toHaveLength(0);
+    imagePreview.dispatchEvent(new Event('error'));
+    videoPreview.dispatchEvent(new Event('loadeddata'));
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.preview .loaded + .sticker-media-skeleton')).toHaveLength(2);
+  });
+
   it('creates once, synchronizes the library and opens management without refreshing discovery', async () => {
     const { discovery } = await render();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
@@ -166,12 +203,15 @@ describe('StickerDiscovery', () => {
   it('retains rows during searches and ignores older responses', async () => {
     const { fixture, discovery } = await render();
     const row = fixture.nativeElement.querySelector('.pack');
+    const preview = row.querySelector('.preview img');
+    preview.dispatchEvent(new Event('load'));
     const older = new Subject<StickerPackDiscoveryResponse>();
     const latest = new Subject<StickerPackDiscoveryResponse>();
     api.getPacks.mockReturnValueOnce(older).mockReturnValueOnce(latest);
     discovery['query'].set('old');
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.pack')).toBe(row);
+    expect(row.querySelector('.preview img.loaded')).toBe(preview);
     expect(fixture.nativeElement.querySelector('.pack-skeleton')).toBeNull();
     discovery['query'].set('new');
     fixture.detectChanges();

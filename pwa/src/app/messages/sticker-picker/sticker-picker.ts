@@ -63,10 +63,12 @@ import {
   sortStickerPacksByPreference,
   StickerPreferences,
 } from '../../settings/sticker-preferences';
-import { MediaLoaded } from '../media-loaded';
 import { StickerEditor, type StickerEditorValue } from '../../settings/sticker-editor/sticker-editor';
 import { StickerLibraryScroll } from './sticker-library-scroll';
+import { StickerMedia } from '../sticker-media';
 import { appendSticker, removePackSticker, StickerUpdates } from '../sticker-updates';
+import { mediaKind } from '../message-attachments/media-kind';
+import { openStickerMediaViewer, type StickerPreviewSelection } from '../media-viewer/media-viewer';
 import { detectFileMimeType, isHeicLikeMedia, withDetectedMimeType } from '../media-processing/file-type';
 
 const SWIPE_PREFETCH_MAX_AGE_MS = 5_000;
@@ -108,8 +110,8 @@ interface PackSwipe {
     LoadError,
     RouterLink,
     ContentScrollbars,
-    MediaLoaded,
     StickerEditor,
+    StickerMedia,
     IonIcon,
     IonPopover,
     TranslocoPipe,
@@ -143,7 +145,9 @@ export class StickerPicker {
   private readonly transloco = inject(TranslocoService);
   private readonly http = inject(HttpClient);
   private readonly baseUrl = inject(CHAHUA_BASE_URL);
-  protected readonly menu = signal<{ sticker: StickerSummary; event: Event } | undefined>(undefined);
+  protected readonly menu = signal<{ sticker: StickerSummary; packId?: SnowflakeID; event: Event } | undefined>(
+    undefined,
+  );
   private hold?: { timer: ReturnType<typeof setTimeout>; x: number; y: number };
   private swipe?: PackSwipe;
   private swipeFrame?: number;
@@ -835,6 +839,9 @@ export class StickerPicker {
       this.chosenId.set(sticker.id);
       return;
     }
+    this.submitSticker(sticker, sourceId);
+  }
+  private submitSticker(sticker: StickerSummary, sourceId: SnowflakeID | null) {
     this.recordUsage(sticker, sourceId);
     if (this.embedded()) this.selected.emit(sticker);
     else void this.modals.dismiss(sticker, 'send');
@@ -858,12 +865,16 @@ export class StickerPicker {
         );
     }
   }
-  protected press(sticker: StickerSummary, event: PointerEvent) {
+  protected press(sticker: StickerSummary, event: PointerEvent, packId?: SnowflakeID) {
     if (!this.selectable() || this.previewTileCount()) return;
     this.cancelHold();
     this.longPressed = false;
     if (event.pointerType !== 'touch' || !event.isPrimary) return;
-    this.hold = { x: event.clientX, y: event.clientY, timer: setTimeout(() => this.showMenu(sticker, event), 400) };
+    this.hold = {
+      x: event.clientX,
+      y: event.clientY,
+      timer: setTimeout(() => this.showMenu(sticker, event, packId), 400),
+    };
   }
   protected startPackSwipe(event: PointerEvent) {
     if (!this.swipeable() || this.busy() || this.swipeAnimation || event.pointerType !== 'touch') return;
@@ -995,12 +1006,38 @@ export class StickerPicker {
     clearTimeout(this.hold?.timer);
     this.hold = undefined;
   }
-  protected showMenu(sticker: StickerSummary, event: Event) {
+  protected showMenu(sticker: StickerSummary, event: Event, packId?: SnowflakeID) {
     event.preventDefault();
     if (!this.selectable() || this.previewTileCount()) return;
     this.cancelGesture();
     this.longPressed = true;
-    this.menu.set({ sticker, event });
+    this.menu.set({ sticker, packId, event });
+  }
+  protected async openStickerPreview(popover: IonPopover) {
+    const menu = this.menu();
+    if (!menu || !(await popover.dismiss()) || this.destroyRef.destroyed) return;
+    return openStickerMediaViewer(this.router, { stickerId: menu.sticker.id, packId: menu.packId });
+  }
+  stickerPreview({ stickerId, packId }: StickerPreviewSelection) {
+    const findSticker = () =>
+      this.contents()
+        .get(packId)
+        ?.stickers.find((sticker) => sticker.id === stickerId);
+    const sticker = findSticker();
+    if (!sticker) return undefined;
+    const sent = signal(false);
+    return {
+      media: [{ url: sticker.media.url, kind: mediaKind(sticker.media.contentType) }],
+      initial: 0,
+      available: () => !sent() && !!findSticker(),
+      send: () => {
+        if (sent()) return;
+        const current = findSticker();
+        if (!current) return;
+        sent.set(true);
+        this.submitSticker(current, packId ?? null);
+      },
+    };
   }
   protected async toggleFavorite() {
     const sticker = this.menu()?.sticker;

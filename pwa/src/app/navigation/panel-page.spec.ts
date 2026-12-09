@@ -182,7 +182,7 @@ describe('Panel preloading', () => {
       stillInDraft.set(false);
       fixture.detectChanges();
     }
-    expect(fixture.componentInstance['draftPreviewLost']()).toBe(true);
+    expect(fixture.componentInstance['sourcePreviewLost']()).toBe(true);
     expect(back).toHaveBeenCalledOnce();
     if (available) {
       fixture.componentRef.setInput('active', false);
@@ -192,11 +192,43 @@ describe('Panel preloading', () => {
       panels.state.set({ media: { draftAttachmentId: id } });
       fixture.componentRef.setInput('active', true);
       fixture.detectChanges();
-      expect(fixture.componentInstance['draftPreviewLost']()).toBe(false);
+      expect(fixture.componentInstance['sourcePreviewLost']()).toBe(false);
       expect(fixture.componentInstance['content']()?.props['media']).toEqual(currentMedia);
       expect(back).toHaveBeenCalledOnce();
     }
     back.mockRestore();
+  });
+
+  it('sends a sticker only from the active preview and closes it after sending', () => {
+    const panels = TestBed.inject(PanelNavigation);
+    const back = vi.spyOn(panels, 'back').mockResolvedValue(true);
+    const selection = { stickerId: encodeId('405'), packId: encodeId('406') };
+    const available = signal(true);
+    const media = [{ url: '/sticker.webp', kind: MediaKind.Image }];
+    const send = vi.fn(() => available.set(false));
+    const source = Object.assign(Object.create(ConversationPage.prototype), {
+      stickerPreview: vi.fn(() => ({ media, initial: 0, available, send })),
+    });
+    panels.state.set({ media: selection });
+    const fixture = TestBed.createComponent(PanelPage);
+    fixture.componentRef.setInput('source', source);
+    fixture.componentRef.setInput('path', '/media');
+    fixture.detectChanges();
+    expect(source.stickerPreview).toHaveBeenCalledExactlyOnceWith(selection);
+    const props = fixture.componentInstance['inputs']();
+    expect(props['media']).toEqual(media);
+    const sendSticker = props['sendSticker'] as () => void;
+    fixture.componentRef.setInput('active', false);
+    fixture.detectChanges();
+    sendSticker();
+    expect(send).not.toHaveBeenCalled();
+    fixture.componentRef.setInput('active', true);
+    fixture.detectChanges();
+    sendSticker();
+    sendSticker();
+    fixture.detectChanges();
+    expect(send).toHaveBeenCalledOnce();
+    expect(back).toHaveBeenCalledOnce();
   });
 
   it('opens an already loaded request with its peer and full verification snapshot', () => {
