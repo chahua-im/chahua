@@ -6,6 +6,7 @@ import {
   ElementRef,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
   viewChildren,
@@ -96,6 +97,10 @@ export class ChatList {
     'connection.syncingList',
     () => !this.conversationOpen(),
   );
+  protected readonly bannerLabel = linkedSignal<string | undefined, string | undefined>({
+    source: this.status,
+    computation: (label, previous) => label ?? previous?.value,
+  });
   readonly openList = output<ListSelection>();
   protected readonly list = this.selection;
   protected readonly tabs = Object.values(ListTab);
