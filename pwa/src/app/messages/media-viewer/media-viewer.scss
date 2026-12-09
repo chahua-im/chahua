@@ -3,6 +3,11 @@
   color: white;
   padding: 0 var(--ion-safe-area-right, 0px) var(--ion-safe-area-bottom, 0px) var(--ion-safe-area-left, 0px);
 }
+:host(.text-file) {
+  background: var(--ion-background-color);
+  color: var(--ion-text-color);
+  --viewer-tool-background: color-mix(in srgb, currentColor 10%, transparent);
+}
 .viewer-controls {
   position: absolute;
   z-index: 1;
@@ -25,6 +30,12 @@
   display: flex;
   gap: 8px;
   margin-inline-start: auto;
+  flex-shrink: 0;
+}
+.file-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tools .icon-button {
   pointer-events: auto;
@@ -32,12 +43,12 @@
 .tools .close {
   --modal-button-color: currentColor;
   --modal-button-highlight: currentColor;
-  --modal-button-background: rgb(0 0 0 / 45%);
+  --modal-button-background: var(--viewer-tool-background, rgb(0 0 0 / 45%));
   pointer-events: auto;
 }
 .counter,
 .tools .icon-button {
-  background: rgb(0 0 0 / 45%);
+  background: var(--viewer-tool-background, rgb(0 0 0 / 45%));
 }
 .icon-button {
   display: grid;

@@ -679,6 +679,11 @@
       "unavailable": "Attachment unavailable",
       "openOriginal": "Open original file",
       "imageLoadFailed": "Could not load image",
+      "audioLoadFailed": "Could not play audio",
+      "textLoadFailed": "Could not read the text file",
+      "textTruncated": "Only the beginning of the file is shown. Download the original for the full text.",
+      "pdfOpening": "Opening PDF…",
+      "pdfOpenFailed": "Could not open PDF. Download the original.",
       "videoLoadFailed": "Could not load video"
     },
     "thread": {

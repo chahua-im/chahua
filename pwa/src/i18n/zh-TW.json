@@ -679,6 +679,11 @@
       "unavailable": "附件已無法使用",
       "openOriginal": "開啟原始檔案",
       "imageLoadFailed": "圖片載入失敗",
+      "audioLoadFailed": "音訊播放失敗",
+      "textLoadFailed": "無法讀取文字檔案",
+      "textTruncated": "僅顯示檔案開頭。下載原始檔案即可查看完整內容。",
+      "pdfOpening": "正在開啟 PDF…",
+      "pdfOpenFailed": "無法開啟 PDF，可下載原始檔案",
       "videoLoadFailed": "影片載入失敗"
     },
     "thread": {

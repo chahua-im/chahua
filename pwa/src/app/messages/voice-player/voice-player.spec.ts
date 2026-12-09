@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import WaveSurfer from 'wavesurfer.js';
 import { encodeId, type SnowflakeID } from '../../api/snowflake-id';
+import { FileAudio } from '../message-attachments/file-audio';
 import { VoicePlayback, type VoiceDock } from './voice-playback';
 import { VoicePlayer } from './voice-player';
 const destroy = vi.fn(),
@@ -34,9 +35,10 @@ describe('VoicePlayer', () => {
     vi.stubGlobal(
       'Audio',
       class {
-        constructor(src: string) {
+        constructor(src?: string) {
           const audio = document.createElement('audio');
-          audio.src = src;
+          if (src) audio.src = src;
+          audio.load = vi.fn();
           audio.play = vi.fn(async () => {
             audio.dispatchEvent(new Event('playing'));
           });
@@ -151,6 +153,7 @@ describe('VoicePlayer', () => {
     const returned = open('/voice.ogg', dock);
     expect(audios).toHaveLength(1);
     expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ peaks: [[0.5, 0.8, 0.3]], media: audios[0] }));
+    expect(audios[0].pause).toHaveBeenCalledOnce();
     expect(playback.active()).toBe(returned.componentInstance);
     expect(playback.rate()).toBe(2);
     audios[0].dispatchEvent(new Event('ended'));
@@ -167,5 +170,28 @@ describe('VoicePlayer', () => {
     expect(playback.active()).toBeUndefined();
     orphan.dismiss();
     expect(audios[0].pause).toHaveBeenCalled();
+  });
+
+  it.each([false, true])('pauses the playing file when resuming a paused voice (remounted: %s)', (remounted) => {
+    const voice = open('/voice.ogg', dock);
+    voice.componentInstance.toggle();
+    // The message can disappear before the browser dispatches its queued pause event.
+    vi.mocked(audios[0].pause).mockImplementationOnce(() => {});
+    const file = TestBed.createComponent(FileAudio);
+    file.componentRef.setInput('src', '/file.mp3');
+    file.detectChanges();
+    file.nativeElement.querySelector('ion-button').click();
+    const [voiceAudio, fileAudio] = audios;
+    expect(voiceAudio.pause).toHaveBeenCalledOnce();
+    voice.destroy();
+
+    const player = remounted ? open('/voice.ogg', dock).componentInstance : playback.active()!;
+    expect(player.playing()).toBe(false);
+    expect(fileAudio.pause).not.toHaveBeenCalled();
+    player.toggle();
+
+    expect(fileAudio.pause).toHaveBeenCalledOnce();
+    expect(voiceAudio.play).toHaveBeenCalledTimes(2);
+    expect(player.playing()).toBe(true);
   });
 });

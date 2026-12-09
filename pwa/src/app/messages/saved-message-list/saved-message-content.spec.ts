@@ -94,7 +94,7 @@ describe('savedMessageContent rendered by Message', () => {
     expect(element.querySelector('time')?.getAttribute('datetime')).toBe(snapshot.originalCreatedAt);
     const open = element.querySelector<HTMLAnchorElement>('.file-open')!;
     expect(open.href).toBe('https://example.com/saved-file.pdf');
-    expect(open.download).toBe('记录.pdf');
+    expect(open.hasAttribute('download')).toBe(false);
     expect(open.textContent).toContain('2.0 KB');
     const download = element.querySelector<HTMLAnchorElement>('.file-download')!;
     expect(download.href).toBe('https://example.com/saved-file.pdf');

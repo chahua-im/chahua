@@ -53,6 +53,10 @@ export class VoicePlayback {
     this.current = audio;
   }
 
+  releaseClaim(audio: HTMLAudioElement) {
+    if (this.current === audio) this.current = undefined;
+  }
+
   /** Deliberate pause for a covered conversation; switching conversations does not call this. */
   pause() {
     this.current?.pause();
@@ -85,7 +89,7 @@ export class VoicePlayback {
   }) {
     this.release();
     const { audio } = voice;
-    const playing = signal(voice.playing);
+    const playing = signal(voice.playing && this.current === audio);
     const loading = signal(false);
     const failed = signal(false);
     const elapsed = signal(voice.elapsed);
@@ -122,7 +126,6 @@ export class VoicePlayback {
       playing,
       cleanup: () => {
         for (const [type, listener] of listeners) off(type, listener);
-        if (this.current === audio) this.current = undefined;
       },
     };
     this.active.set({
@@ -138,6 +141,8 @@ export class VoicePlayback {
           loading.set(false);
           return;
         }
+        this.claim(audio);
+        audio.playbackRate = this.rate();
         loading.set(true);
         void audio.play().catch((error) => {
           loading.set(false);
@@ -154,7 +159,7 @@ export class VoicePlayback {
   /** Hands an adopted voice back to a freshly mounted player for the same message. */
   take(src: string) {
     if (!this.adopted || this.adopted.src !== src) return undefined;
-    const { audio, peaks, duration, elapsed, playing } = this.adopted;
+    const { audio, peaks, duration, elapsed, playing, cleanup } = this.adopted;
     const taken = {
       audio,
       peaks,
@@ -162,8 +167,9 @@ export class VoicePlayback {
       elapsed: elapsed(),
       playing: playing(),
     };
-    this.release();
-    this.current = audio;
+    this.adopted = undefined;
+    cleanup();
+    this.active.set(undefined);
     return taken;
   }
 
@@ -173,6 +179,7 @@ export class VoicePlayback {
     this.adopted = undefined;
     audio.pause();
     cleanup();
+    this.releaseClaim(audio);
     this.active.set(undefined);
   }
 }

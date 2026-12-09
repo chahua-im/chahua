@@ -6,17 +6,22 @@ export enum MediaKind {
   Audio,
   Image,
   Video,
+  Text,
+  Pdf,
 }
 export function mediaKind(mime?: string) {
   const type = normalizeMimeType(mime);
   if (type.startsWith('audio/')) return MediaKind.Audio;
   if (type.startsWith('image/')) return MediaKind.Image;
   if (type.startsWith('video/')) return MediaKind.Video;
+  if (type === 'text/plain') return MediaKind.Text;
+  if (type === 'application/pdf') return MediaKind.Pdf;
   return MediaKind.File;
 }
 
 export function attachmentKind(type: MessageType, mime: string) {
   if (type === MessageType.file) return MediaKind.File;
   if (type === MessageType.audio) return MediaKind.Audio;
-  return mediaKind(mime);
+  const kind = mediaKind(mime);
+  return kind === MediaKind.Image || kind === MediaKind.Video ? kind : MediaKind.File;
 }
