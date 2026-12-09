@@ -15,7 +15,6 @@ import {
   viewChildren,
 } from '@angular/core';
 import { IonContent } from '@ionic/angular';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { GroupKind, SnowflakeID } from '../../../generated/models';
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
@@ -84,9 +83,6 @@ export class RecordMessageList {
   protected readonly stickyRow = signal<number | undefined>(undefined);
   protected readonly stickyOffset = signal(0);
   constructor() {
-    this.content.ionScroll.pipe(takeUntilDestroyed()).subscribe(() => void this.trackScroll());
-    this.content.ionScrollStart.pipe(takeUntilDestroyed()).subscribe(() => this.scrolling.scrollStart());
-    this.content.ionScrollEnd.pipe(takeUntilDestroyed()).subscribe(() => this.scrolling.scrollEnd());
     afterNextRender(() => void this.observeResize());
     afterRenderEffect(() => {
       this.rows();
@@ -97,6 +93,12 @@ export class RecordMessageList {
       else this.scrolling.reset();
     });
   }
+  onScrollStart() {
+    this.scrolling.scrollStart();
+  }
+  onScrollEnd() {
+    this.scrolling.scrollEnd();
+  }
   private async observeResize() {
     const scroll = await this.content.getScrollElement();
     if (!scroll || this.destroyRef.destroyed) return;
@@ -105,7 +107,7 @@ export class RecordMessageList {
     resize.observe(this.messageList()!.nativeElement);
     this.destroyRef.onDestroy(() => resize.disconnect());
   }
-  protected async trackScroll() {
+  async trackScroll() {
     const scroll = await this.content.getScrollElement();
     if (!scroll || this.destroyRef.destroyed || !this.active()) return;
     const viewport = scroll.getBoundingClientRect();

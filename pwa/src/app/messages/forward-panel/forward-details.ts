@@ -83,7 +83,13 @@ interface Frame {
             </ion-buttons>
           </ion-toolbar>
         </ion-header>
-        <ion-content appScrollbars [scrollEvents]="true">
+        <ion-content
+          appScrollbars
+          [scrollEvents]="true"
+          (ionScrollStart)="records.onScrollStart()"
+          (ionScroll)="records.trackScroll()"
+          (ionScrollEnd)="records.onScrollEnd()"
+        >
           <app-record-message-list
             #records
             [messages]="frames().at(-1)?.messages ?? []"

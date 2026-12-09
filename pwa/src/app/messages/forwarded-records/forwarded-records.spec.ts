@@ -268,7 +268,7 @@ describe('ForwardedRecords', () => {
     expect(avatar.classList.contains('placeholder')).toBe(false);
   });
 
-  it('reuses its loaded sticky avatar when scrolling out of and back into a group', async () => {
+  it('restores the message avatar at the end of the record and reuses the loaded sticky avatar when scrolling back', async () => {
     const scroll = document.createElement('div');
     vi.spyOn(IonContent.prototype, 'getScrollElement').mockResolvedValue(scroll);
     vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 200));
@@ -277,29 +277,34 @@ describe('ForwardedRecords', () => {
       .expect('messages.listForwardedMessages', { chatId: wireChat.id, messageId: wireMessage.id })
       .flush({ total: 1, messages: [{ ...record, sender: { ...record.sender, avatarUrl: '/record.png' } }] });
     await fixture.whenStable();
-    const message = fixture.nativeElement.querySelector('app-message') as HTMLElement;
-    let top = 100;
+    const content = fixture.nativeElement.querySelector('ion-content') as HTMLElement;
+    const message = content.querySelector('app-message')!;
+    const inlineAvatar = message.querySelector<HTMLElement>('.avatar')!;
+    let top = 183;
     vi.spyOn(message, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, top, 300, 150));
     vi.spyOn(message.querySelector('.bubble')!, 'getBoundingClientRect').mockImplementation(
       () => new DOMRect(44, top, 200, 146),
     );
-    vi.spyOn(message.querySelector('.avatar')!, 'getBoundingClientRect').mockImplementation(
-      () => new DOMRect(7, top + 112, 34, 34),
-    );
-    const list = fixture.debugElement.query(By.directive(RecordMessageList)).injector.get(RecordMessageList);
-    await list['trackScroll']();
-    fixture.detectChanges();
-    const avatar = fixture.nativeElement.querySelector('.sticky-avatar') as HTMLElement;
+    vi.spyOn(inlineAvatar, 'getBoundingClientRect').mockImplementation(() => new DOMRect(7, top + 112, 34, 34));
+    const scrollTo = async (messageTop: number) => {
+      top = messageTop;
+      content.dispatchEvent(new CustomEvent('ionScroll'));
+      await fixture.whenStable();
+    };
+    await scrollTo(183);
+    const avatar = content.querySelector<HTMLElement>('.sticky-avatar')!;
+    expect(avatar.style.transform).toBe('translateY(17px)');
+    expect(getComputedStyle(inlineAvatar).visibility).toBe('hidden');
     const image = avatar.querySelector('img')!;
     image.dispatchEvent(new Event('load'));
-    fixture.detectChanges();
-    for (const next of [210, 100]) {
-      top = next;
-      await list['trackScroll']();
-      fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('.sticky-avatar img')).toBe(image);
+
+    for (const next of [40, 210, 183]) {
+      await scrollTo(next);
+      const sticky = next === 183;
+      expect(content.querySelector('.sticky-avatar img')).toBe(image);
       expect(image.classList.contains('loaded')).toBe(true);
-      expect(getComputedStyle(avatar).visibility).toBe(next === 210 ? 'hidden' : 'visible');
+      expect(getComputedStyle(avatar).visibility).toBe(sticky ? 'visible' : 'hidden');
+      expect(getComputedStyle(inlineAvatar).visibility).toBe(sticky ? 'hidden' : 'visible');
     }
   });
 
