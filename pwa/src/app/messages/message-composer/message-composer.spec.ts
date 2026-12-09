@@ -1,5 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { By } from '@angular/platform-browser';
 import { AlertController, getPlatforms, type AlertButton, type AlertOptions } from '@ionic/angular';
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
@@ -21,6 +22,7 @@ import { RpcErrorCode } from '../../api/rpc-error';
 import { decodeId, encodeId } from '../../api/snowflake-id';
 import { testChat, testMessage, wireChat } from '../../api/testing';
 import type { MessageContent } from '../message/message';
+import { MediaKind } from '../message-attachments/media-kind';
 import { AttachmentUploads, AttachmentUpload, UploadStatus } from '../upload';
 import { UploadErrorCode } from '../upload-error';
 import { UploadProgress } from '../upload-progress/upload-progress';
@@ -296,6 +298,55 @@ describe('Message composer upload ownership', () => {
     await vi.waitFor(() => expect(FakeUpload.requests).toHaveLength(index + 1));
     return FakeUpload.requests[index];
   }
+
+  it('previews ready media together and ready files individually, keeping the draft in place', async () => {
+    const ids = ['100', '101', '102', '103', '104'].map(encodeId);
+    const complete = async (upload: AttachmentUpload, id: SnowflakeID) => {
+      (await startStorage(id, upload.purpose)).finish();
+      await upload.retry();
+    };
+    const first = add(AttachmentUploadPurpose.media);
+    await complete(first, ids[0]);
+    const pending = add(AttachmentUploadPurpose.media);
+    await startStorage(ids[1], pending.purpose);
+    const asFile = composer['addFile'](
+      new File(['jpg'], 'photo.jpg', { type: 'image/jpeg' }),
+      AttachmentUploadPurpose.file,
+    )!;
+    await complete(asFile, ids[2]);
+    const second = add(AttachmentUploadPurpose.media);
+    await complete(second, ids[3]);
+    const text = add();
+    await complete(text, ids[4]);
+    composer.text.set('草稿内容');
+    fixture.detectChanges();
+
+    const element: HTMLElement = fixture.nativeElement;
+    const buttons = [...element.querySelectorAll<HTMLButtonElement>('button.upload-preview')];
+    expect(buttons.map(({ disabled }) => disabled)).toEqual([false, true, false, false, false]);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    buttons[1].click();
+    expect(navigate).not.toHaveBeenCalled();
+    buttons[3].click();
+    expect(navigate).toHaveBeenLastCalledWith(['/media'], { state: { media: { draftAttachmentId: ids[3] } } });
+    const album = composer.draftAttachmentPreview(ids[3])!;
+    expect(album.initial).toBe(1);
+    expect(album.media.map(({ url }) => url)).toEqual([first.preview()!.url, second.preview()!.url]);
+    expect(composer.draftAttachmentPreview(ids[2])).toMatchObject({
+      initial: 0,
+      media: [{ url: asFile.preview()!.url, kind: MediaKind.Image }],
+    });
+    expect(composer.draftAttachmentPreview(ids[4])).toMatchObject({
+      initial: 0,
+      media: [{ url: text.preview()!.url, kind: MediaKind.Text }],
+    });
+    expect(composer.draftAttachmentPreview(ids[1])).toBeUndefined();
+    expect(submitted).not.toHaveBeenCalled();
+    expect(composer.text()).toBe('草稿内容');
+    composer['remove'](first);
+    expect(album.available()).toBe(false);
+    expect(composer.draftAttachmentPreview(ids[0])).toBeUndefined();
+  });
 
   it('emits an unfinished file synchronously and detaches it before a receiver resets the composer', async () => {
     const upload = add();

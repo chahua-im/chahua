@@ -13,12 +13,15 @@ import {
 } from '../../generated/models';
 import { ChatListStore } from '../chats/chat-list-store';
 import { StartChat, StartChatKind } from '../chats/start-chat/start-chat';
+import { MediaKind } from '../messages/message-attachments/media-kind';
+import { MediaViewer } from '../messages/media-viewer/media-viewer';
 import { StickerPicker } from '../messages/sticker-picker/sticker-picker';
 import { NotificationCategoryPage } from '../settings/notification-settings/notification-category-page';
 import { StickerPackDetail } from '../settings/sticker-pack-detail/sticker-pack-detail';
 import { panelComponents } from '../panel-routes';
 import { matchPanel, panelDefinitions, panelInputs } from './panel-definitions';
 import { PanelPage } from './panel-page';
+import { PanelNavigation } from './panel-navigation';
 import { PrivacySettings } from '../settings/privacy-settings/privacy-settings';
 
 @Component({ template: '<div>Retained page</div>' })
@@ -158,6 +161,44 @@ describe('Panel preloading', () => {
     expect(fixture.componentInstance['content']()).toBeUndefined();
   });
 
+  it.each([true, false])('closes draft media when its source is gone (initially available: %s)', (available) => {
+    const panels = TestBed.inject(PanelNavigation);
+    const back = vi.spyOn(panels, 'back').mockResolvedValue(true);
+    const id = encodeId('405');
+    const stillInDraft = signal(available);
+    const media = [{ url: 'blob:photo', kind: MediaKind.Image }];
+    const source = Object.assign(Object.create(ConversationPage.prototype), {
+      draftAttachmentPreview: vi.fn(() => (available ? { media, initial: 0, available: stillInDraft } : undefined)),
+    });
+    panels.state.set({ media: { draftAttachmentId: id } });
+    const fixture = TestBed.createComponent(PanelPage);
+    fixture.componentRef.setInput('source', source);
+    fixture.componentRef.setInput('path', '/media');
+    fixture.detectChanges();
+    expect(source.draftAttachmentPreview).toHaveBeenCalledWith(id);
+    if (available) {
+      expect(fixture.componentInstance['content']()).toEqual({ component: MediaViewer, props: { media, initial: 0 } });
+      expect(back).not.toHaveBeenCalled();
+      stillInDraft.set(false);
+      fixture.detectChanges();
+    }
+    expect(fixture.componentInstance['draftPreviewLost']()).toBe(true);
+    expect(back).toHaveBeenCalledOnce();
+    if (available) {
+      fixture.componentRef.setInput('active', false);
+      fixture.detectChanges();
+      const currentMedia = [{ url: 'blob:other-photo', kind: MediaKind.Image }];
+      source.draftAttachmentPreview.mockReturnValueOnce({ media: currentMedia, initial: 0, available: signal(true) });
+      panels.state.set({ media: { draftAttachmentId: id } });
+      fixture.componentRef.setInput('active', true);
+      fixture.detectChanges();
+      expect(fixture.componentInstance['draftPreviewLost']()).toBe(false);
+      expect(fixture.componentInstance['content']()?.props['media']).toEqual(currentMedia);
+      expect(back).toHaveBeenCalledOnce();
+    }
+    back.mockRestore();
+  });
+
   it('opens an already loaded request with its peer and full verification snapshot', () => {
     requests.set([request]);
     const fixture = TestBed.createComponent(PanelPage);
@@ -239,7 +280,44 @@ describe('Retained panel activation', () => {
       peer.verify();
     } finally {
       TestBed.resetTestingModule();
+      vi.unstubAllGlobals();
     }
+  });
+
+  it('shows the new text and download when reopening during a previous preview’s dismissal', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const fetch = vi.fn().mockResolvedValue(new Response('The new text'));
+    vi.stubGlobal('fetch', fetch);
+    const panels = TestBed.inject(PanelNavigation);
+    const photo = { url: '/photo.png', kind: MediaKind.Image };
+    const text = { url: '/notes.txt', kind: MediaKind.Text, fileName: 'notes.txt' };
+    panels.state.set({ media: [photo], initial: 0 });
+    const fixture = TestBed.createComponent(PanelPage);
+    fixture.componentRef.setInput('path', '/media');
+    fixture.detectChanges();
+    const oldViewer = fixture.nativeElement.querySelector('app-media-viewer');
+    expect(oldViewer.querySelector('.tools a').getAttribute('href')).toBe(photo.url);
+
+    fixture.componentRef.setInput('active', false);
+    panels.state.set({});
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-media-viewer')).toBe(oldViewer);
+
+    panels.state.set({ media: [text], initial: 0 });
+    fixture.componentRef.setInput('active', true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const newViewer = fixture.nativeElement.querySelector('app-media-viewer');
+    expect(newViewer).not.toBe(oldViewer);
+    expect(newViewer.querySelector('pre').textContent).toBe('The new text');
+    expect(newViewer.querySelector('.tools a').getAttribute('href')).toBe(text.url);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(text.url, expect.objectContaining({ credentials: 'omit' }));
   });
 
   it.each([true, false])('refreshes only previously hidden instances (initially active: %s)', async (active) => {

@@ -1511,6 +1511,7 @@ describe('ConversationPage', () => {
       url: `data:image/png;base64,iVBORw0KGgo=#${encodeURIComponent(fileName)}`,
       purpose: AttachmentUploadPurpose.media,
       state,
+      preview: () => undefined,
       retry: vi.fn(() => result.promise),
       dispose: vi.fn(),
     };

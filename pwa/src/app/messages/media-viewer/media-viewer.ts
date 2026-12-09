@@ -23,6 +23,7 @@ import {
   scanOutline,
 } from 'ionicons/icons';
 import { AttachmentState } from '../../../generated/models';
+import type { SnowflakeID } from '../../api/snowflake-id';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ModalButton } from '../../ui/modal-button';
@@ -34,6 +35,10 @@ export interface ViewerMedia {
   kind: MediaKind;
   fileName?: string;
   state?: AttachmentState;
+}
+
+export interface DraftMediaSelection {
+  draftAttachmentId: SnowflakeID;
 }
 
 @Component({
@@ -270,4 +275,9 @@ export function openMediaViewer(router: Router, media: readonly ViewerMedia[], i
   return router.navigate(['/media'], {
     state: { media, initial },
   });
+}
+
+export function openDraftMediaViewer(router: Router, draftAttachmentId: SnowflakeID) {
+  const media: DraftMediaSelection = { draftAttachmentId };
+  return router.navigate(['/media'], { state: { media } });
 }

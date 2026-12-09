@@ -26,7 +26,7 @@ import { StartChat } from '../chats/start-chat/start-chat';
 import { ChatListStore } from '../chats/chat-list-store';
 import { ConversationPage } from '../conversations/conversation/conversation.page';
 import { ModalButton } from '../ui/modal-button';
-import type { ViewerMedia } from '../messages/media-viewer/media-viewer';
+import { MediaViewer, type DraftMediaSelection, type ViewerMedia } from '../messages/media-viewer/media-viewer';
 import { panelComponents } from '../panel-routes';
 import { matchPanel, PanelContent, panelInputs } from './panel-definitions';
 import { PanelNavigation, panelIdentity } from './panel-navigation';
@@ -48,7 +48,11 @@ import { PanelNavigation, panelIdentity } from './panel-navigation';
   ],
   template: `
     @if (content(); as page) {
-      <ng-container *ngComponentOutlet="page.component; inputs: inputs()" />
+      @if (!draftPreviewLost()) {
+        @for (entry of [page]; track entry.component === mediaViewer ? entry : entry.component) {
+          <ng-container *ngComponentOutlet="entry.component; inputs: inputs()" />
+        }
+      }
     } @else {
       <ion-header>
         <ion-toolbar>
@@ -79,11 +83,15 @@ export class PanelPage {
   readonly source = input<unknown>();
   protected readonly panels = inject(PanelNavigation);
   protected readonly identity = panelIdentity;
+  protected readonly mediaViewer = MediaViewer;
   private readonly router = inject(Router);
   private readonly api = inject(RpcApi);
   private readonly lists = inject(ChatListStore);
   private readonly destroy = inject(DestroyRef);
   private readonly outlet = viewChild(NgComponentOutlet);
+  private readonly draftPreviewAvailable = signal<(() => boolean) | undefined>(undefined);
+  private loadedMediaState?: Record<string, unknown>;
+  protected readonly draftPreviewLost = computed(() => this.draftPreviewAvailable()?.() === false);
   protected readonly content = signal<{ component: Type<unknown>; props: Record<string, unknown> } | undefined>(
     undefined,
   );
@@ -108,9 +116,17 @@ export class PanelPage {
 
   constructor() {
     effect(() => {
-      this.path().split('?')[0];
+      if (panelIdentity(this.path()) === '/media') {
+        // A history entry can reopen while the previous media panel is still animating out.
+        if (this.active() && this.panels.state() !== this.loadedMediaState) untracked(() => void this.load());
+        return;
+      }
       // The wrapper survives internal detail-page changes; the inputs update in place.
       if (!untracked(this.content)) untracked(() => void this.load());
+    });
+    effect(() => {
+      if (this.active() && this.draftPreviewLost() && this.panels.state() === this.loadedMediaState)
+        untracked(() => void this.panels.back());
     });
     let wasActive = false;
     let previousComponent: unknown;
@@ -130,6 +146,7 @@ export class PanelPage {
   protected async load() {
     const version = ++this.version;
     this.failed.set(false);
+    this.draftPreviewAvailable.set(undefined);
     const url = this.router.parseUrl(this.path());
     const segments = url.root.children['primary']?.segments.map((segment) => segment.path) ?? [];
     const route = matchPanel(segments);
@@ -180,10 +197,26 @@ export class PanelPage {
           );
         }
       } else if (definition.content === PanelContent.Media) {
-        const state = this.panels.state() as { media?: ViewerMedia[]; initial?: number };
-        if (!state.media?.length) throw new Error('Media unavailable');
-        props['media'] = state.media;
-        props['initial'] = state.initial ?? 0;
+        this.loadedMediaState = this.panels.state();
+        const state = this.loadedMediaState as { media?: ViewerMedia[] | DraftMediaSelection; initial?: number };
+        if (state.media && !Array.isArray(state.media)) {
+          const source = this.source();
+          const preview =
+            source instanceof ConversationPage
+              ? source.draftAttachmentPreview(state.media.draftAttachmentId)
+              : undefined;
+          this.draftPreviewAvailable.set(preview ? () => this.source() === source && preview.available() : () => false);
+          if (!preview) return;
+          props['media'] = preview.media;
+          props['initial'] = preview.initial;
+        } else {
+          if (!state.media?.length) {
+            this.content.set(undefined);
+            throw new Error('Media unavailable');
+          }
+          props['media'] = state.media;
+          props['initial'] = state.initial ?? 0;
+        }
       }
       if (component === ChatDetails) props['view'] ??= DetailView.Info;
       if (version === this.version && !this.destroy.destroyed) this.content.set({ component, props });

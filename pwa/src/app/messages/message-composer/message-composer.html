@@ -52,10 +52,41 @@
     }
     @for (upload of visualUploads(); track upload) {
       @let state = upload.state();
+      @let preview = upload.preview();
+      @let kind = mediaKind(preview?.kind ?? upload.file.type);
       <div class="upload">
-        <ng-container
-          [ngTemplateOutlet]="attachmentPreview"
-          [ngTemplateOutletContext]="{ $implicit: upload.file.type, url: upload.url }" />
+        @if (preview && kind === MediaKind.Audio) {
+          <app-file-audio class="compact" [src]="preview.url" />
+        } @else if (preview && kind === MediaKind.Pdf) {
+          <a
+            #pdf="openPdf"
+            class="upload-preview"
+            [appOpenPdf]="preview.url"
+            [href]="preview.url"
+            [title]="pdf.failed() ? ('common.loadFailed' | transloco) : preview.fileName"
+            target="_blank"
+            rel="noopener">
+            @if (pdf.loading()) {
+              <ion-spinner />
+            } @else {
+              <ion-icon class="file-icon" [icon]="pdf.failed() ? icons.alertCircleOutline : icons.documentOutline" />
+            }
+          </a>
+        } @else {
+          <button
+            type="button"
+            class="upload-preview"
+            [disabled]="!preview || state.id == null || !canViewAttachment(kind)"
+            [title]="preview?.fileName ?? upload.file.name"
+            (click)="openAttachmentPreview(state.id!)">
+            <ng-container
+              [ngTemplateOutlet]="attachmentPreview"
+              [ngTemplateOutletContext]="{
+                $implicit: kind === MediaKind.Audio ? '' : (preview?.kind ?? upload.file.type),
+                url: preview?.url ?? upload.url,
+              }" />
+          </button>
+        }
         @if (state.status === Status.Processing || state.status === Status.Uploading) {
           <div class="upload-status">
             <app-upload-progress [value]="state.progress" [processing]="state.status === Status.Processing" />

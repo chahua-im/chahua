@@ -9,6 +9,11 @@ export enum MediaKind {
   Text,
   Pdf,
 }
+
+export function isVisualMedia(kind: MediaKind) {
+  return kind === MediaKind.Image || kind === MediaKind.Video;
+}
+
 export function mediaKind(mime?: string) {
   const type = normalizeMimeType(mime);
   if (type.startsWith('audio/')) return MediaKind.Audio;
@@ -23,5 +28,5 @@ export function attachmentKind(type: MessageType, mime: string) {
   if (type === MessageType.file) return MediaKind.File;
   if (type === MessageType.audio) return MediaKind.Audio;
   const kind = mediaKind(mime);
-  return kind === MediaKind.Image || kind === MediaKind.Video ? kind : MediaKind.File;
+  return isVisualMedia(kind) ? kind : MediaKind.File;
 }
