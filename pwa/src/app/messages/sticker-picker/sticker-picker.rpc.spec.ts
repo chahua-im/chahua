@@ -11,6 +11,7 @@ import {
 } from '../../../generated/models';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
+import { PanelNavigation } from '../../navigation/panel-navigation';
 import { StickerPreferences } from '../../settings/sticker-preferences';
 import { StickerUpdates } from '../sticker-updates';
 import { StickerPicker } from './sticker-picker';
@@ -199,20 +200,20 @@ describe('StickerPicker selection during RPC requests', () => {
     expect(items[0].classList.contains('selected')).toBe(true);
     expect(modals.dismiss).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('.pack-bar')).toBeNull();
-    const favorite = fixture.nativeElement.querySelector('ion-footer ion-button');
+    const favorite = fixture.nativeElement.querySelector('.sticker-hero-actions ion-button');
     expect(favorite.textContent).toContain('取消收藏');
     expect(favorite.color).toBe('danger');
     const unfavorite = picker['favorite'](other);
     rpc.expect('stickers.unfavorite', { stickerId: '104' }).flush(null);
     await unfavorite;
     fixture.detectChanges();
-    expect(favorite.textContent).toContain('收藏贴纸');
+    expect(favorite.textContent.trim()).toBe('收藏');
     expect(favorite.color).toBe('primary');
     const refavorite = picker['favorite'](picker['chosen']()!);
     rpc.expect('stickers.favorite', { stickerId: '104' }).flush(null);
     await refavorite;
     fixture.detectChanges();
-    const subscribe = fixture.nativeElement.querySelectorAll('ion-footer ion-button')[1];
+    const subscribe = fixture.nativeElement.querySelector('ion-footer ion-button');
     const subscribing = picker['subscribe']();
     rpc.expect('stickers.subscribeToPack', { packId: '103' }).flush(null);
     await subscribing;
@@ -228,6 +229,73 @@ describe('StickerPicker selection during RPC requests', () => {
     expect(subscribe.color).toBe('primary');
   });
 
+  it('opens a market pack in the sticker detail layout and previews the selected sticker', async () => {
+    const rpc = peer();
+    const fixture = TestBed.createComponent(StickerPicker);
+    fixture.componentRef.setInput('selectable', false);
+    fixture.componentRef.setInput('packId', pack.id);
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    const mediaFrame = element.querySelector('.sticker-hero-media')!;
+    expect(mediaFrame.querySelector('.sticker-hero-skeleton')).not.toBeNull();
+
+    const other = {
+      ...wireSticker,
+      id: '104',
+      emoji: '😼',
+      description: '偷乐',
+      media: { ...wireSticker.media, id: '105', url: '/other.png' },
+    };
+    rpc.expect('stickers.getPack', { packId: '103' }).flush({
+      ...wirePack,
+      ownerName: '阿青',
+      stickerCount: 2,
+      stickers: [wireSticker, other],
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const tiles = element.querySelectorAll<HTMLButtonElement>('.sticker-item');
+    const hero = element.querySelector<HTMLElement>('.sticker-hero')!;
+    const creator = element.querySelector('.subtitle a');
+    expect(creator?.textContent).toBe('阿青');
+    expect(creator?.getAttribute('href')).toBe('/profile/1');
+    expect(element.querySelector('.subtitle')?.textContent).toContain('2 张贴纸');
+    expect(hero.querySelector('.sticker-hero-media')).toBe(mediaFrame);
+    expect(mediaFrame.querySelector('.sticker-hero-skeleton')).toBeNull();
+    const firstImage = mediaFrame.querySelector('img')!;
+    expect(firstImage.getAttribute('src')).toBe(sticker.media.url);
+    expect(mediaFrame.querySelector('.sticker-media-skeleton')).not.toBeNull();
+    firstImage.dispatchEvent(new Event('load'));
+    fixture.detectChanges();
+    expect(firstImage.classList.contains('loaded')).toBe(true);
+    expect(tiles[0].classList.contains('selected')).toBe(true);
+    tiles[1].click();
+    fixture.detectChanges();
+    expect(element.querySelector('.subtitle a')).toBe(creator);
+    expect(tiles[1].classList.contains('selected')).toBe(true);
+    expect(hero.querySelector('img:not(.loaded)')?.getAttribute('src')).toBe(other.media.url);
+    expect(hero.querySelector('.sticker-hero-caption')?.textContent).toContain(other.emoji);
+    expect(hero.querySelector('.sticker-hero-description')?.textContent?.trim()).toBe(other.description);
+    expect(modals.dismiss).not.toHaveBeenCalled();
+    const [favorite, send] = hero.querySelectorAll<HTMLIonButtonElement>('ion-button');
+    expect(favorite.fill).toBe('outline');
+    expect(send.disabled).toBe(true);
+    expect(element.querySelectorAll('ion-footer ion-button')).toHaveLength(1);
+    rpc.expectNone('stickers.get');
+
+    const close = vi.spyOn(TestBed.inject(PanelNavigation), 'close').mockResolvedValue(true);
+    const submit = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    fixture.componentRef.setInput('sendToConversation', submit);
+    fixture.detectChanges();
+    send.click();
+    expect(close).not.toHaveBeenCalled();
+    send.click();
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ id: encodeId(other.id) }));
+    expect(close).toHaveBeenCalledOnce();
+    close.mockRestore();
+  });
+
   it('retries a failed pack lookup without switching to the favorites library', async () => {
     const rpc = peer();
     const fixture = TestBed.createComponent(StickerPicker);
@@ -235,12 +303,19 @@ describe('StickerPicker selection during RPC requests', () => {
     fixture.componentRef.setInput('stickerId', sticker.id);
     fixture.detectChanges();
     rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, packs: [wireSummary(pack)] });
-    (await rpc.expectAsync('stickers.getPack', { packId: '103' })).error(1503);
+    const packRequest = await rpc.expectAsync('stickers.getPack', { packId: '103' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.sticker-hero img').src).toBe(sticker.media.url);
+    packRequest.error(1503);
     await fixture.whenStable();
     await vi.waitFor(() => expect(fixture.componentInstance['error']()).toBe(true));
     const retry = fixture.componentInstance['retry']();
     rpc.expect('stickers.getPack', { packId: '103' }).flush(wirePack);
     await retry;
+    fixture.detectChanges();
+    const creator = fixture.nativeElement.querySelector('.subtitle a');
+    expect(creator?.textContent).toBe('用户 1');
+    expect(creator?.getAttribute('href')).toBe('/profile/1');
     expect(fixture.componentInstance['pack']()?.id).toBe(pack.id);
     expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
     rpc.expectNone('stickers.listFavorites');
@@ -257,9 +332,10 @@ describe('StickerPicker selection during RPC requests', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
     rpc.expectNone('stickers.getPack');
-    const actions = fixture.nativeElement.querySelectorAll('ion-footer ion-button');
-    expect(actions[0].disabled).toBe(false);
-    expect(actions[1].disabled).toBe(true);
+    const [favorite, send] = fixture.nativeElement.querySelectorAll('.sticker-hero-actions ion-button');
+    expect(favorite.disabled).toBe(false);
+    expect(send.disabled).toBe(true);
+    expect(fixture.nativeElement.querySelector('ion-footer ion-button').disabled).toBe(true);
   });
 
   it('shows sticker skeletons instead of a spinner while the library loads', async () => {

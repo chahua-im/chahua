@@ -137,6 +137,7 @@ export class StickerPicker {
   readonly selectable = input(true);
   readonly embedded = input(false);
   readonly grouped = input(false);
+  readonly sendToConversation = input<(sticker: StickerSummary) => boolean>();
   readonly selected = output<StickerSummary>();
   protected readonly icons = { heart, cubeOutline, addOutline, settingsOutline };
   protected readonly session = inject(SessionStore);
@@ -275,9 +276,16 @@ export class StickerPicker {
   });
   protected readonly stickers = computed(() => this.content().stickers);
   private readonly chosenId = linkedSignal(() => this.stickerId());
-  protected readonly chosen = computed(
-    () => this.stickers().find((sticker) => sticker.id === this.chosenId()) ?? this.stickers().at(0),
-  );
+  protected readonly chosen = computed(() => {
+    const id = this.chosenId();
+    const fromMessage = this.stickerId() === id ? this.contents().get(undefined)?.stickers.at(0) : undefined;
+    return (
+      this.stickers().find((sticker) => sticker.id === id) ??
+      (fromMessage?.id === id ? fromMessage : undefined) ??
+      this.stickers().at(0)
+    );
+  });
+  protected readonly sending = signal(false);
   private retryPackId?: SnowflakeID;
   protected readonly busy = signal(false);
   protected readonly pendingUpload = signal<{ file: File; packId: SnowflakeID } | undefined>(undefined);
@@ -706,22 +714,32 @@ export class StickerPicker {
     if (!loaded && !this.grouped()) this.error.set(true);
   }
   private async openSticker(id: SnowflakeID) {
+    const selection = this.beginSelection();
     this.retryPackId = undefined;
     this.busy.set(true);
     this.error.set(false);
     try {
-      const sticker = await firstValueFrom(this.api.stickers.get({ stickerId: id }));
+      const sticker = await firstValueFrom(
+        this.api.stickers.get({ stickerId: id }).pipe(takeUntilDestroyed(this.destroyRef)),
+      );
+      if (this.destroyRef.destroyed || selection !== this.selectionVersion) return;
       const pack = sticker.packs[0];
       this.retryPackId = pack?.id;
-      if (pack) {
-        if (await this.loadGroup(pack.id, 'refresh')) this.activeId.set(pack.id);
-        else this.error.set(true);
-      } else this.setContent({ stickers: [sticker] });
       this.libraryPacks.set(sticker.packs);
+      this.setContent({ stickers: [sticker] });
+      if (pack) {
+        this.activeId.set(pack.id);
+        if (
+          !(await this.loadGroup(pack.id, 'refresh')) &&
+          !this.destroyRef.destroyed &&
+          selection === this.selectionVersion
+        )
+          this.error.set(true);
+      }
     } catch {
-      this.error.set(true);
+      if (!this.destroyRef.destroyed && selection === this.selectionVersion) this.error.set(true);
     } finally {
-      this.busy.set(false);
+      if (this.stickerId() === id) this.busy.set(false);
     }
   }
   protected retry() {
@@ -841,6 +859,17 @@ export class StickerPicker {
     }
     this.submitSticker(sticker, sourceId);
   }
+  protected sendChosen() {
+    const sticker = this.chosen();
+    if (!sticker || this.busy() || this.sending() || !this.sendToConversation()?.(sticker)) return;
+    this.sending.set(true);
+    const packId = this.activeId();
+    if (packId != null) this.recordUsage(sticker, packId);
+    void this.panels.close();
+  }
+  panelResume() {
+    this.sending.set(false);
+  }
   private submitSticker(sticker: StickerSummary, sourceId: SnowflakeID | null) {
     this.recordUsage(sticker, sourceId);
     if (this.embedded()) this.selected.emit(sticker);
@@ -849,7 +878,15 @@ export class StickerPicker {
   private recordUsage(sticker: StickerSummary, sourceId: SnowflakeID | null) {
     if (sourceId != null) {
       if (!this.preferences.autoSortPacksEnabled()) return;
-      const index = this.packs().findIndex((item) => item.id === sourceId);
+      // Message details list the sticker's packs, including packs outside the user's library.
+      const order = this.preferences.packOrder();
+      const packs = this.selectable()
+        ? this.packs()
+        : sortStickerPacksByPreference(
+            order.map(({ stickerPackId }) => ({ id: stickerPackId })),
+            order,
+          );
+      const index = packs.findIndex((item) => item.id === sourceId);
       if (index < 0 || index >= AUTO_SORT_LIMIT) return;
       const item = { stickerPackId: sourceId, lastUsedOn: Date.now() };
       this.preferences.upsertPackOrderItem(item);

@@ -93,6 +93,7 @@ import {
   ServerWsMessageType,
   type MessageResponse,
   type PinResponse,
+  type StickerSummary,
   type ThreadUpdatePayload,
 } from '../../../generated/models';
 import { connectionStatus } from '../../api/connection-status';
@@ -783,6 +784,12 @@ export class ConversationPage implements OnDestroy {
   }
   stickerPreview(selection: StickerPreviewSelection) {
     return this.composer()?.stickerPreview(selection);
+  }
+  readonly canSendSticker = computed(
+    () => this.accessible() && !this.selecting() && !!this.composer()?.canSendSticker(),
+  );
+  sendSticker(sticker: StickerSummary) {
+    return this.canSendSticker() && (this.composer()?.sticker(sticker) ?? false);
   }
   private readonly unreadSeparator = viewChild<ElementRef<HTMLElement>>('unreadSeparator');
   protected readonly menu = viewChild(MessageMenu);
