@@ -12,6 +12,7 @@ import { testMessage } from '../../api/testing';
 import { type AttachmentUpload, UploadStatus } from '../upload';
 import { UploadErrorCode, UploadStage } from '../upload-error';
 import { VoicePlayer } from '../voice-player/voice-player';
+import { VoicePlayback } from '../voice-player/voice-playback';
 import { MediaKind } from './media-kind';
 import { MessageAttachments, type MessageAttachmentSource } from './message-attachments';
 
@@ -558,19 +559,110 @@ describe('MessageAttachments', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it.each(['application/pdf', 'audio/ogg', 'application/octet-stream'])(
-    'keeps %s files downloadable from the card',
-    async (kind) => {
-      const fixture = await render({ messageType: MessageType.file, attachments: [{ ...image, kind }] });
-      const link = fixture.debugElement.query(By.css('.file-open'));
-      expect((link.nativeElement as HTMLAnchorElement).download).toBe(image.fileName);
-      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-      const click = new MouseEvent('click', { bubbles: true, cancelable: true });
-      link.triggerEventHandler('click', click);
-      expect(click.defaultPrevented).toBe(false);
-      expect(navigate).not.toHaveBeenCalled();
-    },
-  );
+  it.each(['audio/ogg', 'application/octet-stream'])('keeps %s files downloadable from the card', async (kind) => {
+    const fixture = await render({ messageType: MessageType.file, attachments: [{ ...image, kind }] });
+    const link = fixture.debugElement.query(By.css('.file-open'));
+    expect((link.nativeElement as HTMLAnchorElement).download).toBe(image.fileName);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.triggerEventHandler('click', click);
+    expect(click.defaultPrevented).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('plays audio files on click, pauses other audio and keeps the original download', async () => {
+    const createAudio = vi.fn(function () {
+      return document.createElement('audio');
+    });
+    vi.stubGlobal('Audio', createAudio);
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLAudioElement) {
+      this.dispatchEvent(new Event('playing'));
+      return Promise.resolve();
+    });
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLAudioElement) {
+      this.dispatchEvent(new Event('pause'));
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    const voice = document.createElement('audio');
+    const attachment = { ...image, url: '/audio.mp3', kind: 'audio/mpeg', fileName: 'audio.mp3' };
+    const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
+    TestBed.inject(VoicePlayback).claim(voice);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(createAudio).not.toHaveBeenCalled();
+    expect(element.querySelector('app-voice-player')).toBeNull();
+
+    const button = element.querySelector<HTMLElement>('app-file-audio ion-button')!;
+    button.click();
+    const audio = play.mock.contexts[0] as HTMLAudioElement;
+    expect(audio.getAttribute('src')).toBe(attachment.url);
+    expect(pause.mock.contexts).toContain(voice);
+    vi.spyOn(audio, 'duration', 'get').mockReturnValue(90);
+    audio.currentTime = 15;
+    audio.dispatchEvent(new Event('durationchange'));
+    audio.dispatchEvent(new Event('timeupdate'));
+    await fixture.whenStable();
+    expect(element.querySelector('progress')?.value).toBe(15);
+    expect(element.querySelector('app-file-audio')?.textContent).toContain('00:15 / 01:30');
+    expect(element.querySelector<HTMLAnchorElement>('.file-download')?.download).toBe(attachment.fileName);
+    button.click();
+    expect(pause.mock.contexts.at(-1)).toBe(audio);
+    fixture.destroy();
+  });
+
+  it('opens a plain text file by itself and keeps the original download', async () => {
+    const attachment = { ...image, url: '/notes.txt', kind: 'text/plain; charset=utf-8', fileName: 'notes.txt' };
+    const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
+    const element: HTMLElement = fixture.nativeElement;
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    element.querySelector<HTMLAnchorElement>('.file-open')!.click();
+    expect(navigate).toHaveBeenCalledWith(['/media'], {
+      state: {
+        media: [expect.objectContaining({ url: attachment.url, kind: MediaKind.Text, fileName: attachment.fileName })],
+        initial: 0,
+      },
+    });
+    const download = element.querySelector<HTMLAnchorElement>('.file-download')!;
+    expect(download.getAttribute('href')).toBe(attachment.url);
+    expect(download.download).toBe(attachment.fileName);
+  });
+
+  it('opens a PDF as a browser document and keeps downloads on the original address', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const tab = {
+        closed: false,
+        document: document.implementation.createHTMLDocument(),
+        location: { replace: vi.fn() },
+        close: vi.fn(),
+      };
+      const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+      const fetch = vi.fn().mockResolvedValue(
+        new Response('%PDF-1.4\n', {
+          headers: { 'Content-Disposition': 'attachment' },
+        }),
+      );
+      vi.stubGlobal('fetch', fetch);
+      const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf');
+      const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      const attachment = { ...image, url: '/document.pdf', kind: 'application/pdf', fileName: 'document.pdf' };
+      const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
+      const element: HTMLElement = fixture.nativeElement;
+      expect(fetch).not.toHaveBeenCalled();
+      element.querySelector<HTMLAnchorElement>('.file-open')!.click();
+      expect(open).toHaveBeenCalledWith('', '_blank');
+      await vi.waitFor(() => expect(tab.location.replace).toHaveBeenCalledWith('blob:pdf'));
+      expect(fetch).toHaveBeenCalledWith(attachment.url, expect.objectContaining({ credentials: 'omit' }));
+      expect(createUrl.mock.calls[0][0]).toMatchObject({ type: 'application/pdf' });
+      const download = element.querySelector<HTMLAnchorElement>('.file-download')!;
+      expect(download.getAttribute('href')).toBe(attachment.url);
+      expect(download.download).toBe(attachment.fileName);
+      tab.closed = true;
+      vi.advanceTimersByTime(1000);
+      expect(revokeUrl).toHaveBeenCalledWith('blob:pdf');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('uses detected MIME for local file preview and passes only serializable media to the viewer', async () => {
     const local = upload('blob:detected-file', 'application/octet-stream');

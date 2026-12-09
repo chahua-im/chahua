@@ -27,6 +27,7 @@ import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ModalButton } from '../../ui/modal-button';
 import { MediaKind } from '../message-attachments/media-kind';
+import { TextFilePreview } from './text-file-preview';
 
 export interface ViewerMedia {
   url: string;
@@ -39,8 +40,12 @@ export interface ViewerMedia {
   selector: 'app-media-viewer',
   templateUrl: './media-viewer.html',
   styleUrl: './media-viewer.scss',
-  imports: [ContentScrollbars, ModalButton, IonIcon, IonSpinner, TranslocoPipe],
-  host: { class: 'ion-page', '(document:keydown)': 'key($event)' },
+  imports: [ContentScrollbars, ModalButton, IonIcon, IonSpinner, TextFilePreview, TranslocoPipe],
+  host: {
+    class: 'ion-page',
+    '[class.text-file]': 'current()?.kind === Kind.Text',
+    '(document:keydown)': 'key($event)',
+  },
 })
 export class MediaViewer {
   readonly media = input.required<readonly ViewerMedia[]>();
@@ -120,6 +125,7 @@ export class MediaViewer {
     else await this.host.nativeElement.requestFullscreen();
   }
   protected key(event: KeyboardEvent) {
+    if (this.current()?.kind === MediaKind.Text) return;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       this.move(event.key === 'ArrowRight' ? 1 : -1);

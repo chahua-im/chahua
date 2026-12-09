@@ -32,7 +32,9 @@ import { VoicePlayer } from '../voice-player/voice-player';
 import { MediaLoaded } from '../media-loaded';
 import { VideoPreview } from '../video-preview';
 import { albumLayout } from './album-layout';
+import { FileAudio } from './file-audio';
 import { attachmentKind, mediaKind, MediaKind } from './media-kind';
+import { OpenPdf } from './open-pdf';
 
 type Attachment = MessageResponse['attachments'][number];
 type Sticker = NonNullable<MessageResponse['sticker']>;
@@ -55,6 +57,8 @@ export type MessageAttachmentSource = Pick<MessageResponse, 'messageType' | 'cre
     MediaLoaded,
     VideoPreview,
     VoicePlayer,
+    FileAudio,
+    OpenPdf,
     IonBadge,
     IonIcon,
     IonModal,
@@ -84,7 +88,8 @@ export class MessageAttachments {
     event.preventDefault();
     if (this.message().messageType === MessageType.sticker) return;
     event.stopPropagation();
-    const media = this.viewerItems();
+    const text = this.items().find((item) => item.previewKind === MediaKind.Text && (item.id ?? item.url) === key);
+    const media = text ? [text] : this.viewerItems();
     const initial = media.findIndex((item) => (item.id ?? item.url) === key);
     if (initial < 0 || media[initial].state === AttachmentState.unavailable) return;
     await openMediaViewer(

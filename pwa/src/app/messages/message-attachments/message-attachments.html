@@ -134,7 +134,11 @@
         }
       </div>
     } @else {
-      @let canPreview = item.previewKind === MediaKind.Image || item.previewKind === MediaKind.Video;
+      @let canPreview =
+        item.previewKind === MediaKind.Image ||
+        item.previewKind === MediaKind.Video ||
+        (item.previewKind === MediaKind.Text && !staticPreview());
+      @let pdf = item.previewKind === MediaKind.Pdf && !staticPreview();
       <div class="file-frame">
         <div class="file">
           @if (item.state === AttachmentState.unavailable) {
@@ -158,16 +162,22 @@
             </div>
           } @else {
             <a
+              #pdfPreview="openPdf"
+              [appOpenPdf]="pdf ? item.url : undefined"
               class="file-open"
               [href]="item.url"
-              [attr.download]="canPreview ? null : item.fileName"
+              [attr.download]="canPreview || pdf ? null : item.fileName"
               target="_blank"
               rel="noopener"
               (click)="canPreview ? view(item.id ?? item.url, $event) : $event.stopPropagation()">
               <ion-icon [icon]="fileIcon"></ion-icon>
               <span class="file-info">
                 <span class="file-name" [title]="item.fileName">{{ item.fileName }}</span>
-                @if (item.size != null) {
+                @if (pdfPreview.loading()) {
+                  <small>{{ 'messages.media.pdfOpening' | transloco }}</small>
+                } @else if (pdfPreview.failed()) {
+                  <small>{{ 'messages.media.pdfOpenFailed' | transloco }}</small>
+                } @else if (item.size != null) {
                   <small>
                     @if (item.size < 1024) {
                       {{ item.size }} B
@@ -195,6 +205,9 @@
             </a>
           }
         </div>
+        @if (item.previewKind === MediaKind.Audio && item.state !== AttachmentState.unavailable && !staticPreview()) {
+          <app-file-audio [src]="item.url" />
+        }
         @if (item.upload; as upload) {
           @if (showUploadFailures() && upload.state().error) {
             <app-upload-failure

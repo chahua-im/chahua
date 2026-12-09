@@ -76,6 +76,34 @@ describe('MediaViewer', () => {
     return { fixture, viewport, image };
   }
 
+  it('renders a bounded text preview as literal text with the complete file available to download', async () => {
+    const cancel = vi.fn();
+    const firstLine = '<strong>测试</strong>\n';
+    const bytes = new TextEncoder().encode(firstLine + 'x'.repeat(128 * 1024));
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes);
+      },
+      cancel,
+    });
+    const fetch = vi.fn().mockResolvedValue(new Response(stream));
+    vi.stubGlobal('fetch', fetch);
+    const fixture = open([{ url: '/notes.txt', kind: MediaKind.Text, fileName: 'notes.txt' }]);
+    await fixture.whenStable();
+    const element: HTMLElement = fixture.nativeElement;
+    const preview = element.querySelector('pre')!;
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/notes.txt', expect.objectContaining({ credentials: 'omit' }));
+    expect(preview.textContent).toHaveLength(128 * 1024 - 4);
+    expect(preview.textContent?.startsWith(firstLine)).toBe(true);
+    expect(preview.querySelector('strong')).toBeNull();
+    expect(element.textContent).toContain('仅显示文件开头');
+    const download = element.querySelector<HTMLAnchorElement>('.tools a')!;
+    expect(download.getAttribute('href')).toBe('/notes.txt');
+    expect(download.download).toBe('notes.txt');
+    expect(cancel).toHaveBeenCalledOnce();
+    fixture.destroy();
+  });
+
   it('preserves unavailable album slots without loading their resources and allows navigation', () => {
     const unavailable = { ...album[0], state: AttachmentState.unavailable };
     const fixture = open([unavailable, album[1]], 1);
