@@ -13,7 +13,13 @@
     </ion-title>
   </ion-toolbar>
 </ion-header>
-<ion-content appScrollbars [scrollEvents]="true" [class.load-error-page]="failed() && !data()">
+<ion-content
+  appScrollbars
+  [scrollEvents]="true"
+  [class.load-error-page]="failed() && !data()"
+  (ionScrollStart)="records.onScrollStart()"
+  (ionScroll)="records.trackScroll()"
+  (ionScrollEnd)="records.onScrollEnd()">
   <app-record-message-list
     #records
     [messages]="messages()"
