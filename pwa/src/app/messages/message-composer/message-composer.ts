@@ -64,7 +64,7 @@ import { mayBeMediaFile } from '../media-processing/file-type';
 import { FileAudio } from '../message-attachments/file-audio';
 import { isVisualMedia, mediaKind, MediaKind } from '../message-attachments/media-kind';
 import { OpenPdf } from '../message-attachments/open-pdf';
-import { openDraftMediaViewer } from '../media-viewer/media-viewer';
+import { openDraftMediaViewer, type StickerPreviewSelection } from '../media-viewer/media-viewer';
 import type { MessageContent } from '../message/message';
 import { StickerPicker } from '../sticker-picker/sticker-picker';
 import { AttachmentUploads, AttachmentUpload, UploadStatus } from '../upload';
@@ -208,6 +208,7 @@ export class MessageComposer {
   private readonly destroy = inject(DestroyRef);
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly textarea = viewChild(IonTextarea);
+  private readonly stickerPicker = viewChild(StickerPicker);
   protected readonly uploads = signal<AttachmentUpload[]>([]);
   protected readonly borrowedUploads = linkedSignal(() => this.editingUploads());
   protected readonly selectedUploads = computed(() => [...this.borrowedUploads(), ...this.uploads()]);
@@ -356,6 +357,12 @@ export class MessageComposer {
       initial: group.indexOf(selected),
       available: () => group.every(({ upload }) => !!upload.preview() && this.visualUploads().includes(upload)),
     };
+  }
+  stickerPreview(selection: StickerPreviewSelection) {
+    const picker = this.stickerPicker();
+    const preview = picker?.stickerPreview(selection);
+    if (!preview) return undefined;
+    return { ...preview, available: () => this.stickerPicker() === picker && preview.available() };
   }
   protected readonly useVoice = computed(
     () =>

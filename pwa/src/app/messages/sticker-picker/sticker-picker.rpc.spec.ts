@@ -272,25 +272,15 @@ describe('StickerPicker selection during RPC requests', () => {
     rpc.expect('stickers.listOwnedPacks').flush({ packs: [] });
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelectorAll('.sticker-skeleton')).toHaveLength(12);
+    expect(fixture.nativeElement.querySelectorAll('.sticker-skeleton > .skeleton-block')).toHaveLength(12);
     expect(fixture.nativeElement.querySelector('ion-spinner')).toBeNull();
     favorites.flush({ stickers: [wireSticker] });
     await vi.waitFor(() => {
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelectorAll('.sticker-skeleton')).toHaveLength(0);
     });
-    expect(fixture.nativeElement.querySelectorAll('.sticker-item')).toHaveLength(1);
-  });
-
-  it('covers each sticker tile until its media paints', async () => {
-    const { fixture } = await render();
-    const tile: HTMLElement = fixture.nativeElement.querySelector('.sticker-item');
-    const media = tile.querySelector('img')!;
-    expect(tile.querySelector('.sticker-tile-skeleton')).not.toBeNull();
-    expect(media.classList.contains('loaded')).toBe(false);
-    media.dispatchEvent(new Event('load'));
-    fixture.detectChanges();
-    expect(media.classList.contains('loaded')).toBe(true);
+    expect(fixture.nativeElement.querySelector('.sticker-item img')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.sticker-item .sticker-media-skeleton')).not.toBeNull();
   });
 
   it('keeps cached favorites interactive without reloading when their tab is clicked', async () => {

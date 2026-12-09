@@ -105,28 +105,14 @@
       </p>
       <button class="pack-preview" [disabled]="!pack" [routerLink]="pack ? ['/stickers', decodeId(pack.id)] : null">
         <span class="previews">
-          @if (pack) {
-            @for (sticker of pack.previewStickers; track sticker.id) {
-              <span class="preview">
-                <span class="preview-skeleton skeleton-block"></span>
-                @if (sticker.media.contentType.startsWith('video/')) {
-                  <video
-                    appMediaLoaded
-                    [src]="sticker.media.url"
-                    autoplay
-                    loop
-                    [muted]="true"
-                    playsinline
-                    preload="metadata"></video>
-                } @else {
-                  <img appMediaLoaded [src]="sticker.media.url" loading="lazy" decoding="async" />
-                }
-              </span>
-            }
-          } @else {
-            @for (slot of [0, 1, 2, 3]; track slot) {
-              <span class="preview skeleton-block"></span>
-            }
+          @for (sticker of pack ? pack.previewStickers : [null, null, null, null]; track sticker?.id ?? $index) {
+            <span class="preview">
+              @if (sticker) {
+                <app-sticker-media [media]="sticker.media" />
+              } @else {
+                <span class="skeleton-block"></span>
+              }
+            </span>
           }
         </span>
       </button>

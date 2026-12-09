@@ -7,11 +7,10 @@ import {
   inject,
   input,
   linkedSignal,
-  signal,
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { IonIcon, IonSpinner } from '@ionic/angular';
+import { IonButton, IonIcon, IonSpinner } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
   chevronBackOutline,
@@ -41,24 +40,36 @@ export interface DraftMediaSelection {
   draftAttachmentId: SnowflakeID;
 }
 
+export interface StickerPreviewSelection {
+  stickerId: SnowflakeID;
+  packId?: SnowflakeID;
+}
+
 @Component({
   selector: 'app-media-viewer',
   templateUrl: './media-viewer.html',
   styleUrl: './media-viewer.scss',
-  imports: [ContentScrollbars, ModalButton, IonIcon, IonSpinner, TextFilePreview, TranslocoPipe],
+  imports: [ContentScrollbars, ModalButton, IonButton, IonIcon, IonSpinner, TextFilePreview, TranslocoPipe],
   host: {
     class: 'ion-page',
     '[class.text-file]': 'current()?.kind === Kind.Text',
+    '[class.sticker-preview]': '!!sendSticker()',
+    '[style.--sticker-preview-size.px]': 'stickerPreviewSize',
     '(document:keydown)': 'key($event)',
   },
 })
 export class MediaViewer {
   readonly media = input.required<readonly ViewerMedia[]>();
   readonly initial = input(0);
+  readonly sendSticker = input<() => void>();
+  protected readonly stickerPreviewSize = 320;
   protected readonly index = linkedSignal(() => this.initial());
   protected readonly current = computed(() => this.media()[this.index()]!);
   protected readonly AttachmentState = AttachmentState;
-  protected readonly scale = signal(1);
+  protected readonly scale = linkedSignal(() => {
+    this.current();
+    return 1;
+  });
   protected readonly zoom = computed(() => this.scale() > 1);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   protected readonly canFullscreen = !!document.documentElement.requestFullscreen;
@@ -145,7 +156,12 @@ export class MediaViewer {
     const viewport = this.viewport()?.nativeElement;
     // Images have no intrinsic size while loading, and hidden viewports have no usable bounds.
     if (!image?.naturalWidth || !viewport?.clientWidth || !viewport.clientHeight) return;
-    const factor = Math.min(1, viewport.clientWidth / image.naturalWidth, viewport.clientHeight / image.naturalHeight);
+    const limit = this.sendSticker() ? this.stickerPreviewSize / Math.max(image.naturalWidth, image.naturalHeight) : 1;
+    const factor = Math.min(
+      limit,
+      viewport.clientWidth / image.naturalWidth,
+      viewport.clientHeight / image.naturalHeight,
+    );
     const width = image.naturalWidth * factor;
     const height = image.naturalHeight * factor;
     const reading =
@@ -279,5 +295,9 @@ export function openMediaViewer(router: Router, media: readonly ViewerMedia[], i
 
 export function openDraftMediaViewer(router: Router, draftAttachmentId: SnowflakeID) {
   const media: DraftMediaSelection = { draftAttachmentId };
+  return router.navigate(['/media'], { state: { media } });
+}
+
+export function openStickerMediaViewer(router: Router, media: StickerPreviewSelection) {
   return router.navigate(['/media'], { state: { media } });
 }

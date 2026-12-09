@@ -5,7 +5,15 @@
   border-top: 1px solid var(--ion-background-color-step-200, var(--ion-color-light-shade));
   background: var(--ion-background-color, #fff);
 }
+ion-popover {
+  --width: max-content;
+}
+ion-popover::part(content) {
+  box-sizing: border-box;
+  border: 1px solid rgba(var(--ion-color-medium-rgb), 0.45);
+}
 .sticker-grid {
+  --sticker-thumbnail-size: 72px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
   grid-auto-rows: max-content;
@@ -49,7 +57,6 @@
   left: 100%;
 }
 .sticker-item {
-  position: relative;
   display: grid;
   place-items: center;
   aspect-ratio: 1;
@@ -72,12 +79,10 @@
 .sticker-add:disabled {
   opacity: 0.5;
 }
-.sticker-item img,
-.sticker-item video {
-  height: 72px;
-  width: 72px;
-  object-fit: contain;
-  pointer-events: none;
+.sticker-item app-sticker-media,
+.sticker-skeleton > .skeleton-block {
+  height: var(--sticker-thumbnail-size);
+  width: var(--sticker-thumbnail-size);
 }
 .pack-bar {
   display: flex;
@@ -135,19 +140,12 @@
 }
 
 .sticker-skeleton {
+  display: grid;
+  place-items: center;
   aspect-ratio: 1;
-  border-radius: 8px;
-}
-
-// Covers one tile until its own image or first video frame paints.
-.sticker-tile-skeleton {
-  position: absolute;
-  inset: 6px;
-  border-radius: 8px;
-}
-
-.sticker-item:has(.loaded) .sticker-tile-skeleton {
-  display: none;
+  > .skeleton-block {
+    border-radius: 8px;
+  }
 }
 
 .subtitle {

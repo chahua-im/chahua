@@ -38,19 +38,7 @@
       }
       @for (sticker of current.stickers; track sticker.id) {
         <button type="button" class="cell" [disabled]="!owned() || busy()" (click)="removeSticker(sticker)">
-          <span class="cell-skeleton skeleton-block"></span>
-          @if (sticker.media.contentType.startsWith('video/')) {
-            <video
-              appMediaLoaded
-              [src]="sticker.media.url"
-              autoplay
-              loop
-              [muted]="true"
-              playsinline
-              preload="metadata"></video>
-          } @else {
-            <img appMediaLoaded [src]="sticker.media.url" loading="lazy" decoding="async" />
-          }
+          <app-sticker-media [media]="sticker.media" />
           @if (owned()) {
             <span class="remove">✕</span>
           }

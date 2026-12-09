@@ -183,6 +183,47 @@ describe('MediaViewer', () => {
     expect(small.viewport.style.getPropertyValue('--media-width')).toBe('100px');
     expect(small.viewport.style.getPropertyValue('--media-height')).toBe('100px');
   });
+  it('enlarges a small sticker proportionally before any zoom gesture', () => {
+    const { fixture, image, viewport } = loadImage(40, 20);
+    fixture.componentRef.setInput('sendSticker', vi.fn());
+    fixture.detectChanges();
+    image.dispatchEvent(new Event('load'));
+    expect(viewport.style.getPropertyValue('--media-width')).toBe('320px');
+    expect(viewport.style.getPropertyValue('--media-height')).toBe('160px');
+  });
+
+  it('loads the image again when reopening the same sticker in a retained viewer', () => {
+    const { fixture, image } = loadImage(40, 20);
+    fixture.componentRef.setInput('sendSticker', vi.fn());
+    fixture.componentInstance['toggleZoom']();
+    fixture.componentRef.setInput('media', [{ ...album[0] }]);
+    fixture.detectChanges();
+    const reopened: HTMLImageElement = fixture.nativeElement.querySelector('.canvas img');
+    expect(reopened).not.toBe(image);
+    expect(fixture.componentInstance['scale']()).toBe(1);
+    expect(fixture.componentInstance['loading']()).toBe(true);
+    reopened.dispatchEvent(new Event('load'));
+    expect(fixture.componentInstance['loading']()).toBe(false);
+  });
+
+  it('loops a video sticker silently and enables sending when the first frame is available', () => {
+    const fixture = open([album[1]]);
+    const send = vi.fn();
+    fixture.componentRef.setInput('sendSticker', send);
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    const video = element.querySelector('video')!;
+    expect(video.muted && video.loop && !video.controls).toBe(true);
+    const button = element.querySelector('ion-button.send-sticker') as HTMLIonButtonElement;
+    video.dispatchEvent(new Event('loadedmetadata'));
+    fixture.detectChanges();
+    expect(button.disabled).toBe(true);
+    video.dispatchEvent(new Event('loadeddata'));
+    fixture.detectChanges();
+    expect(button.disabled).toBe(false);
+    button.click();
+    expect(send).toHaveBeenCalledOnce();
+  });
   it('keeps the point under the wheel fixed while removing centered image margins', () => {
     const { fixture, viewport } = loadImage(1080, 20000);
     fixture.componentInstance['wheel'](

@@ -43,7 +43,7 @@ import { SessionStore } from '../../session/session-store';
 import { StickerPreferences } from '../../settings/sticker-preferences';
 import { StickerEditor, type StickerEditorValue } from '../../settings/sticker-editor/sticker-editor';
 import { LoadError } from '../../ui/load-error/load-error';
-import { MediaLoaded } from '../media-loaded';
+import { StickerMedia } from '../sticker-media';
 import { StickerUpdates } from '../sticker-updates';
 
 @Component({
@@ -54,10 +54,10 @@ import { StickerUpdates } from '../sticker-updates';
   imports: [
     ModalButton,
     StickerEditor,
+    StickerMedia,
     RouterLink,
     ContentScrollbars,
     LoadError,
-    MediaLoaded,
     TranslocoPipe,
     IonButton,
     IonButtons,

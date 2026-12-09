@@ -26,7 +26,12 @@ import { StartChat } from '../chats/start-chat/start-chat';
 import { ChatListStore } from '../chats/chat-list-store';
 import { ConversationPage } from '../conversations/conversation/conversation.page';
 import { ModalButton } from '../ui/modal-button';
-import { MediaViewer, type DraftMediaSelection, type ViewerMedia } from '../messages/media-viewer/media-viewer';
+import {
+  MediaViewer,
+  type DraftMediaSelection,
+  type StickerPreviewSelection,
+  type ViewerMedia,
+} from '../messages/media-viewer/media-viewer';
 import { panelComponents } from '../panel-routes';
 import { matchPanel, PanelContent, panelInputs } from './panel-definitions';
 import { PanelNavigation, panelIdentity } from './panel-navigation';
@@ -48,7 +53,7 @@ import { PanelNavigation, panelIdentity } from './panel-navigation';
   ],
   template: `
     @if (content(); as page) {
-      @if (!draftPreviewLost()) {
+      @if (!sourcePreviewLost()) {
         @for (entry of [page]; track entry.component === mediaViewer ? entry : entry.component) {
           <ng-container *ngComponentOutlet="entry.component; inputs: inputs()" />
         }
@@ -89,9 +94,9 @@ export class PanelPage {
   private readonly lists = inject(ChatListStore);
   private readonly destroy = inject(DestroyRef);
   private readonly outlet = viewChild(NgComponentOutlet);
-  private readonly draftPreviewAvailable = signal<(() => boolean) | undefined>(undefined);
+  private readonly sourcePreviewAvailable = signal<(() => boolean) | undefined>(undefined);
   private loadedMediaState?: Record<string, unknown>;
-  protected readonly draftPreviewLost = computed(() => this.draftPreviewAvailable()?.() === false);
+  protected readonly sourcePreviewLost = computed(() => this.sourcePreviewAvailable()?.() === false);
   protected readonly content = signal<{ component: Type<unknown>; props: Record<string, unknown> } | undefined>(
     undefined,
   );
@@ -125,7 +130,7 @@ export class PanelPage {
       if (!untracked(this.content)) untracked(() => void this.load());
     });
     effect(() => {
-      if (this.active() && this.draftPreviewLost() && this.panels.state() === this.loadedMediaState)
+      if (this.active() && this.sourcePreviewLost() && this.panels.state() === this.loadedMediaState)
         untracked(() => void this.panels.back());
     });
     let wasActive = false;
@@ -146,7 +151,7 @@ export class PanelPage {
   protected async load() {
     const version = ++this.version;
     this.failed.set(false);
-    this.draftPreviewAvailable.set(undefined);
+    this.sourcePreviewAvailable.set(undefined);
     const url = this.router.parseUrl(this.path());
     const segments = url.root.children['primary']?.segments.map((segment) => segment.path) ?? [];
     const route = matchPanel(segments);
@@ -197,18 +202,31 @@ export class PanelPage {
           );
         }
       } else if (definition.content === PanelContent.Media) {
-        this.loadedMediaState = this.panels.state();
-        const state = this.loadedMediaState as { media?: ViewerMedia[] | DraftMediaSelection; initial?: number };
+        const history = (this.loadedMediaState = this.panels.state());
+        const state = history as {
+          media?: ViewerMedia[] | DraftMediaSelection | StickerPreviewSelection;
+          initial?: number;
+        };
         if (state.media && !Array.isArray(state.media)) {
           const source = this.source();
+          const selection = state.media;
           const preview =
             source instanceof ConversationPage
-              ? source.draftAttachmentPreview(state.media.draftAttachmentId)
+              ? 'stickerId' in selection
+                ? source.stickerPreview(selection)
+                : source.draftAttachmentPreview(selection.draftAttachmentId)
               : undefined;
-          this.draftPreviewAvailable.set(preview ? () => this.source() === source && preview.available() : () => false);
+          this.sourcePreviewAvailable.set(
+            preview ? () => this.source() === source && preview.available() : () => false,
+          );
           if (!preview) return;
           props['media'] = preview.media;
           props['initial'] = preview.initial;
+          if ('send' in preview) {
+            props['sendSticker'] = () => {
+              if (this.active() && this.panels.state() === history && !this.sourcePreviewLost()) preview.send();
+            };
+          }
         } else {
           if (!state.media?.length) {
             this.content.set(undefined);

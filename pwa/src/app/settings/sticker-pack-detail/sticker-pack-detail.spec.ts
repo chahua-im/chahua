@@ -115,17 +115,14 @@ describe('StickerPackDetail', () => {
     expect(fixture.nativeElement.querySelector('.cell.add')).not.toBeNull();
   });
 
-  it('covers each sticker cell until its media paints', async () => {
+  it('keeps the sticker cell mounted while its media settles', async () => {
     const fixture = await loaded();
+    const image: HTMLImageElement = fixture.nativeElement.querySelector('.grid .cell img');
+    expect(fixture.nativeElement.querySelector('.grid .cell .sticker-media-skeleton')).not.toBeNull();
+    expect(image.classList.contains('loaded')).toBe(false);
+    image.dispatchEvent(new Event('load'));
     fixture.detectChanges();
-    const cells = Array.from(fixture.nativeElement.querySelectorAll('.cell') as NodeListOf<HTMLElement>);
-    const cell = cells.find((item) => item.querySelector('img'))!;
-    const media = cell.querySelector('img')!;
-    expect(cell.querySelector('.cell-skeleton')).not.toBeNull();
-    expect(media.classList.contains('loaded')).toBe(false);
-    media.dispatchEvent(new Event('load'));
-    fixture.detectChanges();
-    expect(media.classList.contains('loaded')).toBe(true);
+    expect(fixture.nativeElement.querySelector('.grid .cell img.loaded')).toBe(image);
   });
 
   it('renames through the pack endpoint and updates the title signal', async () => {

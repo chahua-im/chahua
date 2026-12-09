@@ -22,7 +22,7 @@ import { RpcApi } from '../../../generated/rpc-api';
 import { CHAHUA_BASE_URL } from '../../../generated/endpoints/chahua.base-url';
 import type { StickerPackDetailResponse, StickerSummary } from '../../../generated/models';
 import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
-import { MediaLoaded } from '../../messages/media-loaded';
+import { StickerMedia } from '../../messages/sticker-media';
 import { appendSticker, removePackSticker, StickerUpdates } from '../../messages/sticker-updates';
 import { detectFileMimeType, isHeicLikeMedia, withDetectedMimeType } from '../../messages/media-processing/file-type';
 import { PanelNavigation } from '../../navigation/panel-navigation';
@@ -39,9 +39,9 @@ import { StickerPreferences } from '../sticker-preferences';
   imports: [
     ModalButton,
     StickerEditor,
+    StickerMedia,
     ContentScrollbars,
     LoadError,
-    MediaLoaded,
     IonButton,
     IonButtons,
     IonContent,
@@ -74,12 +74,9 @@ import { StickerPreferences } from '../sticker-preferences';
       background: none;
       padding: 0;
     }
-    .cell img,
-    .cell video {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      pointer-events: none;
+    .cell app-sticker-media {
+      position: absolute;
+      inset: 0;
     }
     .cell.add {
       display: flex;
@@ -88,15 +85,6 @@ import { StickerPreferences } from '../sticker-preferences';
       font-size: 32px;
       color: var(--ion-color-medium);
       border: 2px dashed var(--ion-color-light-shade);
-    }
-    // Covers one cell until its own image or first video frame paints.
-    .cell-skeleton {
-      position: absolute;
-      inset: 6px;
-      border-radius: 8px;
-    }
-    .cell:has(.loaded) .cell-skeleton {
-      display: none;
     }
     .cell .remove {
       position: absolute;
