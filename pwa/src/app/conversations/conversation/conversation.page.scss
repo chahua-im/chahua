@@ -151,12 +151,27 @@ ion-title app-message-preview {
 }
 
 .pagination-control {
-  display: inline-grid;
+  display: grid;
   place-items: center;
   width: 48px;
   height: 44px;
+  margin-inline: auto;
   background: transparent;
   color: var(--ion-text-color);
+
+  > * {
+    grid-area: 1 / 1;
+    transition: opacity 160ms ease;
+  }
+
+  ion-spinner,
+  &.paging .pagination-icon {
+    opacity: 0;
+  }
+
+  &.paging ion-spinner {
+    opacity: 1;
+  }
 }
 
 .pagination-icon {

@@ -137,7 +137,9 @@ describe('ChatList', () => {
     connection.browserOnline.set(false);
     const status = () => {
       fixture.detectChanges();
-      return fixture.nativeElement.querySelector('ion-header .connection-status')?.textContent.trim();
+      return fixture.nativeElement
+        .querySelector('ion-header .connection-banner.expanded .connection-status')
+        ?.textContent.trim();
     };
     expect(status()).toBeUndefined();
     connection.connected.set(false);
@@ -151,6 +153,32 @@ describe('ChatList', () => {
     connection.connected.set(true);
     fixture.componentRef.setInput('conversationOpen', false);
     expect(status()).toBeUndefined();
+  });
+
+  it('keeps the banner and list mounted while reconnecting status closes and reopens', () => {
+    const root: HTMLElement = fixture.nativeElement;
+    const banner = root.querySelector('.connection-banner')!;
+    const list = root.querySelector('.tab-pages');
+    connection.connected.set(false);
+    fixture.detectChanges();
+    const label = banner.querySelector('.connection-status');
+    expect(label?.textContent).toBe('正在重新连接…');
+    expect(banner.classList.contains('expanded')).toBe(true);
+
+    connection.connected.set(true);
+    fixture.detectChanges();
+    expect(banner.classList.contains('expanded')).toBe(false);
+    expect(banner.querySelector('.connection-status')).toBe(label);
+    expect(label?.textContent).toBe('正在重新连接…');
+
+    connection.browserOnline.set(false);
+    connection.connected.set(false);
+    fixture.detectChanges();
+    expect(root.querySelector('.connection-banner')).toBe(banner);
+    expect(root.querySelector('.tab-pages')).toBe(list);
+    expect(banner.classList.contains('expanded')).toBe(true);
+    expect(banner.querySelector('.connection-status')).toBe(label);
+    expect(label?.textContent).toBe('已离线');
   });
 
   it('shows the failure reason as text after the transport stops retrying', () => {
@@ -174,7 +202,9 @@ describe('ChatList', () => {
     try {
       const status = () => {
         fixture.detectChanges();
-        return fixture.nativeElement.querySelector('.connection-status')?.textContent.trim();
+        return fixture.nativeElement
+          .querySelector('.connection-banner.expanded .connection-status')
+          ?.textContent.trim();
       };
       connection.browserOnline.set(false);
       connection.checkingConnection.set(true);
@@ -227,10 +257,12 @@ describe('ChatList', () => {
       expect(fixture.componentInstance['status']()).toBeUndefined();
       vi.advanceTimersByTime(500);
       fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('.connection-status')?.textContent.trim()).toBe('正在同步列表…');
+      const banner = fixture.nativeElement.querySelector('.connection-banner');
+      expect(banner.classList.contains('expanded')).toBe(true);
+      expect(banner.textContent.trim()).toBe('正在同步列表…');
       current.recovering.set(false);
       fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('.connection-status')).toBeNull();
+      expect(banner.classList.contains('expanded')).toBe(false);
     } finally {
       vi.useRealTimers();
     }

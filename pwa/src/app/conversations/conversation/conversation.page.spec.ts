@@ -2385,18 +2385,23 @@ describe('ConversationPage', () => {
     expect(component['position']()).toBeUndefined();
   });
 
-  it.each([200, 200.9765625])(
-    'preserves the message bottom when prepending %s px and removing its author header',
-    async (prependedHeight) => {
+  it.each([
+    { prependedHeight: 200, hasOlder: true },
+    { prependedHeight: 200.9765625, hasOlder: true },
+    { prependedHeight: 200.9765625, hasOlder: false },
+  ])(
+    'preserves the message bottom when prepending $prependedHeight px (has older: $hasOlder)',
+    async ({ prependedHeight, hasOlder }) => {
       await component['positionAndRead']();
       await fixture.whenStable();
       const message: HTMLElement = fixture.nativeElement.querySelector('app-message');
+      const offset = prependedHeight - (hasOlder ? 0 : 44);
       scroll.scrollTop = 80;
       vi.spyOn(message, 'getBoundingClientRect').mockImplementation(() => {
         const prepended = fixture.nativeElement.querySelectorAll('app-message').length > 1;
         return new DOMRect(
           0,
-          100 + (prepended ? prependedHeight : 0) - scroll.scrollTop,
+          100 + (prepended ? offset : 0) - scroll.scrollTop,
           300,
           message.querySelector('.sender') ? 64 : 44,
         );
@@ -2407,14 +2412,15 @@ describe('ConversationPage', () => {
       peer.expect('messages.list', { chatId: wireChat.id, max: 50, before: wireMessage.id }).flush({
         chatSettings: { showMembershipMessages: true },
         messages: [{ ...wireMessage, id: '100', clientGeneratedId: 'older-100' }],
-        olderCursor: '100',
+        olderCursor: hasOlder ? '100' : null,
       });
       await loading;
       await fixture.whenStable();
       expect(message.querySelector('.sender')).toBeNull();
       expect(message.getBoundingClientRect().height).toBe(44);
       expect(message.getBoundingClientRect().bottom).toBe(bottom);
-      expect(scroll.scrollTop).toBe(80 + prependedHeight - 20);
+      expect(scroll.scrollTop).toBe(80 + offset - 20);
+      expect(fixture.nativeElement.querySelector('.pagination-control') != null).toBe(hasOlder);
     },
   );
 
@@ -2423,18 +2429,23 @@ describe('ConversationPage', () => {
     await fixture.whenStable();
     const content: HTMLElement = fixture.nativeElement.querySelector('ion-content');
     const children = [...content.children];
-    const button = content.querySelector('button.pagination-control')!;
+    const button = content.querySelector<HTMLButtonElement>('button.pagination-control')!;
+    const icon = button.querySelector('ion-icon')!;
+    const spinner = button.querySelector('ion-spinner')!;
     expect(button.textContent?.trim()).toBe('');
-    expect(button.querySelector('ion-icon')).not.toBeNull();
-    expect(button.querySelector('ion-spinner')).toBeNull();
+    expect(icon).not.toBeNull();
+    expect(spinner.paused).toBe(true);
+    expect(button.classList.contains('paging')).toBe(false);
     scroll.scrollTop = 50;
     const loading = component['loadPage'](PageDirection.Older);
     await Promise.resolve();
     const request = peer.expect('messages.list', { chatId: wireChat.id, max: 50, before: wireMessage.id });
     await fixture.whenStable();
     expect(component['conversation'].pagingDirection()).toBe(PageDirection.Older);
-    expect(button.querySelector('ion-icon')).toBeNull();
-    expect(button.querySelector('ion-spinner')).not.toBeNull();
+    expect(button.querySelector('ion-icon')).toBe(icon);
+    expect(button.querySelector('ion-spinner')).toBe(spinner);
+    expect(spinner.paused).toBe(false);
+    expect(button.classList.contains('paging')).toBe(true);
     expect([...content.children]).toEqual(children);
     expect(scroll.scrollTop).toBe(50);
     request.flush({
@@ -2445,8 +2456,10 @@ describe('ConversationPage', () => {
     await loading;
     await fixture.whenStable();
     expect([...content.children]).toEqual(children);
-    expect(button.querySelector('ion-icon')).not.toBeNull();
-    expect(button.querySelector('ion-spinner')).toBeNull();
+    expect(button.querySelector('ion-icon')).toBe(icon);
+    expect(button.querySelector('ion-spinner')).toBe(spinner);
+    expect(spinner.paused).toBe(true);
+    expect(button.classList.contains('paging')).toBe(false);
     expect(component['conversation'].items()).toHaveLength(2);
   });
 

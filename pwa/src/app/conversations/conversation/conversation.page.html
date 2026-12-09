@@ -171,19 +171,16 @@
       </app-load-error>
     }
     @if (conversation.page()?.olderCursor && conversation.errorDirection() !== PageDirection.Older) {
-      <div class="ion-text-center">
-        <button
-          type="button"
-          class="pagination-control"
-          [disabled]="!conversation.canLoad(PageDirection.Older)"
-          (click)="loadPage(PageDirection.Older)">
-          @if (conversation.pagingDirection() === PageDirection.Older) {
-            <ion-spinner></ion-spinner>
-          } @else {
-            <ion-icon class="pagination-icon" [icon]="upIcon" />
-          }
-        </button>
-      </div>
+      @let paging = conversation.pagingDirection() === PageDirection.Older;
+      <button
+        type="button"
+        class="pagination-control"
+        [class.paging]="paging"
+        [disabled]="!conversation.canLoad(PageDirection.Older)"
+        (click)="loadPage(PageDirection.Older)">
+        <ion-icon class="pagination-icon" [icon]="upIcon" />
+        <ion-spinner [paused]="!paging" />
+      </button>
     }
     @if (!conversation.page() && conversation.loading()) {
       <app-message-list-skeleton [showDetails]="showMessageDetails()" [showAllAvatars]="preferences.showAllAvatars()" />
@@ -270,19 +267,16 @@
       }
     </div>
     @if (conversation.page()?.newerCursor && conversation.errorDirection() !== PageDirection.Newer) {
-      <div class="ion-text-center">
-        <button
-          type="button"
-          class="pagination-control"
-          [disabled]="!conversation.canLoad(PageDirection.Newer)"
-          (click)="loadPage(PageDirection.Newer)">
-          @if (conversation.pagingDirection() === PageDirection.Newer) {
-            <ion-spinner></ion-spinner>
-          } @else {
-            <ion-icon class="pagination-icon" [icon]="downIcon" />
-          }
-        </button>
-      </div>
+      @let paging = conversation.pagingDirection() === PageDirection.Newer;
+      <button
+        type="button"
+        class="pagination-control"
+        [class.paging]="paging"
+        [disabled]="!conversation.canLoad(PageDirection.Newer)"
+        (click)="loadPage(PageDirection.Newer)">
+        <ion-icon class="pagination-icon" [icon]="downIcon" />
+        <ion-spinner [paused]="!paging" />
+      </button>
     }
     @if (conversation.errorDirection() === PageDirection.Newer) {
       <app-load-error

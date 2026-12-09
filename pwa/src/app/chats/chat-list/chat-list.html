@@ -83,9 +83,13 @@
       }
     </ion-toolbar>
   }
-  @if (status(); as label) {
-    <div class="connection-status">{{ label | transloco }}</div>
-  }
+  <div class="connection-banner" [class.expanded]="!!status()">
+    <div class="connection-banner-content">
+      @if (bannerLabel(); as label) {
+        <div class="connection-status">{{ label | transloco }}</div>
+      }
+    </div>
+  </div>
   @if (!sidebar()) {
     <app-voice-bar />
   }
