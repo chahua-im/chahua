@@ -777,6 +777,9 @@ export class ConversationPage implements OnDestroy {
   private readonly content = viewChild(IonContent);
   private readonly messageContent = viewChild.required<ElementRef<HTMLElement>>('messageContent');
   protected readonly composer = viewChild(MessageComposer);
+  draftAttachmentPreview(id: SnowflakeID) {
+    return this.composer()?.draftAttachmentPreview(id);
+  }
   private readonly unreadSeparator = viewChild<ElementRef<HTMLElement>>('unreadSeparator');
   protected readonly menu = viewChild(MessageMenu);
   private readonly forwardCovered = computed(

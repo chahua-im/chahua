@@ -405,7 +405,7 @@ NotificationCategory 分别调用 `users.listNotificationExceptions({kind})`，k
 
 静音与归档通过 ChatStore 乐观修改共享字段；归档与取消归档只改变 archived，保留原有通知偏好。兼容的 chatArchiveStateChanged 事件携带实际 mutedUntil，不能把归档视为永久静音或把取消归档视为取消静音。话题订阅修改已知订阅状态；未知状态在写入后读取。失败只回退版本仍属于本次操作的字段，后到的推送或选择优先。汇总计数由服务端在写入提交后推送更新。SavedMessageList 取消收藏时先移除快照，失败且列表未重置时按原位置恢复。
 
-媒体查看通过 `/media` 路由打开，完整相册和选中位置保存在浏览器 history.state，支持返回、前进和刷新，不把签名附件 URL 放入地址。直接复制该地址不携带相册；对外分享继续使用消息链接。导航成功后关闭局部 modal、popover、alert 和 action-sheet；路由面板由面板状态管理，不参与全局关闭，Toast 保留自己的生命周期。
+媒体查看通过 `/media` 路由打开，已发送附件的相册和选中位置保存在浏览器 history.state，支持返回、前进和刷新，不把签名附件 URL 放入地址。发送框预览的历史状态保存选中附件 ID，查看器从当前发送框解析已完成的上传任务及对应的本地预览；草稿或附件失效时退出查看器。上传任务使用实际提交的文件生成预览 URL，并在任务释放时撤销本地 URL。直接复制该地址不携带相册；对外分享继续使用消息链接。导航成功后关闭局部 modal、popover、alert 和 action-sheet；路由面板由面板状态管理，不参与全局关闭，Toast 保留自己的生命周期。
 
 会话集合由 conversation-views 定义，列表筛选和汇总请求共用 categories、include、exclude、archived 的语义；主聊天与 thread 分开选择，显式加入不绕过成员、订阅或归档条件。集合消息数包含静音；协议同时提供 `unreadUnmutedMessageCount` 和 `unreadUnmutedConversationCount`，PWA tab 数字和列表标题固定使用后者，会话内标题始终使用该会话读状态的未读消息数。归档入口取 `unreadMessageCount`，不取会话数、未静音数或 attention。`unreadAttentionCount` 包含群聊及群聊话题的全部未读提及/回复；tab badge 与列表标题的 mention 使用 `unreadUnmutedAttentionCount`，排除静音主聊天和已归档话题，会话内标题使用该会话读状态的 `unreadMentions`。话题列表通过响应的 `chatKind` 区分群聊和私聊，不等待父聊天详情。行内 `@` 仍使用单会话 `unreadMentions`，通过主聊天有效静音或话题 archived 决定灰色。重叠集合各自计数，不能相加充当全局总数。完整汇总独立于列表分页；后端在消息、编辑、撤回、已读、订阅、归档、静音与成员关系变化后合并更新，并按最近静音到期时间调度刷新，不依赖前端已加载的聊天。自定义文件夹属于未来范围，不改变当前 tab 集合。
 

@@ -1,5 +1,6 @@
 import type { MessageMetadataInput, MessageMetadataResponse } from '../../../generated/models';
 import { NgTemplateOutlet } from '@angular/common';
+import { Router } from '@angular/router';
 import {
   afterRenderEffect,
   ChangeDetectorRef,
@@ -26,12 +27,14 @@ import {
   IonItem,
   IonLabel,
   IonList,
+  IonSpinner,
   IonTextarea,
   IonTitle,
   IonToolbar,
   isPlatform,
 } from '@ionic/angular';
 import {
+  alertCircleOutline,
   attachOutline,
   closeOutline,
   documentOutline,
@@ -58,6 +61,10 @@ import {
 } from '../../../generated/models';
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
 import { mayBeMediaFile } from '../media-processing/file-type';
+import { FileAudio } from '../message-attachments/file-audio';
+import { isVisualMedia, mediaKind, MediaKind } from '../message-attachments/media-kind';
+import { OpenPdf } from '../message-attachments/open-pdf';
+import { openDraftMediaViewer } from '../media-viewer/media-viewer';
 import type { MessageContent } from '../message/message';
 import { StickerPicker } from '../sticker-picker/sticker-picker';
 import { AttachmentUploads, AttachmentUpload, UploadStatus } from '../upload';
@@ -117,7 +124,10 @@ function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
     IonTitle,
     IonToolbar,
     VoicePlayer,
+    FileAudio,
+    OpenPdf,
     IonIcon,
+    IonSpinner,
     IonTextarea,
     UploadProgress,
     UploadFailure,
@@ -168,6 +178,7 @@ export class MessageComposer {
   readonly submitted = output<Composition>();
   readonly editLast = output<void>();
   protected readonly icons = {
+    alertCircleOutline,
     attachOutline,
     happyOutline,
     send,
@@ -181,6 +192,9 @@ export class MessageComposer {
   protected readonly windows = navigator.userAgent.includes('Windows');
   protected readonly macOS = !isPlatform('ios') && navigator.userAgent.includes('Macintosh');
   protected readonly Status = UploadStatus;
+  protected readonly MediaKind = MediaKind;
+  protected readonly mediaKind = mediaKind;
+  private readonly router = inject(Router);
   private readonly api = inject(RpcApi);
   private readonly attachmentUploads = inject(AttachmentUploads);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -316,6 +330,33 @@ export class MessageComposer {
   protected readonly visualUploads = computed(() =>
     this.selectedUploads().filter((u) => u.purpose !== AttachmentUploadPurpose.voice),
   );
+  protected canViewAttachment(kind: MediaKind) {
+    return isVisualMedia(kind) || kind === MediaKind.Text;
+  }
+  protected openAttachmentPreview(id: SnowflakeID) {
+    return openDraftMediaViewer(this.router, id);
+  }
+  draftAttachmentPreview(id: SnowflakeID) {
+    const available = this.visualUploads().flatMap((upload) => {
+      const preview = upload.preview();
+      if (!preview) return [];
+      const kind = mediaKind(preview.kind);
+      return this.canViewAttachment(kind) ? [{ upload, media: { ...preview, kind } }] : [];
+    });
+    const selected = available.find(({ upload }) => upload.state().id === id);
+    if (!selected) return undefined;
+    const group =
+      selected.upload.purpose === AttachmentUploadPurpose.media && isVisualMedia(selected.media.kind)
+        ? available.filter(
+            ({ upload, media }) => upload.purpose === AttachmentUploadPurpose.media && isVisualMedia(media.kind),
+          )
+        : [selected];
+    return {
+      media: group.map(({ media }) => media),
+      initial: group.indexOf(selected),
+      available: () => group.every(({ upload }) => !!upload.preview() && this.visualUploads().includes(upload)),
+    };
+  }
   protected readonly useVoice = computed(
     () =>
       this.voiceActive() ||

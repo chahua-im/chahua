@@ -48,6 +48,20 @@ import { voiceTime } from '../voice-player/voice-player';
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
+    :host(.compact) {
+      flex-direction: column;
+      gap: 2px;
+      width: 100%;
+      padding-inline: 8px;
+    }
+    :host(.compact) progress {
+      flex: none;
+      width: 100%;
+    }
+    :host(.compact) span {
+      white-space: normal;
+      text-align: center;
+    }
   `,
 })
 export class FileAudio {

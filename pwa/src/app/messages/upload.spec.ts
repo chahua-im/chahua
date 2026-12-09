@@ -412,11 +412,20 @@ describe('Attachment upload tasks', () => {
     FakeUpload.requests[0].progress(2, 2);
     expect(task.state()).toMatchObject({ status: UploadStatus.Uploading, progress: 1 });
     expect(task.state().id).toBeUndefined();
+    expect(task.preview()).toBeUndefined();
     FakeUpload.requests[0].finish();
     await expect(pending).resolves.toBe(encodeId('100'));
     expect(task.state()).toMatchObject({ status: UploadStatus.Ready, width: 1866, height: 1400 });
     expect(task.url).toBe('blob:mock-1');
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(task.url);
+    const preview = task.preview()!;
+    expect(preview).toMatchObject({ kind: 'image/webp', fileName: 'photo.jpg.webp' });
+    expect(preview.url).not.toBe(task.url);
+    expect(URL.createObjectURL).toHaveBeenLastCalledWith(FakeUpload.requests[0].send.mock.calls[0][0]);
+    task.dispose();
+    expect(task.preview()).toBeUndefined();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(preview.url);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(task.url);
   });
 
   it.each(['image/jpeg', ''])(

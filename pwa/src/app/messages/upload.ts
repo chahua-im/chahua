@@ -66,6 +66,8 @@ export class AttachmentUpload {
     error?: UploadFailure;
   }>({ status: UploadStatus.Processing });
   readonly state = this.uploadState.asReadonly();
+  private readonly previewSource = signal<{ url: string; kind: string; fileName: string } | undefined>(undefined);
+  readonly preview = this.previewSource.asReadonly();
   private readonly controller = new AbortController();
   private prepared?: Awaited<ReturnType<typeof prepareMedia>>;
   private pending?: Promise<SnowflakeID | undefined>;
@@ -122,6 +124,9 @@ export class AttachmentUpload {
     window.removeEventListener('online', this.online);
     if (this.state().status !== UploadStatus.Ready)
       this.uploadState.update((state) => ({ ...state, status: UploadStatus.Failed }));
+    const previewUrl = this.preview()?.url;
+    this.previewSource.set(undefined);
+    if (previewUrl && previewUrl !== this.url) URL.revokeObjectURL(previewUrl);
     URL.revokeObjectURL(this.url);
   }
 
@@ -258,6 +263,11 @@ export class AttachmentUpload {
         await uploadBlob(response.uploadUrl, body, response.uploadHeaders, signal, progress);
       }
       signal.throwIfAborted();
+      this.previewSource.set({
+        url: file === this.file ? this.url : URL.createObjectURL(file),
+        kind: file.type || 'application/octet-stream',
+        fileName: file.name,
+      });
       this.uploadState.update((state) => ({
         ...state,
         id: response.attachmentId,
