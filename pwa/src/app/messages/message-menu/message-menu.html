@@ -43,6 +43,7 @@
                 <app-message
                   class="menu-preview compact-preview"
                   [message]="message"
+                  [inviteResult]="selection.inviteResult?.()"
                   [delivery]="queued()?.delivery()"
                   [uploads]="queued()?.uploads ?? []"
                   [own]="selection.own"

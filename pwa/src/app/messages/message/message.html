@@ -149,7 +149,7 @@
                   </button>
                 } @else if (message().messageType === Type.invite) {
                   <button type="button" class="invite-card" [disabled]="!canInteract()" (click)="invite($event)">
-                    <app-invite-card [code]="message().message ?? ''" />
+                    <app-invite-card [code]="message().message ?? ''" [result]="inviteResult()" />
                     <ion-badge class="invite-time message-time-pill">
                       <time [attr.datetime]="message().createdAt">{{ message().createdAt | localDate: 'time' }}</time>
                       <app-message-status [delivery]="status()" [read]="read()" />

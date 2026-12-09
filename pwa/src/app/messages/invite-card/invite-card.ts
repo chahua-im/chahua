@@ -1,5 +1,5 @@
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
-import { Component, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { IonCard, IonCardHeader, IonCardSubtitle, IonIcon, IonSpinner } from '@ionic/angular';
 import { mailOutline, people } from 'ionicons/icons';
@@ -10,6 +10,8 @@ import { inviteCode, inviteExpired, invitePreviewIssue, InvitePreviewIssue } fro
 export interface InviteCardResult {
   preview?: InvitePreviewResponse;
   issue?: InvitePreviewIssue;
+  loading?: boolean;
+  failed?: boolean;
 }
 
 @Component({
@@ -24,31 +26,20 @@ export class InviteCard {
   protected readonly defaultAvatarIcon = people;
   protected readonly invitationIcon = mailOutline;
   private readonly api = inject(RpcApi);
-  protected readonly preview = signal<InvitePreviewResponse | undefined>(undefined);
-  protected readonly loading = signal(true);
-  protected readonly failed = signal(false);
-  protected readonly issue = signal<InvitePreviewIssue | undefined>(undefined);
+  private readonly requested = signal<InviteCardResult>({ loading: true });
+  readonly state = computed(() => this.result() ?? this.requested());
+  protected readonly preview = computed(() => this.state().preview);
+  protected readonly loading = computed(() => this.state().loading);
+  protected readonly failed = computed(() => this.state().failed);
+  protected readonly issue = computed(() => this.state().issue);
   protected readonly expired = inviteExpired;
   constructor() {
     effect((onCleanup) => {
-      const result = this.result();
-      if (result) {
-        this.preview.set(result.preview);
-        this.issue.set(result.issue);
-        this.failed.set(false);
-        this.loading.set(false);
-        return;
-      }
+      if (this.result()) return;
       const code = inviteCode(this.code());
-      this.loading.set(true);
-      this.failed.set(false);
-      this.issue.set(undefined);
-      this.preview.set(undefined);
+      this.requested.set({ loading: true });
       const subscription = this.api.invites.getByCode({ inviteCode: code }).subscribe({
-        next: (preview) => {
-          this.preview.set(preview);
-          this.loading.set(false);
-        },
+        next: (preview) => this.requested.set({ preview }),
         error: (error: unknown) => {
           const previewIssue = invitePreviewIssue(error);
           const issue =
@@ -57,9 +48,7 @@ export class InviteCard {
               : previewIssue === InvitePreviewIssue.Restricted
                 ? undefined
                 : previewIssue;
-          this.issue.set(issue);
-          this.failed.set(issue == null);
-          this.loading.set(false);
+          this.requested.set({ issue, failed: issue == null });
         },
       });
       onCleanup(() => subscription.unsubscribe());

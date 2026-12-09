@@ -1,6 +1,17 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Router } from '@angular/router';
-import { Component, computed, DestroyRef, ElementRef, inject, input, output, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  DestroyRef,
+  ElementRef,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+  type Signal,
+} from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import { IonBadge, IonIcon, IonSpinner } from '@ionic/angular';
@@ -11,7 +22,7 @@ import { showsForwardOrigin } from '../forwarding';
 import { MessageType, type MessageResponse, type MessagePreview as Quote } from '../../../generated/models';
 import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
-import { InviteCard } from '../invite-card/invite-card';
+import { InviteCard, type InviteCardResult } from '../invite-card/invite-card';
 import { mediaOverlay } from '../media-overlay';
 import { MessageAttachments, type MessageAttachmentSource } from '../message-attachments/message-attachments';
 import { MessageAuthor } from '../message-author/message-author';
@@ -57,6 +68,7 @@ export type MessageContent = MessageAttachmentSource &
 export interface MessageMenuSelection {
   messageId?: SnowflakeID;
   clientGeneratedId?: string;
+  inviteResult?: Signal<InviteCardResult>;
   element: HTMLElement;
   rect: DOMRect;
   point?: { x: number; y: number };
@@ -170,6 +182,8 @@ export class Message<T extends MessageContent = MessageResponse> {
   );
   readonly interactive = input(true);
   readonly contextMenu = input(false);
+  readonly inviteResult = input<InviteCardResult>();
+  private readonly inviteCard = viewChild(InviteCard);
   readonly outgoingId = input<string>();
   protected readonly canInteract = computed(
     () => this.interactive() && !this.preview() && !this.selecting() && this.message().id != null,
@@ -376,6 +390,7 @@ export class Message<T extends MessageContent = MessageResponse> {
     this.menu.emit({
       messageId: message.id,
       clientGeneratedId: this.outgoingId(),
+      inviteResult: this.inviteCard()?.state,
       element,
       rect: element.getBoundingClientRect(),
       point: event ? { x: event.clientX, y: event.clientY } : undefined,
