@@ -34,7 +34,13 @@ import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { preserveReactionOwnership } from '../messages/reaction-state';
 import { VoicePlayback } from '../messages/voice-player/voice-playback';
 import { Diagnostics } from '../pwa/diagnostics';
-import { acceptsConversationMessage, type ConversationContext, type MessageRange } from './conversation-window';
+import {
+  acceptsConversationMessage,
+  isUnreadMessage,
+  type ConversationContext,
+  type MessageAnchor,
+  type MessageRange,
+} from './conversation-window';
 import { RecentConversationWindows } from './recent-conversation-windows';
 export enum PageDirection {
   Older,
@@ -50,7 +56,9 @@ type MessagePageParams = Omit<MessagesListParams, 'chatId' | 'max' | 'threadId'>
 
 interface SyncWindow {
   around?: SnowflakeID;
-  latestAnchor?: () => SnowflakeID | undefined;
+  needsMessagesAfterAnchor?: boolean;
+  unreadAfter?: SnowflakeID;
+  scrolledTarget?: () => { around?: SnowflakeID; visibleThrough?: SnowflakeID; preferCentered?: boolean } | undefined;
   restore?: () => void;
 }
 
@@ -59,6 +67,7 @@ interface WindowRead {
   policyGeneration: number;
   viewport?: SyncWindow;
   received?: boolean;
+  staged?: MessageRange;
 }
 
 class InaccessibleMessagePage extends Error {}
@@ -178,6 +187,8 @@ export class ConversationStore {
     if (!page && !purge) return;
     const recovery = this.syncWindow();
     const pending = this.windowRead;
+    // An after page at a new baseline cannot validate the earlier staged rows.
+    if (pending) pending.staged = undefined;
     this.recoveringWindow.set(true);
     this.needsWindow = true;
     this.alignedGeneration = undefined;
@@ -229,7 +240,7 @@ export class ConversationStore {
     this.currentPage.set(undefined);
   }
 
-  retainRecent(anchor?: SnowflakeID, atBottom = false) {
+  retainRecent(anchor?: MessageAnchor, atBottom = false) {
     const scope = this.context;
     const range = this.page();
     if (!scope || !range || this.contextAccount !== this.session.user()?.uid) return;
@@ -279,12 +290,44 @@ export class ConversationStore {
     this.currentError.set(undefined);
   }
 
+  private viewportRequest(
+    page: MessageRange,
+    around: SnowflakeID | undefined,
+    viewport: SyncWindow | undefined,
+    newerCursor = page.newerCursor,
+  ): Pick<MessagePageParams, 'around' | 'after'> | undefined {
+    const target = viewport?.scrolledTarget?.();
+    if (!target) return undefined;
+    const anchor = target.around;
+    if (
+      anchor !== (around ?? undefined) &&
+      (anchor == null
+        ? newerCursor != null
+        : (page.olderCursor != null && anchor < page.olderCursor) ||
+          (newerCursor != null && (anchor > newerCursor || target.preferCentered)))
+    )
+      return { around: anchor };
+    if (page.newerCursor != null && target.visibleThrough != null && page.newerCursor < target.visibleThrough)
+      return { after: page.newerCursor };
+    return undefined;
+  }
+
   async open(
     around?: SnowflakeID,
     exact = false,
     hideMembershipMessages = this.hideMembershipMessages,
     viewport?: SyncWindow,
   ): Promise<boolean> {
+    const unreadAfter = viewport?.unreadAfter;
+    const uid = this.session.user()?.uid;
+    const needsUnreadPage = (page: MessageRange) =>
+      unreadAfter != null &&
+      page.newerCursor != null &&
+      !page.messages.some(
+        (message) =>
+          isUnreadMessage(this.applyPendingUpdate(message), unreadAfter, uid) &&
+          (!hideMembershipMessages || !isMembershipMessage(message)),
+      );
     this.retryReplacement = undefined;
     this.retryNewer = false;
     // Returning to the retained page's filter still needs a fresh read: arrivals
@@ -303,6 +346,7 @@ export class ConversationStore {
     this.isLoading.set(false);
     this.currentError.set(undefined);
     const provisional = this.provisional();
+    let retained: MessageRange | undefined;
     if (provisional) {
       if (filterChanged) {
         this.currentPage.set(undefined);
@@ -317,21 +361,30 @@ export class ConversationStore {
         }
         if (version !== this.version) return false;
         const page = this.page();
+        const lastId = page?.messages.at(-1)?.id;
         if (
           page &&
           !this.needsWindow &&
           this.hasSyncAlignment() &&
+          !needsUnreadPage(page) &&
           (around == null
             ? page.newerCursor == null
             : exact
               ? page.messages.some((message) => message.id === around && isVisibleMessage(message))
-              : page.messages.length > 0 && page.messages[0].id <= around && around <= page.messages.at(-1)!.id)
+              : lastId != null &&
+                page.messages[0].id <= around &&
+                around <= lastId &&
+                (!viewport?.needsMessagesAfterAnchor || around < lastId || page.newerCursor == null))
         ) {
-          this.alignedGeneration = this.sync.connectionGeneration;
-          this.needsResync = false;
-          this.recoveringWindow.set(false);
-          this.restoredRange.set(false);
-          return true;
+          if (!this.viewportRequest(page, around, viewport)) {
+            this.alignedGeneration = this.sync.connectionGeneration;
+            this.needsResync = false;
+            this.recoveringWindow.set(false);
+            this.restoredRange.set(false);
+            viewport?.restore?.();
+            return true;
+          }
+          retained = page;
         }
       }
       this.needsWindow = true;
@@ -345,6 +398,18 @@ export class ConversationStore {
     )
       return true;
     if (!this.needsResync && !this.needsWindow && !filterChanged && !around && this.atLatest()) return true;
+    const current = this.page();
+    const nextUnreadCursor =
+      unreadAfter != null &&
+      !this.needsWindow &&
+      !this.needsResync &&
+      !filterChanged &&
+      current?.newerCursor != null &&
+      unreadAfter <= current.newerCursor &&
+      (current.olderCursor == null || current.olderCursor <= unreadAfter) &&
+      needsUnreadPage(current)
+        ? current.newerCursor
+        : undefined;
     this.isLoading.set(true);
     this.needsResync = false;
     const windowRead: WindowRead = {
@@ -353,12 +418,28 @@ export class ConversationStore {
       policyGeneration: this.chatInfo.membershipPolicyRequestGeneration(),
     };
     this.windowRead = windowRead;
+    const user = this.session.user();
+    const readAfter = async (after: SnowflakeID) => {
+      windowRead.received = false;
+      const newer = await firstValueFrom(this.getMessages({ after }, user, windowRead));
+      if (version !== this.version) return newer;
+      const first = newer.messages[0];
+      // An after page only describes the newer edge. Older messages are still reachable.
+      if (first) return { ...newer, olderCursor: first.id };
+      // The empty page's checkpoint covers only messages after the cursor.
+      // Reload the surrounding rows before replacing the visible window.
+      windowRead.received = false;
+      return firstValueFrom(this.getMessages({ around: after }, user, windowRead));
+    };
     const sync = this.sync.active();
     const startedAt = performance.now();
     try {
       const mentionVersion = this.chatInfo.snapshot();
-      const user = this.session.user();
-      let page = await firstValueFrom(this.getMessages(around ? { around } : {}, user, windowRead));
+      let page =
+        retained ??
+        (nextUnreadCursor != null
+          ? await readAfter(nextUnreadCursor)
+          : await firstValueFrom(this.getMessages(around ? { around } : {}, user, windowRead)));
       if (version !== this.version) return false;
       // A reconnect can happen while the first response is in flight. Reconcile once before committing it.
       if (
@@ -377,6 +458,30 @@ export class ConversationStore {
               newerCursor: newer.newerCursor,
             }
           : newer;
+      }
+      while (page.newerCursor != null && needsUnreadPage(page)) {
+        page = await readAfter(page.newerCursor);
+        if (version !== this.version) return false;
+      }
+      for (;;) {
+        const request = this.viewportRequest(
+          page,
+          around,
+          windowRead.viewport,
+          (sync ? page : this.withLiveCursor(page)).newerCursor,
+        );
+        if (!request) break;
+        if (request.after == null) return this.open(request.around, false, hideMembershipMessages, windowRead.viewport);
+
+        // Keep displaying the old window until the replacement covers the visible rows.
+        windowRead.received = false;
+        windowRead.staged = page;
+        const newer = await firstValueFrom(this.getMessages(request, user, windowRead));
+        if (version !== this.version) return false;
+        const staged = windowRead.staged;
+        if (!staged) return this.open(around, exact, hideMembershipMessages, windowRead.viewport);
+        windowRead.staged = undefined;
+        page = { ...newer, olderCursor: staged.olderCursor, messages: mergeMessages(staged.messages, newer.messages) };
       }
       if (windowRead.policyGeneration !== this.chatInfo.membershipPolicyRequestGeneration())
         throw new ChatSettingsChanged();
@@ -402,17 +507,8 @@ export class ConversationStore {
         });
       }
       page = this.applyPendingUpdates(page, sync && !page.newerCursor, sync && !page.olderCursor);
-      const latestAnchor = windowRead.viewport?.latestAnchor?.();
-      if (
-        latestAnchor != null &&
-        latestAnchor !== around &&
-        ((page.olderCursor && latestAnchor < page.olderCursor) || (page.newerCursor && latestAnchor > page.newerCursor))
-      ) {
-        // Keep the existing window until a replacement covers the new reading position.
-        return this.open(latestAnchor, false, hideMembershipMessages, windowRead.viewport);
-      }
-      this.chatInfo.rememberMentions(page.messages, mentionVersion);
       const nextPage = sync ? page : this.withLiveCursor(page);
+      this.chatInfo.rememberMentions(page.messages, mentionVersion);
       this.playback.reconcileFileWindow(this.context!, nextPage, { checkMissing: true });
       // `around` also returns neighbours when the target has been deleted.
       const missing = exact && !page.messages.some((message) => message.id === around && isVisibleMessage(message));
@@ -438,7 +534,7 @@ export class ConversationStore {
           this.filtersMembershipMessages() &&
             (!(this.session.user()?.showMembershipMessages ?? true) ||
               this.chatInfo.membershipPolicy(this.context!.chatId)?.canView === false),
-          windowRead.viewport,
+          { ...windowRead.viewport, unreadAfter },
         );
       }
       if (version === this.version && error instanceof InaccessibleMessagePage) {
@@ -455,7 +551,8 @@ export class ConversationStore {
         void this.diagnostics.captureWorker();
         this.needsResync = true;
         if (windowRead.viewport?.restore)
-          this.retryReplacement = () => void this.open(around, exact, this.hideMembershipMessages, windowRead.viewport);
+          this.retryReplacement = () =>
+            void this.open(around, exact, this.hideMembershipMessages, { ...windowRead.viewport, unreadAfter });
         this.currentError.set(ConversationError.Open);
       }
       return false;
@@ -756,7 +853,11 @@ export class ConversationStore {
           .page(query, () => {
             // The range already saw all changes through the page's checkpoint.
             // The callback runs before resolution, not in a later promise turn.
-            if (windowRead) windowRead.received = true;
+            if (windowRead) {
+              windowRead.received = true;
+              const staged = windowRead.staged;
+              if (staged) windowRead.staged = this.applyPendingUpdates(staged, false, staged.olderCursor == null);
+            }
             this.clearPatches();
           })
           .pipe(

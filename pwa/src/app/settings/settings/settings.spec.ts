@@ -18,6 +18,8 @@ import { Presence } from '../../presence/presence';
 import { AppUpdates, UpdateCheckResult } from '../../pwa/app-updates';
 import { PushNotificationError, PushNotifications } from '../../pwa/push-notifications';
 import { SessionStore } from '../../session/session-store';
+import { ChatOpenPosition } from '../chat-open-position';
+import { ChatOpenPositionSettings } from '../chat-open-position-settings/chat-open-position-settings';
 import { ColorMode } from '../color-mode';
 import { FriendVerificationSettings } from '../friend-verification-settings/friend-verification-settings';
 import { GeneralSettings } from '../general-settings/general-settings';
@@ -383,18 +385,45 @@ describe('Settings', () => {
 
   it('switches and persists the color mode from general settings', async () => {
     await openPage('聊天设置');
-    expect(Array.from(page.querySelectorAll('ion-radio')).map((radio) => radio.value)).toEqual([
+    const group: HTMLIonRadioGroupElement = page.querySelector('ion-radio-group')!;
+    expect(Array.from(group.querySelectorAll('ion-radio')).map((radio) => radio.value)).toEqual([
       ColorMode.System,
       ColorMode.Light,
       ColorMode.Dark,
     ]);
-    const group: HTMLIonRadioGroupElement = page.querySelector('ion-radio-group')!;
     group.value = ColorMode.Dark;
     group.dispatchEvent(new CustomEvent('ionChange', { detail: { value: ColorMode.Dark } }));
     await fixture.whenStable();
     fixture.detectChanges();
     expect(TestBed.inject(Preferences).colorMode()).toBe(ColorMode.Dark);
     expect(localStorage.getItem('chahua.preferences.colorMode')).toBe('dark');
+  });
+
+  it('shows the chat opening position in general settings and changes it on its own page', async () => {
+    await openPage('聊天设置');
+    const row = 'ion-item[href="/settings/chat-open-position"]';
+    expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('上次阅读位置');
+    expect(page.querySelectorAll('ion-radio-group')).toHaveLength(1);
+
+    await nav.push(ChatOpenPositionSettings);
+    page = (await nav.getActive())!.element!;
+    await fixture.whenStable();
+    expect(page.querySelector('ion-title')!.textContent?.trim()).toBe('打开聊天时定位到');
+    const radios = page.querySelector('ion-radio-group')!;
+    expect(radios.value).toBe(ChatOpenPosition.LastReading);
+    expect(Array.from(radios.querySelectorAll('ion-radio'), (radio) => radio.textContent?.trim())).toEqual([
+      '上次阅读位置',
+      '未读位置',
+    ]);
+    radios.value = ChatOpenPosition.Unread;
+    radios.dispatchEvent(new CustomEvent('ionChange', { detail: { value: ChatOpenPosition.Unread } }));
+    expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'chatOpenPosition', null)).toBe(
+      ChatOpenPosition.Unread,
+    );
+
+    await back();
+    await fixture.whenStable();
+    expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('未读位置');
   });
 
   it('saves the question from the toolbar and closes only after success', async () => {

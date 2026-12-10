@@ -2304,6 +2304,136 @@ describe('ConversationStore with message sync', () => {
     peer.expectNone('messageSync.page');
   });
 
+  it.each([false, true])(
+    'restores the entire visible interval from aligned history (over budget: %s)',
+    async (large) => {
+      const rows = (start: number, end: number) =>
+        Array.from({ length: end - start + 1 }, (_, index) => wire(String(start + index)));
+      const initial = timeline.open();
+      page(await peer.expectAsync('messageSync.page'), rows(150, 199), { olderCursor: '150' });
+      await initial;
+      const older = timeline.load(PageDirection.Older);
+      page(await peer.expectAsync('messageSync.page', (params) => params['before'] === '150'), rows(100, 149));
+      await older;
+
+      const anchor = { messageId: encodeId('140'), offset: 40, visibleThrough: encodeId(large ? '191' : '171') };
+      timeline.retainRecent(anchor);
+      timeline.reset(testChat.id);
+      expect(timeline.takeRecent(false)?.anchor).toEqual(anchor);
+      const retained = timeline.items();
+      expect(retained).toHaveLength(50);
+      expect(decodeId(retained[0].id)).toBe(large ? '139' : '122');
+      expect(decodeId(retained.at(-1)!.id)).toBe(large ? '188' : '171');
+
+      const restore = vi.fn();
+      const reentry = timeline.open(anchor.messageId, false, false, {
+        scrolledTarget: () => ({ around: anchor.messageId, visibleThrough: anchor.visibleThrough }),
+        restore,
+      });
+      if (large) {
+        const newer = await peer.expectAsync('messageSync.page', (params) => params['after'] === '188');
+        expect(timeline.items()).toBe(retained);
+        expect(timeline.provisional()).toBe(true);
+        expect(restore).not.toHaveBeenCalled();
+        page(newer, rows(189, 199));
+      }
+      expect(await reentry).toBe(true);
+      expect(timeline.provisional()).toBe(false);
+      expect(timeline.items().some(({ id }) => id === anchor.visibleThrough)).toBe(true);
+      if (!large) expect(timeline.items()).toBe(retained);
+      expect(restore).toHaveBeenCalledOnce();
+      peer.expectNone('messageSync.page');
+    },
+  );
+
+  it('fetches unread history when an aligned cached range ends at the read cursor', async () => {
+    const opened = timeline.open(encodeId('10'));
+    page(await peer.expectAsync('messageSync.page'), [wire('10'), wire('20')], { newerCursor: '20' });
+    await opened;
+    timeline.retainRecent({ messageId: encodeId('10') });
+    timeline.reset(testChat.id);
+    expect(timeline.takeRecent(false)).toBeDefined();
+
+    const unread = timeline.open(encodeId('20'), false, false, { needsMessagesAfterAnchor: true });
+    const replacement = await peer.expectAsync('messageSync.page', (params) => params['around'] === '20');
+    expect(timeline.provisional()).toBe(true);
+    expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10', '20']);
+    page(replacement, [wire('10'), wire('20'), wire('30')]);
+    expect(await unread).toBe(true);
+    expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10', '20', '30']);
+    expect(timeline.provisional()).toBe(false);
+  });
+
+  it.each(['success', 'failure', 'switch'] as const)(
+    'preserves synchronized edits after unread paging returns an empty page (%s)',
+    async (outcome) => {
+      const opened = timeline.open(encodeId('20'));
+      page(await peer.expectAsync('messageSync.page'), [wire('10'), wire('20')], { newerCursor: '20' });
+      await opened;
+      const unreadAfter = encodeId('20');
+      const unread = timeline.open(unreadAfter, false, false, { unreadAfter });
+      const next = await peer.expectAsync('messageSync.page', (params) => params['after'] === '20');
+      const editedText = '已更新的消息';
+      batch('edited-during-unread-lookup', [upsert('10', editedText), { kind: 'delete', messageId: '21' }]);
+      expect(timeline.items()[0]?.message).toBe(editedText);
+      page(next, []);
+
+      if (outcome === 'switch') {
+        timeline.reset(encodeId('321'));
+        expect(await unread).toBe(false);
+        expect(timeline.page()).toBeUndefined();
+        peer.expectNone('messageSync.page');
+        return;
+      }
+
+      const replacement = await peer.expectAsync('messageSync.page', (params) => params['around'] === '20');
+      expect(timeline.items()[0]?.message).toBe(editedText);
+      if (outcome === 'failure') {
+        replacement.error(RpcErrorCode.Unavailable);
+        expect(await unread).toBe(false);
+        expect(timeline.error()).toBe(ConversationError.Open);
+        expect(timeline.items()[0]?.message).toBe(editedText);
+        return;
+      }
+
+      page(replacement, [{ ...wire('10'), message: editedText, isEdited: true }, wire('20')]);
+      const finalText = '补读回包后的编辑';
+      batch('edited-after-replacement', [upsert('10', finalText)]);
+      expect(await unread).toBe(true);
+      expect(timeline.items()[0]?.message).toBe(finalText);
+      expect(timeline.atLatest()).toBe(true);
+    },
+  );
+
+  it('keeps the current window when a later page of the unread lookup fails', async () => {
+    const opened = timeline.open(encodeId('10'));
+    page(await peer.expectAsync('messageSync.page'), [wire('10')], { newerCursor: '10' });
+    await opened;
+    const options = { unreadAfter: encodeId('20') };
+    const unread = timeline.open(options.unreadAfter, false, false, options);
+    const recalled = { ...wire('21'), message: null, isDeleted: true, threadInfo: { replyCount: 1 } };
+    page(await peer.expectAsync('messageSync.page', (params) => params['around'] === '20'), [recalled], {
+      newerCursor: '21',
+    });
+    const newer = await peer.expectAsync('messageSync.page', (params) => params['after'] === '21');
+    expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10']);
+    newer.error(RpcErrorCode.Unavailable);
+    expect(await unread).toBe(false);
+    expect(timeline.error()).toBe(ConversationError.Open);
+    expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10']);
+
+    const retry = timeline.open(options.unreadAfter, false, false, options);
+    page(await peer.expectAsync('messageSync.page', (params) => params['around'] === '20'), [recalled], {
+      newerCursor: '21',
+    });
+    page(await peer.expectAsync('messageSync.page', (params) => params['after'] === '21'), [
+      { ...wire('22'), sender: { ...wireMessage.sender, uid: testUser.uid + 1 } },
+    ]);
+    expect(await retry).toBe(true);
+    expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['22']);
+    expect(timeline.page()?.olderCursor).toBe(encodeId('22'));
+  });
+
   it.each([false, true])('holds an expired inactive range during one replacement (revoked: %s)', async (revoked) => {
     const opened = timeline.open();
     page(await peer.expectAsync('messageSync.page'), [wire('10')]);
@@ -2379,7 +2509,11 @@ describe('ConversationStore with message sync', () => {
     const anchor = encodeId('20');
     const restore = vi.fn();
     let latestAnchor: SnowflakeID | undefined;
-    timeline.setSyncWindow(() => ({ around: anchor, latestAnchor: () => latestAnchor, restore }));
+    timeline.setSyncWindow(() => ({
+      around: anchor,
+      scrolledTarget: () => (latestAnchor != null ? { around: latestAnchor } : undefined),
+      restore,
+    }));
 
     const initial = timeline.open(anchor);
     page(await peer.expectAsync('messageSync.page'), [wire('10'), wire('20'), wire('55')]);
@@ -2398,6 +2532,46 @@ describe('ConversationStore with message sync', () => {
 
     await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce());
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['50', '55', '60']);
+    peer.expectNone('messageSync.page');
+  });
+
+  it.each([false, true])('reconciles staged viewport rows across a sync checkpoint (reset: %s)', async (expired) => {
+    const anchor = encodeId('20');
+    const visibleThrough = encodeId(expired ? '50' : '40');
+    const restore = vi.fn();
+    const viewport = { around: anchor, scrolledTarget: () => ({ around: anchor, visibleThrough }), restore };
+    timeline.setSyncWindow(() => viewport);
+    const initial = timeline.open(anchor);
+    page(await peer.expectAsync('messageSync.page'), [wire('10'), wire('20')]);
+    await initial;
+    const retained = timeline.page();
+
+    const opening = timeline.open(anchor, false, false, viewport);
+    page(
+      await peer.expectAsync('messageSync.page', (params) => params['around'] === '20'),
+      [wire('10'), wire('20'), wire('30')],
+      { olderCursor: '10', newerCursor: '30' },
+    );
+    const newer = await peer.expectAsync('messageSync.page', (params) => params['after'] === '30');
+    expect(timeline.page()).toBe(retained);
+    expect(restore).not.toHaveBeenCalled();
+    if (expired) {
+      reset('new-baseline', 'expired');
+      page(newer, [wire('40')]);
+      const restarted = await peer.expectAsync('messageSync.page', (params) => params['around'] === '20');
+      expect(timeline.page()).toBe(retained);
+      page(restarted, [wire('10'), wire('20'), { ...wire('30'), message: 'new text' }, wire('40')], {
+        olderCursor: '10',
+      });
+    } else {
+      batch('after-edit', [upsert('30', 'new text', false)]);
+      page(newer, [wire('40')]);
+    }
+    expect(await opening).toBe(true);
+    expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10', '20', '30', '40']);
+    expect(timeline.items()[2].message).toBe('new text');
+    expect(timeline.page()?.olderCursor).toBe(encodeId('10'));
+    expect(restore).toHaveBeenCalledOnce();
     peer.expectNone('messageSync.page');
   });
 

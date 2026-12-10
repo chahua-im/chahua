@@ -9,14 +9,19 @@ import { mergeMessageArrivals, patchItems } from '../messages/message-merge';
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { isMembershipMessage } from '../messages/system-message';
 import { SessionStore } from '../session/session-store';
-import { acceptsConversationMessage, type ConversationContext, type MessageRange } from './conversation-window';
+import {
+  acceptsConversationMessage,
+  type ConversationContext,
+  type MessageAnchor,
+  type MessageRange,
+} from './conversation-window';
 
 const MAX_WINDOWS = 8;
 const MAX_MESSAGES = 50;
 
 export interface RecentConversationWindow {
   range: MessageRange;
-  anchor?: SnowflakeID;
+  anchor?: MessageAnchor;
   atBottom: boolean;
   hideMembershipMessages: boolean;
   /** An earlier generation can still be restored by continuous replay. */
@@ -39,8 +44,15 @@ function trim(window: RecentConversationWindow): RecentConversationWindow {
   if (excess <= 0) return window;
   let start = excess;
   if (!atBottom) {
-    const index = anchor != null ? messages.findIndex(({ id }) => id >= anchor) : Math.floor(messages.length / 2);
-    if (index >= 0) start = Math.max(0, Math.min(excess, index - MAX_MESSAGES / 2));
+    const index = anchor ? messages.findIndex(({ id }) => id >= anchor.messageId) : Math.floor(messages.length / 2);
+    if (index >= 0) {
+      const visibleThrough = anchor?.visibleThrough;
+      const afterVisible = visibleThrough == null ? index + 1 : messages.findIndex(({ id }) => id > visibleThrough);
+      const firstThatFits = (afterVisible < 0 ? messages.length : afterVisible) - MAX_MESSAGES;
+      // If the viewport needs paging anyway, keep the row that determines the anchor's grouping.
+      const lastStart = firstThatFits > index ? index - 1 : index;
+      start = Math.max(0, Math.min(excess, lastStart, Math.max(index - MAX_MESSAGES / 2, firstThatFits)));
+    }
   }
   const end = start + MAX_MESSAGES;
   return {

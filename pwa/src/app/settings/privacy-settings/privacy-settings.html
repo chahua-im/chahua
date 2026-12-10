@@ -16,7 +16,7 @@
       [detail]="true"
       [routerLink]="blocks.error() ? null : '/settings/blocked-users'"
       (click)="blocks.error() && blocks.reload()">
-      <ion-label class="privacy-row ion-text-wrap">
+      <ion-label class="settings-value-row ion-text-wrap">
         <span>{{ 'settings.privacy.blockedUsers' | transloco }}</span>
         @if (blocks.hasValue()) {
           <ion-note>{{ blocks.value().blocks.length || ('settings.privacy.none' | transloco) }}</ion-note>
@@ -32,7 +32,7 @@
       [detail]="true"
       [routerLink]="verification.error() ? null : '/settings/friend-verification'"
       (click)="verification.error() && verification.reload()">
-      <ion-label class="privacy-row ion-text-wrap">
+      <ion-label class="settings-value-row ion-text-wrap">
         <span>{{ 'settings.privacy.friendVerification' | transloco }}</span>
         @if (verification.hasValue()) {
           <ion-note class="ion-text-wrap">
@@ -63,7 +63,7 @@
       [detail]="true"
       [routerLink]="presence.error() ? null : '/settings/presence'"
       (click)="presence.error() && presence.reload()">
-      <ion-label class="privacy-row ion-text-wrap">
+      <ion-label class="settings-value-row ion-text-wrap">
         <span>{{ 'settings.privacy.presence' | transloco }}</span>
         @if (presence.hasValue()) {
           <ion-note class="ion-text-wrap">
@@ -95,7 +95,7 @@
       [routerLink]="readReceipts.error() ? null : '/settings/read-receipts'"
       (click)="readReceipts.error() && readReceipts.reload()"
       lines="none">
-      <ion-label class="privacy-row ion-text-wrap">
+      <ion-label class="settings-value-row ion-text-wrap">
         <span>{{ 'settings.menu.readReceipts' | transloco }}</span>
         @if (readReceipts.hasValue()) {
           <ion-note class="ion-text-wrap">

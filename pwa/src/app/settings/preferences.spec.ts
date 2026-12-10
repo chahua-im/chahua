@@ -3,6 +3,7 @@ import { AccountStorage } from '../storage/account-storage';
 import { TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { ChatFontSize } from './chat-font-size';
+import { ChatOpenPosition } from './chat-open-position';
 import { ColorMode } from './color-mode';
 import { SessionStore } from '../session/session-store';
 import { testUser } from '../api/testing';
@@ -67,9 +68,11 @@ describe('Preferences', () => {
 
   it('persists display settings and restores them in a fresh service', async () => {
     const preferences = TestBed.inject(Preferences);
+    expect(preferences.chatOpenPosition()).toBe(ChatOpenPosition.LastReading);
     preferences.setShowThreadsInMessages(false);
     preferences.setShowAllAvatars(true);
     preferences.setShowDmDetails(false);
+    preferences.setChatOpenPosition(ChatOpenPosition.Unread);
     expect(preferences.showThreadsInMessages()).toBe(false);
     expect(preferences.showAllAvatars()).toBe(true);
     expect(preferences.showDmDetails()).toBe(false);
@@ -77,6 +80,7 @@ describe('Preferences', () => {
     TestBed.resetTestingModule();
     await TestBed.inject(AccountStorage).activate(1);
     const restored = TestBed.inject(Preferences);
+    expect(restored.chatOpenPosition()).toBe(ChatOpenPosition.Unread);
     expect(restored.showThreadsInMessages()).toBe(false);
     expect(restored.showAllAvatars()).toBe(true);
     expect(restored.showDmDetails()).toBe(false);

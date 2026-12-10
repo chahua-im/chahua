@@ -2,6 +2,7 @@ import { readChatFontSize, ChatFontSize } from './chat-font-size';
 import { computed, inject, Service, signal } from '@angular/core';
 import { SessionStore } from '../session/session-store';
 import { AccountStorage, AccountStore } from '../storage/account-storage';
+import { ChatOpenPosition } from './chat-open-position';
 import { ColorMode, isColorMode } from './color-mode';
 import { type AppLocale, isAppLocale } from './locale';
 
@@ -53,6 +54,11 @@ export class Preferences {
   readonly showThreadsInMessages = computed(() => this.storage.read(AccountStore.Preferences, THREADS_KEY, true));
   readonly showAllAvatars = computed(() => this.storage.read(AccountStore.Preferences, AVATARS_KEY, false));
   readonly showDmDetails = computed(() => this.storage.read(AccountStore.Preferences, DM_DETAILS_KEY, true));
+  readonly chatOpenPosition = computed(() =>
+    this.storage.read(AccountStore.Preferences, 'chatOpenPosition', null) === ChatOpenPosition.Unread
+      ? ChatOpenPosition.Unread
+      : ChatOpenPosition.LastReading,
+  );
   readonly showMembershipMessages = computed(() => this.session.user()?.showMembershipMessages ?? true);
   readonly showUnreadMessageCount = computed(() => this.session.user()?.showUnreadMessageCount ?? false);
   readonly colorMode = this.mode.asReadonly();
@@ -73,6 +79,10 @@ export class Preferences {
 
   setShowDmDetails(value: boolean) {
     this.storage.set(AccountStore.Preferences, DM_DETAILS_KEY, value);
+  }
+
+  setChatOpenPosition(value: ChatOpenPosition) {
+    this.storage.set(AccountStore.Preferences, 'chatOpenPosition', value);
   }
 
   setShowMembershipMessages(value: boolean) {
