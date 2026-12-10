@@ -1,4 +1,4 @@
-import { AttachmentState } from '../../../generated/models';
+import { AttachmentState, ServerWsMessageType } from '../../../generated/models';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -7,12 +7,15 @@ import { vi } from 'vitest';
 import { AlertController, IonModal, type AlertButton, type AlertOptions } from '@ionic/angular';
 import type { AttachmentResponse, MessageResponse } from '../../../generated/models';
 import { AttachmentUploadPurpose, MessageType } from '../../../generated/models';
+import { Connection } from '../../api/connection';
 import { encodeId } from '../../api/snowflake-id';
 import { testMessage } from '../../api/testing';
+import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { type AttachmentUpload, UploadStatus } from '../upload';
 import { UploadErrorCode, UploadStage } from '../upload-error';
 import { VoicePlayer } from '../voice-player/voice-player';
 import { VoicePlayback } from '../voice-player/voice-playback';
+import { VoiceBar } from '../voice-player/voice-bar';
 import { MediaKind } from './media-kind';
 import { MessageAttachments, type MessageAttachmentSource } from './message-attachments';
 
@@ -101,6 +104,9 @@ describe('MessageAttachments', () => {
   });
   async function render(message: Partial<MessageResponse> | Partial<MessageAttachmentSource>) {
     await TestBed.configureTestingModule({ imports: [MessageAttachments] }).compileComponents();
+    return mount(message);
+  }
+  function mount(message: Partial<MessageResponse> | Partial<MessageAttachmentSource>) {
     const fixture = TestBed.createComponent(MessageAttachments);
     fixture.componentRef.setInput('message', { ...testMessage, ...message });
     fixture.detectChanges();
@@ -570,7 +576,7 @@ describe('MessageAttachments', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('plays audio files on click, pauses other audio and keeps the original download', async () => {
+  function mockFileAudio() {
     const createAudio = vi.fn(function () {
       return document.createElement('audio');
     });
@@ -583,6 +589,12 @@ describe('MessageAttachments', () => {
       this.dispatchEvent(new Event('pause'));
     });
     vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    return { createAudio, play, pause };
+  }
+
+  it('plays audio files on click, pauses other audio and keeps the original download', async () => {
+    const { createAudio, play, pause } = mockFileAudio();
+    play.mockResolvedValueOnce(undefined);
     const voice = document.createElement('audio');
     const attachment = { ...image, url: '/audio.mp3', kind: 'audio/mpeg', fileName: 'audio.mp3' };
     const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
@@ -592,8 +604,12 @@ describe('MessageAttachments', () => {
     expect(element.querySelector('app-voice-player')).toBeNull();
 
     const button = element.querySelector<HTMLElement>('app-file-audio ion-button')!;
+    expect(button.querySelector('ion-icon[slot="icon-only"]')).not.toBeNull();
     button.click();
+    fixture.detectChanges();
+    expect(button.querySelector('ion-spinner[slot="icon-only"]')).not.toBeNull();
     const audio = play.mock.contexts[0] as HTMLAudioElement;
+    audio.dispatchEvent(new Event('playing'));
     expect(audio.getAttribute('src')).toBe(attachment.url);
     expect(pause.mock.contexts).toContain(voice);
     vi.spyOn(audio, 'duration', 'get').mockReturnValue(90);
@@ -606,7 +622,101 @@ describe('MessageAttachments', () => {
     expect(element.querySelector<HTMLAnchorElement>('.file-download')?.download).toBe(attachment.fileName);
     button.click();
     expect(pause.mock.contexts.at(-1)).toBe(audio);
+    TestBed.inject(VoicePlayback).active()?.dismiss();
     fixture.destroy();
+  });
+
+  it.each([false, true])('releases unavailable file audio (already left: %s)', async (left) => {
+    const { play, pause } = mockFileAudio();
+    const attachment = { ...image, url: '/audio.mp3', kind: 'audio/mpeg', fileName: 'audio.mp3' };
+    const message = { ...testMessage, messageType: MessageType.file, attachments: [attachment] };
+    let fixture = await render(message);
+    fixture.nativeElement.querySelector('app-file-audio ion-button').click();
+    const audio = play.mock.contexts[0] as HTMLAudioElement;
+    const unavailable = { ...message, attachments: [{ ...attachment, state: AttachmentState.unavailable }] };
+    if (left) {
+      fixture.destroy();
+      expect(pause).not.toHaveBeenCalled();
+      fixture = mount(unavailable);
+    } else {
+      fixture.componentRef.setInput('message', unavailable);
+      fixture.detectChanges();
+    }
+    expect(fixture.nativeElement.querySelector('app-file-audio')).toBeNull();
+    expect(pause.mock.contexts).toContain(audio);
+    expect(audio.getAttribute('src')).toBeNull();
+    expect(TestBed.inject(VoicePlayback).active()).toBeUndefined();
+  });
+
+  it('releases a recalled audio file after leaving the chat', async () => {
+    const { play, pause } = mockFileAudio();
+    const attachment = { ...image, url: '/audio.mp3', kind: 'audio/mpeg', fileName: 'audio.mp3' };
+    const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
+    fixture.nativeElement.querySelector('app-file-audio ion-button').click();
+    const audio = play.mock.contexts[0] as HTMLAudioElement;
+    fixture.destroy();
+
+    const connection = TestBed.inject(Connection);
+    connection.acceptChange({
+      type: ServerWsMessageType.messageDeleted,
+      payload: { ...testMessage, id: encodeId('100') },
+    });
+    expect(pause).not.toHaveBeenCalled();
+    connection.acceptChange({ type: ServerWsMessageType.messageDeleted, payload: testMessage });
+    expect(pause.mock.contexts).toContain(audio);
+    expect(audio.getAttribute('src')).toBeNull();
+    expect(TestBed.inject(VoicePlayback).active()).toBeUndefined();
+  });
+
+  it('docks an audio attachment, locates its thread and keeps the same playback across remounts', async () => {
+    const { createAudio, play, pause } = mockFileAudio();
+    const attachment = { ...image, url: '/audio.mp3', kind: 'audio/mpeg', fileName: 'audio.mp3' };
+    const message = { messageType: MessageType.file, attachments: [attachment], replyRootId: encodeId('100') };
+    const fixture = await render(message);
+    const barFixture = TestBed.createComponent(VoiceBar);
+    const playback = TestBed.inject(VoicePlayback);
+    const open = vi.spyOn(TestBed.inject(ConversationNavigation), 'open').mockResolvedValue(true);
+    barFixture.detectChanges();
+    expect(barFixture.nativeElement.querySelector('.voice-bar')).toBeNull();
+
+    fixture.nativeElement.querySelector('app-file-audio ion-button').click();
+    const audio = play.mock.contexts[0] as HTMLAudioElement;
+    vi.spyOn(audio, 'duration', 'get').mockReturnValue(90);
+    audio.dispatchEvent(new Event('durationchange'));
+    audio.currentTime = 15;
+    audio.dispatchEvent(new Event('timeupdate'));
+    barFixture.detectChanges();
+    const bar: HTMLElement = barFixture.nativeElement.querySelector('.voice-bar');
+    expect(bar.querySelector('.voice-name')?.textContent).toBe(attachment.fileName);
+    expect(bar.querySelector('.voice-time')?.textContent).toBe('00:15');
+    bar.querySelector<HTMLButtonElement>('.voice-label')!.click();
+    expect(open).toHaveBeenCalledWith(testMessage.chatId, message.replyRootId, testMessage.id);
+    bar.querySelector<HTMLButtonElement>('.voice-speed')!.click();
+    expect(audio.playbackRate).toBe(1.5);
+
+    fixture.destroy();
+    expect(pause).not.toHaveBeenCalled();
+    const adopted = playback.active();
+    const copy = mount({ ...message, id: encodeId('101') });
+    expect(playback.active()).toBe(adopted);
+    expect(copy.nativeElement.querySelector('progress').value).toBe(0);
+    copy.destroy();
+    barFixture.detectChanges();
+    expect(barFixture.nativeElement.querySelector('.voice-bar')).toBe(bar);
+    const toggle = bar.querySelector<HTMLButtonElement>('.voice-button')!;
+    toggle.click();
+    expect(playback.active()?.playing()).toBe(false);
+    toggle.click();
+    expect(play.mock.contexts.at(-1)).toBe(audio);
+
+    const returned = mount(message);
+    expect(createAudio).toHaveBeenCalledOnce();
+    expect(returned.nativeElement.querySelector('progress').value).toBe(15);
+    expect(playback.active()?.playing()).toBe(true);
+    audio.dispatchEvent(new Event('ended'));
+    barFixture.detectChanges();
+    expect(barFixture.nativeElement.querySelector('.voice-bar')).toBeNull();
+    returned.destroy();
   });
 
   it('opens a plain text file by itself and keeps the original download', async () => {
@@ -626,32 +736,64 @@ describe('MessageAttachments', () => {
     expect(download.download).toBe(attachment.fileName);
   });
 
-  it('opens a PDF as a browser document and keeps downloads on the original address', async () => {
+  function mockPdfTab() {
+    const tab = {
+      closed: false,
+      document: document.implementation.createHTMLDocument(),
+      location: { replace: vi.fn() },
+      close: vi.fn(),
+    };
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+    return { tab, open };
+  }
+
+  it.each([
+    { source: 'attachment size', size: 16, length: 14, encoding: 'gzip', halfway: '50%', complete: '100%' },
+    { source: 'response length', size: 0, length: 16, halfway: '50%', complete: '100%' },
+    { source: 'unknown size', size: 0, halfway: '', complete: '' },
+    { source: 'encoded response', size: 0, length: 14, encoding: 'gzip', halfway: '', complete: '' },
+    { source: 'mismatched length', size: 0, length: 10, halfway: '80%', complete: '' },
+  ])('shows PDF progress in the new tab and opens the same tab ($source)', async (test) => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
-      const tab = {
-        closed: false,
-        document: document.implementation.createHTMLDocument(),
-        location: { replace: vi.fn() },
-        close: vi.fn(),
-      };
-      const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
-      const fetch = vi.fn().mockResolvedValue(
-        new Response('%PDF-1.4\n', {
-          headers: { 'Content-Disposition': 'attachment' },
-        }),
-      );
+      const { tab, open } = mockPdfTab();
+      const encoder = new TextEncoder();
+      let body!: ReadableStreamDefaultController<Uint8Array>;
+      const stream = new ReadableStream<Uint8Array>({ start: (controller) => (body = controller) });
+      const headers = new Headers({ 'Content-Disposition': 'attachment' });
+      if (test.length != null) headers.set('Content-Length', String(test.length));
+      if (test.encoding) headers.set('Content-Encoding', test.encoding);
+      const fetch = vi.fn().mockResolvedValue(new Response(stream, { headers }));
       vi.stubGlobal('fetch', fetch);
       const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf');
       const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-      const attachment = { ...image, url: '/document.pdf', kind: 'application/pdf', fileName: 'document.pdf' };
+      const attachment = {
+        ...image,
+        url: '/document.pdf',
+        kind: 'application/pdf',
+        fileName: 'document.pdf',
+        size: test.size,
+      };
       const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
       const element: HTMLElement = fixture.nativeElement;
       expect(fetch).not.toHaveBeenCalled();
       element.querySelector<HTMLAnchorElement>('.file-open')!.click();
       expect(open).toHaveBeenCalledWith('', '_blank');
+      const progress = tab.document.querySelector('progress')!;
+      const percentage = tab.document.querySelector('span')!;
+      expect(progress).not.toBeNull();
+      expect(progress.hasAttribute('value')).toBe(false);
+      body.enqueue(encoder.encode('%PDF-1.4'));
+      await vi.waitFor(() => expect(percentage.textContent).toBe(test.halfway));
+      expect(progress.hasAttribute('value')).toBe(!!test.halfway);
+      expect(tab.location.replace).not.toHaveBeenCalled();
+      body.enqueue(encoder.encode('\n%%EOF\n\n'));
+      body.close();
       await vi.waitFor(() => expect(tab.location.replace).toHaveBeenCalledWith('blob:pdf'));
+      expect(percentage.textContent).toBe(test.complete);
+      expect(progress.hasAttribute('value')).toBe(!!test.complete);
       expect(fetch).toHaveBeenCalledWith(attachment.url, expect.objectContaining({ credentials: 'omit' }));
+      expect(fetch).toHaveBeenCalledOnce();
       expect(createUrl.mock.calls[0][0]).toMatchObject({ type: 'application/pdf' });
       const download = element.querySelector<HTMLAnchorElement>('.file-download')!;
       expect(download.getAttribute('href')).toBe(attachment.url);
@@ -659,6 +801,40 @@ describe('MessageAttachments', () => {
       tab.closed = true;
       vi.advanceTimersByTime(1000);
       expect(revokeUrl).toHaveBeenCalledWith('blob:pdf');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('aborts a streamed PDF download when its tab closes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { tab } = mockPdfTab();
+      const fetch = vi.fn(async (_url: string, { signal }: RequestInit) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('%PDF-1.4'));
+            signal!.addEventListener('abort', () => controller.error(signal!.reason), { once: true });
+          },
+        });
+        return new Response(body);
+      });
+      vi.stubGlobal('fetch', fetch);
+      const attachment = {
+        ...image,
+        url: '/document.pdf',
+        kind: 'application/pdf',
+        fileName: 'document.pdf',
+        size: 16,
+      };
+      const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
+      fixture.nativeElement.querySelector('.file-open').click();
+      await vi.waitFor(() => expect(tab.document.querySelector('progress')?.value).toBe(50));
+      tab.closed = true;
+      vi.advanceTimersByTime(1000);
+      expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+      await vi.waitFor(() => expect(tab.close).toHaveBeenCalled());
+      expect(tab.location.replace).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

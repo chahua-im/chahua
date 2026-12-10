@@ -26,12 +26,7 @@ import { StartChat } from '../chats/start-chat/start-chat';
 import { ChatListStore } from '../chats/chat-list-store';
 import { ConversationPage } from '../conversations/conversation/conversation.page';
 import { ModalButton } from '../ui/modal-button';
-import {
-  MediaViewer,
-  type DraftMediaSelection,
-  type StickerPreviewSelection,
-  type ViewerMedia,
-} from '../messages/media-viewer/media-viewer';
+import { MediaViewer, type DraftMediaSelection, type ViewerMedia } from '../messages/media-viewer/media-viewer';
 import { StickerPicker } from '../messages/sticker-picker/sticker-picker';
 import { panelComponents } from '../panel-routes';
 import { matchPanel, PanelContent, panelInputs } from './panel-definitions';
@@ -216,17 +211,15 @@ export class PanelPage {
       } else if (definition.content === PanelContent.Media) {
         const history = (this.loadedMediaState = this.panels.state());
         const state = history as {
-          media?: ViewerMedia[] | DraftMediaSelection | StickerPreviewSelection;
+          media?: ViewerMedia[] | DraftMediaSelection;
           initial?: number;
         };
         if (state.media && !Array.isArray(state.media)) {
           const source = this.source();
           const selection = state.media;
           const preview =
-            source instanceof ConversationPage
-              ? 'stickerId' in selection
-                ? source.stickerPreview(selection)
-                : source.draftAttachmentPreview(selection.draftAttachmentId)
+            source instanceof ConversationPage && 'draftAttachmentId' in selection
+              ? source.draftAttachmentPreview(selection.draftAttachmentId)
               : undefined;
           this.sourcePreviewAvailable.set(
             preview ? () => this.source() === source && preview.available() : () => false,
@@ -234,11 +227,6 @@ export class PanelPage {
           if (!preview) return;
           props['media'] = preview.media;
           props['initial'] = preview.initial;
-          if ('send' in preview) {
-            props['sendSticker'] = () => {
-              if (this.active() && this.panels.state() === history && !this.sourcePreviewLost()) preview.send();
-            };
-          }
         } else {
           if (!state.media?.length) {
             this.content.set(undefined);
@@ -246,6 +234,19 @@ export class PanelPage {
           }
           props['media'] = state.media;
           props['initial'] = state.initial ?? 0;
+        }
+      } else if (
+        component === StickerPicker &&
+        params['stickerId'] &&
+        this.panels.state()?.['stickerPreviewPath'] === this.path()
+      ) {
+        const source = this.source();
+        if (source instanceof ConversationPage) {
+          const preview = source.stickerPreview(
+            encodeId(params['stickerId']),
+            params['packId'] ? encodeId(params['packId']) : undefined,
+          );
+          if (preview) props['initialPreview'] = preview;
         }
       }
       if (component === ChatDetails) props['view'] ??= DetailView.Info;

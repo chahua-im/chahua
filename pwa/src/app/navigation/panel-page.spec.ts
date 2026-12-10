@@ -199,36 +199,29 @@ describe('Panel preloading', () => {
     back.mockRestore();
   });
 
-  it('sends a sticker only from the active preview and closes it after sending', () => {
+  it.each([
+    ['/sticker/405', undefined],
+    ['/stickers/406/sticker/405', encodeId('406')],
+  ])('opens %s in the sticker details with the source picker preview', (path, packId) => {
     const panels = TestBed.inject(PanelNavigation);
-    const back = vi.spyOn(panels, 'back').mockResolvedValue(true);
-    const selection = { stickerId: encodeId('405'), packId: encodeId('406') };
-    const available = signal(true);
-    const media = [{ url: '/sticker.webp', kind: MediaKind.Image }];
-    const send = vi.fn(() => available.set(false));
+    const stickerId = encodeId('405');
+    const initialPreview = { sticker: { id: stickerId }, recordUsage: vi.fn() };
     const source = Object.assign(Object.create(ConversationPage.prototype), {
-      stickerPreview: vi.fn(() => ({ media, initial: 0, available, send })),
+      stickerPreview: vi.fn(() => initialPreview),
+      id: signal(encodeId('409')),
+      threadId: signal(undefined),
+      canSendSticker: signal(false),
     });
-    panels.state.set({ media: selection });
+    panels.state.set({ stickerPreviewPath: path });
     const fixture = TestBed.createComponent(PanelPage);
     fixture.componentRef.setInput('source', source);
-    fixture.componentRef.setInput('path', '/media');
+    fixture.componentRef.setInput('path', path);
     fixture.detectChanges();
-    expect(source.stickerPreview).toHaveBeenCalledExactlyOnceWith(selection);
-    const props = fixture.componentInstance['inputs']();
-    expect(props['media']).toEqual(media);
-    const sendSticker = props['sendSticker'] as () => void;
-    fixture.componentRef.setInput('active', false);
-    fixture.detectChanges();
-    sendSticker();
-    expect(send).not.toHaveBeenCalled();
-    fixture.componentRef.setInput('active', true);
-    fixture.detectChanges();
-    sendSticker();
-    sendSticker();
-    fixture.detectChanges();
-    expect(send).toHaveBeenCalledOnce();
-    expect(back).toHaveBeenCalledOnce();
+    expect(source.stickerPreview).toHaveBeenCalledExactlyOnceWith(stickerId, packId);
+    expect(fixture.componentInstance['content']()).toEqual({
+      component: StickerPicker,
+      props: { selectable: false, stickerId, ...(packId ? { packId } : {}), initialPreview },
+    });
   });
 
   it.each(['/sticker/405', '/stickers/405'])('binds %s sending to the active conversation and topic', (path) => {

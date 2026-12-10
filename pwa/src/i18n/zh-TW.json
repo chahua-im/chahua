@@ -788,6 +788,7 @@
     "optionalName": "名稱（選填）",
     "loadFailed": "貼紙載入失敗",
     "empty": "尚無貼紙",
+    "noVisiblePacks": "暫無可查看的貼紙包",
     "add": "新增貼紙",
     "added": "貼紙已新增",
     "addFailed": "新增貼紙失敗",

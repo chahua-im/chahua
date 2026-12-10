@@ -27,13 +27,17 @@
   </ion-header>
   <ion-content appScrollbars>
     @let sticker = chosen();
-    @if (details && (sticker || (!pack() && !error()))) {
+    @if (details && (sticker || (pack() && chosenId() != null) || (!pack() && !error()))) {
       <div class="sticker-hero">
         <div class="sticker-hero-media">
           @if (sticker) {
             @for (item of [sticker]; track item.id) {
               <app-sticker-media [media]="item.media" [eager]="true" />
             }
+          } @else if (pack() && (chosenId() !== stickerId() || packLookup() !== PackLookup.Loading)) {
+            <div class="sticker-pack-status">
+              <p>{{ 'stickers.loadFailed' | transloco }}</p>
+            </div>
           } @else {
             <span class="sticker-hero-skeleton skeleton-block"></span>
           }
@@ -65,11 +69,28 @@
         </div>
       </div>
     }
-    @if (!details || stickerId() == null || activeId() != null || !sticker) {
+    @if (!details || stickerId() == null || packId() != null || activeId() != null) {
       <ng-container [ngTemplateOutlet]="library" />
+    } @else {
+      <div class="sticker-pack-status">
+        @switch (packLookup()) {
+          @case (PackLookup.Loading) {
+            <ion-spinner color="medium" />
+          }
+          @case (PackLookup.Ready) {
+            <p>{{ 'stickers.noVisiblePacks' | transloco }}</p>
+          }
+          @case (PackLookup.Failed) {
+            <app-load-error
+              compact
+              [message]="(sticker ? 'stickers.packLoadFailed' : 'stickers.loadFailed') | transloco"
+              (retry)="retry()" />
+          }
+        }
+      </div>
     }
   </ion-content>
-  @if (details) {
+  @if (details && pack(); as pack) {
     <ion-footer>
       <ion-toolbar>
         <ion-grid>
@@ -77,10 +98,10 @@
             <ion-col size="12">
               <ion-button
                 expand="block"
-                [color]="pack()?.isSubscribed ? 'danger' : 'primary'"
-                [disabled]="busy() || !pack()"
+                [color]="pack.isSubscribed ? 'danger' : 'primary'"
+                [disabled]="busy()"
                 (click)="subscribe()">
-                {{ (pack()?.isSubscribed ? 'stickers.unsubscribe' : 'stickers.subscribeAll') | transloco }}
+                {{ (pack.isSubscribed ? 'stickers.unsubscribe' : 'stickers.subscribeAll') | transloco }}
               </ion-button>
             </ion-col>
           </ion-row>

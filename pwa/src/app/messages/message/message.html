@@ -109,7 +109,7 @@
           <div class="media-content" [attr.inert]="preview() ? '' : null" (click)="sticker($event)">
             <app-message-attachments
               [message]="message()"
-              [dockEnabled]="!record()"
+              [dockEnabled]="!record() && savedId() == null"
               [staticPreview]="preview()"
               [overlayTime]="mediaOverlay()"
               [outgoing]="own()"

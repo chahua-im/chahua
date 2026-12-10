@@ -33,6 +33,7 @@ describe('Readable panel URLs', () => {
     [['/chats/chat/200/info'], 'info=chats/chat/200/info'],
     [['/chats/chat/100/thread/300/info?view=3'], 'info=thread/300/info/management'],
     [['/stickers/123'], 'stickers=123'],
+    [['/stickers/123/sticker/456'], 'stickers=123/sticker/456'],
     [['/sticker-discovery'], 'sticker-discovery'],
     [['/settings/stickers', '/sticker-discovery'], 'settings=~sticker-settings&sticker-discovery'],
     [['/sticker-discovery', '/stickers/123'], 'sticker-discovery&stickers=123'],

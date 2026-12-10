@@ -1,5 +1,4 @@
 @if (current()) {
-  @let send = sendSticker();
   <div class="viewer-controls">
     @if (media().length > 1) {
       <span class="counter">{{ index() + 1 }} / {{ media().length }}</span>
@@ -9,16 +8,14 @@
     }
     <div class="tools">
       @if (current().state !== AttachmentState.unavailable) {
-        @if (!send) {
-          <a
-            class="icon-button"
-            [href]="current().url"
-            [attr.download]="current().fileName"
-            target="_blank"
-            rel="noopener">
-            <ion-icon [icon]="icons.downloadOutline" />
-          </a>
-        }
+        <a
+          class="icon-button"
+          [href]="current().url"
+          [attr.download]="current().fileName"
+          target="_blank"
+          rel="noopener">
+          <ion-icon [icon]="icons.downloadOutline" />
+        </a>
         @if (current().kind === Kind.Image) {
           <button class="icon-button" type="button" (click)="toggleZoom()">
             <ion-icon [icon]="zoom() ? icons.contractOutline : icons.expandOutline" />
@@ -29,11 +26,6 @@
         <button class="icon-button" type="button" (click)="fullscreen()">
           <ion-icon [icon]="icons.scanOutline" />
         </button>
-      }
-      @if (send) {
-        <ion-button class="send-sticker" [disabled]="loading() || failed()" (click)="send()">
-          {{ 'stickers.send' | transloco }}
-        </ion-button>
       }
       <app-modal-button class="close" (pressed)="panels.back()" />
     </div>
@@ -73,13 +65,11 @@
               <video
                 #video
                 [src]="item.url"
-                [controls]="!send"
-                [muted]="!!send"
-                [loop]="!!send"
+                controls
                 autoplay
                 playsinline
                 preload="metadata"
-                (loadedmetadata)="!send && loading.set(false)"
+                (loadedmetadata)="loading.set(false)"
                 (loadeddata)="loading.set(false)"
                 (error)="failed.set(true)"></video>
             } @else {

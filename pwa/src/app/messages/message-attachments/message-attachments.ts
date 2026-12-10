@@ -11,6 +11,7 @@ import {
   linkedSignal,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -26,7 +27,7 @@ import { MessageStatus } from '../message-status/message-status';
 import { type AttachmentUpload, UploadStatus } from '../upload';
 import { UploadProgress } from '../upload-progress/upload-progress';
 import { UploadFailure } from '../upload-failure';
-import { type VoiceDock } from '../voice-player/voice-playback';
+import { VoicePlayback, type VoiceDock } from '../voice-player/voice-playback';
 import { VoicePlayer } from '../voice-player/voice-player';
 
 import { MediaLoaded } from '../media-loaded';
@@ -38,7 +39,10 @@ import { OpenPdf } from './open-pdf';
 
 type Attachment = MessageResponse['attachments'][number];
 type Sticker = NonNullable<MessageResponse['sticker']>;
-export type MessageAttachmentSource = Pick<MessageResponse, 'messageType' | 'createdAt' | 'sender' | 'chatId'> & {
+export type MessageAttachmentSource = Pick<
+  MessageResponse,
+  'messageType' | 'createdAt' | 'sender' | 'chatId' | 'replyRootId'
+> & {
   id?: SnowflakeID;
   attachments: readonly (Pick<Attachment, 'url' | 'kind' | 'fileName' | 'size' | 'width' | 'height'> &
     Partial<Pick<Attachment, 'id' | 'state'>>)[];
@@ -84,6 +88,7 @@ export type MessageAttachmentSource = Pick<MessageResponse, 'messageType' | 'cre
 })
 export class MessageAttachments {
   private readonly router = inject(Router);
+  private readonly playback = inject(VoicePlayback);
   protected async view(key: SnowflakeID | string, event: Event) {
     event.preventDefault();
     if (this.message().messageType === MessageType.sticker) return;
@@ -149,11 +154,16 @@ export class MessageAttachments {
     event.stopPropagation();
     this.showUploads.set(true);
   }
-  /** Confirmed messages hand their identity to the voice player so the docked bar can label and locate them. */
   protected readonly dock = computed<VoiceDock | undefined>(() => {
-    const { id, chatId, sender, createdAt } = this.message();
+    const { id, chatId, replyRootId, sender, createdAt } = this.message();
     return id && this.dockEnabled()
-      ? { messageId: id, chatId, label: sender.name ?? String(sender.uid), createdAt }
+      ? {
+          messageId: id,
+          chatId,
+          threadId: replyRootId ?? undefined,
+          label: sender.name ?? String(sender.uid),
+          createdAt,
+        }
       : undefined;
   });
   protected readonly MediaKind = MediaKind;
@@ -266,6 +276,11 @@ export class MessageAttachments {
 
   constructor() {
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    effect(() => {
+      if (!this.dockEnabled() || this.staticPreview()) return;
+      const { id, chatId, attachments } = this.message();
+      if (id != null) untracked(() => this.playback.reconcileFile(chatId, id, attachments));
+    });
     afterRenderEffect((onCleanup) => {
       if (!this.album()) return;
       const parent = host.closest('.chat-row');

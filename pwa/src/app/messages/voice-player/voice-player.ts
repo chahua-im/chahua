@@ -51,6 +51,7 @@ export class VoicePlayer {
     // The media element that failed is rebuilt before the retry.
     const audio = this.failed() ? this.prepare(this.src()) : this.audio!;
     this.playback.claim(audio);
+    audio.playbackRate = this.playback.rate();
     if (this.dock()) this.playback.activate(this);
     this.loading.set(true);
     // Start in the click handler so iOS retains user activation.
@@ -71,10 +72,12 @@ export class VoicePlayer {
   private prepare(src: string) {
     this.release();
     // A voice left playing by a destroyed player continues on the very same element.
-    const held = this.playback.take(src);
+    const held = this.playback.take(src, this.dock());
     const audio = (this.audio = held?.audio ?? new Audio(src));
     if (held) {
       this.playing.set(held.playing);
+      this.loading.set(held.loading);
+      this.failed.set(held.failed);
       this.elapsed.set(held.elapsed);
       this.duration.set(held.duration);
     }
@@ -162,7 +165,9 @@ export class VoicePlayer {
       peaks,
       duration: this.duration(),
       elapsed: this.elapsed(),
-      playing: this.playing() || this.loading(),
+      playing: this.playing(),
+      loading: this.loading(),
+      failed: this.failed(),
     });
     for (const [type, listener] of this.listeners) this.audio.removeEventListener(type, listener);
     this.listeners = [];

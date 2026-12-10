@@ -40,11 +40,12 @@ import {
   IonTitle,
   IonToolbar,
   IonToast,
+  IonSpinner,
   ModalController,
 } from '@ionic/angular';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { addOutline, cubeOutline, heart, settingsOutline } from 'ionicons/icons';
-import { filter, firstValueFrom, type Observable, takeUntil } from 'rxjs';
+import { filter, firstValueFrom, takeUntil } from 'rxjs';
 import { CHAHUA_BASE_URL } from '../../../generated/endpoints/chahua.base-url';
 import { RpcApi } from '../../../generated/rpc-api';
 import type {
@@ -53,6 +54,7 @@ import type {
   StickerPackSummary,
   StickerSummary,
 } from '../../../generated/models';
+import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { decodeId } from '../../api/snowflake-id';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
@@ -67,11 +69,21 @@ import { StickerEditor, type StickerEditorValue } from '../../settings/sticker-e
 import { StickerLibraryScroll } from './sticker-library-scroll';
 import { StickerMedia } from '../sticker-media';
 import { appendSticker, removePackSticker, StickerUpdates } from '../sticker-updates';
-import { mediaKind } from '../message-attachments/media-kind';
-import { openStickerMediaViewer, type StickerPreviewSelection } from '../media-viewer/media-viewer';
 import { detectFileMimeType, isHeicLikeMedia, withDetectedMimeType } from '../media-processing/file-type';
 
 const SWIPE_PREFETCH_MAX_AGE_MS = 5_000;
+
+enum PackLookup {
+  Loading,
+  Ready,
+  Failed,
+}
+
+enum PackReadResult {
+  Ready,
+  Failed,
+  Unavailable,
+}
 
 interface StickerGroup {
   id?: SnowflakeID;
@@ -87,6 +99,23 @@ interface StickerGroup {
 }
 
 type StickerContent = StickerPackDetailResponse | { stickers: StickerSummary[] };
+interface StickerPreview {
+  sticker: StickerSummary;
+  pack?: StickerPackDetailResponse;
+  recordUsage: (sticker: StickerSummary) => void;
+}
+
+interface PackRead {
+  result: Promise<PackReadResult>;
+  isSubscribed?: boolean;
+}
+
+function isUnavailable(error: unknown) {
+  return (
+    error instanceof RpcError && [RpcErrorCode.Forbidden, RpcErrorCode.NotFound, RpcErrorCode.Gone].includes(error.code)
+  );
+}
+
 interface PackTab {
   id?: SnowflakeID;
 }
@@ -123,6 +152,7 @@ interface PackSwipe {
     IonCol,
     IonToolbar,
     IonToast,
+    IonSpinner,
     IonTitle,
     IonButtons,
     IonButton,
@@ -161,6 +191,12 @@ export class StickerPicker {
   private longPressed = false;
   readonly packId = input<SnowflakeID>();
   readonly stickerId = input<SnowflakeID>();
+  readonly initialPreview = input<StickerPreview>();
+  protected readonly PackLookup = PackLookup;
+  protected readonly packLookup = linkedSignal({
+    source: this.stickerId,
+    computation: (): PackLookup => PackLookup.Loading,
+  });
   protected readonly modals = inject(ModalController);
   protected readonly panels = inject(PanelNavigation);
   private readonly router = inject(Router);
@@ -179,10 +215,11 @@ export class StickerPicker {
   private readonly groupLoading = signal(new Set<SnowflakeID>());
   private readonly groupErrors = signal(new Set<SnowflakeID>());
   private readonly uploadErrors = signal(new Set<SnowflakeID>());
-  private readonly packRequests = new Map<SnowflakeID, Promise<boolean>>();
+  private readonly packRequests = new Map<SnowflakeID, PackRead>();
   private readonly swipePrefetchExpiresAt = new Map<SnowflakeID, number>();
   private readonly libraryReads = new Set<Map<SnowflakeID, StickerPackSummary>>();
   private selectionVersion = 0;
+  private stickerRead?: object;
   private favoritesLoaded = false;
   private readonly libraryLoading = signal(false);
   private readonly libraryScroll = viewChild<ElementRef<HTMLElement>>('libraryScroll');
@@ -270,23 +307,22 @@ export class StickerPicker {
     this.contents.update((contents) => new Map(contents).set(id, content));
     this.activeId.set(id);
   }
+  private readonly pendingSubscription = signal<{ packId: SnowflakeID; isSubscribed: boolean } | undefined>(undefined);
   protected readonly pack = computed(() => {
     const content = this.content();
-    return 'id' in content ? content : undefined;
+    if (!('id' in content)) return undefined;
+    const pending = this.pendingSubscription();
+    return pending?.packId === content.id ? { ...content, isSubscribed: pending.isSubscribed } : content;
   });
   protected readonly stickers = computed(() => this.content().stickers);
-  private readonly chosenId = linkedSignal(() => this.stickerId());
+  protected readonly chosenId = linkedSignal(() => this.stickerId());
   protected readonly chosen = computed(() => {
     const id = this.chosenId();
-    const fromMessage = this.stickerId() === id ? this.contents().get(undefined)?.stickers.at(0) : undefined;
-    return (
-      this.stickers().find((sticker) => sticker.id === id) ??
-      (fromMessage?.id === id ? fromMessage : undefined) ??
-      this.stickers().at(0)
-    );
+    if (id == null) return this.stickers().at(0);
+    const original = this.stickerId() === id ? this.contents().get(undefined)?.stickers.at(0) : undefined;
+    return this.stickers().find((sticker) => sticker.id === id) ?? (original?.id === id ? original : undefined);
   });
   protected readonly sending = signal(false);
-  private retryPackId?: SnowflakeID;
   protected readonly busy = signal(false);
   protected readonly pendingUpload = signal<{ file: File; packId: SnowflakeID } | undefined>(undefined);
   protected readonly uploadError = signal<string | undefined>(undefined);
@@ -360,6 +396,7 @@ export class StickerPicker {
       );
     });
     this.updates.subscribed.pipe(takeUntilDestroyed()).subscribe((pack) => {
+      this.setPackSubscription(pack.id, true);
       if (this.packId() || this.stickerId()) return;
       this.libraryPacks.update((packs) =>
         packs.some((item) => item.id === pack.id)
@@ -369,23 +406,24 @@ export class StickerPicker {
     });
     this.updates.removed.pipe(takeUntilDestroyed()).subscribe(({ id, deleted }) => {
       // Unsubscribing removes a library entry but keeps an explicitly opened detail available.
-      if (!deleted && (this.packId() || this.stickerId())) return;
+      if (!deleted && (this.packId() || this.stickerId())) {
+        this.setPackSubscription(id, false);
+        return;
+      }
+      if (deleted && this.pendingSubscription()?.packId === id) this.pendingSubscription.set(undefined);
       this.cancelGesture();
       this.swipePrefetchExpiresAt.delete(id);
       const packs = this.packs();
       const index = packs.findIndex((pack) => pack.id === id);
       this.libraryPacks.set(packs.filter((pack) => pack.id !== id));
-      this.contents.update((contents) => {
-        const next = new Map(contents);
-        next.delete(id);
-        return next;
-      });
+      this.removeContent(id);
       for (const errors of [this.groupErrors, this.uploadErrors])
         errors.update((ids) => new Set([...ids].filter((item) => item !== id)));
       this.menu.set(undefined);
       if (this.activeId() === id) {
         const next = packs[index + 1]?.id ?? packs[index - 1]?.id;
         if (this.grouped()) this.jumpToGroup(next);
+        else if (next != null && this.stickerId() != null && this.packId() == null) void this.selectPack(next);
         else {
           this.beginSelection();
           this.activeId.set(undefined);
@@ -453,6 +491,11 @@ export class StickerPicker {
       const pack = this.packId();
       const sticker = this.stickerId();
       untracked(() => {
+        const preview = this.initialPreview();
+        if (preview) {
+          this.setContent({ stickers: [preview.sticker] });
+          if (preview.pack) this.setContent(preview.pack);
+        }
         if (pack) void this.openPack(pack);
         else if (sticker) void this.openSticker(sticker);
         else void this.load();
@@ -490,20 +533,19 @@ export class StickerPicker {
 
   private openFavorites() {
     this.beginSelection();
-    this.retryPackId = undefined;
     this.error.set(false);
     this.activeId.set(undefined);
     return !this.contents().has(undefined) && !this.libraryLoading() ? this.load() : undefined;
   }
 
-  protected loadGroup(id: SnowflakeID, mode: 'cached' | 'refresh' | 'prefetch' = 'cached'): Promise<boolean> {
+  protected loadGroup(id: SnowflakeID, mode: 'cached' | 'refresh' | 'prefetch' = 'cached'): Promise<PackReadResult> {
     const pending = this.packRequests.get(id);
-    if (pending) return pending;
+    if (pending) return pending.result;
     if (mode !== 'refresh' && (this.contents().has(id) || this.groupErrors().has(id)))
-      return Promise.resolve(this.contents().has(id));
+      return Promise.resolve(this.contents().has(id) ? PackReadResult.Ready : PackReadResult.Failed);
     if (mode === 'prefetch') this.swipePrefetchExpiresAt.set(id, Date.now() + SWIPE_PREFETCH_MAX_AGE_MS);
     const request = this.readPack(id);
-    this.packRequests.set(id, request);
+    this.packRequests.set(id, { result: request });
     return request;
   }
 
@@ -522,16 +564,22 @@ export class StickerPicker {
       return next;
     });
     try {
-      const pack = await firstValueFrom(
+      const response = await firstValueFrom(
         this.updates.getPack(id).pipe(takeUntil(removal), takeUntilDestroyed(this.destroyRef)),
       );
-      if (removed || this.destroyRef.destroyed) return false;
+      if (removed || this.destroyRef.destroyed) return PackReadResult.Failed;
+      const isSubscribed = this.packRequests.get(id)?.isSubscribed;
+      const pack = isSubscribed == null ? response : { ...response, isSubscribed };
       this.contents.update((contents) => new Map(contents).set(id, this.applyFavoriteOverrides(pack, favorites)));
       this.updatePackSummary(pack);
-      return true;
-    } catch {
-      if (!removed && !this.destroyRef.destroyed) this.groupErrors.update((ids) => new Set(ids).add(id));
-      return false;
+      return PackReadResult.Ready;
+    } catch (error) {
+      const unavailable = isUnavailable(error);
+      if (!removed && !this.destroyRef.destroyed) {
+        if (unavailable) this.removeContent(id);
+        this.groupErrors.update((ids) => new Set(ids).add(id));
+      }
+      return unavailable ? PackReadResult.Unavailable : PackReadResult.Failed;
     } finally {
       subscription.unsubscribe();
       this.favoriteReads.delete(favorites);
@@ -697,6 +745,11 @@ export class StickerPicker {
   protected selectPack(id: SnowflakeID) {
     this.cancelGesture();
     if (this.grouped()) return this.jumpToGroup(id);
+    const sticker = this.stickerId();
+    if (sticker != null && this.packId() == null) {
+      this.chosenId.set(sticker);
+      return this.openPack(id);
+    }
     return this.embedded() || this.selectable() ? this.openPack(id) : this.router.navigate(['/stickers', decodeId(id)]);
   }
 
@@ -705,46 +758,104 @@ export class StickerPicker {
       fromSwipe && (this.swipePrefetchExpiresAt.get(id) ?? 0) > Date.now() && !this.groupErrors().has(id);
     // A nearby prefetch can satisfy the first swipe. Revisits refresh the displayed cache.
     this.swipePrefetchExpiresAt.delete(id);
-    this.retryPackId = id;
     const selection = this.beginSelection();
     this.activeId.set(id);
     this.error.set(false);
-    const loaded = await this.loadGroup(id, freshPrefetch ? 'cached' : 'refresh');
+    const result = await this.loadGroup(id, freshPrefetch ? 'cached' : 'refresh');
     if (this.destroyRef.destroyed || selection !== this.selectionVersion) return;
-    if (!loaded && !this.grouped()) this.error.set(true);
+    const stickerId = this.stickerId();
+    if (stickerId != null) {
+      if (this.packId() == null && result === PackReadResult.Unavailable) {
+        this.activeId.set(undefined);
+        await this.openSticker(stickerId, { refreshMembership: false });
+        return;
+      }
+      if (this.packId() === id) {
+        if (result === PackReadResult.Ready) {
+          const sticker = this.stickers().find((item) => item.id === stickerId);
+          if (!sticker) {
+            await this.openSticker(stickerId, { keepPack: true });
+            return;
+          }
+          this.contents.update((contents) => new Map(contents).set(undefined, { stickers: [sticker] }));
+          this.packLookup.set(PackLookup.Ready);
+        } else if (result === PackReadResult.Unavailable) this.removeContent(undefined);
+      }
+    }
+    if (result !== PackReadResult.Ready && !this.grouped()) this.error.set(true);
   }
-  private async openSticker(id: SnowflakeID) {
+  private async openSticker(
+    id: SnowflakeID,
+    { keepPack = false, refreshMembership = true }: { keepPack?: boolean; refreshMembership?: boolean } = {},
+  ): Promise<void> {
     const selection = this.beginSelection();
-    this.retryPackId = undefined;
+    const read = (this.stickerRead = {});
+    const favorites = this.beginFavoriteRead();
+    const removed = new Set<SnowflakeID>();
+    const removals = this.updates.removed.subscribe(({ id, deleted }) => {
+      if (deleted) removed.add(id);
+    });
     this.busy.set(true);
     this.error.set(false);
+    this.packLookup.set(PackLookup.Loading);
     try {
       const sticker = await firstValueFrom(
         this.api.stickers.get({ stickerId: id }).pipe(takeUntilDestroyed(this.destroyRef)),
       );
       if (this.destroyRef.destroyed || selection !== this.selectionVersion) return;
-      const pack = sticker.packs[0];
-      this.retryPackId = pack?.id;
-      this.libraryPacks.set(sticker.packs);
-      this.setContent({ stickers: [sticker] });
-      if (pack) {
-        this.activeId.set(pack.id);
-        if (
-          !(await this.loadGroup(pack.id, 'refresh')) &&
-          !this.destroyRef.destroyed &&
-          selection === this.selectionVersion
-        )
-          this.error.set(true);
+      this.contents.update((contents) =>
+        new Map(contents).set(undefined, this.applyFavoriteOverrides({ stickers: [sticker] }, favorites)),
+      );
+      this.packLookup.set(PackLookup.Ready);
+      if (!keepPack) {
+        const packs = sticker.packs.filter((pack) => !removed.has(pack.id));
+        this.libraryPacks.set(packs);
+        const pack = packs[0];
+        this.activeId.set(pack?.id);
+        if (!pack) return;
+        const result = await this.loadGroup(pack.id, 'refresh');
+        if (this.destroyRef.destroyed || selection !== this.selectionVersion) return;
+        if (result === PackReadResult.Unavailable) {
+          this.libraryPacks.update((current) => current.filter(({ id }) => id !== pack.id));
+          this.activeId.set(undefined);
+          // Refresh membership once. A second invalid pack leaves a retry instead of looping.
+          if (refreshMembership) return await this.openSticker(id, { refreshMembership: false });
+          this.packLookup.set(PackLookup.Failed);
+        }
+        if (result !== PackReadResult.Ready) this.error.set(true);
       }
-    } catch {
-      if (!this.destroyRef.destroyed && selection === this.selectionVersion) this.error.set(true);
+    } catch (error) {
+      if (!this.destroyRef.destroyed && selection === this.selectionVersion) {
+        const unavailable = isUnavailable(error);
+        if (unavailable) this.removeContent(undefined);
+        if (keepPack && unavailable) this.packLookup.set(PackLookup.Ready);
+        else {
+          this.error.set(true);
+          this.packLookup.set(PackLookup.Failed);
+        }
+      }
     } finally {
-      if (this.stickerId() === id) this.busy.set(false);
+      removals.unsubscribe();
+      this.favoriteReads.delete(favorites);
+      if (this.stickerRead === read) {
+        this.stickerRead = undefined;
+        this.busy.set(false);
+      }
     }
   }
+
+  private removeContent(id: SnowflakeID | undefined) {
+    this.contents.update((contents) => {
+      const updated = new Map(contents);
+      updated.delete(id);
+      return updated;
+    });
+  }
   protected retry() {
-    const pack = this.activeId() ?? this.retryPackId;
+    const pack = this.activeId();
     const sticker = this.stickerId();
+    if (sticker != null && pack != null && pack === this.packId() && this.packLookup() === PackLookup.Failed)
+      return this.openSticker(sticker, { keepPack: true });
     return pack ? this.openPack(pack) : sticker ? this.openSticker(sticker) : this.load();
   }
   private readonly favoriteReads = new Set<Map<SnowflakeID, StickerSummary>>();
@@ -812,38 +923,43 @@ export class StickerPicker {
       this.busy.set(false);
     }
   }
+  private setPackSubscription(id: SnowflakeID, isSubscribed: boolean) {
+    const read = this.packRequests.get(id);
+    if (read) read.isSubscribed = isSubscribed;
+    this.contents.update((contents) => {
+      const pack = contents.get(id);
+      return pack && 'id' in pack && pack.isSubscribed !== isSubscribed
+        ? new Map(contents).set(id, { ...pack, isSubscribed })
+        : contents;
+    });
+  }
+
   protected async subscribe() {
     const pack = this.pack();
-    if (!pack) return;
+    if (!pack || this.busy()) return;
     const uid = this.session.user()?.uid;
-    const saved = await this.updateContent(
-      { ...pack, isSubscribed: !pack.isSubscribed },
-      pack.isSubscribed
-        ? this.api.stickers.unsubscribeFromPack({ packId: pack.id })
-        : this.api.stickers.subscribeToPack({ packId: pack.id }),
-    );
-    if (!saved || this.session.user()?.uid !== uid) return;
-    if (!pack.isSubscribed) {
-      this.preferences.upsertPackOrderItem({ stickerPackId: pack.id, lastUsedOn: Date.now() });
-      this.updates.subscribed.next({ ...pack, isSubscribed: true });
-    } else if (pack.ownerUid !== uid) this.updates.removed.next({ id: pack.id, deleted: false });
-  }
-  private async updateContent(optimistic: StickerContent, request: Observable<unknown>) {
-    if (this.busy()) return false;
+    const isSubscribed = !pack.isSubscribed;
+    const pending = { packId: pack.id, isSubscribed };
     this.busy.set(true);
     this.error.set(false);
-    const previous = this.content();
-    this.setContent(optimistic);
+    this.pendingSubscription.set(pending);
     try {
-      await firstValueFrom(request);
-      return true;
+      await firstValueFrom(
+        isSubscribed
+          ? this.api.stickers.subscribeToPack({ packId: pack.id })
+          : this.api.stickers.unsubscribeFromPack({ packId: pack.id }),
+      );
+      if (this.session.user()?.uid !== uid || this.pendingSubscription() !== pending) return;
+      this.setPackSubscription(pack.id, isSubscribed);
+      if (isSubscribed) {
+        this.preferences.upsertPackOrderItem({ stickerPackId: pack.id, lastUsedOn: Date.now() });
+        const latest = this.contents().get(pack.id);
+        this.updates.subscribed.next({ ...(latest && 'id' in latest ? latest : pack), isSubscribed });
+      } else if (pack.ownerUid !== uid) this.updates.removed.next({ id: pack.id, deleted: false });
     } catch {
-      if (this.content() === optimistic) {
-        this.setContent(previous);
-        this.error.set(true);
-      }
-      return false;
+      if (this.session.user()?.uid === uid && this.activeId() === pack.id) this.error.set(true);
     } finally {
+      this.pendingSubscription.set(undefined);
       this.busy.set(false);
     }
   }
@@ -864,7 +980,10 @@ export class StickerPicker {
     if (!sticker || this.busy() || this.sending() || !this.sendToConversation()?.(sticker)) return;
     this.sending.set(true);
     const packId = this.activeId();
-    if (packId != null) this.recordUsage(sticker, packId);
+    const preview = this.initialPreview();
+    const inPack = packId != null && this.stickers().some(({ id }) => id === sticker.id);
+    if (preview && (preview.pack ? inPack : preview.sticker.id === sticker.id)) preview.recordUsage(sticker);
+    else if (inPack) this.recordUsage(sticker, packId);
     void this.panels.close();
   }
   panelResume() {
@@ -1053,26 +1172,21 @@ export class StickerPicker {
   protected async openStickerPreview(popover: IonPopover) {
     const menu = this.menu();
     if (!menu || !(await popover.dismiss()) || this.destroyRef.destroyed) return;
-    return openStickerMediaViewer(this.router, { stickerId: menu.sticker.id, packId: menu.packId });
+    const { sticker, packId } = menu;
+    if (!this.stickerPreview(sticker.id, packId)) return;
+    const stickerPath = `/sticker/${decodeId(sticker.id)}`;
+    const path = packId == null ? stickerPath : `/stickers/${decodeId(packId)}${stickerPath}`;
+    return this.router.navigateByUrl(path, { state: { stickerPreviewPath: path } });
   }
-  stickerPreview({ stickerId, packId }: StickerPreviewSelection) {
-    const findSticker = () =>
-      this.contents()
-        .get(packId)
-        ?.stickers.find((sticker) => sticker.id === stickerId);
-    const sticker = findSticker();
-    if (!sticker) return undefined;
-    const sent = signal(false);
+  stickerPreview(stickerId: SnowflakeID, packId?: SnowflakeID): StickerPreview | undefined {
+    const content = this.contents().get(packId);
+    const sticker = content?.stickers.find((item) => item.id === stickerId);
+    if (!content || !sticker) return undefined;
     return {
-      media: [{ url: sticker.media.url, kind: mediaKind(sticker.media.contentType) }],
-      initial: 0,
-      available: () => !sent() && !!findSticker(),
-      send: () => {
-        if (sent()) return;
-        const current = findSticker();
-        if (!current) return;
-        sent.set(true);
-        this.submitSticker(current, packId ?? null);
+      sticker,
+      pack: 'id' in content ? content : undefined,
+      recordUsage: (selected) => {
+        if (!this.destroyRef.destroyed) this.recordUsage(selected, packId ?? null);
       },
     };
   }

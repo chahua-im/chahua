@@ -2,12 +2,14 @@ import { HttpClient } from '@angular/common/http';
 import { SessionStore } from '../../session/session-store';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { AlertController, ModalController } from '@ionic/angular';
+import { Router } from '@angular/router';
+import { AlertController, type IonPopover, ModalController } from '@ionic/angular';
 import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { RpcApi } from '../../../generated/rpc-api';
 import { StickerPackVisibility, type StickerPackDetailResponse, StickerSummary } from '../../../generated/models';
 import { encodeId, type SnowflakeID } from '../../api/snowflake-id';
+import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { StickerPreferences } from '../../settings/sticker-preferences';
 import { StickerPackDetail } from '../../settings/sticker-pack-detail/sticker-pack-detail';
@@ -1788,7 +1790,8 @@ describe('StickerPicker selection during requests', () => {
     const [favorite, send] = fixture.nativeElement.querySelectorAll('.sticker-hero-actions ion-button');
     expect(favorite.disabled).toBe(false);
     expect(send.disabled).toBe(true);
-    expect(fixture.nativeElement.querySelector('ion-footer ion-button').disabled).toBe(true);
+    expect(fixture.nativeElement.querySelector('.sticker-pack-status')?.textContent).toContain('暂无可查看的贴纸包');
+    expect(fixture.nativeElement.querySelector('.sticker-grid, ion-footer')).toBeNull();
   });
 
   it('shows sticker skeletons instead of a spinner while the library loads', async () => {
@@ -1988,24 +1991,127 @@ describe('StickerPicker selection during requests', () => {
     await favorite;
   });
 
-  it('sends a previewed sticker once and attributes usage to its source pack', async () => {
-    preferences.autoSortPacksEnabled.mockReturnValue(true);
+  it.each([
+    { subscribed: false, readFirst: false },
+    { subscribed: false, readFirst: true },
+    { subscribed: true, readFirst: false },
+    { subscribed: true, readFirst: true },
+  ])('keeps the new subscription across an older pack read (%o)', async ({ subscribed, readFirst }) => {
+    const source = { ...pack, isSubscribed: subscribed };
+    api.getPack.mockReturnValueOnce(of(source));
+    const { fixture } = await render();
+    await fixture.componentInstance['openPack'](pack.id);
+    const response = new Subject<StickerPackDetailResponse>();
+    const write = new Subject<undefined>();
+    api.getPack.mockReturnValueOnce(response);
+    const request = subscribed ? api.deleteSubscription : api.putSubscription;
+    request.mockReturnValueOnce(write);
+
+    const detail = TestBed.createComponent(StickerPicker);
+    detail.componentRef.setInput('selectable', false);
+    detail.componentRef.setInput('stickerId', sticker.id);
+    detail.componentRef.setInput('packId', pack.id);
+    detail.componentRef.setInput('initialPreview', fixture.componentInstance.stickerPreview(sticker.id, pack.id));
+    detail.detectChanges();
+    const saving = detail.componentInstance['subscribe']();
+    expect(detail.componentInstance['pack']()?.isSubscribed).toBe(!subscribed);
+    const read = () => response.next({ ...source, name: 'Fresh name' });
+    if (readFirst) {
+      read();
+      await detail.whenStable();
+      expect(detail.componentInstance['pack']()?.isSubscribed).toBe(!subscribed);
+    }
+    write.next(undefined);
+    await saving;
+    if (!readFirst) read();
+    await detail.whenStable();
+    expect(request).toHaveBeenCalledExactlyOnceWith(pack.id);
+    expect(detail.componentInstance['pack']()).toMatchObject({ isSubscribed: !subscribed, name: 'Fresh name' });
+  });
+
+  it('opens the source pack with the clicked sticker in the hero and keeps the source grid mounted', async () => {
+    const video = {
+      ...sticker,
+      id: encodeId('105'),
+      media: { ...sticker.media, url: 'https://example.test/sticker.webm', contentType: 'video/webm' },
+    };
+    const sourcePack = { ...pack, stickerCount: 2, stickers: [sticker, video] };
+    api.getPack.mockReturnValueOnce(of(sourcePack));
     const { fixture, selected } = await render();
     const picker = fixture.componentInstance;
     await picker['openPack'](pack.id);
-    picker['activeId'].set(undefined);
-    picker['showMenu'](sticker, new Event('contextmenu'), pack.id);
-    const preview = picker.stickerPreview({ stickerId: sticker.id, packId: pack.id })!;
-    expect(preview.available()).toBe(true);
+    fixture.detectChanges();
+    const grid = fixture.nativeElement.querySelector('.sticker-library') as HTMLElement;
+    grid.scrollTop = 54;
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    picker['showMenu'](video, new Event('contextmenu'), pack.id);
+    const dismiss = vi.fn().mockResolvedValue(true);
+    await picker['openStickerPreview']({ dismiss } as unknown as IonPopover);
+    const path = '/stickers/103/sticker/105';
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(path, { state: { stickerPreviewPath: path } });
+
+    const response = new Subject<StickerPackDetailResponse>();
+    api.getPack.mockReturnValueOnce(response);
+    const details = TestBed.createComponent(StickerPicker);
+    details.componentRef.setInput('selectable', false);
+    details.componentRef.setInput('stickerId', video.id);
+    details.componentRef.setInput('packId', pack.id);
+    details.componentRef.setInput('initialPreview', picker.stickerPreview(video.id, pack.id));
+    const send = vi.fn().mockReturnValue(true);
+    details.componentRef.setInput('sendToConversation', send);
+    details.detectChanges();
+    const hero = details.nativeElement.querySelector('.sticker-hero video') as HTMLVideoElement;
+    expect(hero.src).toBe(video.media.url);
+    expect(hero.autoplay && hero.loop && hero.muted).toBe(true);
+    expect(details.nativeElement.querySelectorAll('.sticker-item')[1].classList.contains('selected')).toBe(true);
+    expect(api.getSticker).not.toHaveBeenCalled();
+    response.next(sourcePack);
+    await details.whenStable();
+    expect(details.nativeElement.querySelector('.sticker-hero video')).toBe(hero);
     expect(selected).not.toHaveBeenCalled();
-    preview.send();
-    preview.send();
-    expect(selected).toHaveBeenCalledExactlyOnceWith(sticker);
+
+    const close = vi.spyOn(TestBed.inject(PanelNavigation), 'close').mockResolvedValue(true);
+    preferences.autoSortPacksEnabled.mockReturnValueOnce(true);
+    const sendButton = details.nativeElement.querySelectorAll('.sticker-hero-actions ion-button')[1];
+    sendButton.click();
+    sendButton.click();
+    expect(send).toHaveBeenCalledExactlyOnceWith(video);
+    expect(close).toHaveBeenCalledOnce();
     expect(preferences.upsertPackOrderItem).toHaveBeenCalledExactlyOnceWith({
       stickerPackId: pack.id,
       lastUsedOn: expect.any(Number),
     });
-    expect(preview.available()).toBe(false);
+    details.destroy();
+    expect(fixture.nativeElement.querySelector('.sticker-library')).toBe(grid);
+    expect(grid.scrollTop).toBe(54);
+  });
+
+  it('shows the favorite while looking up its packs and clears it if the sticker is unavailable', async () => {
+    const { fixture } = await render();
+    const picker = fixture.componentInstance;
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    picker['showMenu'](sticker, new Event('contextmenu'));
+    await picker['openStickerPreview']({ dismiss: vi.fn().mockResolvedValue(true) } as unknown as IonPopover);
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('/sticker/101', { state: { stickerPreviewPath: '/sticker/101' } });
+
+    const response = new Subject<{ packs: StickerPackDetailResponse[] } & StickerSummary>();
+    api.getSticker.mockReturnValueOnce(response);
+    const details = TestBed.createComponent(StickerPicker);
+    details.componentRef.setInput('selectable', false);
+    details.componentRef.setInput('stickerId', sticker.id);
+    details.componentRef.setInput('initialPreview', picker.stickerPreview(sticker.id));
+    details.detectChanges();
+    expect(api.getSticker).toHaveBeenCalledExactlyOnceWith(sticker.id);
+    expect(details.nativeElement.querySelector('.sticker-hero img')?.src).toBe(sticker.media.url);
+    response.error(new RpcError(RpcErrorCode.NotFound, 'Sticker not found'));
+    await vi.waitFor(() => {
+      details.detectChanges();
+      expect(details.nativeElement.querySelector('.sticker-hero img')).toBeNull();
+    });
+    expect(details.nativeElement.querySelector('.sticker-pack-status')?.textContent).toContain('贴纸加载失败');
+    expect(details.nativeElement.querySelector('.sticker-pack-status')?.textContent).not.toContain(
+      '暂无可查看的贴纸包',
+    );
   });
 
   it('restores a favorite immediately after a failed optimistic removal', async () => {

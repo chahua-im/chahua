@@ -78,7 +78,7 @@
   @if (selectedPin(); as pin) {
     <ion-toolbar class="pinned-bar">
       <button type="button" class="pinned-preview" [disabled]="!!pendingNavigation()" (click)="locatePin()">
-        @if (jumpingTo() === pin.message.id) {
+        @if (pinnedJumpId() === pin.message.id) {
           <ion-spinner class="pin-loading"></ion-spinner>
         }
         <span class="pinned-title">
@@ -308,13 +308,21 @@
     <ion-fab class="history-navigation" slot="fixed" vertical="bottom" horizontal="end">
       <div class="reaction-navigation" [hidden]="!canJumpReaction()">
         <ion-fab-button size="small" [disabled]="!!pendingNavigation()" (click)="jumpToNextReaction()">
-          <ion-icon class="action-icon" [icon]="reactionIcon"></ion-icon>
+          @if (attentionSpinner() === NavigationOrigin.Reaction) {
+            <ion-spinner class="action-icon"></ion-spinner>
+          } @else {
+            <ion-icon class="action-icon" [icon]="reactionIcon"></ion-icon>
+          }
         </ion-fab-button>
         <ion-badge>{{ reactionRemaining() >= 1000 ? '999+' : reactionRemaining() }}</ion-badge>
       </div>
       <div class="mention-navigation" [hidden]="!canJumpMention()">
         <ion-fab-button size="small" [disabled]="!!pendingNavigation()" (click)="jumpToNextMention()">
-          <ion-icon class="action-icon" [icon]="mentionIcon"></ion-icon>
+          @if (attentionSpinner() === NavigationOrigin.Mention) {
+            <ion-spinner class="action-icon"></ion-spinner>
+          } @else {
+            <ion-icon class="action-icon" [icon]="mentionIcon"></ion-icon>
+          }
         </ion-fab-button>
         <ion-badge>{{ mentionRemaining() >= 1000 ? '999+' : mentionRemaining() }}</ion-badge>
       </div>
