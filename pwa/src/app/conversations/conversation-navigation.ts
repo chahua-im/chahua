@@ -11,6 +11,7 @@ export enum ConversationTargetKind {
   Resume,
   Latest,
   Message,
+  Unread,
 }
 
 export type ConversationTarget =

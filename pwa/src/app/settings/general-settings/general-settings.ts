@@ -36,6 +36,7 @@ import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { SessionStore } from '../../session/session-store';
 import { ChatFontSize, chatFontSizes } from '../chat-font-size';
+import { ChatOpenPosition } from '../chat-open-position';
 import { ColorMode } from '../color-mode';
 import { Preferences } from '../preferences';
 
@@ -79,6 +80,7 @@ export class GeneralSettings {
   protected readonly preferences = inject(Preferences);
   protected readonly panels = inject(PanelNavigation);
   protected readonly ColorMode = ColorMode;
+  protected readonly ChatOpenPosition = ChatOpenPosition;
   protected readonly threadsIcon = chatbubblesOutline;
   protected readonly FontSize = ChatFontSize;
   protected readonly fontSizes = chatFontSizes;

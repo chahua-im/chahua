@@ -10,6 +10,7 @@ import { StickerPicker } from './messages/sticker-picker/sticker-picker';
 import { StickerDiscovery } from './messages/sticker-discovery/sticker-discovery';
 import { PanelContent, panelDefinitions } from './navigation/panel-definitions';
 import { BlockedUsers } from './settings/blocked-users/blocked-users';
+import { ChatOpenPositionSettings } from './settings/chat-open-position-settings/chat-open-position-settings';
 import { FriendVerificationSettings } from './settings/friend-verification-settings/friend-verification-settings';
 import { GeneralSettings } from './settings/general-settings/general-settings';
 import { LanguageSettings } from './settings/language-settings/language-settings';
@@ -33,6 +34,7 @@ export const panelComponents: Record<PanelContent, Type<unknown>> = {
   [PanelContent.Notifications]: NotificationSettings,
   [PanelContent.NotificationCategory]: NotificationCategoryPage,
   [PanelContent.General]: GeneralSettings,
+  [PanelContent.ChatOpenPosition]: ChatOpenPositionSettings,
   [PanelContent.Language]: LanguageSettings,
   [PanelContent.Advanced]: AdvancedSettings,
   [PanelContent.FriendVerification]: FriendVerificationSettings,

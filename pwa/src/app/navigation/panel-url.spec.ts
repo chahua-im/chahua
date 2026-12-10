@@ -17,6 +17,7 @@ describe('Readable panel URLs', () => {
     [['/settings', '/settings/blocked-users'], 'settings=~settings~blocked-users'],
     [['/settings/privacy', '/settings/blocked-users'], 'settings=~privacy/blocked-users'],
     [['/settings', '/settings/notifications', '/settings/notifications/dm'], 'settings=notifications/dm'],
+    [['/settings', '/settings/general', '/settings/chat-open-position'], 'settings=general/chat-open-position'],
     [['/profile/2', '/settings/notifications/dm'], 'profile=2&settings=~notification/dm'],
     [
       ['/settings', '/settings/general', '/settings/stickers', '/settings/stickers/123'],

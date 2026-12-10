@@ -2,6 +2,7 @@ import type { LinkPreviewInput } from '../../generated/models';
 import type { Emoji, SkinTone } from '@nicematic/emoji-picker';
 import type { DBSchema, IDBPDatabase } from 'idb';
 import type { SnowflakeID } from '../api/snowflake-id';
+import type { ChatOpenPosition } from '../settings/chat-open-position';
 
 export enum AccountStore {
   Preferences = 'preferences',
@@ -24,6 +25,7 @@ export interface RecentEmoji extends Readonly<Omit<Emoji, 'keywords'>> {
 
 export interface AccountData {
   [AccountStore.Preferences]: {
+    chatOpenPosition: ChatOpenPosition;
     showThreadsInMessages: boolean;
     showAllAvatars: boolean;
     showDmDetails: boolean;

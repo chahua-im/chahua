@@ -36,7 +36,7 @@ import { SessionStore } from '../session/session-store';
 import { conversationStates } from './conversation-states';
 import type { ConversationRef, ConversationState } from '../../generated/models';
 import { activeQuery } from '../api/query';
-import type { SnowflakeID } from '../api/snowflake-id';
+import { encodeId, type SnowflakeID } from '../api/snowflake-id';
 import {
   isMessageChange,
   recalledMessageIds,
@@ -65,6 +65,13 @@ type ThreadSummary = Omit<
   'unreadCount' | 'unreadMentions' | 'unreadReactions' | 'lastReadMessageId' | 'archived'
 >;
 type ThreadRead = { state: ReadStateResponse; version: number; dirty: boolean };
+
+const START_OF_HISTORY = encodeId('0');
+
+export function unreadHistoryBoundary(read?: ReadStateResponse, start = START_OF_HISTORY) {
+  return read?.unreadCount ? (read.lastReadMessageId ?? start) : undefined;
+}
+
 type ThreadReadRefresh = {
   promise: Promise<ReadStateResponse>;
   consumers: Set<(() => boolean) | undefined>;
@@ -1432,12 +1439,12 @@ export class ChatStore {
   }
 
   /**
-   * Last read message before the current unread messages; undefined when nothing is unread.
+   * Cursor before the current unread messages, including the beginning of unread history.
    * Shares its source and dirty tolerance with unreadCount so navigation can use it mid-refresh.
    */
   unreadBoundary(chatId: SnowflakeID, threadId?: SnowflakeID) {
     const read = threadId ? this.threadReads().get(threadId) : this.readStates().get(chatId);
-    return read?.state.unreadCount ? read.state.lastReadMessageId : undefined;
+    return unreadHistoryBoundary(read?.state, threadId);
   }
 
   invalidateReads(ids?: ReadonlySet<SnowflakeID>) {

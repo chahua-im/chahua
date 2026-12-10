@@ -94,6 +94,21 @@
     }
   </ion-list>
   <ion-list [inset]="true">
+    <ion-item [button]="true" [detail]="true" routerLink="/settings/chat-open-position" lines="none">
+      <ion-label class="settings-value-row ion-text-wrap">
+        <span>{{ 'settings.general.chatOpenPosition' | transloco }}</span>
+        <ion-note class="ion-text-wrap">
+          {{
+            (preferences.chatOpenPosition() === ChatOpenPosition.Unread
+              ? 'settings.general.chatOpenPositionUnread'
+              : 'settings.general.chatOpenPositionLastReading'
+            ) | transloco
+          }}
+        </ion-note>
+      </ion-label>
+    </ion-item>
+  </ion-list>
+  <ion-list [inset]="true">
     <ion-list-header>
       <ion-label>{{ 'settings.general.fontSize' | transloco }}</ion-label>
       <ion-note class="font-value">

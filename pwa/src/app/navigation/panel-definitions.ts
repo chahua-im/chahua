@@ -30,6 +30,7 @@ export enum PanelContent {
   Notifications,
   NotificationCategory,
   General,
+  ChatOpenPosition,
   Language,
   Advanced,
   FriendVerification,
@@ -143,6 +144,12 @@ export const panelDefinitions: readonly PanelDefinition[] = [
     kind: PanelKind.Settings,
     content: PanelContent.General,
     settings: { address: 'general', parent: '/settings', child: 'general' },
+  },
+  {
+    path: 'settings/chat-open-position',
+    kind: PanelKind.Settings,
+    content: PanelContent.ChatOpenPosition,
+    settings: { address: 'chat-open-position', parent: '/settings/general', child: 'chat-open-position' },
   },
   {
     path: 'settings/language',
