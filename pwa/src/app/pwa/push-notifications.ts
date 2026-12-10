@@ -23,6 +23,7 @@ import { MessageSync } from '../messages/message-sync';
 import { PanelNavigation } from '../navigation/panel-navigation';
 import { SessionStore } from '../session/session-store';
 import { Preferences, readLocale } from '../settings/preferences';
+import { isAppForeground } from './app-foreground';
 import { notificationText, shouldNotify } from './notification-policy';
 
 const ENABLED_KEY = 'chahua.notifications.enabled';
@@ -93,7 +94,7 @@ export class PushNotifications {
       this.destroy.onDestroy(() => navigator.serviceWorker.removeEventListener('controllerchange', syncAccount));
     }
     const baseTitle = document.title;
-    const isInactive = () => document.hidden || !document.hasFocus();
+    const isInactive = () => !isAppForeground(document);
     const inactive = signal(isInactive());
     const updateActivity = () => inactive.set(isInactive());
     document.addEventListener('visibilitychange', updateActivity);

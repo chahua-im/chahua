@@ -2885,27 +2885,32 @@ describe('ConversationPage', () => {
       },
     });
     await details;
-    const select = () =>
+    const alert = fixture.nativeElement.querySelector('app-message-menu ion-alert') as HTMLIonAlertElement;
+    const openConfirmation = async () => {
+      const presented = new Promise<void>((resolve) =>
+        alert.addEventListener('ionAlertDidPresent', () => resolve(), { once: true }),
+      );
       component['menu']()!['selection'].set({
         messageId: testMessage.id,
         element: document.createElement('div'),
         rect: new DOMRect(),
         own: false,
       });
-    select();
-    await component['menu']()!['choose'](MessageAction.Pin);
+      await component['menu']()!['choose'](MessageAction.Pin);
+      fixture.detectChanges();
+      await presented;
+    };
+    await openConfirmation();
+    expect(alert.header).toBe('取消置顶');
+    expect(alert.isOpen).toBe(true);
+    peer.expectNone('pins.delete');
+    await alert.dismiss(undefined, 'cancel');
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('app-message-menu ion-alert').header).toBe('取消置顶');
-    expect(fixture.nativeElement.querySelector('app-message-menu ion-alert').isOpen).toBe(true);
-    peer.expectNone('messages.delete');
-    await component['menu']()!['confirm'](new CustomEvent('didDismiss', { detail: { role: 'cancel' } }));
     expect(component['pins']().items()).toHaveLength(1);
-    select();
-    await component['menu']()!['choose'](MessageAction.Pin);
-    const removing = component['menu']()!['confirm'](new CustomEvent('didDismiss', { detail: { role: 'confirm' } }));
-    await Promise.resolve();
-    peer.expect('pins.delete', { chatId: wireChat.id, pinId: '200' }).flush(null);
-    await removing;
+    await openConfirmation();
+    await alert.dismiss(undefined, 'confirm');
+    (await peer.expectAsync('pins.delete', { chatId: wireChat.id, pinId: '200' })).flush(null);
+    await fixture.whenStable();
     expect(component['menu']()!['notice']()).toBe(MessageNotice.Unpinned);
   });
 
@@ -4011,6 +4016,159 @@ describe('ConversationPage', () => {
   });
 
   const forwardEntries = ['message menu', 'multi-selection', 'topic'] as const;
+
+  it('preserves the message anchor across two height changes behind a route panel', async () => {
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    const url = `/chats/chat/${wireChat.id}`;
+    await router.navigateByUrl(url);
+    let scrollHeight = 220;
+    let top = 20;
+    let rowHeight = 220;
+    Object.defineProperties(scroll, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => scrollHeight },
+      scrollTop: { get: () => top, set: (value: number) => (top = Math.min(value, scrollHeight - 200)) },
+    });
+    vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 200));
+    const first = fixture.nativeElement.querySelector('app-message') as HTMLElement;
+    vi.spyOn(first, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, -top, 300, rowHeight));
+    component.ionViewDidEnter();
+    await settleMetadata();
+    await fixture.whenStable();
+    await component['trackScroll']();
+    expect(top).toBe(20);
+    await router.navigateByUrl(url + '?settings=1');
+    await fixture.whenStable();
+    scrollHeight += 100;
+    await component['trackScroll']();
+    expect(top).toBe(20);
+    rowHeight += 30;
+    scrollHeight += 30;
+    await component['trackScroll']();
+    expect(top).toBe(50);
+    rowHeight += 30;
+    scrollHeight += 30;
+    await component['trackScroll']();
+    expect(top).toBe(80);
+    await router.navigateByUrl(url);
+    await fixture.whenStable();
+    await settleMetadata();
+    await component['trackScroll']();
+    expect(top).toBe(80);
+  });
+
+  it.each(['route panel', 'Ionic modal', 'hidden tab', 'unfocused window'])(
+    'holds live arrivals while paused by %s and resumes after scrolling to the bottom',
+    async (reason) => {
+      const router = TestBed.inject(Router);
+      router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+      const url = `/chats/chat/${wireChat.id}`;
+      await router.navigateByUrl(url);
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+      const focused = vi.mocked(document.hasFocus);
+      vi.spyOn(TestBed.inject(ChatStore), 'scheduleReadState').mockResolvedValue({ unreadCount: 1 });
+      let scrollHeight = 220;
+      let top = 20;
+      Object.defineProperties(scroll, {
+        clientHeight: { value: 200 },
+        scrollHeight: { get: () => scrollHeight },
+        scrollTop: { get: () => top, set: (value: number) => (top = Math.min(value, scrollHeight - 200)) },
+      });
+      const first = fixture.nativeElement.querySelector('app-message') as HTMLElement;
+      vi.spyOn(first, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, -top, 300, 220));
+      component.ionViewDidEnter();
+      await settleMetadata();
+      await component['trackScroll']();
+      expect(component['atBottom']()).toBe(true);
+
+      const modal = document.createElement('ion-modal');
+      switch (reason) {
+        case 'route panel':
+          await router.navigateByUrl(url + '?settings=1');
+          break;
+        case 'Ionic modal':
+          document.body.appendChild(modal);
+          await fixture.whenStable();
+          Object.defineProperty(modal, 'overlayIndex', { value: 1 });
+          modal.classList.remove('overlay-hidden');
+          modal.dispatchEvent(new Event('ionModalDidPresent', { bubbles: true }));
+          break;
+        case 'hidden tab':
+          hidden.mockReturnValue(true);
+          document.dispatchEvent(new Event('visibilitychange'));
+          break;
+        case 'unfocused window':
+          focused.mockReturnValue(false);
+          window.dispatchEvent(new Event('blur'));
+          break;
+      }
+
+      async function arrive(id: string) {
+        scrollHeight += 25;
+        incoming.next({ ...testMessage, id: encodeId(id), clientGeneratedId: id });
+        fixture.detectChanges();
+        resizes.get(scroll)?.();
+        await settleMetadata();
+        await fixture.whenStable();
+      }
+
+      try {
+        await arrive('9007199254741007');
+        expect(component['conversation'].items().at(-1)?.id).toBe(encodeId('9007199254741007'));
+        expect(top).toBe(20);
+        // The short arrival leaves us within the normal follow threshold.
+        expect(component['atBottom']()).toBe(true);
+
+        await router.navigateByUrl(url);
+        if (modal.isConnected) {
+          modal.dispatchEvent(new Event('ionModalDidDismiss', { bubbles: true }));
+          modal.remove();
+        }
+        hidden.mockReturnValue(false);
+        focused.mockReturnValue(true);
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+        await settleMetadata();
+        await fixture.whenStable();
+        expect(top).toBe(20);
+        expect(component['showDownButton']()).toBe(true);
+
+        await arrive('9007199254741008');
+        expect(top).toBe(20);
+        top = scrollHeight - 200;
+        await component['trackScroll'](true);
+        expect(component['showDownButton']()).toBe(false);
+        await arrive('9007199254741009');
+        expect(top).toBe(scrollHeight - 200);
+      } finally {
+        modal.remove();
+      }
+    },
+  );
+
+  it('follows arrivals with the docked chat information sidebar open', async () => {
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    const panels = TestBed.inject(PanelNavigation);
+    panels.largeScreen.set(true);
+    await router.navigateByUrl(`/chats/chat/${wireChat.id}?info=`);
+    expect(panels.sidebar()).toBe(true);
+    expect(panels.covered()).toBe(false);
+    let scrollHeight = 220;
+    Object.defineProperties(scroll, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => scrollHeight },
+    });
+    await component['positionAndRead']();
+    scroll.scrollTop = 20;
+    await component['trackScroll']();
+    scrollHeight = 245;
+    incoming.next({ ...testMessage, id: encodeId('9007199254741007'), clientGeneratedId: 'live-by-sidebar' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(scroll.scrollTop).toBe(scrollHeight);
+  });
 
   async function openForwardForReading(entry: (typeof forwardEntries)[number]) {
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
