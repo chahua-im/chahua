@@ -72,7 +72,7 @@
 } @else if (linkSummary()?.title; as title) {
   <ng-container>{{ 'messages.preview.share' | transloco }}{{ title }}</ng-container>
 } @else {
-  @for (kind of media(); track kind) {
+  @for (kind of media(); track $index) {
     @switch (kind) {
       @case (MediaKind.Image) {
         <ng-container>{{ 'messages.preview.image' | transloco }}</ng-container>
@@ -89,6 +89,9 @@
     }
   }
   @if (message().message?.trim()) {
+    @if (media().length) {
+      {{ ' ' }}
+    }
     <app-markdown-summary
       [text]="linkSummary()?.url ?? message().message!"
       [mentionsEveryone]="!!message().metadata?.mentionsEveryone"

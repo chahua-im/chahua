@@ -71,9 +71,8 @@ export class MessagePreview {
     return chatId != null && systemLinks?.messageId != null ? messageLink(chatId, systemLinks.messageId) : undefined;
   });
   protected readonly MediaKind = MediaKind;
-  protected readonly media = computed(() => [
-    ...new Set(
-      this.message().attachments.map((attachment) => attachmentKind(this.message().messageType, attachment.kind)),
-    ),
-  ]);
+  protected readonly media = computed(() => {
+    const { attachments, messageType } = this.message();
+    return attachments.map(({ kind }) => attachmentKind(messageType, kind));
+  });
 }
