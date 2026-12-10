@@ -24,6 +24,7 @@ import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { Connection, ResyncReason } from '../../api/connection';
 import { ChatChangeKind, ChatStore } from '../../chats/chat-store';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
+import { MessageNavigation } from '../../conversations/conversation-navigation';
 import { LoadError } from '../../ui/load-error/load-error';
 import { SessionStore } from '../../session/session-store';
 import { VoicePlayback } from '../voice-player/voice-playback';
@@ -104,16 +105,20 @@ export class ForwardedRecords {
         ? `/chats/saved/${decodeId(this.savedId()!)}/forwarded`
         : `/chats/chat/${decodeId(this.chatId()!)}/message/${decodeId(this.messageId()!)}/forwarded`;
     if (this.bundleId() != null) return root;
-    return this.savedId() != null
-      ? '/chats/saved'
-      : `/chats/chat/${decodeId(this.chatId()!)}#msg=${decodeId(this.messageId()!)}`;
+    return this.savedId() != null ? '/chats/saved' : `/chats/chat/${decodeId(this.chatId()!)}`;
   });
   protected back() {
     // Follow browser history; outlet.pop() navigates to another URL and adds a history entry.
     if (this.outlet?.canGoBack()) {
       this.nav.back();
     } else {
-      void this.nav.navigateBack(this.backHref(), { replaceUrl: true });
+      const chatId = this.chatId();
+      const messageId = this.messageId();
+      const info =
+        chatId != null && messageId != null && this.bundleId() == null
+          ? new MessageNavigation(chatId, undefined, messageId)
+          : undefined;
+      void this.nav.navigateBack(this.backHref(), { replaceUrl: true, info });
     }
   }
   constructor() {

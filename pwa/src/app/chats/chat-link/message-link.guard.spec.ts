@@ -17,6 +17,8 @@ import { provideRpcTesting, RpcTestPeer, type RpcTestRequest } from '../../api/r
 import { RpcTransport } from '../../api/rpc-transport';
 import { testUser, wireMessage } from '../../api/testing';
 import { routes } from '../../app.routes';
+import { encodeId } from '../../api/snowflake-id';
+import { ConversationNavigation, ConversationTargetKind } from '../../conversations/conversation-navigation';
 import { SessionStore } from '../../session/session-store';
 
 const link = '/m/ACAAAAAAAAEAIAAAAAAACw';
@@ -141,7 +143,7 @@ describe('Message permalink navigation', () => {
         TestBed.tick();
         (await peer.expectAsync('messages.get', messageParams)).flush({ ...wireMessage, replyRootId });
         await navigation;
-        expect(router.url).toBe(conversation + (replyRootId ? '/thread/' + replyRootId : '') + '#msg=9007199254741003');
+        expect(router.url).toBe(conversation + (replyRootId ? '/thread/' + replyRootId : ''));
         expect(create).not.toHaveBeenCalled();
       },
     );
@@ -163,7 +165,7 @@ describe('Message permalink navigation', () => {
       TestBed.tick();
       (await peer.expectAsync('messages.get', messageParams)).flush(wireMessage);
       await navigation;
-      expect(router.url).toBe(conversation + '#msg=9007199254741003');
+      expect(router.url).toBe(conversation);
       expect(create).not.toHaveBeenCalled();
     });
 
@@ -188,18 +190,18 @@ describe('Message permalink navigation', () => {
     ['disconnected', '链接无法打开'],
   ] as const)('keeps the current URL and history on failure (%s), showing one toast', async (code, message) => {
     await router.navigateByUrl('/chats');
-    await router.navigateByUrl(conversation + '#msg=123');
+    await router.navigateByUrl(conversation);
     const location = TestBed.inject(Location);
     const { navigation, request } = await requestLink();
-    expect(router.url).toBe(conversation + '#msg=123');
-    expect(location.path(true)).toBe(conversation + '#msg=123');
+    expect(router.url).toBe(conversation);
+    expect(location.path(true)).toBe(conversation);
     if (code === 'disconnected') {
       peer.disconnect();
       request.flush(wireMessage);
     } else request.error(code);
     expect(await navigation).toBe(false);
-    expect(router.url).toBe(conversation + '#msg=123');
-    expect(location.path(true)).toBe(conversation + '#msg=123');
+    expect(router.url).toBe(conversation);
+    expect(location.path(true)).toBe(conversation);
     expect(create).toHaveBeenCalledExactlyOnceWith({
       message,
       duration: 3000,
@@ -215,7 +217,15 @@ describe('Message permalink navigation', () => {
     expect(router.url).toBe('/chats');
     request.flush({ ...wireMessage, replyRootId });
     expect(await navigation).toBe(true);
-    expect(router.url).toBe(conversation + (replyRootId ? '/thread/' + replyRootId : '') + '#msg=9007199254741003');
+    expect(router.url).toBe(conversation + (replyRootId ? '/thread/' + replyRootId : ''));
+    const destinations = TestBed.inject(ConversationNavigation);
+    const chatId = encodeId(messageParams.chatId);
+    const threadId = replyRootId ? encodeId(replyRootId) : undefined;
+    const messageId = encodeId(messageParams.messageId);
+    expect(destinations.takeMessageTarget(chatId, threadId)).toBe(messageId);
+    expect(destinations.takeMessageTarget(chatId, threadId)).toBeUndefined();
+    expect(TestBed.inject(Location).getState()).not.toHaveProperty('info');
+    const locate = vi.spyOn(destinations, 'goTo');
     const skipped: NavigationSkipped[] = [];
     const subscription = router.events.subscribe((event) => {
       if (event instanceof NavigationSkipped) skipped.push(event);
@@ -226,6 +236,12 @@ describe('Message permalink navigation', () => {
     expect(skipped).toHaveLength(1);
     expect(skipped[0].code).toBe(NavigationSkippedCode.IgnoredSameUrlNavigation);
     expect(skipped[0].url).toBe(router.url);
+    expect(locate).toHaveBeenCalledExactlyOnceWith(
+      chatId,
+      { type: ConversationTargetKind.Message, messageId },
+      threadId,
+    );
+    expect(destinations.takeMessageTarget(chatId, threadId)).toBeUndefined();
     subscription.unsubscribe();
     expect(create).not.toHaveBeenCalled();
     TestBed.inject(Location).back();

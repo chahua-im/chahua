@@ -1,6 +1,7 @@
 import { AttachmentState, GroupKind } from '../../../generated/models';
 import { Location, NgTemplateOutlet } from '@angular/common';
 import { encodeId } from '../../api/snowflake-id';
+import { MessageNavigation } from '../../conversations/conversation-navigation';
 import { By } from '@angular/platform-browser';
 import { RecordMessageList } from './record-message-list';
 import { TestBed } from '@angular/core/testing';
@@ -322,7 +323,10 @@ describe('ForwardedRecords', () => {
     expect(back).toHaveBeenCalledOnce();
     vi.mocked(outlet.canGoBack).mockReturnValue(false);
     fixture.componentInstance['back']();
-    expect(navigate).toHaveBeenCalledWith(`/chats/chat/${wireChat.id}#msg=${wireMessage.id}`, { replaceUrl: true });
+    expect(navigate).toHaveBeenCalledWith(`/chats/chat/${wireChat.id}`, {
+      replaceUrl: true,
+      info: new MessageNavigation(encodeId(wireChat.id), undefined, encodeId(wireMessage.id)),
+    });
     peer.verify();
   });
 

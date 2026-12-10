@@ -20,7 +20,7 @@ import { routes } from '../../app.routes';
 import { PanelNavigation, panelPaths } from '../../navigation/panel-navigation';
 import { ChatLink } from './chat-link';
 import { SidebarFrame } from '../../layout/sidebar-frame';
-import { ConversationNavigation, ConversationTargetKind } from '../../conversations/conversation-navigation';
+import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { DraftStore } from '../../conversations/draft-store';
 import { encodeId } from '../../api/snowflake-id';
 
@@ -50,8 +50,8 @@ describe('Panel route history', () => {
     panels = TestBed.inject(PanelNavigation);
   });
 
-  it('keeps the same primary page and message anchor for every panel entry', async () => {
-    const harness = await RouterTestingHarness.create('/chats/chat/100#msg=200');
+  it('keeps the same primary page and its unrelated fragment for every panel entry', async () => {
+    const harness = await RouterTestingHarness.create('/chats/chat/100#section');
     const element = harness.routeNativeElement;
     const page = harness.routeDebugElement!.componentInstance as ReadingPage;
     page.draft = 'text with attachments';
@@ -69,7 +69,7 @@ describe('Panel route history', () => {
       expect(harness.routeNativeElement).toBe(element);
       expect(harness.routeDebugElement!.componentInstance).toBe(page);
       expect(page.draft).toBe('text with attachments');
-      expect(router.parseUrl(router.url).fragment).toBe('msg=200');
+      expect(router.parseUrl(router.url).fragment).toBe('section');
       expect(panels.paths().at(-1)).toBe(path);
     }
   });
@@ -84,7 +84,7 @@ describe('Panel route history', () => {
     expect(leave).not.toHaveBeenCalled();
     for (const destination of ['/chats/chat/101', '/chats/chat/100/thread/200', '/chats/chat/100/pins', '/chats']) {
       expect(await router.navigateByUrl(destination)).toBe(false);
-      expect(router.url).toBe('/chats/chat/100#msg=200');
+      expect(router.url).toBe('/chats/chat/100');
     }
     expect(leave).toHaveBeenCalledTimes(4);
     leave.mockResolvedValue(true);
@@ -178,21 +178,15 @@ describe('Panel route history', () => {
     const harness = await RouterTestingHarness.create(base + '#msg=200');
     const page = harness.routeDebugElement!.componentInstance;
     const navigation = TestBed.inject(ConversationNavigation);
-    const positioned = vi.fn();
-    const subscription = navigation.requests$.subscribe(positioned);
-    try {
-      await router.navigateByUrl('/chats/chat/100/search');
-      expect(await navigation.open(encodeId('100'), thread ? encodeId('300') : undefined, encodeId('200'))).toBe(true);
-      expect(router.url).toBe(base + '#msg=200');
-      expect(harness.routeDebugElement!.componentInstance).toBe(page);
-      expect(positioned).toHaveBeenCalledExactlyOnceWith({
-        chatId: encodeId('100'),
-        threadId: thread ? encodeId('300') : undefined,
-        target: { type: ConversationTargetKind.Message, messageId: encodeId('200') },
-      });
-    } finally {
-      subscription.unsubscribe();
-    }
+    const chatId = encodeId('100');
+    const threadId = thread ? encodeId('300') : undefined;
+    const messageId = encodeId('200');
+    expect(navigation.takeMessageTarget(chatId, threadId)).toBe(messageId);
+    await router.navigateByUrl('/chats/chat/100/search');
+    expect(await navigation.open(chatId, threadId, messageId)).toBe(true);
+    expect(router.url).toBe(base);
+    expect(harness.routeDebugElement!.componentInstance).toBe(page);
+    expect(navigation.takeMessageTarget(chatId, threadId)).toBe(messageId);
   });
 
   it('does not reposition a message when its source panel rejects exit', async () => {
@@ -203,7 +197,8 @@ describe('Panel route history', () => {
     const positioned = vi.spyOn(navigation, 'goTo');
     expect(await navigation.open(encodeId('100'), undefined, encodeId('200'))).toBe(false);
     expect(positioned).not.toHaveBeenCalled();
-    expect(router.url).toBe('/chats/chat/100?search#msg=200');
+    expect(router.url).toBe('/chats/chat/100?search');
+    expect(navigation.takeMessageTarget(encodeId('100'))).toBeUndefined();
   });
 
   it('clears a copied chain at the history origin without activating its intermediate panels', async () => {
@@ -218,8 +213,8 @@ describe('Panel route history', () => {
     });
     try {
       await panels.close();
-      await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100#msg=200'));
-      expect(destinations).toEqual(['/chats/chat/100#msg=200']);
+      await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100'));
+      expect(destinations).toEqual(['/chats/chat/100']);
       expect(panels.paths()).toEqual([]);
       expect(harness.routeDebugElement!.componentInstance).toBe(page);
       TestBed.inject(Location).forward();
@@ -287,7 +282,7 @@ describe('Panel route history', () => {
     expect(panels.paths()).toEqual(['/settings', '/settings/privacy', '/settings/blocked-users', '/profile/2']);
     for (const suffix of ['settings=privacy/blocked-users', 'settings=privacy', 'settings', '']) {
       await panels.back();
-      expect(router.url).toBe('/chats/chat/100' + (suffix ? '?' + suffix : '') + '#msg=200');
+      expect(router.url).toBe('/chats/chat/100' + (suffix ? '?' + suffix : ''));
       expect(harness.routeNativeElement).toBe(page);
     }
   });

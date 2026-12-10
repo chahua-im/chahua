@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { ModalController } from '@ionic/angular';
+import { EMPTY } from 'rxjs';
 import { testChat } from '../api/testing';
 import { ConversationNavigation } from './conversation-navigation';
 
@@ -8,6 +9,7 @@ describe('Conversation navigation', () => {
   const modals = { getTop: vi.fn(), dismiss: vi.fn() };
   const router = {
     url: '',
+    events: EMPTY,
     createUrlTree: (commands: string[]) => commands.join('/'),
     serializeUrl: (url: string) => url,
     navigate: vi.fn(),

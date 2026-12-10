@@ -29,6 +29,8 @@ import {
 } from '@ionic/angular';
 import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import { filter, map, TimeoutError } from 'rxjs';
+import { encodeId } from '../api/snowflake-id';
+import { MessageNavigation } from '../conversations/conversation-navigation';
 import { ConversationPage } from '../conversations/conversation/conversation.page';
 import { ChatLink } from '../chats/chat-link/chat-link';
 import { ChatList } from '../chats/chat-list/chat-list';
@@ -163,7 +165,10 @@ export class App {
   protected async escapeKey() {
     const segments = this.router.parseUrl(this.router.url).root.children['primary']?.segments.map((s) => s.path);
     if (segments?.length === 5 && segments[0] === 'chats' && segments[1] === 'chat' && segments[3] === 'thread')
-      await this.nav.navigateBack(['/chats/chat', segments[2]], { replaceUrl: true, fragment: `msg=${segments[4]}` });
+      await this.nav.navigateBack(['/chats/chat', segments[2]], {
+        replaceUrl: true,
+        info: new MessageNavigation(encodeId(segments[2]), undefined, encodeId(segments[4])),
+      });
     else if (segments?.length === 3 && segments[0] === 'chats' && segments[1] === 'chat')
       await this.nav.navigateBack(['/chats'], { replaceUrl: true });
     else return false;
