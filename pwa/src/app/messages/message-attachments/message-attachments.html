@@ -164,6 +164,7 @@
             <a
               #pdfPreview="openPdf"
               [appOpenPdf]="pdf ? item.url : undefined"
+              [pdfSize]="item.size"
               class="file-open"
               [href]="item.url"
               [attr.download]="canPreview || pdf ? null : item.fileName"
@@ -206,7 +207,14 @@
           }
         </div>
         @if (item.previewKind === MediaKind.Audio && item.state !== AttachmentState.unavailable && !staticPreview()) {
-          <app-file-audio [src]="item.url" />
+          @let messageDock = dock();
+          <app-file-audio
+            [src]="item.url"
+            [dock]="
+              messageDock
+                ? { ...messageDock, attachmentId: item.id, label: item.fileName || messageDock.label }
+                : undefined
+            " />
         }
         @if (item.upload; as upload) {
           @if (showUploadFailures() && upload.state().error) {

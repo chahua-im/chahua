@@ -63,6 +63,18 @@ ion-popover::part(content) {
   margin: 0;
   font-size: var(--app-font-compact);
 }
+.sticker-pack-status {
+  display: grid;
+  place-items: center;
+  min-height: 48px;
+
+  p {
+    margin: 0 12px;
+    color: var(--ion-color-medium);
+    text-align: center;
+    font-size: var(--app-font-caption);
+  }
+}
 .sticker-grid {
   --sticker-thumbnail-size: 72px;
   display: grid;

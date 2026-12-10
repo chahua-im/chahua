@@ -10,6 +10,7 @@ import { MessageType } from '../../../generated/models';
 import { RpcTestPeer, provideRpcTesting } from '../../api/rpc-testing';
 import { encodeId } from '../../api/snowflake-id';
 import { testUser, wireChat, wireMessage } from '../../api/testing';
+import { VoicePlayback } from '../../messages/voice-player/voice-playback';
 import { SavedMessageList } from '../../messages/saved-message-list/saved-message-list';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
@@ -90,6 +91,34 @@ describe('SavedMessagesPage', () => {
   function refresh() {
     (TestBed.inject(Connection)['resync'] as Subject<ResyncReason>).next(ResyncReason.Foreground);
   }
+
+  it.each([false, true])(
+    'plays saved audio inline regardless of whether its source can be located (%s)',
+    async (canLocateContext) => {
+      const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+      const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+      vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+      fixture.detectChanges();
+      peer.expect('savedMessages.list', { limit: 50 }).flush({
+        savedMessages: [
+          {
+            ...savedSnapshot(),
+            canLocateContext,
+            messageType: MessageType.file,
+            attachments: [{ id: '800', url: '/audio.mp3', kind: 'audio/mpeg', fileName: 'audio.mp3' }],
+          },
+        ],
+      });
+      await settle();
+      fixture.detectChanges();
+      fixture.nativeElement.querySelector('app-file-audio ion-button').click();
+      expect(play).toHaveBeenCalledOnce();
+      expect(TestBed.inject(VoicePlayback).active()).toBeUndefined();
+      await TestBed.inject(Router).navigateByUrl('/chats');
+      page.ionViewDidLeave();
+      expect(pause.mock.contexts).toContain(play.mock.contexts[0]);
+    },
+  );
 
   it('updates an open menu to the refreshed source permissions without replacing its row', async () => {
     await saved();

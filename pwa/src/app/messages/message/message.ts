@@ -60,7 +60,6 @@ export type MessageContent = MessageAttachmentSource &
       | 'systemLinks'
       | 'isDeleted'
       | 'reactions'
-      | 'replyRootId'
       | 'threadInfo'
     >
   > & { replyToMessage?: Omit<Quote, 'clientGeneratedId'>; recalledReply?: true };

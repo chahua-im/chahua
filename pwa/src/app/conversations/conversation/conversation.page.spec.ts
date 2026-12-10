@@ -1714,14 +1714,15 @@ describe('ConversationPage', () => {
   function stubVoiceMedia() {
     vi.stubGlobal(
       'Audio',
-      class {
+      class extends EventTarget {
         preload = 'none';
         playbackRate = 1;
-        play = vi.fn(async () => {});
-        pause = vi.fn();
-        addEventListener = () => {};
-        removeEventListener = () => {};
+        play = vi.fn(async () => {
+          this.dispatchEvent(new Event('playing'));
+        });
+        pause = vi.fn(() => this.dispatchEvent(new Event('pause')));
         removeAttribute = () => {};
+        load = vi.fn();
       },
     );
     vi.spyOn(WaveSurfer, 'create').mockReturnValue({
@@ -1842,6 +1843,84 @@ describe('ConversationPage', () => {
     expect(fixture.nativeElement.querySelector('.message-list')).toBe(list);
   });
 
+  it.each([
+    { control: 'reaction', failure: true },
+    { control: 'mention', failure: false },
+  ] as const)('keeps $control jump feedback on its FAB until the request settles', async ({ control, failure }) => {
+    vi.spyOn(component as unknown as { positionAndRead(): Promise<void> }, 'positionAndRead').mockResolvedValue();
+    const target = { ...testMessage, id: encodeId('100') };
+    pinMessage('201', target);
+    component['reactionJumpIds'].set([target.id]);
+    component['mentionJumpIds'].set([target.id]);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const fab = root.querySelector<HTMLIonFabButtonElement>(`.${control}-navigation ion-fab-button`)!;
+    const badge = fab.parentElement!.querySelector('ion-badge')!;
+    const list = root.querySelector('.message-list');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
+    try {
+      fab.click();
+      const request = peer.expect('messages.list', { chatId: wireChat.id, max: 50, around: '100' });
+      vi.advanceTimersByTime(149);
+      fixture.detectChanges();
+      expect(root.querySelector('.history-navigation ion-spinner')).toBeNull();
+      const buttons = [...root.querySelectorAll<HTMLIonFabButtonElement>('.history-navigation ion-fab-button')];
+      expect(buttons.every((button) => button.disabled)).toBe(true);
+
+      vi.advanceTimersByTime(1);
+      fixture.detectChanges();
+      expect([...root.querySelectorAll('.history-navigation ion-spinner')]).toEqual([fab.querySelector('ion-spinner')]);
+      expect(root.querySelector('.pinned-preview ion-spinner')).toBeNull();
+      expect(fab.parentElement!.querySelector('ion-badge')).toBe(badge);
+      expect(badge.textContent).toBe('1');
+      expect(root.querySelector('.message-list')).toBe(list);
+
+      if (failure) request.error(RpcErrorCode.Unavailable);
+      else request.flush({ chatSettings: { showMembershipMessages: true }, messages: [{ ...wireMessage, id: '100' }] });
+      await vi.advanceTimersByTimeAsync(0);
+      fixture.detectChanges();
+      expect(fab.querySelector('ion-spinner')).toBeNull();
+      expect(fab.querySelector('ion-icon')).not.toBeNull();
+      expect(buttons.every((button) => !button.disabled)).toBe(true);
+      if (failure) expect(component['conversation'].error()).toBe(ConversationError.Open);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays on the mention icon for a cached jump and only waits 150 ms across skipped targets', async () => {
+    vi.spyOn(component as unknown as { positionAndRead(): Promise<void> }, 'positionAndRead').mockResolvedValue();
+    const root: HTMLElement = fixture.nativeElement;
+    component['mentionJumpIds'].set([testMessage.id, encodeId('99'), encodeId('98')]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
+    try {
+      const jumping = component['jumpToNextMention']();
+      const request = peer.expect('messages.list', { chatId: wireChat.id, max: 50, around: '98' });
+      vi.advanceTimersByTime(100);
+      request.flush({ chatSettings: { showMembershipMessages: true }, messages: [wireMessage] });
+      await vi.advanceTimersByTimeAsync(0);
+      const next = peer.expect('messages.list', { chatId: wireChat.id, max: 50, around: '99' });
+      vi.advanceTimersByTime(49);
+      fixture.detectChanges();
+      expect(root.querySelector('.mention-navigation ion-spinner')).toBeNull();
+      vi.advanceTimersByTime(1);
+      fixture.detectChanges();
+      expect(root.querySelector('.mention-navigation ion-spinner')).not.toBeNull();
+      next.flush({ chatSettings: { showMembershipMessages: true }, messages: [{ ...wireMessage, id: '99' }] });
+      await jumping;
+
+      component['mentionJumpIds'].set([encodeId('99')]);
+      await component['jumpToNextMention']();
+      vi.advanceTimersByTime(150);
+      fixture.detectChanges();
+      expect(root.querySelector('.mention-navigation ion-spinner')).toBeNull();
+      expect(root.querySelector('.mention-navigation ion-icon')).not.toBeNull();
+      peer.expectNone('messages.list');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows pins below the title, cycles navigation and removes the bar when unpinned', async () => {
     peer.expectNone('pins.list');
     expect(fixture.nativeElement.querySelector('.pinned-bar')).toBeNull();
@@ -1856,7 +1935,9 @@ describe('ConversationPage', () => {
       .spyOn(component as unknown as { goTo: (typeof component)['goTo'] }, 'goTo')
       .mockResolvedValue(undefined);
     await component['locatePin']();
-    expect(jump).toHaveBeenCalledWith({ type: ConversationTargetKind.Message, messageId: newer.id });
+    expect(jump).toHaveBeenCalledWith(
+      expect.objectContaining({ type: ConversationTargetKind.Message, messageId: newer.id }),
+    );
     expect(component['selectedPin']()?.message.id).toBe(testMessage.id);
     await component['locatePin']();
     expect(component['selectedPin']()?.message.id).toBe(newer.id);
@@ -1955,6 +2036,98 @@ describe('ConversationPage', () => {
     expect(fixture.nativeElement.querySelector('.pinned-bar')).toBe(bar);
     expect(bar.textContent).toContain('修改后的置顶内容');
   });
+
+  it.each(['recalled root', 'recalled file', 'outside window', 'recalled on an older page'])(
+    'reconciles a playing file with an expired sync window (%s)',
+    async (scenario) => {
+      const onOlderPage = scenario === 'recalled on an older page';
+      const file = {
+        ...testMessage,
+        message: undefined,
+        messageType: MessageType.file,
+        threadInfo: scenario === 'recalled root' || onOlderPage ? { replyCount: 1 } : undefined,
+        hasAttachments: true,
+        attachments: [{ id: encodeId('704'), kind: 'audio/mpeg', url: '/audio.mp3', fileName: 'audio.mp3', size: 25 }],
+      };
+      vi.stubGlobal(
+        'Audio',
+        vi.fn(function () {
+          return document.createElement('audio');
+        }),
+      );
+      vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLAudioElement) {
+        this.dispatchEvent(new Event('playing'));
+        return Promise.resolve();
+      });
+      vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLAudioElement) {
+        this.dispatchEvent(new Event('pause'));
+      });
+      vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+      incoming.next({ ...file, id: encodeId('9007199254741007'), clientGeneratedId: 'played-file' });
+      component.ionViewDidEnter();
+      await settleMetadata();
+      fixture.detectChanges();
+      const activeFile = component['conversation'].items().at(-1)!;
+      fixture.nativeElement.querySelector('app-file-audio ion-button').click();
+      const playback = TestBed.inject(VoicePlayback);
+      expect(playback.active()?.playing()).toBe(true);
+
+      const sync = TestBed.inject(MessageSync);
+      const connection = TestBed.inject(Connection);
+      vi.spyOn(sync, 'active').mockReturnValue(true);
+      sync.receive(
+        {
+          type: ServerWsMessageType.messageSyncReset,
+          payload: { chatId: testChat.id, reason: MessageSyncResetReason.expired, cursor: 'replacement' },
+        },
+        connection,
+      );
+      const request = await peer.expectAsync('messageSync.page', (params) => params['chatId'] === wireChat.id);
+      const receivePage = (
+        requestId: number,
+        messages: MessageResponse[],
+        cursors: { olderCursor?: SnowflakeID; newerCursor?: SnowflakeID } = {},
+      ) =>
+        sync.receive(
+          {
+            type: ServerWsMessageType.messageSyncPageResult,
+            payload: {
+              chatId: testChat.id,
+              requestId,
+              at: 'replacement',
+              page: {
+                chatSettings: { showMembershipMessages: true, showUnreadMessageCount: false },
+                membershipMessagePolicy: testChat.membershipMessagePolicy,
+                messages,
+                ...cursors,
+              },
+            },
+          },
+          connection,
+        );
+      const recalled = { ...activeFile, isDeleted: true, hasAttachments: false, attachments: [] };
+      const later = { ...testMessage, id: encodeId('9007199254741008'), clientGeneratedId: 'later-message' };
+      if (onOlderPage) receivePage(1, [later], { olderCursor: later.id });
+      else
+        receivePage(1, scenario === 'recalled root' ? [testMessage, recalled] : [testMessage], {
+          newerCursor: scenario === 'outside window' ? testMessage.id : undefined,
+        });
+      request.flush({});
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('app-file-audio')).toBeNull();
+      if (scenario === 'outside window' || onOlderPage) expect(playback.active()?.playing()).toBe(true);
+      if (onOlderPage) {
+        const loading = component['conversation'].load(PageDirection.Older);
+        const older = await peer.expectAsync('messageSync.page', (params) => params['before'] === decodeId(later.id));
+        receivePage(2, [testMessage, recalled]);
+        older.flush({});
+        await loading;
+        expect(component['conversation'].items().find(({ id }) => id === activeFile.id)?.isDeleted).toBe(true);
+      }
+      if (scenario !== 'outside window') expect(playback.active()).toBeUndefined();
+    },
+  );
 
   it('docks a playing message voice into the header bar and keeps it across page switches', async () => {
     stubVoiceMedia();

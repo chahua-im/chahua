@@ -21,6 +21,6 @@ export class VoiceBar {
   protected readonly time = voiceTime;
   protected locate() {
     const dock = this.voice()?.dock();
-    if (dock) void this.navigation.open(dock.chatId, undefined, dock.messageId);
+    if (dock) void this.navigation.open(dock.chatId, dock.threadId, dock.messageId);
   }
 }

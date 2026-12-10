@@ -116,7 +116,6 @@ import {
 import { MessageActions } from '../../messages/message-actions';
 import { isMessageChange, recalledMessageIds, redactDeletedMessage } from '../../messages/message-change';
 import { MessageComposer, type Composition } from '../../messages/message-composer/message-composer';
-import type { StickerPreviewSelection } from '../../messages/media-viewer/media-viewer';
 import { AvatarMention } from '../../messages/avatar-mention';
 import { allMentionOffsets } from '../../markdown/mentions';
 import { MessageDatePipe } from '../../messages/message-date.pipe';
@@ -172,6 +171,15 @@ enum ThreadActionKind {
   Archive,
   Unarchive,
 }
+
+enum NavigationOrigin {
+  Pinned,
+  Reaction,
+  Mention,
+}
+
+type NavigationTarget = ConversationTarget & { origin?: NavigationOrigin };
+const ATTENTION_SPINNER_DELAY_MS = 150;
 
 type SelectedMessage = MessageResponse | OutgoingMessage;
 
@@ -782,8 +790,8 @@ export class ConversationPage implements OnDestroy {
   draftAttachmentPreview(id: SnowflakeID) {
     return this.composer()?.draftAttachmentPreview(id);
   }
-  stickerPreview(selection: StickerPreviewSelection) {
-    return this.composer()?.stickerPreview(selection);
+  stickerPreview(stickerId: SnowflakeID, packId?: SnowflakeID) {
+    return this.composer()?.stickerPreview(stickerId, packId);
   }
   readonly canSendSticker = computed(
     () => this.accessible() && !this.selecting() && !!this.composer()?.canSendSticker(),
@@ -1359,7 +1367,11 @@ export class ConversationPage implements OnDestroy {
     const pin = this.selectedPin();
     if (!pin || this.pendingNavigation()) return;
     const entry = this.entryKey();
-    await this.goTo({ type: ConversationTargetKind.Message, messageId: pin.message.id });
+    await this.goTo({
+      type: ConversationTargetKind.Message,
+      messageId: pin.message.id,
+      origin: NavigationOrigin.Pinned,
+    });
     if (!this.isCurrent(entry) || this.conversation.error()) return;
     const pins = this.visiblePins();
     const index = pins.findIndex((item) => item.id === pin.id);
@@ -1867,20 +1879,44 @@ export class ConversationPage implements OnDestroy {
 
   protected readonly pendingNavigation = linkedSignal({
     source: this.entryKey,
-    computation: (): ConversationTarget | undefined => undefined,
+    computation: (): NavigationTarget | undefined => undefined,
   });
-  protected readonly jumpingTo = computed(() => {
+  protected readonly NavigationOrigin = NavigationOrigin;
+  protected readonly pinnedJumpId = computed(() => {
     const target = this.pendingNavigation();
-    return target?.type === ConversationTargetKind.Message ? target.messageId : undefined;
+    return target?.type === ConversationTargetKind.Message && target.origin === NavigationOrigin.Pinned
+      ? target.messageId
+      : undefined;
+  });
+  protected readonly attentionSpinner = linkedSignal({
+    source: this.pendingNavigation,
+    computation: (): NavigationOrigin | undefined => undefined,
   });
 
-  protected async goTo(target: ConversationTarget, replying = false, fromId?: SnowflakeID) {
+  private scheduleAttentionSpinner(target: NavigationTarget, startedAt?: number) {
+    const { origin } = target;
+    if (origin !== NavigationOrigin.Reaction && origin !== NavigationOrigin.Mention) return undefined;
+    const elapsed = startedAt == null ? 0 : performance.now() - startedAt;
+    const delay = Math.ceil(ATTENTION_SPINNER_DELAY_MS - elapsed);
+    if (delay <= 0) {
+      this.attentionSpinner.set(origin);
+      return undefined;
+    }
+    return timer(delay)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (this.pendingNavigation() === target) this.attentionSpinner.set(origin);
+      });
+  }
+
+  protected async goTo(target: NavigationTarget, replying = false, fromId?: SnowflakeID, startedAt?: number) {
     const entry = this.entryKey();
     const version = ++this.navigationVersion;
     const isNavigating = () => version === this.navigationVersion && this.isCurrent(entry);
     this.reactionVisibility?.watch(new Map());
     this.selectionDirection.set(undefined);
     this.pendingNavigation.set(target);
+    const spinner = this.scheduleAttentionSpinner(target, startedAt);
     try {
       this.retryAction = () => void this.goTo(target, replying, fromId);
       const provisional = this.conversation.provisional();
@@ -1968,6 +2004,7 @@ export class ConversationPage implements OnDestroy {
       }
       return true;
     } finally {
+      spinner?.unsubscribe();
       if (entry === this.entryKey() && version === this.navigationVersion) this.pendingNavigation.set(undefined);
     }
   }
@@ -2197,10 +2234,17 @@ export class ConversationPage implements OnDestroy {
   }
 
   protected async jumpToNextReaction() {
+    if (this.pendingNavigation()) return;
+    const startedAt = performance.now();
     while (this.reactionJumpIds().length) {
       const target = this.reactionJumpIds().at(-1)!;
       const entry = this.entryKey();
-      const reached = await this.goTo({ type: ConversationTargetKind.Message, messageId: target });
+      const reached = await this.goTo(
+        { type: ConversationTargetKind.Message, messageId: target, origin: NavigationOrigin.Reaction },
+        false,
+        undefined,
+        startedAt,
+      );
       if (entry !== this.entryKey() || !this.reactionSessionEntered) return;
       const message = this.conversation.items().find((item) => item.id === target);
       const missing = this.conversation.error() === ConversationError.Missing;
@@ -2338,10 +2382,17 @@ export class ConversationPage implements OnDestroy {
   }
 
   protected async jumpToNextMention() {
+    if (this.pendingNavigation()) return;
+    const startedAt = performance.now();
     while (this.mentionJumpIds().length) {
       const target = this.mentionJumpIds().at(-1)!;
       const entry = this.entryKey();
-      const reached = await this.goTo({ type: ConversationTargetKind.Message, messageId: target });
+      const reached = await this.goTo(
+        { type: ConversationTargetKind.Message, messageId: target, origin: NavigationOrigin.Mention },
+        false,
+        undefined,
+        startedAt,
+      );
       if (entry !== this.entryKey()) return;
       const missing = this.conversation.error() === ConversationError.Missing;
       if (reached === true || missing) this.dismissMentions([target]);

@@ -82,6 +82,13 @@ export const panelDefinitions: readonly PanelDefinition[] = [
     props: { selectable: false },
   },
   {
+    path: 'stickers/:packId/sticker/:stickerId',
+    kind: PanelKind.Stickers,
+    inputs: ['packId', 'stickerId'],
+    content: PanelContent.StickerPicker,
+    props: { selectable: false },
+  },
+  {
     path: 'sticker/:stickerId',
     kind: PanelKind.Sticker,
     inputs: ['stickerId'],

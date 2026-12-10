@@ -788,6 +788,7 @@
     "optionalName": "Name (optional)",
     "loadFailed": "Could not load stickers",
     "empty": "No stickers yet",
+    "noVisiblePacks": "No sticker packs available to view",
     "add": "Add sticker",
     "added": "Sticker added",
     "addFailed": "Failed to add sticker",

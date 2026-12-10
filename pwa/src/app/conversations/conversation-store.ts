@@ -32,6 +32,7 @@ import { mergeMessageArrivals, mergeMessages, patchItems } from '../messages/mes
 import { isVisibleMessage } from '../messages/message-visibility';
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { preserveReactionOwnership } from '../messages/reaction-state';
+import { VoicePlayback } from '../messages/voice-player/voice-playback';
 import { Diagnostics } from '../pwa/diagnostics';
 import { acceptsConversationMessage, type ConversationContext, type MessageRange } from './conversation-window';
 import { RecentConversationWindows } from './recent-conversation-windows';
@@ -115,6 +116,7 @@ export class ConversationStore {
   readonly atLatest = computed(() => !!this.page() && !this.page()?.newerCursor && !this.loading());
   private readonly realtime = inject(Connection);
   private readonly chatInfo = inject(ChatStore);
+  private readonly playback = inject(VoicePlayback);
   private context?: ConversationContext;
   private contextAccount?: number;
 
@@ -410,6 +412,8 @@ export class ConversationStore {
         return this.open(latestAnchor, false, hideMembershipMessages, windowRead.viewport);
       }
       this.chatInfo.rememberMentions(page.messages, mentionVersion);
+      const nextPage = sync ? page : this.withLiveCursor(page);
+      this.playback.reconcileFileWindow(this.context!, nextPage, { checkMissing: true });
       // `around` also returns neighbours when the target has been deleted.
       const missing = exact && !page.messages.some((message) => message.id === around && isVisibleMessage(message));
       if (missing && !this.needsWindow) {
@@ -420,7 +424,6 @@ export class ConversationStore {
       this.pageHidesMembershipMessages = this.hideMembershipMessages;
       this.needsWindow = false;
       this.alignedGeneration = sync ? this.sync.connectionGeneration : undefined;
-      const nextPage = sync ? page : this.withLiveCursor(page);
       this.currentPage.set(nextPage);
       this.restoredRange.set(false);
       if (replaced) this.replacedWindows.next(nextPage);
@@ -503,9 +506,11 @@ export class ConversationStore {
       );
       if (!this.chatInfo.acceptMembershipPolicy(this.context!.chatId, page.membershipMessagePolicy, policyGeneration))
         throw new ChatSettingsChanged();
+      const snapshot = this.applyPendingUpdates(page);
+      this.playback.reconcileFileWindow(this.context!, snapshot);
       this.currentPage.update((value) => {
         if (!value) return value;
-        const combined = mergeMessages(value.messages, this.applyPendingUpdates(page).messages);
+        const combined = mergeMessages(value.messages, snapshot.messages);
         const messages = mergeMessageArrivals(
           combined,
           [...this.pendingCreates.values()].map((message) => this.applyPendingUpdate(message)),
