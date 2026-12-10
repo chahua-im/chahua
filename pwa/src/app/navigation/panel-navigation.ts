@@ -2,11 +2,18 @@ import { DOCUMENT, Location } from '@angular/common';
 import { computed, inject, Service, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, NavigationStart, RedirectCommand, Router, type CanActivateFn } from '@angular/router';
-import { filter, fromEvent, map } from 'rxjs';
+import { filter, fromEvent, map, merge } from 'rxjs';
 
 import { panelDefinition, PanelKind } from './panel-definitions';
 import { appendPanel, clearPanelParameters, panelIdentity, panelParent, panelPaths, setPanelPaths } from './panel-url';
 export { panelIdentity, panelPaths } from './panel-url';
+
+const overlayEvents = ['Modal', 'Popover', 'Alert', 'ActionSheet', 'Loading'].flatMap((kind) => [
+  `ion${kind}DidPresent`,
+  `ion${kind}DidDismiss`,
+]);
+const coveringOverlays =
+  ':is(ion-modal:not(.panel-sidebar), ion-popover, ion-alert, ion-action-sheet, ion-loading):not(.overlay-hidden)';
 
 @Service()
 export class PanelNavigation {
@@ -29,11 +36,15 @@ export class PanelNavigation {
   readonly media = computed(() => panelDefinition(this.paths().at(-1) ?? '')?.kind === PanelKind.Media);
   readonly state = signal<Record<string, unknown>>(this.location.getState() as Record<string, unknown>);
   private readonly leaveChecks = new Map<string, () => boolean | Promise<boolean>>();
+  private readonly overlayChanges = signal(0);
   private closing = false;
   readonly backwards = signal(false);
   readonly nativeTransition = signal(false);
 
   constructor() {
+    merge(...[...overlayEvents, 'toggle'].map((event) => fromEvent(this.document, event, { capture: true })))
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.overlayChanges.update((version) => version + 1));
     let nativeTransition = false;
     fromEvent<PopStateEvent>(this.document.defaultView!, 'popstate')
       .pipe(takeUntilDestroyed())
@@ -59,6 +70,34 @@ export class PanelNavigation {
         this.state.set(next);
         previousPaths = paths;
       }
+    });
+  }
+
+  coversMessages(viewport?: HTMLElement): boolean {
+    if (this.covered()) return true;
+    this.overlayChanges();
+    const overlays = Array.from(
+      this.document.querySelectorAll<HTMLElement & { overlayIndex: number; showBackdrop?: boolean }>(coveringOverlays),
+    ).filter((overlay) => overlay.overlayIndex > 0);
+    if (overlays.some((overlay) => overlay.showBackdrop !== false)) return true;
+    if (!viewport) return false;
+
+    const popovers = this.document.querySelectorAll<HTMLElement>('[popover]:popover-open');
+    if (!overlays.length && !popovers.length) return false;
+    const bounds = viewport.getBoundingClientRect();
+    return [
+      ...overlays.map((overlay) => overlay.shadowRoot?.querySelector('[part~="content"]') ?? overlay),
+      ...popovers,
+    ].some((element) => {
+      const rect = element.getBoundingClientRect();
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.left < bounds.right &&
+        rect.right > bounds.left &&
+        rect.top < bounds.bottom &&
+        rect.bottom > bounds.top
+      );
     });
   }
 

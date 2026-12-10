@@ -4,6 +4,7 @@ import { CHAHUA_BASE_URL } from '../../generated/endpoints/chahua.base-url';
 import { rpcMethodClasses } from '../../generated/rpc-codecs';
 import type { SessionOpenResult } from '../../generated/rpc-models';
 import { RpcError, RpcErrorCode, RpcTransportError } from './rpc-error';
+import { isAppForeground } from '../pwa/app-foreground';
 import { Diagnostics } from '../pwa/diagnostics';
 
 const PROTOCOL_VERSION = 1;
@@ -164,7 +165,7 @@ export class RpcTransport {
   private pingOutstanding = false;
   private lastHeartbeat = 0;
   private drainingPending = false;
-  private wasForeground = this.appIsForeground();
+  private wasForeground = isAppForeground(document);
   private openSubscriber?: { epoch: number; next: (result: SessionOpenResult) => void; error: (error: Error) => void };
 
   constructor() {
@@ -841,7 +842,7 @@ export class RpcTransport {
   }
 
   private handleLifecycleChange(): void {
-    const foreground = this.appIsForeground();
+    const foreground = isAppForeground(document);
     const resumed = foreground && !this.wasForeground;
     this.wasForeground = foreground;
     if (this.state() !== RpcConnectionState.Authenticated) return;
@@ -884,11 +885,7 @@ export class RpcTransport {
     return url.toString();
   }
 
-  private appIsForeground() {
-    return !document.hidden && document.hasFocus();
-  }
-
   private appState() {
-    return this.appIsForeground() ? 'active' : 'inactive';
+    return isAppForeground(document) ? 'active' : 'inactive';
   }
 }

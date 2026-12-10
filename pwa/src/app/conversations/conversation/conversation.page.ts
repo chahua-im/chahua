@@ -125,6 +125,7 @@ import { VoiceBar } from '../../messages/voice-player/voice-bar';
 import { VoicePlayback } from '../../messages/voice-player/voice-playback';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { GroupPresenceDisplay, UserPresenceDisplay } from '../../presence/presence-display';
+import { isAppForeground } from '../../pwa/app-foreground';
 import { DiagnosticsCopy } from '../../pwa/diagnostics-copy';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { scrollActivity } from '../../scrolling/scroll-activity';
@@ -154,6 +155,7 @@ const enum PositionKind {
   Message,
   Reaction,
   Anchor,
+  Follow,
 }
 
 export enum ThreadError {
@@ -183,6 +185,7 @@ type ViewportPosition = { type: PositionKind.Bottom } | ViewportAnchor;
 
 type ScrollPosition =
   | ViewportPosition
+  | { type: PositionKind.Follow }
   // Unread anchors on the divider captured on entry unless a messageId names the live unread start.
   | { type: PositionKind.Unread; messageId?: SnowflakeID }
   | { type: PositionKind.Message | PositionKind.Reaction; messageId: SnowflakeID };
@@ -203,7 +206,8 @@ interface ConversationEntry {
     '(dragover)': 'composer()?.dragover($event)',
     '(drop)': 'composer()?.drop($event)',
     '(document:visibilitychange)': 'visibilityChanged()',
-    '(window:focus)': 'trackScroll()',
+    '(window:focus)': 'windowActivityChanged()',
+    '(window:blur)': 'windowActivityChanged()',
     '(window:pagehide)': 'saveDraft()',
   },
   imports: [
@@ -780,6 +784,7 @@ export class ConversationPage implements OnDestroy {
   private readonly hostElement = inject(ElementRef<HTMLElement>);
   private readonly composerFooter = viewChild.required('composerFooter', { read: ElementRef<HTMLElement> });
   private readonly content = viewChild(IonContent);
+  private readonly contentElement = viewChild(IonContent, { read: ElementRef<HTMLElement> });
   private readonly messageContent = viewChild.required<ElementRef<HTMLElement>>('messageContent');
   protected readonly composer = viewChild(MessageComposer);
   draftAttachmentPreview(id: SnowflakeID) {
@@ -1167,6 +1172,7 @@ export class ConversationPage implements OnDestroy {
     return uid ? this.chatInfo.relationship(uid).value() : undefined;
   });
   protected readonly scrolling = scrollActivity();
+  private followingPaused = false;
   private contentGeometry?: {
     entry: ConversationEntry;
     height: number;
@@ -1209,6 +1215,7 @@ export class ConversationPage implements OnDestroy {
   );
   private readonly positioned = linkedSignal({ source: this.entryKey, computation: () => false });
   protected readonly atBottom = signal(true);
+  private readonly pausedAboveBottom = linkedSignal({ source: this.entryKey, computation: () => false });
   private readonly returnMessageIds = linkedSignal({
     source: this.entryKey,
     computation: (): SnowflakeID[] => [],
@@ -1217,7 +1224,8 @@ export class ConversationPage implements OnDestroy {
     () =>
       (this.navigatingReply() ||
         this.navigatingDown() ||
-        (this.positioned() && (!this.atBottom() || !!this.conversation.page()?.newerCursor))) &&
+        (this.positioned() &&
+          (!this.atBottom() || this.pausedAboveBottom() || !!this.conversation.page()?.newerCursor))) &&
       !this.composer()?.voiceActive(),
   );
   protected readonly navigatingDown = linkedSignal({ source: this.entryKey, computation: () => false });
@@ -1387,10 +1395,11 @@ export class ConversationPage implements OnDestroy {
           if (!this.isCurrent(entry) || navigation.version !== this.navigationVersion) return;
           const restore =
             navigation.scrolledTo ??
-            (position.type === PositionKind.Bottom && this.forwardCovered()
+            (position.type === PositionKind.Bottom && (this.followingPaused || this.automaticScrollPaused())
               ? (this.membershipScrollAnchor ?? position)
               : position);
-          this.position.set(this.resolveViewportPosition(restore));
+          const resolved = this.resolveViewportPosition(restore);
+          this.position.set(resolved.type === PositionKind.Bottom ? { type: PositionKind.Follow } : resolved);
         },
       };
     });
@@ -1500,14 +1509,15 @@ export class ConversationPage implements OnDestroy {
     });
     this.realtime.messages$.pipe(takeUntilDestroyed()).subscribe((message) => {
       if (!this.isCurrent() || !this.conversation.accepts(message)) return;
+      if (this.automaticScrollPaused()) this.pauseFollowing();
       const follow =
-        !this.forwardCovered() &&
+        !this.followingPaused &&
         this.atBottom() &&
         this.conversation.atLatest() &&
         this.contentGeometry?.followingBottom !== false &&
         !this.position();
       if (!this.messageSync.active()) this.conversation.receive(message);
-      if (follow) this.position.set({ type: PositionKind.Bottom });
+      if (follow) this.position.set({ type: PositionKind.Follow });
       else if (!this.threadId()) void this.chatInfo.scheduleReadState(this.id()).catch(() => {});
     });
     this.realtime.events$.pipe(takeUntilDestroyed()).subscribe((event) => {
@@ -1684,11 +1694,9 @@ export class ConversationPage implements OnDestroy {
       this.messageElements();
       this.position();
       this.conversation.provisional();
-      this.panels.covered();
-      if (this.forwardCovered()) {
-        // Resume from the visible anchor instead of following messages that arrived behind the overlay.
-        if (this.contentGeometry) this.contentGeometry.followingBottom = false;
-      } else if (this.active()) void this.positionAndRead();
+      if (!this.active()) return;
+      if (this.automaticScrollPaused()) untracked(() => this.pauseFollowing());
+      if (!this.forwardCovered()) void this.positionAndRead();
     });
     effect(() => {
       if (this.readingCovered()) {
@@ -1724,6 +1732,7 @@ export class ConversationPage implements OnDestroy {
     this.retainConversation();
     this.viewportPosition = undefined;
     this.contentGeometry = undefined;
+    this.followingPaused = false;
     this.syncWindowNavigation = undefined;
     this.provisionalScrollTop = undefined;
     this.provisionalScrollVersion = 0;
@@ -2025,7 +2034,8 @@ export class ConversationPage implements OnDestroy {
   }
 
   private refreshViewportPosition(): ViewportPosition {
-    if (this.viewportPosition?.type === PositionKind.Bottom && !this.forwardCovered()) return this.viewportPosition;
+    if (this.viewportPosition?.type === PositionKind.Bottom && !this.followingPaused && !this.automaticScrollPaused())
+      return this.viewportPosition;
     return this.membershipScrollAnchor ?? { type: PositionKind.Bottom };
   }
 
@@ -2090,7 +2100,28 @@ export class ConversationPage implements OnDestroy {
     return true;
   }
 
+  private automaticScrollPaused() {
+    return (
+      !isAppForeground(this.document) ||
+      this.forwardCovered() ||
+      this.panels.coversMessages(this.contentElement()?.nativeElement)
+    );
+  }
+
+  private pauseFollowing() {
+    this.followingPaused = true;
+    if (this.viewportPosition?.type === PositionKind.Bottom) this.viewportPosition = this.membershipScrollAnchor;
+    if (this.position()?.type === PositionKind.Follow) this.position.set(undefined);
+  }
+
+  protected windowActivityChanged() {
+    if (!this.active()) return;
+    if (isAppForeground(this.document)) void this.trackScroll();
+    else this.pauseFollowing();
+  }
+
   protected visibilityChanged() {
+    this.windowActivityChanged();
     this.stateWatchVisible.set(!this.document.hidden);
     if (this.document.hidden) {
       this.reactionVisibility?.watch(new Map());
@@ -2445,7 +2476,13 @@ export class ConversationPage implements OnDestroy {
       top = nextTop;
       if (this.position() || this.forwardCovered()) return;
       const scrollTop = scroll.scrollTop;
-      if (this.atBottom() && this.conversation.atLatest() && this.contentGeometry?.followingBottom !== false) {
+      if (this.automaticScrollPaused()) this.pauseFollowing();
+      if (
+        !this.followingPaused &&
+        this.atBottom() &&
+        this.conversation.atLatest() &&
+        this.contentGeometry?.followingBottom !== false
+      ) {
         scroll.scrollTop = scroll.scrollHeight;
       } else if (offset) {
         // A changing header moves the viewport; keep messages at their screen positions.
@@ -2469,9 +2506,11 @@ export class ConversationPage implements OnDestroy {
     // A response can replace the range while getScrollElement is awaiting.
     // Defer positioning until Angular has rendered the corresponding rows.
     if (this.rows().length !== this.messageElements().length) return;
+    if (this.automaticScrollPaused()) this.pauseFollowing();
+    if (this.followingPaused && this.position()?.type === PositionKind.Follow) this.position.set(undefined);
     const position = this.position();
     if (position) {
-      if (position.type === PositionKind.Bottom) {
+      if (position.type === PositionKind.Bottom || position.type === PositionKind.Follow) {
         scroll.scrollTop = scroll.scrollHeight;
       } else if (position.type === PositionKind.Unread) {
         const element = position.messageId
@@ -2529,7 +2568,9 @@ export class ConversationPage implements OnDestroy {
       !this.position()
     ) {
       const below = scrollHeight - scroll.scrollTop - height;
+      if (this.automaticScrollPaused()) this.pauseFollowing();
       if (
+        !this.followingPaused &&
         previous.followingBottom &&
         this.conversation.atLatest() &&
         (scroll.scrollTop === previous.scrollTop || below < 1)
@@ -2550,20 +2591,16 @@ export class ConversationPage implements OnDestroy {
       measured: false,
     };
     this.atBottom.set(bounds.below < 40);
+    // A short arrival while paused can still be within the normal 40px tolerance.
+    if (this.followingPaused && bounds.below < 1 && !this.automaticScrollPaused()) this.followingPaused = false;
+    this.pausedAboveBottom.set(this.followingPaused && bounds.below >= 1);
     const syncNavigation = this.syncWindowNavigation;
     const trackSyncScroll =
       fromScrollEvent &&
       syncNavigation?.version === version &&
       (syncNavigation.scrolledTo != null || previous?.clampedScrollTop !== incomingTop);
     const loading = this.conversation.loading() && !provisional;
-    if (
-      !this.entered ||
-      this.document.hidden ||
-      this.panels.covered() ||
-      (loading && !trackSyncScroll) ||
-      this.position()
-    )
-      return bounds;
+    if (!this.entered || this.position()) return bounds;
     const rows = this.rows();
     const viewport = scroll.getBoundingClientRect();
     const allElements = this.messageElements();
@@ -2577,20 +2614,7 @@ export class ConversationPage implements OnDestroy {
     }
     const geometryAnchor = allElements[first]?.nativeElement;
     const anchorRect = geometryAnchor?.getBoundingClientRect();
-    this.rememberViewportPositions(first, viewport.top, anchorRect?.bottom);
-    if (trackSyncScroll) syncNavigation.scrolledTo = this.membershipScrollAnchor;
-    if (loading) return bounds;
-
-    bounds.measured = true;
-    const bottomLow = viewportBottomRow(allElements, viewport.bottom);
-    this.updateStickyAvatar(bottomLow, viewport.bottom);
     const currentTop = Math.min(maxTop, bounds.above);
-    if (provisional) {
-      if (fromScrollEvent && this.provisionalScrollTop != null && incomingTop !== this.provisionalScrollTop)
-        this.provisionalScrollVersion++;
-      if (fromScrollEvent || this.provisionalScrollTop == null || currentTop !== incomingTop)
-        this.provisionalScrollTop = currentTop;
-    }
     this.contentGeometry =
       geometryAnchor && anchorRect
         ? {
@@ -2604,6 +2628,21 @@ export class ConversationPage implements OnDestroy {
             followingBottom: this.atBottom() && this.conversation.atLatest(),
           }
         : undefined;
+    if (this.document.hidden || this.panels.covered() || (loading && !trackSyncScroll)) return bounds;
+
+    this.rememberViewportPositions(first, viewport.top, anchorRect?.bottom);
+    if (trackSyncScroll) syncNavigation.scrolledTo = this.membershipScrollAnchor;
+    if (loading) return bounds;
+
+    bounds.measured = true;
+    const bottomLow = viewportBottomRow(allElements, viewport.bottom);
+    this.updateStickyAvatar(bottomLow, viewport.bottom);
+    if (provisional) {
+      if (fromScrollEvent && this.provisionalScrollTop != null && incomingTop !== this.provisionalScrollTop)
+        this.provisionalScrollVersion++;
+      if (fromScrollEvent || this.provisionalScrollTop == null || currentTop !== incomingTop)
+        this.provisionalScrollTop = currentTop;
+    }
     if (this.selecting()) {
       this.trackSelectionScroll(first, Math.min(bottomLow, rows.length - 1), viewport, fromScrollEvent, {
         previous: previous?.entry === entry ? previous.clampedScrollTop : undefined,
@@ -2642,7 +2681,9 @@ export class ConversationPage implements OnDestroy {
         ? { type: PositionKind.Anchor, messageId: confirmed.id, offset: bottom - viewportTop }
         : undefined;
     this.viewportPosition =
-      this.atBottom() && !this.conversation.page()?.newerCursor ? { type: PositionKind.Bottom } : visibleAnchor;
+      !this.followingPaused && this.atBottom() && !this.conversation.page()?.newerCursor
+        ? { type: PositionKind.Bottom }
+        : visibleAnchor;
     // Keep a non-membership anchor for filter changes if one is available.
     while (rows[anchor] && (!rows[anchor].confirmed || isMembershipMessage(rows[anchor].message))) anchor++;
     const membershipAnchor = rows[anchor]?.confirmed;
