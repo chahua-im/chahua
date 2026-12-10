@@ -22,15 +22,8 @@ import {
   type OnDestroy,
   type Signal,
 } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import {
-  ActivatedRoute,
-  NavigationEnd,
-  NavigationSkipped,
-  NavigationSkippedCode,
-  Router,
-  RouterLink,
-} from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import {
   IonAlert,
   IonBadge,
@@ -138,7 +131,13 @@ import { scrollActivity } from '../../scrolling/scroll-activity';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
 import { LoadError } from '../../ui/load-error/load-error';
-import { ConversationNavigation, ConversationTargetKind, type ConversationTarget } from '../conversation-navigation';
+import {
+  ConversationNavigation,
+  ConversationTargetKind,
+  MessageNavigation,
+  parseMessageId,
+  type ConversationTarget,
+} from '../conversation-navigation';
 import { ConversationError, ConversationStore, PageDirection } from '../conversation-store';
 import type { MessageRange } from '../conversation-window';
 import { ConversationViewportHeader } from '../conversation-viewport-header';
@@ -148,10 +147,6 @@ import { messageRows, showMessageDetails, stickyAvatarOffset, viewportBottomRow 
 import { MessageListSkeleton } from './message-list-skeleton';
 import { SelectionRangeButton } from './selection-range-button';
 import { findSelectionInterval, selectionDirectionAfterScroll, type SelectionEdges } from './selection-range';
-
-function parseMessageId(id: string | null | undefined) {
-  return id && /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n ? encodeId(id) : undefined;
-}
 
 const enum PositionKind {
   Bottom,
@@ -811,14 +806,6 @@ export class ConversationPage implements OnDestroy {
   readonly threadId = input<SnowflakeID | undefined, string | undefined>(undefined, {
     transform: (id) => (id ? encodeId(id) : undefined),
   });
-  readonly queryMessage = input<SnowflakeID | undefined, string | undefined>(undefined, {
-    alias: 'message',
-    transform: parseMessageId,
-  });
-  private readonly fragment = toSignal(inject(ActivatedRoute).fragment);
-  readonly message = computed(
-    () => parseMessageId(new URLSearchParams(this.fragment() ?? '').get('msg')) ?? this.queryMessage(),
-  );
   readonly reply = input<SnowflakeID | undefined, string | undefined>(undefined, {
     transform: parseMessageId,
   });
@@ -972,7 +959,7 @@ export class ConversationPage implements OnDestroy {
     const threadId = this.threadId();
     if (!threadId) return;
     void this.nav.navigateForward(['/chats/chat', decodeId(this.id())], {
-      fragment: `msg=${decodeId(threadId)}`,
+      info: new MessageNavigation(this.id(), undefined, threadId),
     });
   }
   protected readonly subscription = computed(() => {
@@ -1466,10 +1453,14 @@ export class ConversationPage implements OnDestroy {
     });
     effect(() => {
       const replyId = this.reply();
-      const messageId = replyId ?? this.message();
       this.entryKey();
-      if (messageId && this.active())
-        untracked(() => void this.goTo({ type: ConversationTargetKind.Message, messageId }, !!replyId));
+      if (replyId && this.active())
+        untracked(() => void this.goTo({ type: ConversationTargetKind.Message, messageId: replyId }, true));
+    });
+    effect(() => {
+      if (!this.isCurrent()) return;
+      const messageId = this.navigation.takeMessageTarget(this.id(), this.threadId());
+      if (messageId) untracked(() => void this.goTo({ type: ConversationTargetKind.Message, messageId }));
     });
     effect(() => {
       const { threadId } = this.entryKey();
@@ -1679,7 +1670,7 @@ export class ConversationPage implements OnDestroy {
       const page = this.conversation.page();
       untracked(() => {
         if (!active || !page || this.messageSync.active() || hide === this.conversation.hideMembershipMessages) return;
-        void this.reloadMembershipVisibility(hide);
+        void this.reloadViewport(hide);
       });
     });
     afterRenderEffect(() => {
@@ -1708,15 +1699,6 @@ export class ConversationPage implements OnDestroy {
       } else if (this.entered) untracked(() => void this.enterReactionSession());
     });
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
-      if (
-        event instanceof NavigationSkipped &&
-        event.code === NavigationSkippedCode.IgnoredSameUrlNavigation &&
-        this.isCurrent()
-      ) {
-        // The URL identifies the destination; each repeated click is still a new positioning request.
-        const messageId = this.message();
-        if (messageId) void this.goTo({ type: ConversationTargetKind.Message, messageId });
-      }
       if (
         event instanceof NavigationEnd &&
         !this.active() &&
@@ -1780,7 +1762,8 @@ export class ConversationPage implements OnDestroy {
     void this.loadPins();
     void this.loadThreadRoot();
     void this.loadChatInfo().catch(() => {});
-    if (!this.message() && !this.reply()) void this.goTo({ type: ConversationTargetKind.Resume });
+    if (!this.reply() && !this.navigation.hasMessageTarget(id, threadId))
+      void this.goTo({ type: ConversationTargetKind.Resume });
   }
 
   ionViewWillEnter() {
@@ -1792,8 +1775,10 @@ export class ConversationPage implements OnDestroy {
     this.active.set(true);
     this.messageSync.setPriority(this.id(), this);
     if (this.replyNeedsRefresh) void this.restoreReply();
-    if (this.conversation.provisional()) this.restoreConversation();
-    else void this.conversation.reconnect();
+    if (!this.navigation.hasMessageTarget(this.id(), this.threadId())) {
+      if (this.conversation.provisional()) this.restoreConversation();
+      else void this.conversation.reconnect();
+    }
     void this.loadPins();
     void this.refreshConversationMetadata().catch(() => {});
   }
@@ -1856,6 +1841,8 @@ export class ConversationPage implements OnDestroy {
     this.resetMentionSession(retainRange);
     if (retainRange) {
       this.conversation.cancelLoading();
+      if (this.conversation.provisional())
+        this.retryAction = () => void this.reloadViewport(this.hideMembershipMessages(), this.viewportPosition);
       this.playback.pause();
     } else {
       this.retainConversation();
@@ -2042,16 +2029,18 @@ export class ConversationPage implements OnDestroy {
     return this.membershipScrollAnchor ?? { type: PositionKind.Bottom };
   }
 
-  private async reloadMembershipVisibility(hide: boolean, position = this.refreshViewportPosition()) {
+  private async reloadViewport(hide: boolean, position = this.refreshViewportPosition()) {
     const entry = this.entryKey();
     const version = ++this.navigationVersion;
+    const scrollVersion = this.provisionalScrollVersion;
     this.pendingNavigation.set(undefined);
     const around = position.type === PositionKind.Anchor ? position.messageId : undefined;
-    this.retryAction = () => void this.reloadMembershipVisibility(this.hideMembershipMessages(), position);
+    this.retryAction = () => void this.reloadViewport(this.hideMembershipMessages(), position);
     this.position.set(position);
     const loaded = await this.conversation.open(around, false, hide);
     if (!loaded || entry !== this.entryKey() || version !== this.navigationVersion) return;
-    this.position.set(this.resolveViewportPosition(position));
+    const viewport = scrollVersion === this.provisionalScrollVersion ? position : (this.viewportPosition ?? position);
+    this.position.set(this.resolveViewportPosition(viewport));
   }
 
   protected navigateReply(messageId: SnowflakeID, fromId?: SnowflakeID) {

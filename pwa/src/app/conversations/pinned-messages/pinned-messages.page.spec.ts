@@ -1,3 +1,4 @@
+import { MessageNavigation } from '../conversation-navigation';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { provideIonicAngular } from '@ionic/angular';
@@ -118,7 +119,7 @@ describe('PinnedMessagesPage', () => {
     expect(fixture.nativeElement.querySelector('.message-date')).not.toBeNull();
     page['locateMessage'](pin.message, pin.message.id);
     expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'thread', '100'], {
-      fragment: `msg=${wireMessage.id}`,
+      info: new MessageNavigation(encodeId(wireChat.id), encodeId('100'), encodeId(wireMessage.id)),
     });
     peer.expectNone('chats.getUnreadCount');
     peer.expectNone('threads.getReadState');
@@ -281,7 +282,9 @@ describe('PinnedMessagesPage', () => {
       queryParams: { reply: wireMessage.id },
     });
     page['locateMessage'](pin.message, encodeId('101'));
-    expect(navigate).toHaveBeenLastCalledWith(['/chats/chat', wireChat.id, 'thread', '100'], { fragment: 'msg=101' });
+    expect(navigate).toHaveBeenLastCalledWith(['/chats/chat', wireChat.id, 'thread', '100'], {
+      info: new MessageNavigation(encodeId(wireChat.id), encodeId('100'), encodeId('101')),
+    });
     peer.expectNone('chats.getUnreadCount');
     peer.expectNone('threads.getReadState');
   });

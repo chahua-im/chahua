@@ -1,3 +1,4 @@
+import { MessageNavigation } from '../conversation-navigation';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
@@ -315,7 +316,7 @@ describe('SavedMessagesPage', () => {
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     await list()['locateSaved'](list()['saved']()[0]);
     expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'thread', '100'], {
-      fragment: `msg=${wireMessage.id}`,
+      info: new MessageNavigation(encodeId(wireChat.id), encodeId('100'), encodeId(wireMessage.id)),
     });
     await list()['locateSaved']({ ...list()['saved']()[0], canLocateContext: false });
     expect(navigate).toHaveBeenCalledOnce();

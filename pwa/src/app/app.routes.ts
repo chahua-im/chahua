@@ -4,6 +4,7 @@ import { isPlatform } from '@ionic/angular';
 import { openMessageLink } from './chats/chat-link/message-link.guard';
 import { ChatListPage } from './chats/chat-list-page/chat-list.page';
 import { isListTab, ListTab } from './chats/list-tabs';
+import { redirectLegacyMessage } from './conversations/conversation-navigation';
 import { ConversationPage } from './conversations/conversation/conversation.page';
 import { PinnedMessagesPage } from './conversations/pinned-messages/pinned-messages.page';
 import { SavedMessagesPage } from './conversations/saved-messages/saved-messages.page';
@@ -58,10 +59,12 @@ const primaryRoutes: Routes = [
   {
     path: 'chats/chat/:id',
     component: ConversationPage,
+    canActivate: [redirectLegacyMessage],
   },
   {
     path: 'chats/chat/:id/thread/:threadId',
     component: ConversationPage,
+    canActivate: [redirectLegacyMessage],
   },
   {
     path: 'chats/friends/archived-requests',

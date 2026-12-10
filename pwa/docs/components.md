@@ -67,7 +67,7 @@ flowchart TD
   DETAILS --> MUTE[ChatMute]
 ```
 
-收藏、搜索、附件定位、话题列表、好友资料、创建/加入和通知通过 ConversationNavigation.open 关闭弹层并进入会话；消息定位由目标页面执行，同一路由的重复定位通过 requests$ 交给已有页面，不保存额外导航状态。
+收藏、搜索、附件定位、话题列表、好友资料、创建/加入和通知通过 ConversationNavigation.open 关闭弹层并进入会话；消息定位由目标页面执行，当前会话的定位通过 requests$ 交给已有页面，导航附带的定位由目标页面一次性消费。
 
 panel-definitions 集中定义面板路径、类型、参数输入绑定、设置父子关系与可读地址；它不导入页面组件。panel-routes 静态映射内容类型到组件，并从协议定义生成旧入口路由。panel-url 将按类型命名的有序查询参数转换为内部面板路径，并归并同类面板；PanelNavigation 管理面板链、替换退出检查与历史，PanelUrlSerializer 保留参数顺序和查询值中的可读斜杠。
 

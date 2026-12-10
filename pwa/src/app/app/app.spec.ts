@@ -1,3 +1,5 @@
+import { MessageNavigation } from '../conversations/conversation-navigation';
+import { encodeId } from '../api/snowflake-id';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -154,7 +156,10 @@ describe('App', () => {
       const { router, fixture } = await configure('/chats/chat/123/thread/456');
       pressEscape();
       await fixture.whenStable();
-      expect(router.url).toBe('/chats/chat/123#msg=456');
+      expect(router.url).toBe('/chats/chat/123');
+      expect(router.lastSuccessfulNavigation()?.extras.info).toEqual(
+        new MessageNavigation(encodeId('123'), undefined, encodeId('456')),
+      );
     });
 
     it('leaves a chat for the chat list', async () => {

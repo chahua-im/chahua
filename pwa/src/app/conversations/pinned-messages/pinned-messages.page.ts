@@ -19,6 +19,7 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import type { MessageResponse } from '../../../generated/models';
 import { Connection } from '../../api/connection';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
+import { conversationRoute, ConversationNavigation } from '../conversation-navigation';
 import { ChatChangeKind, ChatStore } from '../../chats/chat-store';
 import { MessageDatePipe } from '../../messages/message-date.pipe';
 import { MessageMenu } from '../../messages/message-menu/message-menu';
@@ -72,6 +73,7 @@ export class PinnedMessagesPage {
   protected readonly session = inject(SessionStore);
   protected readonly preferences = inject(Preferences);
   private readonly router = inject(Router);
+  private readonly navigation = inject(ConversationNavigation);
   private readonly destroyRef = inject(DestroyRef);
   private readonly changeDetector = inject(ChangeDetectorRef);
   protected readonly menu = viewChild(MessageMenu);
@@ -171,17 +173,18 @@ export class PinnedMessagesPage {
     this.hiddenDateKey.set(dateRow);
   }
   protected locateMessage(message: MessageResponse, messageId: SnowflakeID) {
-    void this.router.navigate(this.originalCommands(message), { fragment: `msg=${decodeId(messageId)}` });
+    void this.navigation.open(message.chatId, this.originalThreadId(message), messageId);
   }
   protected replyTo(message: MessageResponse) {
     if (this.groupChatWriteDisabled()) return;
-    void this.router.navigate(this.originalCommands(message), { queryParams: { reply: decodeId(message.id) } });
+    void this.router.navigate(conversationRoute(message.chatId, this.originalThreadId(message)), {
+      queryParams: { reply: decodeId(message.id) },
+    });
   }
   protected openThread(chatId: SnowflakeID, rootId: SnowflakeID) {
     void this.router.navigate(['/chats/chat', decodeId(chatId), 'thread', decodeId(rootId)]);
   }
-  private originalCommands(message: MessageResponse) {
-    const threadId = this.pins().get(message.id)?.threadRootId ?? message.replyRootId;
-    return ['/chats/chat', decodeId(message.chatId), ...(threadId ? ['thread', decodeId(threadId)] : [])];
+  private originalThreadId(message: MessageResponse) {
+    return this.pins().get(message.id)?.threadRootId ?? message.replyRootId ?? undefined;
   }
 }

@@ -444,10 +444,12 @@ describe('online notifications', () => {
   });
 
   it('opens a notification through the router, keeping the page and local outbox alive', async () => {
-    const goTo = vi.spyOn(TestBed.inject(ConversationNavigation), 'goTo');
+    const navigation = TestBed.inject(ConversationNavigation);
+    const goTo = vi.spyOn(navigation, 'goTo');
     clicks.next({ notification: { data: { chatId: decodeId(incoming.chatId), messageId: decodeId(incoming.id) } } });
     await settle();
-    expect(router.url).toBe(chatPath + '#msg=' + decodeId(incoming.id));
+    expect(router.url).toBe(chatPath);
+    expect(navigation.takeMessageTarget(incoming.chatId)).toBe(incoming.id);
     expect(goTo).not.toHaveBeenCalled();
     clicks.next({ notification: { data: { chatId: decodeId(incoming.chatId), messageId: decodeId(incoming.id) } } });
     await settle();

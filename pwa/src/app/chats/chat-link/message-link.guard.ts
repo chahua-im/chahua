@@ -5,7 +5,8 @@ import { ToastController } from '@ionic/angular';
 import { TranslocoService } from '@jsverse/transloco';
 import { catchError, defer, filter, map, of, switchMap, take } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
-import { decodeId, encodeId } from '../../api/snowflake-id';
+import { encodeId } from '../../api/snowflake-id';
+import { conversationRoute, MessageNavigation } from '../../conversations/conversation-navigation';
 import { SessionStore } from '../../session/session-store';
 
 /** Resolve before leaving the current page so an unavailable message only needs a toast. */
@@ -35,19 +36,12 @@ export const openMessageLink: CanActivateFn = (route) => {
           )
     ).pipe(
       switchMap(() => chats.messages.get({ chatId, messageId })),
-      map(
-        (message) =>
-          new RedirectCommand(
-            router.createUrlTree(
-              [
-                '/chats/chat',
-                decodeId(chatId),
-                ...(message.replyRootId ? ['thread', decodeId(message.replyRootId)] : []),
-              ],
-              { fragment: `msg=${decodeId(messageId)}` },
-            ),
-          ),
-      ),
+      map((message) => {
+        const threadId = message.replyRootId ?? undefined;
+        return new RedirectCommand(router.createUrlTree(conversationRoute(chatId, threadId)), {
+          info: new MessageNavigation(chatId, threadId, messageId),
+        });
+      }),
     );
   }).pipe(
     catchError(async (error: unknown) => {

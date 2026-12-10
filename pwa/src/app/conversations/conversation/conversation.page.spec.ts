@@ -63,7 +63,12 @@ import { VoicePlayer } from '../../messages/voice-player/voice-player';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
 import { OutboxStorage, type OutboxRecord } from '../../storage/outbox-storage';
-import { ConversationNavigation, ConversationTargetKind } from '../conversation-navigation';
+import {
+  ConversationNavigation,
+  ConversationTargetKind,
+  MessageNavigation,
+  redirectLegacyMessage,
+} from '../conversation-navigation';
 import { ConversationError, PageDirection } from '../conversation-store';
 import { DraftStore } from '../draft-store';
 import { ConversationPage, ThreadError } from './conversation.page';
@@ -1341,7 +1346,7 @@ describe('ConversationPage', () => {
     expect(fixture.nativeElement.querySelector('ion-buttons[slot="start"] .parent-chat-button')).toBeNull();
     button.click();
     expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id], {
-      fragment: 'msg=100',
+      info: new MessageNavigation(testChat.id, undefined, encodeId('100')),
     });
   });
 
@@ -1357,7 +1362,7 @@ describe('ConversationPage', () => {
     expect(button).toBeTruthy();
     button.click();
     expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id], {
-      fragment: 'msg=100',
+      info: new MessageNavigation(testChat.id, undefined, encodeId('100')),
     });
   });
 
@@ -3038,15 +3043,18 @@ describe('ConversationPage', () => {
   it('fetches an out-of-range explicit target without blanking A or moving B when A completes late', async () => {
     await visitOtherConversation();
     const targetId = '9007199254741999';
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    await router.navigateByUrl(`/chats/chat/${wireChat.id}`, {
+      info: new MessageNavigation(testChat.id, undefined, encodeId(targetId)),
+    });
     fixture.componentRef.setInput('id', wireChat.id);
-    fixture.componentRef.setInput('message', targetId);
     fixture.detectChanges();
     const target = await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, around: targetId });
     expect(fixture.nativeElement.querySelector('app-message')?.textContent).toContain(wireMessage.message);
     expect(fixture.nativeElement.querySelector('app-message-list-skeleton')).toBeNull();
 
     fixture.componentRef.setInput('id', otherConversationId);
-    fixture.componentRef.setInput('message', undefined);
     fixture.detectChanges();
     const replacement = await peer.expectAsync('messages.list', { chatId: otherConversationId, max: 50 });
     await component['positionAndRead']();
@@ -6814,78 +6822,136 @@ describe('ConversationPage', () => {
     peer.expectNone('messages.list');
   });
 
-  it.each(['hash', 'query'])(
-    'repositions on every repeated %s message link without replacing the page',
-    async (kind) => {
-      const router = TestBed.inject(Router);
-      router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
-      const jump = vi
-        .spyOn(component as unknown as { goTo: (typeof component)['goTo'] }, 'goTo')
-        .mockResolvedValue(undefined);
-      const suffix = kind === 'hash' ? `#msg=${wireMessage.id}` : `?message=${wireMessage.id}`;
-      const url = `/chats/chat/${wireChat.id}${suffix}`;
-      fixture.componentRef.setInput('message', wireMessage.id);
-      await router.navigateByUrl(url);
+  it('repositions and highlights on every explicit click without adding a history entry', async () => {
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    const url = `/chats/chat/${wireChat.id}`;
+    await router.navigateByUrl(url);
+    const state = TestBed.inject(Location).getState();
+    const navigation = TestBed.inject(ConversationNavigation);
+    const row = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('app-message')!;
+    const animate = vi.fn();
+    Object.defineProperty(row, 'animate', { value: animate });
+    Object.defineProperty(row, 'offsetHeight', { value: 40 });
+    Object.defineProperty(scroll, 'clientHeight', { value: 100 });
+    vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 300 - scroll.scrollTop, 100, 40));
+    component['draft'].set('未发送的内容');
+    for (let count = 1; count <= 2; count++) {
+      scroll.scrollTop = 10 * count;
+      expect(await navigation.open(testChat.id, undefined, testMessage.id)).toBe(true);
       fixture.detectChanges();
       await fixture.whenStable();
-      jump.mockClear();
-      component['draft'].set('未发送的内容');
-      const row = fixture.nativeElement.querySelector('app-message');
-      for (let count = 1; count <= 2; count++) {
-        expect(await router.navigateByUrl(url)).toBe(false);
-        expect(jump).toHaveBeenCalledTimes(count);
-        expect(jump).toHaveBeenLastCalledWith({ type: ConversationTargetKind.Message, messageId: testMessage.id });
-        fixture.detectChanges();
-        expect(fixture.nativeElement.querySelector('app-message')).toBe(row);
-        expect(component['draft']()).toBe('未发送的内容');
-        expect(router.url).toBe(url);
-      }
-      peer.verify();
-    },
-  );
+      expect(scroll.scrollTop).toBe(270);
+      expect(animate).toHaveBeenCalledTimes(count);
+      expect(fixture.nativeElement.querySelector('app-message')).toBe(row);
+      expect(component['draft']()).toBe('未发送的内容');
+      expect(router.url).toBe(url);
+      expect(TestBed.inject(Location).getState()).toEqual(state);
+    }
+  });
 
-  it.each(['inactive', 'other conversation', 'no message target'])(
-    'does not repeat message positioning for %s',
-    async (condition) => {
-      const router = TestBed.inject(Router);
-      router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
-      const jump = vi
-        .spyOn(component as unknown as { goTo: (typeof component)['goTo'] }, 'goTo')
-        .mockResolvedValue(undefined);
-      const url = `/chats/chat/${wireChat.id}` + (condition === 'no message target' ? '' : `#msg=${wireMessage.id}`);
-      if (condition !== 'no message target') fixture.componentRef.setInput('message', wireMessage.id);
-      await router.navigateByUrl(url);
-      fixture.detectChanges();
-      await fixture.whenStable();
-      if (condition === 'inactive') component['active'].set(false);
-      if (condition === 'other conversation') vi.mocked(router.isActive).mockReturnValue(false);
-      jump.mockClear();
-      await router.navigateByUrl(url);
-      expect(jump).not.toHaveBeenCalled();
-    },
-  );
+  it.each([false, true])('locates a main-chat result with a null thread ID (panel open: %s)', async (covered) => {
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    const url = `/chats/chat/${wireChat.id}`;
+    await router.navigateByUrl(covered ? url + '?profile=2' : url);
+    const row = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('app-message')!;
+    const animate = vi.fn();
+    Object.defineProperty(row, 'animate', { value: animate });
+    const { replyRootId } = JSON.parse('{"replyRootId":null}') as Pick<MessageResponse, 'replyRootId'>;
+    expect(await TestBed.inject(ConversationNavigation).open(testChat.id, replyRootId, testMessage.id)).toBe(true);
+    await fixture.whenStable();
+    expect(animate).toHaveBeenCalledOnce();
+    expect(router.url).toBe(url);
+    peer.expectNone('messages.list');
+  });
 
-  it('locates a message from a shared query URL without falling back to the read boundary', async () => {
+  it('does not replay a legacy message target when returning from a thread', async () => {
+    const router = TestBed.inject(Router);
+    router.resetConfig([
+      { path: 'chats/chat/:id', canActivate: [redirectLegacyMessage], children: [] },
+      { path: 'chats/chat/:id/thread/:threadId', children: [] },
+    ]);
+    router.setUpLocationChangeListener();
+    const url = `/chats/chat/${wireChat.id}`;
+    const jump = vi
+      .spyOn(component as unknown as { goTo: (typeof component)['goTo'] }, 'goTo')
+      .mockResolvedValue(undefined);
+    vi.spyOn(component['conversation'], 'reconnect').mockResolvedValue(undefined);
+    expect(await router.navigateByUrl(url + `#msg=${wireMessage.id}`)).toBe(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(router.url).toBe(url);
+    expect(jump).toHaveBeenCalledExactlyOnceWith({ type: ConversationTargetKind.Message, messageId: testMessage.id });
+
+    const row = fixture.nativeElement.querySelector('app-message');
+    scroll.scrollTop = 270;
+    await router.navigateByUrl(url + '/thread/100');
+    component.ionViewDidLeave();
+    fixture.detectChanges();
+    TestBed.inject(Location).back();
+    await vi.waitFor(() => expect(router.url).toBe(url));
+    component.ionViewWillEnter();
+    fixture.detectChanges();
+    await settleMetadata();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('app-message')).toBe(row);
+    expect(scroll.scrollTop).toBe(270);
+    expect(jump).toHaveBeenCalledOnce();
+  });
+
+  it('restores the retained window when a thread interrupts a pending message jump', async () => {
+    await visitOtherConversation();
+    const router = TestBed.inject(Router);
+    router.resetConfig([
+      { path: 'chats/chat/:id', children: [] },
+      { path: 'chats/chat/:id/thread/:threadId', children: [] },
+    ]);
+    const url = `/chats/chat/${wireChat.id}`;
+    const targetId = '9007199254741999';
+    await router.navigateByUrl(url, { info: new MessageNavigation(testChat.id, undefined, encodeId(targetId)) });
+    fixture.componentRef.setInput('id', wireChat.id);
+    fixture.detectChanges();
+    const request = await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, around: targetId });
+    expect(component['conversation'].provisional()).toBe(true);
+    await settleMetadata();
+
+    await router.navigateByUrl(url + '/thread/100');
+    component.ionViewDidLeave();
+    await router.navigateByUrl(url);
+    component.ionViewWillEnter();
+    const replacement = await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50 });
+    expect(replacement.params?.['around']).toBeUndefined();
+    request.flush({ chatSettings: { showMembershipMessages: true }, messages: [{ ...wireMessage, id: targetId }] });
+    replacement.flush({ chatSettings: { showMembershipMessages: true }, messages: [wireMessage] });
+    await settleMetadata();
+    await fixture.whenStable();
+    expect(component['conversation'].items().map(({ id }) => id)).toEqual([testMessage.id]);
+  });
+
+  it('consumes a legacy query target without persisting it for refresh', async () => {
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: 'chats/chat/:id', canActivate: [redirectLegacyMessage], children: [] }]);
+    const id = '9007199254741999';
+    const url = `/chats/chat/${wireChat.id}?keep=1`;
     const animate = vi.fn();
     Object.defineProperty(Element.prototype, 'animate', { value: animate, configurable: true });
-    const id = '9007199254741999';
-    fixture.componentRef.setInput('message', id);
-    fixture.detectChanges();
-    peer.expect('messages.list', { chatId: wireChat.id, max: 50, around: id }).flush({
-      chatSettings: { showMembershipMessages: true },
-      messages: [{ ...wireMessage, id }],
-    });
-    await fixture.whenStable();
-    expect(component['conversation'].items()[0].id).toBe(encodeId(id));
-    expect(component['conversation'].error()).toBeUndefined();
-    fixture.detectChanges();
-    await component['positionAndRead']();
-    fixture.componentRef.setInput('message', 'invalid');
-    fixture.detectChanges();
-    expect(component.message()).toBeUndefined();
-    peer.verify();
-    fixture.destroy();
-    Reflect.deleteProperty(Element.prototype, 'animate');
+    try {
+      expect(await router.navigateByUrl(url + '&message=' + id)).toBe(true);
+      fixture.detectChanges();
+      const target = await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, around: id });
+      target.flush({ chatSettings: { showMembershipMessages: true }, messages: [{ ...wireMessage, id }] });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await component['positionAndRead']();
+      expect(component['conversation'].items()[0].id).toBe(encodeId(id));
+      expect(animate).toHaveBeenCalledOnce();
+      expect(TestBed.inject(Location).path(true)).toBe(url);
+      expect(router.url).toBe(url);
+      expect(TestBed.inject(ConversationNavigation).takeMessageTarget(testChat.id)).toBeUndefined();
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'animate');
+    }
   });
 
   it('allows selecting the next reply while a submitted reply is still sending', async () => {
