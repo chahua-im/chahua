@@ -359,9 +359,9 @@ describe('MessagePreview', () => {
       render({
         message: url,
         metadata,
-        attachments: [{ id: testMessage.id, url: '/media', kind: 'image/jpeg', size: 1, fileName: 'image' }],
+        attachments: [{ kind: 'image/jpeg' }, { kind: 'image/jpeg' }],
       }),
-    ).not.toContain('[分享]');
+    ).toBe('[图片][图片] ' + url);
   });
 
   it('describes an invitation instead of displaying its protocol code', () => {
@@ -397,21 +397,24 @@ describe('MessagePreview', () => {
     expect(render({ ...preview, sticker: { emoji: '' } })).toBe('[贴纸]');
     expect(render({ ...preview, sticker, isDeleted: true })).toBe('消息已删除');
   });
-  it('keeps attachment types alongside a caption and resolves mentions in the caption', () => {
+  it('keeps one label per attachment in order and resolves mentions in the caption', () => {
     const attachment = { id: testMessage.id, url: '/local-media', size: 1, fileName: '附件' };
     const text = render({
       message: '给 @[uid:2] 看看',
       mentions: [{ uid: 2, username: '小花', gender: 0 }],
       attachments: [
         { ...attachment, kind: 'image/jpeg' },
-        { ...attachment, kind: 'image/png' },
         { ...attachment, kind: 'video/mp4' },
+        { ...attachment, kind: 'image/png' },
       ],
     });
-    expect(text).toContain('[图片]');
-    expect(text).toContain('[视频]');
-    expect(text.match(/\[图片\]/g)).toHaveLength(1);
-    expect(text).toContain('给 @小花 看看');
+    expect(text).toBe('[图片][视频][图片] 给 @小花 看看');
     expect(fixture.nativeElement.querySelector('a')).toBeNull();
+  });
+
+  it('renders repeated labels in a captionless summary with only attachment kinds', () => {
+    const attachments = [{ kind: 'image/jpeg' }, { kind: 'image/jpeg' }];
+    expect(render({ message: undefined, attachments })).toBe('[图片][图片]');
+    expect(render({ message: undefined, attachments, messageType: MessageType.file })).toBe('[文件][文件]');
   });
 });
