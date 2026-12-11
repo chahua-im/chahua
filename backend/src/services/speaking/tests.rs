@@ -65,16 +65,16 @@ fn discuz_group_restricts_group_content_writes_but_keeps_dm_rules() {
     let Some(mut conn) = fixture() else {
         return;
     };
-    const UID: i32 = 1_900_000_007;
-    const PEER_UID: i32 = 1_900_000_008;
+    const UID: i32 = 16_700_007;
+    const PEER_UID: i32 = 16_700_008;
     const RESTRICTED: i32 = 123;
     conn.test_transaction::<_, AppError, _>(|conn| {
         conn.batch_execute(&format!(
             "CREATE TEMP TABLE friendships (LIKE public.friendships INCLUDING ALL);
              CREATE TEMP TABLE blocks (LIKE public.blocks INCLUDING ALL);
              INSERT INTO discuz.common_member (uid, username, loginname, groupid, extgroupids)
-                 VALUES ({UID}, 'write-test-1900000007', 'write-test-1900000007', {RESTRICTED}, ''),
-                        ({PEER_UID}, 'write-test-1900000008', 'write-test-1900000008', 1, '{RESTRICTED}');
+                 VALUES ({UID}, 'write-test-16700007', 'write-test-16700007', {RESTRICTED}, ''),
+                        ({PEER_UID}, 'write-test-16700008', 'write-test-16700008', 1, '{RESTRICTED}');
              INSERT INTO groups (id, name, kind, dm_uid1, dm_uid2)
                  VALUES (4, '', 'dm', {UID}, {PEER_UID});
              INSERT INTO group_membership (chat_id, uid, role)

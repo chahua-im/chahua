@@ -1486,20 +1486,20 @@ mod tests {
             "BEGIN;
              INSERT INTO groups(id, name) VALUES (76200, 'forward-thread-test'), (76300, 'source');
              INSERT INTO discuz.common_member(uid, username, loginname)
-             VALUES (987676200, 'forwarder', 'forwarder'), (987676201, 'root author', 'root-author'),
-                    (987676202, 'reply author', 'reply-author');
-             INSERT INTO group_membership(chat_id, uid) VALUES (76200, 987676200);
+             VALUES (16676200, 'forwarder', 'forwarder'), (16676201, 'root author', 'root-author'),
+                    (16676202, 'reply author', 'reply-author');
+             INSERT INTO group_membership(chat_id, uid) VALUES (76200, 16676200);
              INSERT INTO messages(id, chat_id, sender_uid, message_type, message,
                                   client_generated_id, created_at)
-             VALUES (76301, 76300, 987676201, 'text', 'root', 'thread-origin-root', NOW()),
-                    (76302, 76300, 987676202, 'text', 'reply', 'thread-origin-reply', NOW());
+             VALUES (76301, 76300, 16676201, 'text', 'root', 'thread-origin-root', NOW()),
+                    (76302, 76300, 16676202, 'text', 'reply', 'thread-origin-reply', NOW());
              INSERT INTO messages(id, chat_id, sender_uid, message_type, message,
                                   client_generated_id, created_at, forwarded_from_message_id,
                                   reply_root_id, has_thread)
-             VALUES (76201, 76200, 987676200, 'text', 'root', 'thread-copy-root', NOW(), 76301, NULL, true),
-                    (76202, 76200, 987676200, 'text', 'reply', 'thread-copy-reply', NOW(), 76302, 76201, false);
+             VALUES (76201, 76200, 16676200, 'text', 'root', 'thread-copy-root', NOW(), 76301, NULL, true),
+                    (76202, 76200, 16676200, 'text', 'reply', 'thread-copy-reply', NOW(), 76302, 76201, false);
              INSERT INTO thread_user_states(chat_id, thread_root_id, uid, subscribed)
-             VALUES (76200, 76201, 987676200, true);",
+             VALUES (76200, 76201, 16676200, true);",
         ).unwrap();
         let media = MediaStore::new(
             aws_sdk_s3::Client::from_conf(
@@ -1526,8 +1526,8 @@ mod tests {
                 .select(Message::as_select())
                 .load(conn)
                 .unwrap();
-            let rows = get_user_threads(conn, 987676200, 20, None, false, None).unwrap();
-            enrich_thread_list(conn, rows, false, roots, 987676200, &media, &avatars)
+            let rows = get_user_threads(conn, 16676200, 20, None, false, None).unwrap();
+            enrich_thread_list(conn, rows, false, roots, 16676200, &media, &avatars)
                 .unwrap()
                 .threads
                 .remove(0)
@@ -1548,12 +1548,12 @@ mod tests {
 
         // The DM peer is the other chat member even if they never authored a thread message.
         conn.batch_execute(
-            "UPDATE groups SET kind = 'dm', dm_uid1 = 987676200, dm_uid2 = 987676201 WHERE id = 76200;",
+            "UPDATE groups SET kind = 'dm', dm_uid1 = 16676200, dm_uid2 = 16676201 WHERE id = 76200;",
         )
         .unwrap();
         let thread = load(&mut conn);
         let peer = thread.peer.unwrap();
-        assert_eq!(peer.uid, 987676201);
+        assert_eq!(peer.uid, 16676201);
         assert_eq!(peer.username.as_deref(), Some("root author"));
         conn.batch_execute(
             "UPDATE groups SET kind = 'group', dm_uid1 = NULL, dm_uid2 = NULL WHERE id = 76200;",
@@ -1564,7 +1564,7 @@ mod tests {
         conn.batch_execute("UPDATE messages SET deleted_at = NOW() WHERE chat_id = 76300;")
             .unwrap();
         let thread = load(&mut conn);
-        assert_eq!(thread.thread_root_message.sender.uid, 987676200);
+        assert_eq!(thread.thread_root_message.sender.uid, 16676200);
         assert_eq!(
             thread.thread_root_message.forwarded_from_name.as_deref(),
             Some("root author")
@@ -1579,7 +1579,7 @@ mod tests {
             "UPDATE messages SET deleted_at = NOW() WHERE id = 76201;
              INSERT INTO messages(id, chat_id, sender_uid, message_type, message,
                                   client_generated_id, created_at, reply_root_id)
-             VALUES (76203, 76200, 987676200, 'text', 'ordinary reply', 'thread-ordinary-reply', NOW(), 76201);",
+             VALUES (76203, 76200, 16676200, 'text', 'ordinary reply', 'thread-ordinary-reply', NOW(), 76201);",
         ).unwrap();
         let thread = load(&mut conn);
         assert!(thread.thread_root_message.is_deleted);
@@ -1590,10 +1590,10 @@ mod tests {
         conn.batch_execute(
             "INSERT INTO messages(id, chat_id, sender_uid, message_type, message,
                                   client_generated_id, created_at, reply_root_id, has_thread)
-             VALUES (76204, 76200, 987676200, 'text', 'archived root', 'thread-archived-root', NOW(), NULL, TRUE),
-                    (76205, 76200, 987676200, 'text', 'archived reply', 'thread-archived-reply', NOW(), 76204, FALSE);
+             VALUES (76204, 76200, 16676200, 'text', 'archived root', 'thread-archived-root', NOW(), NULL, TRUE),
+                    (76205, 76200, 16676200, 'text', 'archived reply', 'thread-archived-reply', NOW(), 76204, FALSE);
              INSERT INTO thread_user_states(chat_id, thread_root_id, uid, subscribed, archived)
-             VALUES (76200, 76204, 987676200, TRUE, TRUE);",
+             VALUES (76200, 76204, 16676200, TRUE, TRUE);",
         ).unwrap();
         let roots = messages::table
             .filter(messages::id.eq_any([76201_i64, 76204]))
@@ -1601,8 +1601,7 @@ mod tests {
             .load::<Message>(&mut conn)
             .unwrap();
         for reverse in [false, true] {
-            let mut rows =
-                load_thread_rows_by_roots(&mut conn, 987676200, &[76201, 76204]).unwrap();
+            let mut rows = load_thread_rows_by_roots(&mut conn, 16676200, &[76201, 76204]).unwrap();
             assert_eq!(rows.len(), 2);
             rows.sort_by_key(|row| row.archived);
             if reverse {
@@ -1613,7 +1612,7 @@ mod tests {
                 rows,
                 false,
                 roots.clone(),
-                987676200,
+                16676200,
                 &media,
                 &avatars,
             )
@@ -1623,11 +1622,11 @@ mod tests {
             assert!(items.iter().all(|item| item.unread_count > 0));
         }
         conn.batch_execute(
-            "DELETE FROM group_membership WHERE chat_id = 76200 AND uid = 987676200;",
+            "DELETE FROM group_membership WHERE chat_id = 76200 AND uid = 16676200;",
         )
         .unwrap();
         assert!(
-            load_thread_rows_by_roots(&mut conn, 987676200, &[76201, 76204])
+            load_thread_rows_by_roots(&mut conn, 16676200, &[76201, 76204])
                 .unwrap()
                 .is_empty()
         );

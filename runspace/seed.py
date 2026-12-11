@@ -97,7 +97,7 @@ def fixture_user(uid: int) -> tuple[str, str, int, str, str]:
     )
     last_names = ("Chen", "Davis", "Evans", "Garcia", "Hughes")
     name = f"{first_names[(uid - 1) % len(first_names)]} {last_names[(uid - 1) % len(last_names)]} {uid:03d}"
-    group_id = (910001, 910002, 910003)[(uid - 1) % 3]
+    group_id = (61001, 61002, 61003)[(uid - 1) % 3]
     company = ("Northwind Studio", "Lighthouse Labs", "Paper Plane Co.")[uid % 3]
     occupation = ("Designer", "Engineer", "Writer", "Researcher")[uid % 4]
     return name, f"seed-user-{uid:03d}@example.test", group_id, company, occupation
@@ -115,14 +115,14 @@ def bootstrap_sql() -> str:
     statements = [
         "BEGIN;",
         "INSERT INTO discuz.common_usergroup (groupid, \"type\", system, grouptitle, allowvisit) VALUES "
-        "(910001, 'member', 'private', 'Seeded Regulars', 1), "
-        "(910002, 'member', 'private', 'Seeded Contributors', 1), "
-        "(910003, 'member', 'private', 'Seeded Organizers', 1) "
+        "(61001, 'member', 'private', 'Seeded Regulars', 1), "
+        "(61002, 'member', 'private', 'Seeded Contributors', 1), "
+        "(61003, 'member', 'private', 'Seeded Organizers', 1) "
         "ON CONFLICT (groupid) DO NOTHING;",
         "INSERT INTO usergroup_extra (groupid, chat_group_color, chat_group_color_dark) VALUES "
-        "(910001, '#2673DD', '#8CB9FF'), "
-        "(910002, '#0C8A55', '#75D8A7'), "
-        "(910003, '#A052CC', '#D5A7EF') "
+        "(61001, '#2673DD', '#8CB9FF'), "
+        "(61002, '#0C8A55', '#75D8A7'), "
+        "(61003, '#A052CC', '#D5A7EF') "
         "ON CONFLICT (groupid) DO NOTHING;",
     ]
 
@@ -158,7 +158,7 @@ def bootstrap_sql() -> str:
                     sql_literal(f"Seeded profile for {username}."),
                     sql_literal(("hiking, tea, and maps", "books, coffee, and sketches", "music, cooking, and games")[uid % 3]),
                     *("''" for _ in range(8)),
-                    "'{}'::jsonb",
+                    "'{}'::json",
                 )
             ) + ")"
         )

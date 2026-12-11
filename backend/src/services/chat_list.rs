@@ -160,18 +160,18 @@ mod tests {
                  CREATE TEMP TABLE message_attachments (LIKE public.message_attachments INCLUDING ALL);
                  CREATE TEMP TABLE stickers (LIKE public.stickers INCLUDING ALL);
                  INSERT INTO discuz.common_member(uid, username, loginname) VALUES
-                   (987665900, 'preview-sender', 'preview-sender'),
-                   (987665901, 'preview-mention', 'preview-mention'),
-                   (987665902, 'preview-origin', 'preview-origin');
+                   (16665900, 'preview-sender', 'preview-sender'),
+                   (16665901, 'preview-mention', 'preview-mention'),
+                   (16665902, 'preview-origin', 'preview-origin');
                  INSERT INTO stickers(id, media_id, emoji) VALUES (77, 88, '🙂');
                  INSERT INTO messages(id, chat_id, sender_uid, message_type, system_kind, message,
                                       client_generated_id, created_at) VALUES
-                   (1, 99, 987665902, 'text', NULL, 'origin @[uid:987665902]', 'preview-origin', NOW()),
-                   (10, 10, 987665900, 'text', NULL, 'hello @[uid:987665901] @[uid:987665901]', 'preview-text', NOW()),
-                   (11, 11, 987665900, 'sticker', NULL, NULL, 'preview-sticker', NOW()),
-                   (12, 12, 987665900, 'text', NULL, 'forwarded text', 'preview-forward', NOW()),
-                   (13, 13, 987665900, 'system', 'member_joined', '{\"text\":\"member joined\",\"links\":{\"uid\":987665901}}', 'preview-system', NOW()),
-                   (14, 14, 987665900, 'text', NULL, 'secret @[uid:987665902]', 'preview-deleted', NOW());
+                   (1, 99, 16665902, 'text', NULL, 'origin @[uid:16665902]', 'preview-origin', NOW()),
+                   (10, 10, 16665900, 'text', NULL, 'hello @[uid:16665901] @[uid:16665901]', 'preview-text', NOW()),
+                   (11, 11, 16665900, 'sticker', NULL, NULL, 'preview-sticker', NOW()),
+                   (12, 12, 16665900, 'text', NULL, 'forwarded text', 'preview-forward', NOW()),
+                   (13, 13, 16665900, 'system', 'member_joined', '{\"text\":\"member joined\",\"links\":{\"uid\":16665901}}', 'preview-system', NOW()),
+                   (14, 14, 16665900, 'text', NULL, 'secret @[uid:16665902]', 'preview-deleted', NOW());
                  UPDATE messages SET forwarded_from_message_id = 1 WHERE id IN (11, 12, 14);
                  UPDATE messages SET sticker_id = 77 WHERE id IN (11, 14);
                  UPDATE messages SET has_attachments = true WHERE id IN (10, 14);
@@ -198,9 +198,9 @@ mod tests {
             let previews = load_message_previews(conn, messages, Some(&avatars), |m| m.chat_id);
             let text = &previews[&10];
             assert_eq!(text.sender.name.as_deref(), Some("preview-sender"));
-            assert_eq!(text.message.as_deref(), Some("hello @[uid:987665901] @[uid:987665901]"));
+            assert_eq!(text.message.as_deref(), Some("hello @[uid:16665901] @[uid:16665901]"));
             assert_eq!(text.mentions.iter().map(|mention| (mention.uid, mention.username.as_deref())).collect::<Vec<_>>(),
-                       [(987665901, Some("preview-mention"))]);
+                       [(16665901, Some("preview-mention"))]);
             assert_eq!(text.attachments.iter().map(|attachment| attachment.kind.as_str()).collect::<Vec<_>>(),
                        ["image/jpeg", "image/gif", "image/png"]);
             let sticker = &previews[&11];
@@ -211,7 +211,7 @@ mod tests {
             assert!(forwarded.mentions.is_empty());
             let system = &previews[&13];
             assert_eq!(system.message.as_deref(), Some("member joined"));
-            assert_eq!(system.system_links.as_ref().unwrap().uid, Some(987665901));
+            assert_eq!(system.system_links.as_ref().unwrap().uid, Some(16665901));
             let deleted = &previews[&14];
             assert!(deleted.is_deleted);
             assert_eq!(deleted.sender.name.as_deref(), Some("preview-sender"));

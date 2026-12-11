@@ -651,19 +651,21 @@ mod tests {
         let mut conn = PgConnection::establish(&url).unwrap();
         conn.test_transaction::<_, diesel::result::Error, _>(|conn| {
             let schema = "custom_discuz_test_schema";
-            let bootstrap_sql =
-                include_str!("../../../runspace/discuz_bootstrap.sql").replace("discuz", schema);
+            let bootstrap_sql = include_str!("../../../runspace/discuz_bootstrap.sql")
+                .replace("discuz.", &format!("{schema}."))
+                .replace("SCHEMA IF NOT EXISTS discuz", &format!("SCHEMA IF NOT EXISTS {schema}"))
+                .replace("nspname = 'discuz'", &format!("nspname = '{schema}'"));
             conn.batch_execute(&bootstrap_sql)?;
             conn.batch_execute(&format!(
                 "INSERT INTO {schema}.common_usergroup (groupid, grouptitle)
-                 VALUES (777001, 'Custom Schema Group');
+                 VALUES (65201, 'Custom Schema Group');
                  INSERT INTO {schema}.common_member (uid, username, loginname, groupid)
-                 VALUES (987665201, 'CustomPrefixAlice   ', 'custom-alice', 777001),
-                        (987665202, 'CustomPrefixBob', 'custom-bob', 777001);
+                 VALUES (16665201, 'CustomPrefixAlice   ', 'custom-alice', 65201),
+                        (16665202, 'CustomPrefixBob', 'custom-bob', 65201);
                  INSERT INTO {schema}.common_member_profile (uid, gender, bio, interest, field1, field2, field3, field4, field5, field6, field7, field8)
-                 VALUES (987665201, 2, '', '', '', '', '', '', '', '', '', '');
+                 VALUES (16665201, 2, '', '', '', '', '', '', '', '', '', '');
                  INSERT INTO usergroup_extra (groupid, chat_group_color, chat_group_color_dark)
-                 VALUES (777001, '#112233', '#445566')
+                 VALUES (65201, '#112233', '#445566')
                  ON CONFLICT (groupid) DO UPDATE SET
                      chat_group_color = EXCLUDED.chat_group_color,
                      chat_group_color_dark = EXCLUDED.chat_group_color_dark;
@@ -671,35 +673,35 @@ mod tests {
                  VALUES (987665200, 'Custom Schema Chat')
                  ON CONFLICT (id) DO NOTHING;
                  INSERT INTO group_membership (chat_id, uid)
-                 VALUES (987665200, 987665201), (987665200, 987665202);"
+                 VALUES (987665200, 16665201), (987665200, 16665202);"
             ))?;
 
             crate::metrics::queries::attach_connection_discuz_schema(conn, schema);
 
             assert_eq!(
-                super::lookup_discuz_group_id(conn, 987665201)?,
-                Some(777001)
+                super::lookup_discuz_group_id(conn, 16665201)?,
+                Some(65201)
             );
-            assert_eq!(super::lookup_discuz_group_id(conn, 987665299)?, None);
+            assert_eq!(super::lookup_discuz_group_id(conn, 16665299)?, None);
 
-            let usernames = super::lookup_usernames(conn, &[987665201, 987665299])?;
+            let usernames = super::lookup_usernames(conn, &[16665201, 16665299])?;
             assert_eq!(usernames.len(), 1);
             assert_eq!(
-                usernames.get(&987665201).map(String::as_str),
+                usernames.get(&16665201).map(String::as_str),
                 Some("CustomPrefixAlice")
             );
 
-            let profiles = super::lookup_user_profiles(conn, &[987665201, 987665202])?;
-            let alice = profiles.get(&987665201).expect("alice profile");
+            let profiles = super::lookup_user_profiles(conn, &[16665201, 16665202])?;
+            let alice = profiles.get(&16665201).expect("alice profile");
             assert_eq!(alice.username.as_deref(), Some("CustomPrefixAlice"));
             assert_eq!(alice.gender, 2);
             let group = alice.user_group.as_ref().expect("user group");
-            assert_eq!(group.group_id, 777001);
+            assert_eq!(group.group_id, 65201);
             assert_eq!(group.name.as_deref(), Some("Custom Schema Group"));
             assert_eq!(group.chat_group_color.as_deref(), Some("#112233"));
             assert_eq!(group.chat_group_color_dark.as_deref(), Some("#445566"));
 
-            let bob = profiles.get(&987665202).expect("bob profile");
+            let bob = profiles.get(&16665202).expect("bob profile");
             assert_eq!(bob.username.as_deref(), Some("CustomPrefixBob"));
             assert_eq!(bob.gender, 0);
 
@@ -707,13 +709,13 @@ mod tests {
                 conn,
                 "customprefix",
                 true,
-                Some(987665202),
+                Some(16665202),
                 10,
                 Some(987665200),
             )?;
             assert_eq!(
                 searched.iter().map(|row| row.uid).collect::<Vec<_>>(),
-                vec![987665202, 987665201]
+                vec![16665202, 16665201]
             );
             assert!(searched.iter().all(|row| row.is_excluded));
 
@@ -724,7 +726,7 @@ mod tests {
             let members =
                 super::search_group_members(conn, 987665200, None, 10, parsed.as_ref())?;
             assert_eq!(members.len(), 1);
-            assert_eq!(members[0].uid, 987665201);
+            assert_eq!(members[0].uid, 16665201);
             assert_eq!(
                 members[0].profile.username.as_deref(),
                 Some("CustomPrefixAlice")
