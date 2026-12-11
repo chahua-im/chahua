@@ -96,6 +96,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS pad_common_member_loginname
     ON discuz.common_member USING btree (rtrim((loginname)::text, ' '::text));
 CREATE UNIQUE INDEX IF NOT EXISTS pad_common_member_username
     ON discuz.common_member USING btree (rtrim((username)::text, ' '::text));
+CREATE INDEX IF NOT EXISTS wetty_common_member_username_prefix_c
+    ON discuz.common_member
+    USING btree ((lower(btrim((username)::text)) COLLATE "C"), uid);
 CREATE INDEX IF NOT EXISTS wetty_common_member_search_pending
     ON discuz.common_member USING btree (uid)
     WHERE ((search_source IS DISTINCT FROM ((username)::text COLLATE "C")) OR (search_pieces IS NULL));
