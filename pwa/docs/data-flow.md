@@ -68,6 +68,8 @@ flowchart TD
   PUSH[Web Push] --> WORKER
 ```
 
+普通用户资料面板用路径中的 UID 调用 `users.get`，不经过目录搜索。
+
 好友请求详情路径 `/profile/:uid/request/:requestId` 保留请求定位，刷新或直接进入时可恢复。PanelPage 从请求方向选择对方资料；请求不存在或与路径中的用户不匹配时沿用面板加载失败反馈。
 
 ## 本机账号数据

@@ -176,6 +176,13 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
     )
     .await;
     assert_eq!(unauthorized["error"]["code"], 1001);
+    let reply = exchange(
+        &input,
+        &mut output,
+        json!({"jsonrpc":"2.0","id":"anonymous-user","method":"users.get","params":{"uid":1}}),
+    )
+    .await;
+    assert_eq!(reply["error"]["code"], 1001);
     let missing_client = exchange(&input, &mut output, json!({"jsonrpc":"2.0","id":"missing-client","method":"auth.createDevSession","params":{"uid":1}})).await;
     assert_eq!(missing_client["error"]["code"], 1000);
     let created = exchange(&input, &mut output, json!({"jsonrpc":"2.0","id":"bootstrap","method":"auth.createDevSession","params":{"uid":1,"clientId":"invalid/client id"}})).await;
@@ -190,6 +197,21 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
     )
     .await;
     assert_eq!(profile["result"]["uid"], 1);
+    let reply = exchange(
+        &input,
+        &mut output,
+        json!({"jsonrpc":"2.0","id":"known-user","method":"users.get","params":{"uid":1}}),
+    )
+    .await;
+    assert_eq!(reply["result"]["uid"], 1);
+    assert_eq!(reply["result"]["username"], profile["result"]["username"]);
+    let reply = exchange(
+        &input,
+        &mut output,
+        json!({"jsonrpc":"2.0","id":"missing-user","method":"users.get","params":{"uid":-1}}),
+    )
+    .await;
+    assert_eq!(reply["error"]["code"], 1004);
     let refreshed = exchange(
         &input,
         &mut output,

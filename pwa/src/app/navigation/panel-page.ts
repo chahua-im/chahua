@@ -197,12 +197,7 @@ export class PanelPage {
           props['user'] = user;
           props['friendRequest'] = request;
         } else {
-          const response = await firstValueFrom(
-            this.api.users.search({ q: String(uid), limit: 20 }).pipe(takeUntilDestroyed(this.destroy)),
-          );
-          const user = response.members.find((user) => user.uid === uid);
-          if (!user) throw new Error('User unavailable');
-          props['user'] = user;
+          props['user'] = await firstValueFrom(this.api.users.get({ uid }).pipe(takeUntilDestroyed(this.destroy)));
         }
       } else if (definition.content === PanelContent.ChatDetails) {
         if (params['id'] && params['threadId']) {

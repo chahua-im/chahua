@@ -212,6 +212,7 @@ register_methods! {
 ("blocks.list", crate::dto::rpc::blocks::BlocksListParams, crate::dto::blocks::ListBlocksResponse, Read, blocks::list),
 ("blocks.create", crate::dto::rpc::blocks::BlocksCreateParams, (), Mutation, blocks::create),
 ("blocks.delete", crate::dto::rpc::blocks::BlocksDeleteParams, (), Mutation, blocks::delete),
+("users.get", crate::dto::rpc::users::UsersGetParams, crate::dto::users::MemberSummary, Read, users::get),
 ("users.getMe", crate::dto::rpc::users::UsersGetMeParams, crate::dto::users::MeResponse, Read, users::get_me),
 ("users.updateStickerPackOrder", crate::dto::rpc::users::UsersUpdateStickerPackOrderParams, (), Mutation, users::update_sticker_pack_order),
 ("users.updateChatSettings", crate::dto::rpc::users::UsersUpdateChatSettingsParams, crate::dto::users::ChatSettings, Mutation, users::update_chat_settings),

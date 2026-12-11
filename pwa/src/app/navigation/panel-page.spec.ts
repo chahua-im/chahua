@@ -105,7 +105,7 @@ describe('Panel preloading', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance['content']()).toEqual({ component, props });
     expect(fixture.componentInstance['failed']()).toBe(false);
-    peer.expectNone('users.search');
+    peer.expectNone('users.get');
     peer.expectNone('messages.get');
   });
 
@@ -154,9 +154,9 @@ describe('Panel preloading', () => {
     const fixture = TestBed.createComponent(PanelPage);
     fixture.componentRef.setInput('path', '/profile/2');
     fixture.detectChanges();
-    const request = peer.expect('users.search', { q: '2', limit: 20 });
+    const request = peer.expect('users.get', { uid: 2 });
     fixture.destroy();
-    request.flush({ members: [{ uid: 2, username: 'Alice', gender: 0 }] });
+    request.flush({ uid: 2, username: 'Alice', gender: 0 });
     await Promise.resolve();
     expect(fixture.componentInstance['content']()).toBeUndefined();
   });
@@ -267,7 +267,7 @@ describe('Panel preloading', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance['content']()?.props).toMatchObject({ user: request.from, friendRequest: request });
     peer.expectNone('friends.listRequests');
-    peer.expectNone('users.search');
+    peer.expectNone('users.get');
   });
 
   it.each([FriendRequestDirection.incoming, FriendRequestDirection.outgoing])(
@@ -318,14 +318,15 @@ describe('Panel preloading', () => {
     const fixture = TestBed.createComponent(PanelPage);
     fixture.componentRef.setInput('path', '/profile/2');
     fixture.detectChanges();
-    peer.expect('users.search', { q: '2', limit: 20 }).error(1503);
+    peer.expect('users.get', { uid: 2 }).error(1503);
     await fixture.whenStable();
     expect(fixture.componentInstance['failed']()).toBe(true);
     const retry = fixture.componentInstance['load']();
-    peer.expect('users.search', { q: '2', limit: 20 }).flush({ members: [{ uid: 2, username: 'Alice', gender: 0 }] });
+    peer.expect('users.get', { uid: 2 }).flush({ uid: 2, username: 'Alice', gender: 0 });
     await retry;
     expect(fixture.componentInstance['failed']()).toBe(false);
     expect(fixture.componentInstance['content']()?.props['user']).toMatchObject({ uid: 2, username: 'Alice' });
+    peer.expectNone('users.search');
   });
 });
 

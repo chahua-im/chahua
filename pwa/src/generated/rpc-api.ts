@@ -182,6 +182,7 @@ import type {
   UsersClearNotificationExceptionsParams,
   UsersGetMeParams,
   UsersGetNotificationSettingsParams,
+  UsersGetParams,
   UsersListNotificationExceptionsParams,
   UsersSearchParams,
   UsersUpdateChatSettingsParams,
@@ -425,6 +426,7 @@ export class RpcApi {
   } as const;
 
   readonly users = {
+    get: (params: UsersGetParams) => this.#call<Shared.MemberSummary>('users.get', params),
     getMe: (params: UsersGetMeParams = {}) => this.#call<Shared.MeResponse>('users.getMe', params),
     updateStickerPackOrder: (params: UsersUpdateStickerPackOrderParams) =>
       this.#call<null>('users.updateStickerPackOrder', params),

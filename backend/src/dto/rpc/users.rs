@@ -11,6 +11,12 @@ use crate::dto::{
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct UsersGetParams {
+    pub uid: i32,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct UsersGetMeParams {}
 
 #[derive(Debug, Deserialize, ToSchema)]

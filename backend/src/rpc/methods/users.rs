@@ -1,15 +1,28 @@
 use crate::dto::groups::{NotificationExceptionsCleared, NotificationExceptionsResponse};
 use crate::dto::rpc::users::{
     UsersClearNotificationExceptionsParams, UsersGetMeParams, UsersGetNotificationSettingsParams,
-    UsersListNotificationExceptionsParams, UsersSearchParams, UsersUpdateChatSettingsParams,
-    UsersUpdateNotificationSettingsParams, UsersUpdateStickerPackOrderParams,
+    UsersGetParams, UsersListNotificationExceptionsParams, UsersSearchParams,
+    UsersUpdateChatSettingsParams, UsersUpdateNotificationSettingsParams,
+    UsersUpdateStickerPackOrderParams,
 };
 use crate::dto::users::{
-    ChatSettings, MeResponse, NotificationSettingsResponse, SearchUsersResponse,
+    ChatSettings, MeResponse, MemberSummary, NotificationSettingsResponse, SearchUsersResponse,
 };
 use crate::errors::AppError;
 use crate::rpc::{RpcCallContext, RpcServices};
 use crate::services::api::{notification_preferences, users};
+
+pub async fn get(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: UsersGetParams,
+) -> Result<MemberSummary, AppError> {
+    context.uid()?;
+    let mut conn = services.db.get()?;
+    users::build_member_summary_map(&mut conn, services.avatars.as_ref(), &[params.uid])?
+        .remove(&params.uid)
+        .ok_or(AppError::NotFound("User not found"))
+}
 
 pub async fn get_me(
     context: &RpcCallContext,

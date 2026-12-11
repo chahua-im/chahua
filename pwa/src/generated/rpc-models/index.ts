@@ -686,6 +686,7 @@ export type UnreadReactionsQuery = { after?: string; max?: number; threadId?: Sh
 export type UsersClearNotificationExceptionsParams = { kind: Shared.GroupKind };
 export type UsersGetMeParams = {};
 export type UsersGetNotificationSettingsParams = {};
+export type UsersGetParams = { uid: number };
 export type UsersListNotificationExceptionsParams = {
   after?: Shared.SnowflakeID;
   kind: Shared.GroupKind;

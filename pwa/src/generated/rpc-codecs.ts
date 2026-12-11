@@ -178,6 +178,7 @@ import type {
   UsersClearNotificationExceptionsParams,
   UsersGetMeParams,
   UsersGetNotificationSettingsParams,
+  UsersGetParams,
   UsersListNotificationExceptionsParams,
   UsersSearchParams,
   UsersUpdateChatSettingsParams,
@@ -1843,6 +1844,10 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   'blocks.delete': {
     params: 'BlocksDeleteParams',
   },
+  'users.get': {
+    params: 'UsersGetParams',
+    result: 'MemberSummary',
+  },
   'users.getMe': {
     params: 'UsersGetMeParams',
     result: 'MeResponse',
@@ -2084,6 +2089,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'blocks.list': 'read',
   'blocks.create': 'mutation',
   'blocks.delete': 'mutation',
+  'users.get': 'read',
   'users.getMe': 'read',
   'users.updateStickerPackOrder': 'mutation',
   'users.updateChatSettings': 'mutation',
