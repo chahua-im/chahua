@@ -120,7 +120,7 @@ export class PushNotifications {
       },
       { injector: this.injector },
     );
-    // The conversation page watches its own read state only while visible; the title needs it in the background.
+    // Share the routed conversation's watch while its background title is displayed.
     effect(
       (onCleanup) => {
         const scope = conversation();

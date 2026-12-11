@@ -746,6 +746,7 @@ export class ChatListStore {
   private async syncHiddenUnread(query: QueryState, chatId: SnowflakeID) {
     try {
       await this.chatInfo.scheduleReadState(chatId);
+      if (!this.chatInfo.cachedReadState(chatId)) return;
       query.pendingUnread.delete(chatId);
       this.clearUnreadErrors(query, [chatId]);
     } catch {
