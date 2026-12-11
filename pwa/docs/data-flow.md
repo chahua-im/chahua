@@ -100,7 +100,7 @@ localStorage 和 Cookie 使用同一个键 `jwt_token`；读取身份及刷新 t
 
 iOS/iPadOS 17.2+ 与 macOS Safari 安装网页应用时复制 Cookie，不复制 localStorage；安装后两边存储独立，已安装应用不会收到 Safari 后续的登录变化。更早 iOS 不提供这条安装登录传递；`start_url` 固定为 `/chats`，不携带 token。[WebKit 安装行为](https://webkit.org/blog/14787/webkit-features-in-safari-17-2/#login-cookies)
 
-选定身份后先完成 `session.open`，再依次调用 `auth.refresh`、`users.getMe`、`users.search({q: UID, limit: 1})`；包括开发会话在内的整次初始化与本地账号数据加载共用 30 秒截止时间，超时退订当前等待，迟到响应不能覆盖后续重试。最后一步补用户组，与本地加载并行；用户组查询失败或超时不阻塞已完成本地加载的登录。刷新 token 只替换存储与下一次重连凭据，不重新认证当前连接、不增加连接、不清空同账号资料。SessionStore 从成功解码的 RpcApi 结果和 Connection 领域事件更新本人资料；所有 savedMessages 结果均不参与更新。待发消息从当前身份派生作者资料。
+选定身份后先完成 `session.open`，再依次调用 `auth.refresh` 和 `users.getMe`。`users.getMe` 返回本人资料及用户组。本地账号数据就绪后显示业务页面；包括开发会话在内的整次初始化共用 30 秒截止时间，超时退订当前等待，迟到响应不能覆盖后续重试。刷新 token 只替换存储与下一次重连凭据，不重新认证当前连接、不增加连接、不清空同账号资料。SessionStore 从成功解码的 RpcApi 结果和 Connection 领域事件更新本人资料；所有 savedMessages 结果均不参与更新。待发消息从当前身份派生作者资料。
 
 默认 API 基地址为 `/_api`；跨域生产构建通过 `CHAHUA_API_BASE` 使用 `https://chahui.app/_api`，HTTP 与 WebSocket 共用该地址，凭据来自页面源的身份存储。构建与资源部署约定见 [README](../README.md#开发)。SnowflakeID 是有意使用的可排序无损 number 编码，RPC／HTTP／路由边界无损转换为十进制字符串，包含服务令牌 ID；普通 UID、计数与请求关联号不转换。null/undefined 原样保留；仅 UpdateChatBody.avatarImageId 与 PatchInviteBody.expiresAt 显式允许请求 null 表达清除，邀请有效期省略仍为 BadRequest。JSON 拦截器保留 FormData，二进制上传不按 JSON 转换。
 

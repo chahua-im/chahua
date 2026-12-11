@@ -78,12 +78,7 @@ describe('SessionStore', () => {
   async function refreshProfile(user = testUser, group = { groupId: 3, name: '三水' }) {
     (await peer.expectAsync('auth.refresh', {})).flush({ token: 'refreshed-token' });
     await Promise.resolve();
-    (await peer.expectAsync('users.getMe', {})).flush(user);
-    await Promise.resolve();
-    (await peer.expectAsync('users.search', { q: String(user.uid), limit: 1 })).flush({
-      members: [{ uid: user.uid, userGroup: group }],
-      excluded: [],
-    });
+    (await peer.expectAsync('users.getMe', {})).flush({ ...user, userGroup: group });
   }
 
   async function bootstrap(token = 'test-link-token', user = testUser, group = { groupId: 3, name: '三水' }) {
@@ -364,28 +359,6 @@ describe('SessionStore', () => {
     expect(session.user()?.groupChatWriteRestricted).toBe(false);
   });
 
-  it('keeps login usable when optional group hydration is unavailable', async () => {
-    session.restoreToken();
-    const initialize = session.initialize();
-    peer.open();
-    (await peer.expectAsync('session.open')).flush({
-      protocolVersion: 1,
-      authenticated: true,
-      uid: testUser.uid,
-      clientId: 'fixture-client',
-    });
-    await Promise.resolve();
-    (await peer.expectAsync('auth.refresh', {})).flush({ token: 'refreshed-token' });
-    await Promise.resolve();
-    (await peer.expectAsync('users.getMe', {})).flush(testUser);
-    await Promise.resolve();
-    (await peer.expectAsync('users.search', { q: String(testUser.uid), limit: 1 })).error(RpcErrorCode.Unavailable);
-    await initialize;
-
-    expect(session.user()).toEqual(testUser);
-    expect(session.token()).toBe('refreshed-token');
-  });
-
   it('runs anonymous development bootstrap, persists its reconnect credential before refresh, and retains the client ID', async () => {
     sessionStorage.setItem('uid', '7');
     history.replaceState(null, '', '/chats');
@@ -404,8 +377,6 @@ describe('SessionStore', () => {
     (await peer.expectAsync('auth.refresh', {})).flush({ token: 'refreshed-token' });
     await Promise.resolve();
     (await peer.expectAsync('users.getMe', {})).flush({ ...testUser, uid: 7 });
-    await Promise.resolve();
-    (await peer.expectAsync('users.search', { q: '7', limit: 1 })).flush({ members: [], excluded: [] });
     await initialize;
 
     expect(session.token()).toBe('refreshed-token');
@@ -465,35 +436,21 @@ describe('SessionStore', () => {
     await Promise.resolve();
     (await peer.expectAsync('auth.refresh', {})).flush({ token });
     await Promise.resolve();
-    (await peer.expectAsync('users.getMe', {})).flush({ ...testUser, username: '已知资料' });
-    await Promise.resolve();
-    (await peer.expectAsync('users.search', { q: String(testUser.uid), limit: 1 })).flush({
-      members: [{ uid: testUser.uid, userGroup: { groupId: 3, name: '三水' } }],
-      excluded: [],
+    (await peer.expectAsync('users.getMe', {})).flush({
+      ...testUser,
+      username: '已知资料',
+      userGroup: { groupId: 3, name: '三水' },
     });
     await first;
 
     const refresh = session.initialize();
     peer.expectNone('session.open');
     expect(session.user()?.username).toBe('已知资料');
-    (await peer.expectAsync('auth.refresh', {})).flush({ token });
-    await Promise.resolve();
-    (await peer.expectAsync('users.getMe', {})).flush({ ...testUser, username: '已知资料' });
-    await Promise.resolve();
-    (await peer.expectAsync('users.search', { q: String(testUser.uid), limit: 1 })).error(RpcErrorCode.Unavailable);
-    await refresh;
     expect(session.user()?.userGroup).toEqual({ groupId: 3, name: '三水' });
-
-    const hydrated = session.initialize();
     (await peer.expectAsync('auth.refresh', {})).flush({ token });
-    await Promise.resolve();
-    (await peer.expectAsync('users.getMe', {})).flush({ ...testUser, username: '已知资料' });
-    await Promise.resolve();
-    (await peer.expectAsync('users.search', { q: String(testUser.uid), limit: 1 })).flush({
-      members: [],
-      excluded: [],
-    });
-    await hydrated;
+    (await peer.expectAsync('users.getMe', {})).flush({ ...testUser, username: '新资料' });
+    await refresh;
+    expect(session.user()?.username).toBe('新资料');
     expect(session.user()?.userGroup).toBeUndefined();
   });
 
@@ -509,11 +466,6 @@ describe('SessionStore', () => {
     (await peer.expectAsync('auth.refresh', {})).flush({ token: sessionToken(testUser.uid, 6) });
     await Promise.resolve();
     (await peer.expectAsync('users.getMe', {})).flush({ ...testUser, username: '已知资料' });
-    await Promise.resolve();
-    (await peer.expectAsync('users.search', { q: String(testUser.uid), limit: 1 })).flush({
-      members: [],
-      excluded: [],
-    });
     await initialize;
 
     expect(session.user()?.username).toBe('已知资料');
@@ -540,11 +492,6 @@ describe('SessionStore', () => {
     (await peer.expectAsync('auth.refresh', {})).flush({ token });
     await Promise.resolve();
     (await peer.expectAsync('users.getMe', {})).flush(testUser);
-    await Promise.resolve();
-    (await peer.expectAsync('users.search', { q: String(testUser.uid), limit: 1 })).flush({
-      members: [],
-      excluded: [],
-    });
     await current;
     await first;
 
@@ -578,11 +525,6 @@ describe('SessionStore', () => {
     (await peer.expectAsync('auth.refresh', {})).flush({ token });
     await Promise.resolve();
     (await peer.expectAsync('users.getMe', {})).flush(testUser);
-    await Promise.resolve();
-    (await peer.expectAsync('users.search', { q: String(testUser.uid), limit: 1 })).flush({
-      members: [],
-      excluded: [],
-    });
     await current;
     await first;
 
@@ -939,32 +881,6 @@ describe('SessionStore', () => {
     expect(document.cookie).not.toContain(`${COOKIE_KEY}=`);
     session.restoreToken();
     expect(session.token()).toBeUndefined();
-  });
-
-  it('shares the login deadline with optional hydration and ignores its real late reply', async () => {
-    vi.useFakeTimers();
-    session.restoreToken();
-    const initialize = session.initialize();
-    peer.open();
-    const opened = await peer.expectAsync('session.open');
-    await vi.advanceTimersByTimeAsync(20_000);
-    opened.flush({
-      protocolVersion: 1,
-      authenticated: true,
-      uid: testUser.uid,
-      clientId: 'fixture-client',
-    });
-    await Promise.resolve();
-    (await peer.expectAsync('auth.refresh', {})).flush({ token: 'refreshed-token' });
-    await Promise.resolve();
-    (await peer.expectAsync('users.getMe', {})).flush(testUser);
-    await Promise.resolve();
-    const optional = await peer.expectAsync('users.search', { q: String(testUser.uid), limit: 1 });
-    await vi.advanceTimersByTimeAsync(10_000);
-    await initialize;
-    optional.flush({ members: [{ uid: testUser.uid, userGroup: { groupId: 3, name: '迟到分组' } }], excluded: [] });
-
-    expect(session.user()).toEqual(testUser);
   });
 
   it('adopts current profiles from ordinary RPC replies without accepting saved snapshots', async () => {

@@ -123,7 +123,6 @@ describe('Message permalink navigation', () => {
     async function finishLogin() {
       (await peer.expectAsync('auth.refresh')).flush({ token: 'refreshed-token' });
       (await peer.expectAsync('users.getMe')).flush(testUser);
-      (await peer.expectAsync('users.search')).flush({ members: [], excluded: [] });
     }
 
     it.each([undefined, '9007199254740995'])(
