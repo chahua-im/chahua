@@ -84,7 +84,7 @@ function sameThreadActivity(left: ThreadActivity, right: ThreadActivity) {
 }
 interface ChatReadOperation {
   version: number;
-  refresh?: Promise<ReadStateResponse>;
+  refresh?: { promise: Promise<ReadStateResponse>; retryOnChange: boolean };
   read?: { messageId: SnowflakeID; promise: Promise<void>; sent: boolean };
   rewind?: Promise<void>;
 }
@@ -296,7 +296,7 @@ export class ChatStore {
   }
 
   private readonly knownMentions = new Map<SnowflakeID, { mentioned: boolean; version: number }>();
-  private readonly scheduledReads = new Map<SnowflakeID, Promise<ReadStateResponse>>();
+  private readonly scheduledReads = new Map<SnowflakeID, Promise<ReadStateResponse | undefined>>();
   private readonly chatRowReads = new Map<SnowflakeID, Promise<void>>();
   private readonly threadRowReads = new Map<SnowflakeID, Promise<void>>();
   private readonly threadReadRefreshes = new Map<SnowflakeID, ThreadReadRefresh>();
@@ -596,6 +596,8 @@ export class ChatStore {
       account = uid;
       this.revokedChats.clear();
       this.revokedThreads.clear();
+      this.scheduledReads.clear();
+      this.readOperations.clear();
       this.clearLegacyAccessWatches();
       this.defaultsVersion++;
       this.defaultsRequest = undefined;
@@ -1355,19 +1357,33 @@ export class ChatStore {
       throw new EmptyError();
   }
 
-  scheduleReadState(chatId: SnowflakeID): Promise<ReadStateResponse> {
-    const cached = this.readStates().get(chatId);
-    if (cached && this.stateWatch.ready({ chatId })) return Promise.resolve(cached.state);
+  private watchedReadState(chatId: SnowflakeID) {
+    return this.stateWatch.ready({ chatId }) ? this.readStates().get(chatId)?.state : undefined;
+  }
+
+  scheduleReadState(chatId: SnowflakeID): Promise<ReadStateResponse | undefined> {
+    const cached = this.watchedReadState(chatId);
+    if (cached) return Promise.resolve(cached);
     const pending = this.scheduledReads.get(chatId);
     if (pending) return pending;
     const uid = this.session.user()?.uid;
+    const scope = { chatId };
     const request = this.response(timer(100))
-      .then(
-        async () =>
-          (await this.readAfterListRow({ chatId }, uid, () => this.cachedReadState(chatId))) ??
-          this.getReadState(chatId),
-      )
-      .finally(() => this.scheduledReads.delete(chatId));
+      .then(async () => {
+        this.requireReadScope(scope, uid);
+        const currentReadState = () => this.watchedReadState(chatId) ?? this.cachedReadState(chatId);
+        const cached = currentReadState() ?? (await this.readAfterListRow(scope, uid, currentReadState));
+        if (cached) return cached;
+        await this.stateWatch.waitForSnapshot(scope);
+        this.requireReadScope(scope, uid);
+        const current = currentReadState();
+        if (current) return current;
+        if (!this.stateWatch.selected(scope)) return this.getReadState(chatId);
+        return this.stateWatch.claimFallback(scope) ? this.readState(chatId, false) : undefined;
+      })
+      .finally(() => {
+        if (this.scheduledReads.get(chatId) === request) this.scheduledReads.delete(chatId);
+      });
     this.scheduledReads.set(chatId, request);
     return request;
   }
@@ -1503,26 +1519,40 @@ export class ChatStore {
     this.changes.next({ kind, chatId, threadId, readThrough });
   }
   getReadState(chatId: SnowflakeID): Promise<ReadStateResponse> {
-    const current = this.readOperations.get(chatId)?.refresh;
-    if (current) return current;
-    const cached = this.cachedReadState(chatId);
-    return cached ? Promise.resolve(cached) : this.refreshUnread(chatId);
+    return this.readState(chatId, true);
   }
-  private refreshUnread(chatId: SnowflakeID): Promise<ReadStateResponse> {
+
+  private readState(chatId: SnowflakeID, retryOnChange: boolean): Promise<ReadStateResponse> {
+    const current = this.readOperations.get(chatId)?.refresh;
+    if (current) {
+      current.retryOnChange ||= retryOnChange;
+      return current.promise;
+    }
+    const cached = this.cachedReadState(chatId);
+    return cached ? Promise.resolve(cached) : this.refreshUnread(chatId, retryOnChange);
+  }
+  private refreshUnread(chatId: SnowflakeID, retryOnChange = true): Promise<ReadStateResponse> {
     const operation = this.readOperation(chatId);
     operation.version++;
     const current = operation.refresh;
-    if (current) return current;
+    if (current) {
+      current.retryOnChange ||= retryOnChange;
+      return current.promise;
+    }
+    const uid = this.session.user()?.uid;
     const request = (async () => {
       while (true) {
         const version = operation.version;
         const state = await firstValueFrom(
           this.api.getUnreadCount({ chatId }).pipe(takeUntilDestroyed(this.destroyRef)),
         );
+        this.requireReadScope({ chatId }, uid);
         // A message or successful read arrived during this request; its count may already be included.
         if (version !== operation.version) {
-          const live = this.readStates().get(chatId);
-          if (live && this.stateWatch.ready({ chatId })) return live.state;
+          const watched = this.watchedReadState(chatId);
+          if (watched) return watched;
+          // Live badge updates leave the known counts in place after an invalidated fallback.
+          if (!operation.refresh?.retryOnChange) return this.readStates().get(chatId)?.state ?? state;
           continue;
         }
         this.applyReadState(chatId, state);
@@ -1532,7 +1562,7 @@ export class ChatStore {
       operation.refresh = undefined;
       this.releaseReadOperation(chatId, operation);
     });
-    operation.refresh = request;
+    operation.refresh = { promise: request, retryOnChange };
     return request;
   }
   markRead(chatId: SnowflakeID, messageId: SnowflakeID): Promise<void> {

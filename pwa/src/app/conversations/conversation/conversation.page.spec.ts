@@ -2935,14 +2935,26 @@ describe('ConversationPage', () => {
 
   it('refreshes an offscreen conversation count on incoming messages without jumping down', async () => {
     const data = TestBed.inject(ChatStore);
+    const watch = vi.spyOn(TestBed.inject(Connection), 'watchConversationStates');
+    data['stateWatch'].refresh();
+    const [requestId] = watch.mock.calls[0];
+    const state = { chatId: testChat.id, accessible: true, unreadCount: 0, unreadMentions: 0, unreadReactions: 0 };
+    events.next({ type: ServerWsMessageType.conversationStates, payload: { requestId, full: true, states: [state] } });
+    vi.mocked(data.getReadState).mockClear();
     component['atBottom'].set(false);
     incoming.next({
       ...testMessage,
       id: encodeId('9007199254741999'),
       clientGeneratedId: 'incoming-9007199254741999',
     });
+    events.next({
+      type: ServerWsMessageType.conversationStates,
+      payload: { requestId, full: false, states: [{ ...state, unreadCount: 1 }] },
+    });
     await notificationSettled();
-    expect(data.getReadState).toHaveBeenCalledWith(testChat.id);
+    expect(data.unreadCount(testChat.id)).toBe(1);
+    expect(data.getReadState).not.toHaveBeenCalled();
+    peer.expectNone('chats.getUnreadCount');
     expect(component['position']()).toBeUndefined();
   });
 
@@ -4468,6 +4480,64 @@ describe('ConversationPage', () => {
     await settleMetadata();
     await component['trackScroll']();
     expect(top).toBe(80);
+  });
+
+  it('keeps its shared unread watch when hidden and waits for the snapshot on incoming messages', async () => {
+    let scrollHeight = 220;
+    let top = 20;
+    Object.defineProperties(scroll, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => scrollHeight },
+      scrollTop: { get: () => top, set: (value: number) => (top = Math.min(value, scrollHeight - 200)) },
+    });
+    const first = fixture.nativeElement.querySelector('app-message') as HTMLElement;
+    vi.spyOn(first, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, -top, 300, 220));
+    component.ionViewDidEnter();
+    await settleMetadata();
+    await component['trackScroll']();
+    expect(component['atBottom']()).toBe(true);
+
+    const chats = TestBed.inject(ChatStore);
+    vi.mocked(chats.cachedReadState).mockReturnValue(undefined);
+    const schedule = vi.spyOn(chats, 'scheduleReadState');
+    const watch = vi.spyOn(TestBed.inject(Connection), 'watchConversationStates');
+    chats['stateWatch'].refresh();
+    expect(watch.mock.calls[0]?.[1]).toEqual([{ chatId: testChat.id }]);
+    const [requestId] = watch.mock.calls[0];
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    window.dispatchEvent(new Event('blur'));
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await fixture.whenStable();
+
+    scrollHeight += 25;
+    incoming.next({
+      ...testMessage,
+      id: encodeId('9007199254741007'),
+      sender: otherSender,
+      clientGeneratedId: 'background-arrival',
+    });
+    expect(schedule).toHaveBeenCalledExactlyOnceWith(testChat.id);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(top).toBe(20);
+    expect(watch).toHaveBeenCalledOnce();
+    peer.expectNone('chats.getUnreadCount');
+
+    events.next({
+      type: ServerWsMessageType.conversationStates,
+      payload: {
+        requestId,
+        full: true,
+        states: [{ chatId: testChat.id, accessible: true, unreadCount: 3, unreadMentions: 1, unreadReactions: 2 }],
+      },
+    });
+    expect(await schedule.mock.results[0].value).toMatchObject({
+      unreadCount: 3,
+      unreadMentions: 1,
+      unreadReactions: 2,
+    });
+    expect(chats.unreadCount(testChat.id)).toBe(3);
+    peer.expectNone('chats.getUnreadCount');
   });
 
   it.each(['route panel', 'Ionic modal', 'hidden tab', 'unfocused window'])(

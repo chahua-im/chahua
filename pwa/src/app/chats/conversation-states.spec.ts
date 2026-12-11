@@ -157,6 +157,50 @@ describe('explicit conversation state watches', () => {
     expect(query.items()).toEqual([]);
   });
 
+  it.each(['timeout', 'RPC error', 'snapshot error'])(
+    'coalesces and limits live fallback reads after a watch %s',
+    async (failure) => {
+      vi.useFakeTimers();
+      const store = TestBed.inject(ChatStore);
+      store.watchReadStates([{ chatId: testChat.id }]);
+      TestBed.tick();
+      const keys = new Set([testChat.id]);
+      store.acceptChats([testChat], store.snapshot());
+      const previous = store.unreadCount(testChat.id);
+      store.invalidateReads(keys);
+
+      const first = store.scheduleReadState(testChat.id);
+      expect(store.scheduleReadState(testChat.id)).toBe(first);
+      await vi.advanceTimersByTimeAsync(100);
+      peer.expectNone('chats.getUnreadCount');
+      if (failure === 'timeout') {
+        await vi.advanceTimersByTimeAsync(59_899);
+        peer.expectNone('chats.getUnreadCount');
+        await vi.advanceTimersByTimeAsync(1);
+      } else if (failure === 'RPC error') {
+        watch.mock.calls.at(-1)![2]!(new Error('unavailable'));
+      } else {
+        events.next({ type: ServerWsMessageType.conversationStatesError, payload: { requestId: requestId() } });
+      }
+      await settle();
+      const fallback = peer.expect('chats.getUnreadCount', { chatId: wireChat.id });
+      store.invalidateReads(keys);
+      fallback.flush({ unreadCount: 10, unreadMentions: 0, unreadReactions: 0 });
+      await first;
+      expect(store.unreadCount(testChat.id)).toBe(previous);
+
+      await vi.advanceTimersByTimeAsync(59_899);
+      const moreArrivals = store.scheduleReadState(testChat.id);
+      await vi.advanceTimersByTimeAsync(100);
+      await moreArrivals;
+      peer.expectNone('chats.getUnreadCount');
+
+      publish([row(11)]);
+      expect((await store.scheduleReadState(testChat.id))?.unreadCount).toBe(11);
+      peer.expectNone('chats.getUnreadCount');
+    },
+  );
+
   it('reuses watched thread counters after message invalidation without fetching read-state', async () => {
     const store = TestBed.inject(ChatStore);
     const threadId = encodeId('100');

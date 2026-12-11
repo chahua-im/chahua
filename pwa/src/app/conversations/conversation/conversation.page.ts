@@ -1481,8 +1481,7 @@ export class ConversationPage implements OnDestroy {
       if (this.active() && threadId && !this.subscription()) untracked(() => void this.loadSubscription());
     });
     effect((onCleanup) => {
-      if (this.active() && this.stateWatchVisible())
-        onCleanup(this.chatInfo.watchReadStates([{ chatId: this.id(), threadId: this.threadId() }]));
+      if (this.active()) onCleanup(this.chatInfo.watchReadStates([{ chatId: this.id(), threadId: this.threadId() }]));
     });
     this.chatInfo.changes$.pipe(takeUntilDestroyed()).subscribe(({ kind, chatId, threadId, readThrough }) => {
       if (kind === ChatChangeKind.MessagePurge && chatId === this.id() && this.isCurrent()) void this.loadPins();

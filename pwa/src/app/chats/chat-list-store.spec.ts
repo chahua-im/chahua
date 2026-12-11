@@ -76,6 +76,10 @@ describe('ChatListStore', () => {
     return peer.expect('chats.getUnreadCount', { chatId });
   }
 
+  function failStateWatch(requestId: number) {
+    events.next({ type: ServerWsMessageType.conversationStatesError, payload: { requestId } });
+  }
+
   function expectReceipt(chatId: string, threadId?: string) {
     return peer.expect('chats.getReadReceipt', { chatId, ...(threadId ? { threadId } : {}) });
   }
@@ -358,6 +362,7 @@ describe('ChatListStore', () => {
   it('refreshes the loaded depth atomically on filter changes and ignores hidden activity for ordering', async () => {
     const session = TestBed.inject(SessionStore);
     session.user.set(testUser);
+    const watch = vi.spyOn(messages, 'watchConversationStates');
     const bId = '9007199254740994';
     const aVisible = { ...wireMessage, createdAt: '2026-10-24T10:00:00Z' };
     const aHidden = {
@@ -398,7 +403,15 @@ describe('ChatListStore', () => {
       systemKind: SystemMessageKind.member_left,
     });
     await flushReads();
-    expectUnread(wireChat.id).flush({ unreadCount: 3 });
+    peer.expectNone('chats.getUnreadCount');
+    events.next({
+      type: ServerWsMessageType.conversationStates,
+      payload: {
+        requestId: watch.mock.calls.at(-1)![0],
+        full: true,
+        states: [{ chatId: testChat.id, accessible: true, unreadCount: 3, unreadMentions: 0, unreadReactions: 0 }],
+      },
+    });
     await settle();
     expect(query.items().map((chat) => decodeId(chat.id))).toEqual([bId, wireChat.id]);
     expect(query.items()[1].lastMessageAt).toBe(aVisible.createdAt);
@@ -424,6 +437,7 @@ describe('ChatListStore', () => {
     const watch = vi.spyOn(messages, 'watchConversationStates');
     expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
     await settle();
+    failStateWatch(watch.mock.calls.at(-1)![0]);
     incoming.next(testMessage);
     await flushReads();
     const unread = expectUnread(wireChat.id);
@@ -470,6 +484,7 @@ describe('ChatListStore', () => {
       }),
     );
     await settle();
+    failStateWatch(watch.mock.calls.at(-1)![0]);
     incoming.next(testMessage);
     incoming.next({ ...testMessage, chatId: other });
     await flushReads();
@@ -707,6 +722,7 @@ describe('ChatListStore', () => {
   });
   it('coalesces message and mention notifications and ignores unrelated known edits', async () => {
     TestBed.inject(SessionStore).user.set(testUser);
+    const watch = vi.spyOn(messages, 'watchConversationStates');
     TestBed.tick();
     expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
     await settle();
@@ -714,6 +730,7 @@ describe('ChatListStore', () => {
       structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }),
     );
     await settle();
+    failStateWatch(watch.mock.calls.at(-1)![0]);
     incoming.next({ ...testMessage, sender: { ...testMessage.sender, uid: 2 }, mentions: [{ uid: 1, gender: 0 }] });
     events.next({
       type: ServerWsMessageType.notification,
@@ -1148,6 +1165,7 @@ describe('ChatListStore', () => {
 
   it.each([false, true])('shares the row read for a recalled mention (row read fails: %s)', async (fails) => {
     TestBed.inject(SessionStore).user.set(testUser);
+    const watch = vi.spyOn(messages, 'watchConversationStates');
     expectChats().flush({
       chatSettings: { showMembershipMessages: true },
       chats: [
@@ -1170,6 +1188,7 @@ describe('ChatListStore', () => {
 
     if (fails) {
       row.error(RpcErrorCode.Internal);
+      failStateWatch(watch.mock.calls.at(-1)![0]);
       (await peer.expectAsync('chats.getUnreadCount', { chatId: wireChat.id })).flush({
         unreadCount: 0,
         unreadMentions: 0,
@@ -1385,6 +1404,7 @@ describe('ChatListStore', () => {
 
   it('applies the server read advancement after our own send, including duplicate RPC-result and WebSocket delivery', async () => {
     vi.spyOn(TestBed.inject(SessionStore), 'user').mockReturnValue(testUser);
+    const watch = vi.spyOn(messages, 'watchConversationStates');
     expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
     await settle();
     TestBed.tick();
@@ -1404,12 +1424,24 @@ describe('ChatListStore', () => {
     incoming.next(testMessage);
     messages.accept(testMessage);
     await flushReads();
-    expectUnread(decodeId(testChat.id)).flush(
-      structuredClone({
-        lastReadMessageId: wireMessage.id,
-        unreadCount: 0,
-      }),
-    );
+    peer.expectNone('chats.getUnreadCount');
+    events.next({
+      type: ServerWsMessageType.conversationStates,
+      payload: {
+        requestId: watch.mock.calls.at(-1)![0],
+        full: true,
+        states: [
+          {
+            chatId: testChat.id,
+            accessible: true,
+            lastReadMessageId: testMessage.id,
+            unreadCount: 0,
+            unreadMentions: 0,
+            unreadReactions: 0,
+          },
+        ],
+      },
+    });
     await settle();
     expect(query.items()[0].lastReadMessageId).toBe(testMessage.id);
     expect(query.items()[0].unreadCount).toBe(0);
