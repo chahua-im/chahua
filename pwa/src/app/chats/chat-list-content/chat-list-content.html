@@ -6,6 +6,11 @@
     <ion-refresher-content></ion-refresher-content>
   </ion-refresher>
   <ion-list>
+    @if (!list().requestHistory && unreadUnsupported()) {
+      <ion-item>
+        <ion-label color="danger">{{ 'chats.content.unreadLoadFailed' | transloco }}</ion-label>
+      </ion-item>
+    }
     @if (!list().archived && !list().requestHistory) {
       <app-chat-list-item
         [button]="true"

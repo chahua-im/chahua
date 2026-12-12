@@ -8,7 +8,7 @@ import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
 import { decodeId, encodeId } from '../api/snowflake-id';
 import { SessionStore } from '../session/session-store';
-import { mockRealtime, testChat, testMessage, testUser, wireMessage } from '../api/testing';
+import { mockRealtime, testChat, testMessage, testUser, wireMessage, wireUnreadState } from '../api/testing';
 import type { ChatPins } from './chat-pins';
 import { ChatStore } from './chat-store';
 
@@ -33,10 +33,8 @@ describe('ChatStore pins', () => {
   let scope: EnvironmentInjector;
   let events: Subject<ServerWsMessage>;
   let resync: Subject<ResyncReason | void>;
-  const watch = vi.fn<Connection['watchConversationStates']>();
 
   beforeEach(() => {
-    watch.mockReset();
     events = new Subject();
     resync = new Subject();
     TestBed.configureTestingModule({
@@ -44,7 +42,7 @@ describe('ChatStore pins', () => {
         ...provideRpcTesting(),
         {
           provide: Connection,
-          useValue: { ...mockRealtime({ events$: events, resync$: resync }), watchConversationStates: watch },
+          useValue: mockRealtime({ events$: events, resync$: resync }),
         },
       ],
     });
@@ -370,32 +368,26 @@ describe('ChatStore pins', () => {
     const other = store.pins(otherChatId);
     store.watchReadStates([{ chatId: testChat.id }, { chatId: testChat.id, threadId }]);
     TestBed.tick();
-    const publish = (accessible: boolean, scopeThreadId?: typeof threadId, full = false) =>
-      events.next({
-        type: ServerWsMessageType.conversationStates,
-        payload: {
-          requestId: watch.mock.calls.at(-1)![0],
-          full,
-          states: [
-            {
-              chatId: testChat.id,
-              threadId: scopeThreadId,
-              accessible,
-              unreadCount: 0,
-              unreadMentions: 0,
-              unreadReactions: 0,
-            },
-          ],
-        },
+    async function publish(accessible: boolean, scopeThreadId?: typeof threadId) {
+      store.unreadSync.invalidate({ chatId: testChat.id, threadId: scopeThreadId });
+      const request = await peer.expectAsync('chats.getUnreadStates');
+      const refs = request.params?.['conversations'] as { chatId: string; threadId?: string }[];
+      request.flush({
+        sharedRevision: '1',
+        personalRevision: '1',
+        states: refs
+          .filter((ref) => accessible || ref.threadId !== (scopeThreadId && decodeId(scopeThreadId)))
+          .map((ref) => wireUnreadState(ref)),
       });
-    publish(true, threadId, true);
+    }
+    await publish(true, threadId);
     await loadPins([wirePin]);
     const threadLoading = thread.ensure();
     const held = peer.expect('pins.listForThread', { chatId: decodeId(testChat.id), threadRootId: decodeId(threadId) });
     const otherLoading = other.ensure();
     peer.expect('pins.list', { chatId: decodeId(otherChatId) }).flush({ pins: [structuredClone(wirePin)] });
     await otherLoading;
-    publish(false, threadId);
+    await publish(false, threadId);
     held.flush({ pins: [structuredClone(wirePin)] });
     await threadLoading;
     events.next({
@@ -408,12 +400,12 @@ describe('ChatStore pins', () => {
     conversation.invalidate();
     const oldLoading = conversation.ensure();
     const oldPins = peer.expect('pins.list', { chatId: decodeId(testChat.id) });
-    publish(false);
+    await publish(false);
     expect(conversation.items()).toEqual([]);
     expect(other.items()).toEqual([pin]);
     added();
     expect(conversation.items()).toEqual([]);
-    publish(true);
+    await publish(true);
     oldPins.flush({ pins: [structuredClone(wirePin)] });
     await oldLoading;
     expect(conversation.items()).toEqual([]);

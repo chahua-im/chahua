@@ -114,7 +114,9 @@ export class SessionStore {
           try {
             await request(this.transport.open({ appVersion }));
             if (!current()) return;
-            const issued = await request(this.api.auth.createDevSession({ uid, clientId: developmentClientId() }));
+            const issued = await request(
+              this.api.auth.createDevSession({ uid, clientId: developmentClientId(), messageSync: 1, unreadSync: 1 }),
+            );
             if (!current()) return;
             this.saveToken(issued.token);
             this.transport.setReconnectToken(issued.token);

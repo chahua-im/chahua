@@ -19,12 +19,7 @@ const MAX_ORDINARY_SENT = 16;
 const MAX_ORDINARY_QUEUED = 64;
 const MAX_CONTROL_PENDING = 8;
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
-const REPLACEABLE_CONTROLS = new Set([
-  'presence.watch',
-  'conversations.watchStates',
-  'conversations.watchUnread',
-  'session.setAppState',
-]);
+const REPLACEABLE_CONTROLS = new Set(['presence.watch', 'session.setAppState']);
 const utf8 = new TextEncoder();
 
 type RpcMethodClass = 'read' | 'mutation' | 'session' | 'control';
@@ -71,6 +66,7 @@ export interface RpcNotification {
 interface PendingCall {
   readonly id: string;
   readonly method: string;
+  readonly devUid?: number;
   readonly epoch: number;
   readonly startedAt: number;
   readonly wire: string;
@@ -128,6 +124,8 @@ export class RpcTransport {
   readonly checkingConnection = computed(() => this.networkCheck() !== undefined);
   private readonly messageSyncActiveValue = signal(false);
   readonly messageSyncActive = this.messageSyncActiveValue.asReadonly();
+  private readonly unreadSyncActiveValue = signal(false);
+  readonly unreadSyncActive = this.unreadSyncActiveValue.asReadonly();
   private readonly authenticatedUidValue = signal<number | undefined>(undefined);
   readonly authenticatedUid = this.authenticatedUidValue.asReadonly();
   private readonly stateChanges = new BehaviorSubject<RpcConnectionState>(RpcConnectionState.Closed);
@@ -291,7 +289,7 @@ export class RpcTransport {
         'session.open',
         {
           protocolVersion: PROTOCOL_VERSION,
-          ...(this.reconnectToken == null ? {} : { token: this.reconnectToken, messageSync: 1 }),
+          ...(this.reconnectToken == null ? {} : { token: this.reconnectToken, messageSync: 1, unreadSync: 1 }),
           appVersion,
         },
         (result) => this.acceptSessionOpen(epoch, result),
@@ -332,15 +330,8 @@ export class RpcTransport {
       return;
     }
     this.clearHandshakeDeadline();
-    this.lastHeartbeat = Date.now();
     if (result.authenticated) {
-      this.messageSyncActiveValue.set('messageSync' in result && result.messageSync === 1);
-      this.authenticatedUidValue.set(result.uid);
-      this.hasAuthenticatedSession = true;
-      this.retryAttempt = 0;
-      this.transition(RpcConnectionState.Authenticated);
-      this.sendAppState();
-      this.startHeartbeat();
+      this.authenticate(result.uid, result);
     } else {
       this.transition(RpcConnectionState.Anonymous);
     }
@@ -349,6 +340,18 @@ export class RpcTransport {
       this.openSubscriber = undefined;
       subscriber.next(result);
     }
+  }
+
+  private authenticate(uid: number | undefined, capabilities: { messageSync?: unknown; unreadSync?: unknown }) {
+    this.messageSyncActiveValue.set(capabilities.messageSync === 1);
+    this.unreadSyncActiveValue.set(capabilities.unreadSync === 1);
+    this.authenticatedUidValue.set(uid);
+    this.hasAuthenticatedSession = true;
+    this.retryAttempt = 0;
+    this.lastHeartbeat = Date.now();
+    this.transition(RpcConnectionState.Authenticated);
+    this.sendAppState();
+    this.startHeartbeat();
   }
 
   private rejectSessionOpen(epoch: number, error: Error): void {
@@ -428,6 +431,10 @@ export class RpcTransport {
     const pending: PendingCall = {
       id,
       method,
+      devUid:
+        method === 'auth.createDevSession' && params && 'uid' in params && typeof params.uid === 'number'
+          ? params.uid
+          : undefined,
       wire,
       epoch: this.epoch,
       startedAt: performance.now(),
@@ -624,24 +631,18 @@ export class RpcTransport {
       return;
     }
     const result = envelope['result'];
-    if (
-      !hasError &&
-      pending.method === 'auth.createDevSession' &&
-      (typeof result !== 'object' ||
+    if (!hasError && pending.method === 'auth.createDevSession') {
+      if (
+        typeof result !== 'object' ||
         result === null ||
         Array.isArray(result) ||
         !('token' in result) ||
-        typeof result.token !== 'string')
-    ) {
-      this.protocolFailure('Malformed development session result');
-      return;
-    }
-    if (!hasError && pending.method === 'auth.createDevSession') {
-      this.hasAuthenticatedSession = true;
-      this.retryAttempt = 0;
-      this.transition(RpcConnectionState.Authenticated);
-      this.sendAppState();
-      this.startHeartbeat();
+        typeof result.token !== 'string'
+      ) {
+        this.protocolFailure('Malformed development session result');
+        return;
+      }
+      this.authenticate(pending.devUid, result as { messageSync?: unknown; unreadSync?: unknown });
     }
     if (!hasError && pending.method === 'session.ping') this.lastHeartbeat = Date.now();
     // Only a response to a request sent after the latest hint proves a fresh round trip.
@@ -706,6 +707,7 @@ export class RpcTransport {
     const closingEpoch = this.epoch;
     this.networkCheck.set(undefined);
     this.messageSyncActiveValue.set(false);
+    this.unreadSyncActiveValue.set(false);
     this.authenticatedUidValue.set(undefined);
     window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;

@@ -17,8 +17,6 @@ export type ChatEntry = ListReadState & {
   lastMessage?: MessageResponse;
   lastMessageAt?: string;
   membershipMessagePolicy: MembershipMessagePolicy;
-  muteOverride?: boolean;
-  mutedUntil?: string;
   name: string;
   peer?: MemberSummary;
 };

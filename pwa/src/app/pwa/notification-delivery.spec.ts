@@ -46,6 +46,7 @@ describe('online notifications', () => {
     payload?: { title: string; body: string; data: object };
     readThrough?: string;
   }[] = [];
+  const user = signal(testUser);
   const total = signal<{ unreadCount: number; archivedUnreadCount: number } | undefined>(undefined);
   const tabBadges = signal({
     messages: { count: 0, mention: false },
@@ -58,7 +59,6 @@ describe('online notifications', () => {
   const unreadCount = vi.fn(() => chatUnread());
   const unreadMentions = vi.fn(() => chatMentions());
   const watchReadStates = vi.fn(() => vi.fn());
-  const viewUnread = { activate: vi.fn(() => vi.fn()) };
   const release = vi.fn();
   const unread = { value: total, activate: vi.fn(() => release) };
   const badges = { setAppBadge: vi.fn(), clearAppBadge: vi.fn() };
@@ -95,6 +95,7 @@ describe('online notifications', () => {
     events = new Subject();
     reads = new Subject();
     clicks = new Subject();
+    user.set(testUser);
     total.set({ unreadCount: 7, archivedUnreadCount: 900 });
     tabBadges.set({
       messages: { count: 0, mention: false },
@@ -159,12 +160,11 @@ describe('online notifications', () => {
           provide: ChatListStore,
           useValue: {
             unread,
-            viewUnread,
             tabBadges,
             selection: signal({ tab: ListTab.Friends, archived: false, requestHistory: false }),
           },
         },
-        { provide: SessionStore, useValue: { user: signal(testUser) } },
+        { provide: SessionStore, useValue: { user } },
         { provide: ModalController, useValue: modals },
         {
           provide: SwPush,
@@ -286,12 +286,11 @@ describe('online notifications', () => {
           provide: ChatListStore,
           useValue: {
             unread,
-            viewUnread,
             tabBadges,
             selection: signal({ tab: ListTab.Friends, archived: false, requestHistory: false }),
           },
         },
-        { provide: SessionStore, useValue: { user: signal(testUser) } },
+        { provide: SessionStore, useValue: { user } },
         { provide: ModalController, useValue: modals },
         { provide: SwPush, useValue: { isEnabled: false, notificationClicks: clicks } },
       ],
@@ -302,6 +301,31 @@ describe('online notifications', () => {
     TestBed.inject(PushNotifications).start();
     await settle();
     expect(unread.activate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the badge consumer active through blur and focus when the browser displays an app badge', () => {
+    const focus = vi.mocked(document.hasFocus);
+    focus.mockReturnValue(false);
+    window.dispatchEvent(new Event('blur'));
+    TestBed.tick();
+    focus.mockReturnValue(true);
+    window.dispatchEvent(new Event('focus'));
+    TestBed.tick();
+    expect(release).not.toHaveBeenCalled();
+    expect(unread.activate).toHaveBeenCalledOnce();
+  });
+
+  it('retains the app badge during refresh but clears it while the next account loads', () => {
+    expect(badges.setAppBadge).toHaveBeenLastCalledWith(7);
+    total.set(undefined);
+    TestBed.tick();
+    expect(badges.clearAppBadge).not.toHaveBeenCalled();
+    user.set({ ...testUser, uid: testUser.uid + 1 });
+    TestBed.tick();
+    expect(badges.clearAppBadge).toHaveBeenCalledOnce();
+    total.set({ unreadCount: 2, archivedUnreadCount: 0 });
+    TestBed.tick();
+    expect(badges.setAppBadge).toHaveBeenLastCalledWith(2);
   });
 
   it('updates and clears the app badge from the shared count snapshot', async () => {

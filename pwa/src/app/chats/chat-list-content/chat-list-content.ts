@@ -51,6 +51,7 @@ import {
   GroupRole,
   MessageType,
 } from '../../../generated/models';
+import { Connection } from '../../api/connection';
 import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { ConversationNavigation, ConversationTargetKind } from '../../conversations/conversation-navigation';
 import { DraftStore } from '../../conversations/draft-store';
@@ -108,6 +109,8 @@ export class ChatListContent {
   private readonly muteMenu = viewChild.required(ChatMute);
   private readonly drafts = inject(DraftStore);
   protected readonly lists = inject(ChatListStore);
+  private readonly connection = inject(Connection);
+  protected readonly unreadUnsupported = computed(() => this.connection.connected() && !this.connection.unreadSync());
   protected readonly navigation = inject(ConversationNavigation);
   private readonly router = inject(Router);
   private readonly preferences = inject(Preferences);

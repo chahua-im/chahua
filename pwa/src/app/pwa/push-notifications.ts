@@ -115,8 +115,7 @@ export class PushNotifications {
     );
     effect(
       (onCleanup) => {
-        if ('setAppBadge' in navigator) onCleanup(this.lists.unread.activate());
-        if (inactive()) onCleanup(this.lists.viewUnread.activate());
+        if ('setAppBadge' in navigator || inactive()) onCleanup(this.lists.unread.activate());
       },
       { injector: this.injector },
     );
@@ -151,15 +150,18 @@ export class PushNotifications {
       { injector: this.injector },
     );
     if ('setAppBadge' in navigator) {
+      let badgeOwner: number | undefined;
       effect(
         () => {
-          const counts = this.lists.unread.value();
-          if (!counts || !this.session.user()) return;
+          const uid = this.session.user()?.uid;
+          const counts = uid == null ? undefined : this.lists.unread.value();
+          if (!counts && (badgeOwner == null || badgeOwner === uid)) return;
+          badgeOwner = uid;
           const badges = navigator as Navigator & {
             setAppBadge(count: number): Promise<void>;
             clearAppBadge(): Promise<void>;
           };
-          void (counts.unreadCount ? badges.setAppBadge(counts.unreadCount) : badges.clearAppBadge()).catch(() => {});
+          void (counts?.unreadCount ? badges.setAppBadge(counts.unreadCount) : badges.clearAppBadge()).catch(() => {});
         },
         { injector: this.injector },
       );

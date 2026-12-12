@@ -74,6 +74,35 @@ describe('RPC API boundary', () => {
     peer.verify();
   });
 
+  it('sends a nested unread continuation without losing either Snowflake or interpreting revisions as IDs', () => {
+    const chatId = '9007199254740993';
+    const threadId = '9007199254740995';
+    const nextThreadId = '9223372036854775806';
+    const revisions = { sharedRevision: '9007199254740997', personalRevision: '9223372036854775807' };
+    const received = vi.fn();
+    const peer = TestBed.inject(RpcTestPeer);
+    peer.authenticate();
+    TestBed.inject(RpcApi)
+      .chats.getUnreadSnapshot({
+        limit: 1,
+        after: { chatId: encodeId(chatId), threadId: encodeId(threadId) },
+      })
+      .subscribe(received);
+    peer.expect('chats.getUnreadSnapshot', { limit: 1, after: { chatId, threadId } }).flush({
+      ...revisions,
+      nextAfter: { chatId, threadId: nextThreadId },
+      complete: false,
+      contributions: [],
+    });
+    expect(received).toHaveBeenCalledWith({
+      ...revisions,
+      nextAfter: { chatId: encodeId(chatId), threadId: encodeId(nextThreadId) },
+      complete: false,
+      contributions: [],
+    });
+    peer.verify();
+  });
+
   it('keeps the timestamp-based global thread cursor as an exact string', () => {
     const cursor = '2026-10-31T12:34:56.123456Z';
     const received = vi.fn();

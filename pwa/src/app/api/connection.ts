@@ -2,18 +2,7 @@ import { DestroyRef, inject, Service } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { filter, map, Subject, type Subscription } from 'rxjs';
 import { rpcEvents, rpcMethods, rpcSchemas } from '../../generated/rpc-codecs';
-import type {
-  ConversationRef,
-  ConversationView,
-  MessagePreview,
-  MessageResponse,
-  ServerWsMessage,
-} from '../../generated/models';
-import type {
-  ConversationsWatchStatesParams,
-  ConversationsWatchUnreadParams,
-  PresenceWatchParams,
-} from '../../generated/rpc-models';
+import type { MessagePreview, MessageResponse, ServerWsMessage } from '../../generated/models';
 import { ServerWsMessageType } from '../../generated/models';
 import {
   isMessageChange,
@@ -29,15 +18,6 @@ import { RpcConnectionState, RpcTransport, type RpcNotification } from './rpc-tr
 import type { SnowflakeID } from './snowflake-id';
 import { RpcError, RpcErrorCode, RpcTransportError } from './rpc-error';
 
-type WatchParams = {
-  'presence.watch': PresenceWatchParams;
-  'conversations.watchStates': ConversationsWatchStatesParams;
-  'conversations.watchUnread': ConversationsWatchUnreadParams;
-};
-type WatchMethod = keyof WatchParams;
-type ReadonlyArrays<T> = {
-  [K in keyof T]: NonNullable<T[K]> extends Array<infer U> ? readonly U[] | Extract<T[K], null | undefined> : T[K];
-};
 interface WatchRequest {
   wire: object;
   onError?: (error: unknown) => void;
@@ -56,6 +36,7 @@ export class Connection {
   private readonly destroy = inject(DestroyRef);
   private readonly transport = inject(RpcTransport);
   readonly state = this.transport.state;
+  readonly unreadSync = this.transport.unreadSyncActive;
   // Watches must observe a replacement socket even when both renders see an authenticated session.
   connected() {
     return this.state() === RpcConnectionState.Authenticated;
@@ -77,7 +58,7 @@ export class Connection {
   private readonly acceptedIds = new Set<SnowflakeID>();
   /** True once a completed deletion event has been delivered for list reconciliation. */
   private readonly recalledIds = new Map<SnowflakeID, boolean>();
-  private readonly watches = new Map<WatchMethod, WatchRequest>();
+  private presenceWatch?: WatchRequest;
 
   /** RPC confirmations and their notification echoes share one delivery path. */
   accept(message: MessageResponse) {
@@ -141,31 +122,23 @@ export class Connection {
     chatIds: readonly SnowflakeID[],
     onError?: (error: unknown) => void,
   ) {
-    this.watch('presence.watch', { requestId, userIds, chatIds }, onError);
-  }
-
-  watchConversationStates(
-    requestId: number,
-    conversations: readonly ConversationRef[],
-    onError?: (error: unknown) => void,
-  ) {
-    this.watch('conversations.watchStates', { requestId, conversations }, onError);
-  }
-
-  watchConversationUnread(
-    requestId: number,
-    views: readonly ConversationView[],
-    appBadge: boolean,
-    onError?: (error: unknown) => void,
-  ) {
-    this.watch('conversations.watchUnread', { requestId, appBadge, views }, onError);
+    this.clearPresenceWatch();
+    if (!this.connected()) return;
+    const wire = decodeJsonIds(
+      { requestId, userIds, chatIds },
+      rpcMethods['presence.watch'].params,
+      rpcSchemas,
+    ) as object;
+    const request: WatchRequest = { wire, onError, delay: 1_000 };
+    this.presenceWatch = request;
+    this.sendPresenceWatch(request);
   }
 
   /** Clears delivery state when SessionStore changes the authenticated account. */
   reset() {
     this.acceptedIds.clear();
     this.recalledIds.clear();
-    this.clearWatches();
+    this.clearPresenceWatch();
     this.sync.reset();
   }
 
@@ -177,7 +150,7 @@ export class Connection {
     this.transport.state$.pipe(takeUntilDestroyed(this.destroy)).subscribe((state) => {
       const connected = state === RpcConnectionState.Authenticated;
       if (!connected) {
-        this.clearWatches();
+        this.clearPresenceWatch();
         this.sync.disconnect();
       } else if (!authenticated) {
         this.sync.connect(this.transport.authenticatedUid());
@@ -189,39 +162,22 @@ export class Connection {
       if (this.connected()) this.resync.next(ResyncReason.Foreground);
     });
     this.destroy.onDestroy(() => {
-      this.clearWatches();
+      this.clearPresenceWatch();
       this.sync.disconnect();
     });
   }
 
-  private clearWatch(method: WatchMethod) {
-    const request = this.watches.get(method);
-    this.watches.delete(method);
+  private clearPresenceWatch() {
+    const request = this.presenceWatch;
+    this.presenceWatch = undefined;
     clearTimeout(request?.timer);
     request?.subscription?.unsubscribe();
   }
 
-  private clearWatches() {
-    for (const method of this.watches.keys()) this.clearWatch(method);
-  }
-
-  private watch<M extends WatchMethod>(
-    method: M,
-    params: ReadonlyArrays<WatchParams[M]>,
-    onError?: (error: unknown) => void,
-  ) {
-    this.clearWatch(method);
-    if (!this.connected()) return;
-    const wire = decodeJsonIds(params, rpcMethods[method].params, rpcSchemas) as object;
-    const request: WatchRequest = { wire, onError, delay: 1_000 };
-    this.watches.set(method, request);
-    this.sendWatch(method, request);
-  }
-
-  private sendWatch(method: WatchMethod, request: WatchRequest) {
-    request.subscription = this.transport.call<void>(method, request.wire).subscribe({
+  private sendPresenceWatch(request: WatchRequest) {
+    request.subscription = this.transport.call<void>('presence.watch', request.wire).subscribe({
       error: (error: unknown) => {
-        if (this.watches.get(method) !== request) return;
+        if (this.presenceWatch !== request) return;
         request.onError?.(error);
         const retryable =
           (error instanceof RpcTransportError && error.kind !== 'protocol') ||
@@ -232,8 +188,8 @@ export class Connection {
               RpcErrorCode.Unavailable,
               RpcErrorCode.Overloaded,
             ].includes(error.code));
-        if (!retryable || !this.connected() || this.watches.get(method) !== request) return;
-        request.timer = setTimeout(() => this.sendWatch(method, request), request.delay);
+        if (!retryable || !this.connected() || this.presenceWatch !== request) return;
+        request.timer = setTimeout(() => this.sendPresenceWatch(request), request.delay);
         request.delay = Math.min(request.delay * 2, 30_000);
       },
     });

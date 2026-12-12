@@ -17,7 +17,7 @@ import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTransport } from '../api/rpc-transport';
 import { RpcTestPeer, provideRpcTesting, type RpcTestRequest } from '../api/rpc-testing';
 import { decodeId, encodeId, type SnowflakeID } from '../api/snowflake-id';
-import { mockRealtime, testUser, testChat, testMessage, wireChat, wireMessage } from '../api/testing';
+import { mockRealtime, testUser, testChat, testMessage, wireChat, wireMessage, wireUnreadState } from '../api/testing';
 import { MessageActions } from '../messages/message-actions';
 import { isVisibleMessage } from '../messages/message-visibility';
 import { ConversationError, ConversationStore, PageDirection } from './conversation-store';
@@ -1748,6 +1748,7 @@ describe('ConversationStore with message sync', () => {
       uid: testUser.uid,
       clientId: 'fixture',
       messageSync: 1,
+      unreadSync: 1,
     });
     return peer.expect('messageSync.resume');
   }
@@ -1777,6 +1778,18 @@ describe('ConversationStore with message sync', () => {
     request.flush({});
   }
 
+  function flushListReads() {
+    TestBed.tick();
+    for (const request of peer.match('chats.getUnreadStates')) {
+      const scopes = request.params!['conversations'] as { chatId: string; threadId?: string }[];
+      request.flush({
+        sharedRevision: '1',
+        personalRevision: '1',
+        states: scopes.map((scope) => wireUnreadState(scope)),
+      });
+    }
+  }
+
   async function loadChatList(latestId: string, chatSettings = settings) {
     const list = TestBed.inject(ChatListStore).chats(false);
     const release = list.activate();
@@ -1785,6 +1798,7 @@ describe('ConversationStore with message sync', () => {
       chatSettings,
     });
     await vi.waitFor(() => expect(list.items()[0]?.lastMessage?.id).toBe(encodeId(latestId)));
+    flushListReads();
     return { list, release };
   }
 
@@ -1966,7 +1980,7 @@ describe('ConversationStore with message sync', () => {
     row.flush({ chats: [{ ...wireChat, lastMessage: wire('10') }], chatSettings: settings });
     await vi.waitFor(() => expect(list.items()[0].lastMessage?.id).toBe(encodeId('10')));
     release();
-    for (const request of peer.match('conversations.watchStates')) request.flush({});
+    flushListReads();
     peer.expectNone('chats.list');
   });
 
@@ -1988,14 +2002,13 @@ describe('ConversationStore with message sync', () => {
     followup.flush({ chats: [{ ...wireChat, lastMessage: wire('10') }], chatSettings: settings });
     await vi.waitFor(() => expect(list.items()[0].lastMessage?.id).toBe(encodeId('10')));
     release();
-    for (const request of peer.match('conversations.watchStates')) request.flush({});
+    flushListReads();
     peer.expectNone('chats.list');
   });
 
   it.each(['tooLarge', 'expired'])(
     'refreshes only affected pin rows after %s, including a late first page',
     async (reason) => {
-      vi.spyOn(TestBed.inject(Connection), 'watchConversationStates').mockImplementation(() => {});
       const lists = TestBed.inject(ChatListStore);
       const chats = lists.chats(false);
       const threads = lists.threads(false);
@@ -2030,6 +2043,7 @@ describe('ConversationStore with message sync', () => {
       });
       const row = () => chats.items().find((item) => item.id === testChat.id);
       await vi.waitFor(() => expect(row()?.lastMessage?.pinTargetPreview).toBeDefined());
+      flushListReads();
       reset('gap', reason);
       expect(row()?.lastMessage?.pinTargetPreview).toBeUndefined();
       expect(chats.items().find((item) => item.id === encodeId('42'))?.lastMessage?.pinTargetPreview).toBeDefined();
@@ -2048,6 +2062,7 @@ describe('ConversationStore with message sync', () => {
       expect(row()?.lastMessage?.pinTargetPreview).toBeUndefined();
       leaveChats();
       leaveThreads();
+      flushListReads();
     },
   );
 
@@ -2073,7 +2088,7 @@ describe('ConversationStore with message sync', () => {
     row.flush({ chats: [{ ...wireChat, lastMessage: wire('5') }], chatSettings });
     await vi.waitFor(() => expect(list.items()[0].lastMessage?.id).toBe(encodeId('5')));
     release();
-    for (const request of peer.match('conversations.watchStates')) request.flush({});
+    flushListReads();
     peer.expectNone('chats.list');
   });
 
@@ -2120,7 +2135,7 @@ describe('ConversationStore with message sync', () => {
     });
     await vi.waitFor(() => expect(list.items()[0].lastReply?.id).toBe(encodeId('24')));
     release();
-    for (const request of peer.match('conversations.watchStates')) request.flush({});
+    flushListReads();
     peer.expectNone('threads.list');
   });
 
@@ -2145,7 +2160,7 @@ describe('ConversationStore with message sync', () => {
       await Promise.resolve();
       peer.expectNone('chats.list');
       release();
-      for (const request of peer.match('conversations.watchStates')) request.flush({});
+      flushListReads();
     },
   );
 
@@ -2161,7 +2176,7 @@ describe('ConversationStore with message sync', () => {
     });
     await vi.waitFor(() => expect(list.items()[0].lastMessage?.id).toBe(encodeId('20')));
     release();
-    for (const request of peer.match('conversations.watchStates')) request.flush({});
+    flushListReads();
   });
 
   it('patches a loaded page once for an entire bulk recall and retains unchanged rows', async () => {
@@ -2209,7 +2224,7 @@ describe('ConversationStore with message sync', () => {
     });
     await vi.waitFor(() => expect(list.items()[0].lastMessage).toBeUndefined());
     release();
-    for (const request of peer.match('conversations.watchStates')) request.flush({});
+    flushListReads();
   });
 
   it.each([false, true])(

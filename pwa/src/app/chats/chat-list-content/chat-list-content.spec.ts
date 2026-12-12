@@ -98,6 +98,7 @@ describe('ChatListContent', () => {
   let fixture: ComponentFixture<ChatListContent>;
   let presenceEvents: Subject<ServerWsMessage>;
   const connected = signal(true);
+  const unreadSync = signal(true);
   const watchPresence =
     vi.fn<(requestId: number, userIds: readonly number[], chatIds: readonly SnowflakeID[]) => void>();
   const session = { user: signal(testUser), logout: vi.fn() };
@@ -227,6 +228,7 @@ describe('ChatListContent', () => {
     vi.stubGlobal('IntersectionObserver', ListVisibilityObserver);
     presenceEvents = new Subject<ServerWsMessage>();
     connected.set(true);
+    unreadSync.set(true);
     preferences.showMembershipMessages.set(true);
     const storage = new Map<string, string>();
     vi.stubGlobal('localStorage', {
@@ -269,7 +271,10 @@ describe('ChatListContent', () => {
     await TestBed.configureTestingModule({
       imports: [ChatListContent],
       providers: [
-        { provide: Connection, useValue: { ...mockRealtime({ events$: presenceEvents }), connected, watchPresence } },
+        {
+          provide: Connection,
+          useValue: { ...mockRealtime({ events$: presenceEvents, connected, unreadSync }), watchPresence },
+        },
         { provide: MessageOutbox, useValue: outbox },
         provideRouter(routes),
         {
@@ -650,6 +655,20 @@ describe('ChatListContent', () => {
     await selectRoute('/chats/threads');
     await fixture.whenStable();
     expect(fixture.nativeElement.textContent).toContain('话题开头');
+  });
+
+  it('shows an unread error only on a connected server without unread sync', () => {
+    unreadSync.set(false);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('未读数量更新失败');
+    expect(fixture.nativeElement.textContent).not.toContain('重试');
+    connected.set(false);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('未读数量更新失败');
+    unreadSync.set(true);
+    connected.set(true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('未读数量更新失败');
   });
 
   it('includes archived topic unread counts only when topics are included in Messages', async () => {

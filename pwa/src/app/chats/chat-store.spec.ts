@@ -1,6 +1,6 @@
 import { createEnvironmentInjector, EnvironmentInjector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
+import { firstValueFrom, Subject, switchMap, take } from 'rxjs';
 import { vi } from 'vitest';
 import {
   GroupKind,
@@ -9,6 +9,7 @@ import {
   MessageType,
   ServerWsMessageType,
   SystemMessageKind,
+  UnreadCategory,
   type ChatListItem,
   type ServerWsMessage,
 } from '../../generated/models';
@@ -16,7 +17,7 @@ import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
 import { Connection, ResyncReason } from '../api/connection';
 import { decodeId, encodeId } from '../api/snowflake-id';
-import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage } from '../api/testing';
+import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage, wireUnreadState } from '../api/testing';
 import { MessageSync } from '../messages/message-sync';
 import { SessionStore } from '../session/session-store';
 import { ChatChangeKind, ChatStore } from './chat-store';
@@ -47,16 +48,22 @@ describe('ChatStore', () => {
   let scope: EnvironmentInjector;
   let resync: Subject<ResyncReason | void>;
   let events: Subject<ServerWsMessage>;
-  const watch = vi.fn<Connection['watchConversationStates']>();
-  const publish = (accessible: boolean, chatId = testChat.id, threadId?: typeof testChat.id, full = false) =>
-    events.next({
-      type: ServerWsMessageType.conversationStates,
-      payload: {
-        requestId: watch.mock.calls.at(-1)![0],
-        full,
-        states: [{ chatId, threadId, accessible, unreadCount: 0, unreadMentions: 0, unreadReactions: 0 }],
-      },
+  const main = { chatId: wireChat.id };
+  const revisions = { sharedRevision: '1', personalRevision: '1' };
+  async function publish(accessible: boolean, threadId?: typeof testChat.id) {
+    store.unreadSync.invalidate({ chatId: testChat.id, threadId });
+    const scope: { chatId: string; threadId?: string } =
+      threadId == null ? main : { ...main, threadId: decodeId(threadId) };
+    const request = await peer.expectAsync('chats.getUnreadStates');
+    expect(request.params?.['conversations']).toContainEqual(scope);
+    const scopes = request.params!['conversations'] as (typeof scope)[];
+    request.flush({
+      ...revisions,
+      states: scopes
+        .filter((item) => item.threadId !== scope.threadId || accessible)
+        .map((item) => wireUnreadState(item)),
     });
+  }
   const response = {
     ...wireChat,
     kind: GroupKind.group,
@@ -69,7 +76,6 @@ describe('ChatStore', () => {
   };
 
   beforeEach(() => {
-    watch.mockReset();
     resync = new Subject();
     events = new Subject();
     TestBed.configureTestingModule({
@@ -77,7 +83,7 @@ describe('ChatStore', () => {
         provideRpcTesting(),
         {
           provide: Connection,
-          useValue: { ...mockRealtime({ resync$: resync, events$: events }), watchConversationStates: watch },
+          useValue: mockRealtime({ resync$: resync, events$: events }),
         },
       ],
     });
@@ -135,7 +141,7 @@ describe('ChatStore', () => {
     expect(store.thread(root.id)?.lastReply?.id).toBe(reply.id);
   });
 
-  it('restores a sync-revoked chat only after a fresh legacy access snapshot', () => {
+  it('restores a message-sync-revoked chat only after a fresh unread selection', async () => {
     const sync = TestBed.inject(MessageSync);
     const active = vi.spyOn(sync, 'active').mockReturnValue(true);
     sync.receive(
@@ -150,14 +156,11 @@ describe('ChatStore', () => {
     active.mockReturnValue(false);
     resync.next(ResyncReason.Connected);
     expect(store.isAccessible(testChat.id)).toBe(false);
-    expect(watch.mock.lastCall?.[1]).toContainEqual({ chatId: testChat.id });
-    publish(false, testChat.id, undefined, true);
-    const previousRequest = watch.mock.lastCall?.[0];
-    events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: testChat.id } });
-    expect(watch.mock.lastCall?.[0]).not.toBe(previousRequest);
-    expect(watch.mock.lastCall?.[1]).toContainEqual({ chatId: testChat.id });
+    TestBed.tick();
+    await publish(false);
     expect(store.isAccessible(testChat.id)).toBe(false);
-    publish(true, testChat.id, undefined, true);
+    events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: testChat.id } });
+    await publish(true);
     expect(store.isAccessible(testChat.id)).toBe(true);
     store.acceptChats([testChat], store.snapshot());
     expect(store.get(testChat.id)?.name).toBe(testChat.name);
@@ -245,18 +248,302 @@ describe('ChatStore', () => {
     },
   );
 
-  it('keeps the server cursor when a visible read confirmation also covers a hidden tail', async () => {
-    vi.useFakeTimers();
-    store.acceptChats([{ ...testChat, lastReadMessageId: encodeId('100'), unreadCount: 1 }], store.snapshot());
-    const reading = store.markRead(testChat.id, encodeId('150'));
-    await vi.advanceTimersByTimeAsync(1000);
-    const request = peer.expect('chats.markAsRead', { chatId: wireChat.id, messageId: '150' });
-    request.flush({ lastReadMessageId: '200', unreadCount: 0, unreadMentions: 0, unreadReactions: 0 });
-    await reading;
-    expect(store.chat(testChat.id).lastReadMessageId).toBe(encodeId('200'));
-    expect(store.chat(testChat.id).unreadCount).toBe(0);
-    await store.markRead(testChat.id, encodeId('150'));
-    peer.expectNone('chats.markAsRead');
+  describe('read progress', () => {
+    const chatState = {
+      chatId: wireChat.id,
+      category: UnreadCategory.group,
+      archived: false,
+      muted: false,
+      unreadMessageCount: 4,
+      lastReadMessageId: '100',
+      reactionsReadAt: null,
+      hasUnreadMention: true,
+      hasUnreadReaction: true,
+    };
+    const selectChat = () => peer.expectAsync('chats.getUnreadStates', { conversations: [{ chatId: wireChat.id }] });
+    const sid = encodeId;
+
+    it('updates an unselected chat from compact advance without replacing reaction state or reloading summaries', async () => {
+      const initial = store.getReadState(testChat.id);
+      (await selectChat()).flush({ sharedRevision: '1', personalRevision: '1', states: [chatState] });
+      await initial;
+
+      // The list page has not yet caught up to either the selected state or the advance.
+      store.acceptChats([{ ...testChat, lastReadMessageId: sid('99'), unreadCount: 50 }], store.snapshot());
+      expect(store.chat(testChat.id).unreadCount).toBe(4);
+      expect(store.chat(testChat.id).lastReadMessageId).toBe(sid('100'));
+
+      const reading = store.markRead(testChat.id, sid('150'));
+      const first = peer.expect('chats.advanceRead', { chatId: wireChat.id, messageId: '150' });
+      expect(store.markRead(testChat.id, sid('148'))).toBe(reading);
+      expect(store.markRead(testChat.id, sid('190'))).toBe(reading);
+      first.flush({ lastReadMessageId: '200', caughtUp: true, personalRevision: '2' });
+      await reading;
+
+      expect(store.chat(testChat.id)).toMatchObject({
+        lastReadMessageId: sid('200'),
+        unreadCount: 0,
+        unreadMentions: 0,
+        unreadReactions: 1,
+      });
+      peer.expectNone('chats.advanceRead');
+      peer.expectNone('chats.getUnreadStates');
+      peer.expectNone('chats.getUnreadSnapshot');
+      peer.expectNone('chats.markAsRead');
+      peer.expectNone('conversations.watchStates');
+    });
+
+    it.each(['snapshot', 'selection'])(
+      'does not replay a %s over a newer read event before the caller resumes',
+      async (source) => {
+        if (source === 'snapshot') {
+          store.unreadSync.activate();
+          peer.expect('chats.getUnreadSnapshot').flush({ ...revisions, contributions: [chatState], complete: true });
+        }
+        const opening = store.getReadState(testChat.id);
+        if (source === 'selection') (await selectChat()).flush({ ...revisions, states: [chatState] });
+        events.next({
+          type: ServerWsMessageType.conversationReadStateChanged,
+          payload: {
+            change: {
+              kind: 'advanced',
+              chatId: testChat.id,
+              lastReadMessageId: sid('230'),
+              caughtUp: true,
+              personalRevision: '2',
+            },
+          },
+        });
+        await expect(opening).resolves.toMatchObject({ lastReadMessageId: sid('230'), unreadCount: 0 });
+        expect(store.lastReadMessageId(testChat.id)).toBe(sid('230'));
+      },
+    );
+
+    it('keeps newer selected progress when an older advance response arrives last', async () => {
+      const release = store.watchReadStates([{ chatId: testChat.id }]);
+      TestBed.tick();
+      const initial = store.getReadState(testChat.id);
+      (await selectChat()).flush({ sharedRevision: '1', personalRevision: '1', states: [chatState] });
+      await initial;
+
+      const reading = store.markRead(testChat.id, sid('150'));
+      const held = peer.expect('chats.advanceRead', { chatId: wireChat.id, messageId: '150' });
+      events.next({
+        type: ServerWsMessageType.conversationReadStateChanged,
+        payload: {
+          change: {
+            kind: 'advanced',
+            chatId: testChat.id,
+            lastReadMessageId: sid('230'),
+            caughtUp: true,
+            personalRevision: '3',
+          },
+        },
+      });
+      expect(store.lastReadMessageId(testChat.id)).toBe(sid('230'));
+
+      held.flush({ lastReadMessageId: '190', caughtUp: true, personalRevision: '2' });
+      await reading;
+      expect(store.lastReadMessageId(testChat.id)).toBe(sid('230'));
+      release();
+      peer.expectNone('conversations.watchStates');
+    });
+
+    it.each([undefined, '155'])('does not replay pre-rewind progress (queued: %s)', async (queued) => {
+      const initial = store.getReadState(testChat.id);
+      (await selectChat()).flush({ sharedRevision: '1', personalRevision: '1', states: [chatState] });
+      await initial;
+
+      const rewinds = vi.fn();
+      store.changes$.subscribe(({ kind, rewound, readThrough }) => {
+        if (kind === ChatChangeKind.Read && rewound) rewinds(readThrough);
+      });
+      const reading = store.markRead(testChat.id, sid('150'));
+      const held = peer.expect('chats.advanceRead', { chatId: wireChat.id, messageId: '150' });
+      if (queued) expect(store.markRead(testChat.id, sid(queued))).toBe(reading);
+      events.next({
+        type: ServerWsMessageType.conversationReadStateChanged,
+        payload: {
+          change: {
+            kind: 'markedUnread',
+            personalRevision: '3',
+            state: { ...chatState, chatId: testChat.id, lastReadMessageId: sid('140'), unreadMessageCount: 1 },
+          },
+        },
+      });
+
+      // The rewind advanced relative to the old local baseline (100), but happened after read 150 on the server.
+      held.flush({ lastReadMessageId: '150', caughtUp: true, personalRevision: '2' });
+      await Promise.resolve();
+      await Promise.resolve();
+      peer.expectNone('chats.advanceRead');
+      await reading;
+      expect(rewinds).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(store.lastReadMessageId(testChat.id)).toBe(sid('140'));
+      expect(store.unreadCount(testChat.id)).toBe(1);
+    });
+
+    it('uses a scoped compact advance and selectively calibrates an unselected thread without a baseline', async () => {
+      const threadId = sid('400');
+      const reading = store.markThreadRead(testChat.id, threadId, sid('405'));
+      peer.expect('chats.advanceRead', { chatId: wireChat.id, threadId: '400', messageId: '405' }).flush({
+        lastReadMessageId: '407',
+        caughtUp: false,
+        personalRevision: '2',
+      });
+      (
+        await peer.expectAsync('chats.getUnreadStates', { conversations: [{ chatId: wireChat.id, threadId: '400' }] })
+      ).flush({
+        sharedRevision: '1',
+        personalRevision: '2',
+        states: [
+          {
+            ...chatState,
+            threadId: '400',
+            category: UnreadCategory.thread,
+            lastReadMessageId: '407',
+            unreadMessageCount: 2,
+            subscribed: false,
+          },
+        ],
+      });
+      await reading;
+      expect(store.lastReadMessageId(testChat.id, threadId)).toBe(sid('407'));
+      expect(store.unreadCount(testChat.id, threadId)).toBe(2);
+      expect(store.lastReadMessageId(testChat.id)).toBeUndefined();
+      peer.expectNone('threads.markAsRead');
+      peer.expectNone('threads.subscribe');
+    });
+
+    it('calibrates an ambiguous advance without assuming the requested cursor committed', async () => {
+      const failed = expect(store.markRead(testChat.id, sid('150'))).rejects.toMatchObject({
+        code: RpcErrorCode.Internal,
+      });
+      peer.expect('chats.advanceRead', { chatId: wireChat.id, messageId: '150' }).error(RpcErrorCode.Internal);
+      await failed;
+      expect(store.lastReadMessageId(testChat.id)).toBeUndefined();
+
+      const calibration = store.getReadState(testChat.id);
+      (await selectChat()).flush({
+        sharedRevision: '1',
+        personalRevision: '2',
+        states: [{ ...chatState, lastReadMessageId: '160', unreadMessageCount: 3 }],
+      });
+      await calibration;
+      expect(store.lastReadMessageId(testChat.id)).toBe(sid('160'));
+      expect(store.unreadCount(testChat.id)).toBe(3);
+      peer.expectNone('chats.advanceRead');
+      peer.expectNone('chats.getUnreadSnapshot');
+    });
+
+    it('rewinds only after the sent advance settles and ignores the unversioned rewind response', async () => {
+      const initial = store.getReadState(testChat.id);
+      (await selectChat()).flush({
+        sharedRevision: '1',
+        personalRevision: '1',
+        states: [{ ...chatState, unreadMessageCount: 0, lastReadMessageId: '150' }],
+      });
+      await initial;
+
+      const reading = store.markRead(testChat.id, sid('155'));
+      const advance = peer.expect('chats.advanceRead', { chatId: wireChat.id, messageId: '155' });
+      void store.markRead(testChat.id, sid('165'));
+      const rewind = store.markUnread(testChat.id);
+      peer.expectNone('chats.markAsUnread');
+      advance.flush({ lastReadMessageId: '155', caughtUp: true, personalRevision: '2' });
+      await reading;
+
+      const held = await peer.expectAsync('chats.markAsUnread', { chatId: wireChat.id });
+      events.next({
+        type: ServerWsMessageType.conversationReadStateChanged,
+        payload: {
+          change: {
+            kind: 'advanced',
+            chatId: testChat.id,
+            lastReadMessageId: sid('180'),
+            caughtUp: true,
+            personalRevision: '4',
+          },
+        },
+      });
+      held.flush({ lastReadMessageId: '149', unreadCount: 1, unreadMentions: 1, unreadReactions: 1 });
+      (await selectChat()).flush({
+        sharedRevision: '1',
+        personalRevision: '4',
+        states: [{ ...chatState, unreadMessageCount: 0, lastReadMessageId: '180' }],
+      });
+      await rewind;
+      expect(store.lastReadMessageId(testChat.id)).toBe(sid('180'));
+      expect(store.unreadCount(testChat.id)).toBe(0);
+      peer.expectNone('chats.advanceRead');
+      peer.expectNone('chats.getUnreadSnapshot');
+    });
+
+    it('keeps progress on a rejected rewind and retries with an authoritative selection', async () => {
+      const initial = store.getReadState(testChat.id);
+      (await selectChat()).flush({
+        ...revisions,
+        states: [{ ...chatState, unreadMessageCount: 0, lastReadMessageId: '180' }],
+      });
+      await initial;
+      const rejected = expect(store.markUnread(testChat.id)).rejects.toMatchObject({ code: RpcErrorCode.BadRequest });
+      peer.expect('chats.markAsUnread', main).error(RpcErrorCode.BadRequest);
+      await rejected;
+      expect(store.lastReadMessageId(testChat.id)).toBe(sid('180'));
+      peer.expectNone('chats.getUnreadStates');
+
+      const retry = store.markUnread(testChat.id);
+      peer.expect('chats.markAsUnread', main).flush({ lastReadMessageId: '175', unreadCount: 1 });
+      (await selectChat()).flush({
+        ...revisions,
+        personalRevision: '2',
+        states: [{ ...chatState, unreadMessageCount: 1, lastReadMessageId: '175' }],
+      });
+      await retry;
+      expect(store.lastReadMessageId(testChat.id)).toBe(sid('175'));
+      expect(store.unreadCount(testChat.id)).toBe(1);
+    });
+
+    it('does not apply a held advance response after the account changes', async () => {
+      const reading = store.markRead(testChat.id, sid('150'));
+      const held = peer.expect('chats.advanceRead', { chatId: wireChat.id, messageId: '150' });
+      TestBed.inject(SessionStore).user.set({ ...testUser, uid: 8 });
+      held.flush({ lastReadMessageId: '170', caughtUp: true, personalRevision: '2' });
+      await reading;
+      expect(store.lastReadMessageId(testChat.id)).toBeUndefined();
+      peer.expectNone('chats.getUnreadStates');
+    });
+
+    it('fences old DM receipt responses and rejects duplicate cursors after privacy changes', async () => {
+      const dm = { ...testChat, kind: GroupKind.dm, peer: { uid: 2, gender: 0 } };
+      store.acceptChats([dm], store.snapshot());
+      store.applyPeerRead({ chatId: testChat.id, readerUid: 2 });
+      const stale = peer.expect('chats.getReadReceipt', { chatId: wireChat.id });
+      const receipt = (lastReadMessageId: string, personalRevision: string) =>
+        events.next({
+          type: ServerWsMessageType.readReceiptChanged,
+          payload: {
+            chatId: testChat.id,
+            readerUid: 2,
+            peerLastReadMessageId: sid(lastReadMessageId),
+            personalRevision,
+          },
+        });
+      receipt('110', '9007199254740992');
+      receipt('130', '9007199254740993');
+      receipt('120', '9007199254740992');
+      stale.flush({ lastReadMessageId: '105' });
+      await Promise.resolve();
+      expect(store.chat(testChat.id).peerLastReadMessageId).toBe(sid('130'));
+      peer.expectNone('chats.getReadReceipt');
+
+      store.applyPeerRead({ chatId: testChat.id, privacyChanged: true });
+      receipt('130', '9007199254740993');
+      expect(store.chat(testChat.id).peerLastReadMessageId).toBeUndefined();
+      peer.expect('chats.getReadReceipt', { chatId: wireChat.id }).flush({});
+      await Promise.resolve();
+      expect(store.chat(testChat.id).peerLastReadMessageId).toBeUndefined();
+    });
   });
 
   it('ignores hidden activity for previews without creating a separate read boundary', () => {
@@ -305,13 +592,24 @@ describe('ChatStore', () => {
     peer.expectNone('groups.get');
   });
 
-  it('carries chat-level unread reactions and clears them on acknowledge', () => {
-    store.acceptChats([{ ...testChat, unreadReactions: 2 }], store.snapshot());
-    expect(store.unreadReactions(testChat.id)).toBe(2);
-    expect(store.chat(testChat.id).unreadReactions).toBe(2);
-
+  it('reconciles an acknowledgement without trusting its unversioned reaction count', async () => {
+    const read = store.getReadState(testChat.id);
+    (await peer.expectAsync('chats.getUnreadStates', { conversations: [main] })).flush({
+      ...revisions,
+      states: [wireUnreadState(main, { hasUnreadReaction: true })],
+    });
+    await read;
+    store.acceptChats([testChat], store.snapshot());
+    expect(store.chat(testChat.id).unreadReactions).toBe(1);
+    store.watchReadStates([{ chatId: testChat.id }]);
+    TestBed.tick();
     store.applyReactionRead(testChat.id, undefined, 0);
-    expect(store.unreadReactions(testChat.id)).toBe(0);
+    expect(store.chat(testChat.id).unreadReactions).toBe(1);
+    (await peer.expectAsync('chats.getUnreadStates', { conversations: [main] })).flush({
+      ...revisions,
+      personalRevision: '2',
+      states: [wireUnreadState(main)],
+    });
     expect(store.chat(testChat.id).unreadReactions).toBe(0);
     peer.expectNone('groups.get');
   });
@@ -523,6 +821,27 @@ describe('ChatStore', () => {
       await Promise.resolve();
     });
 
+    it('shares one fresh receipt for the list and page after local privacy invalidation', async () => {
+      store.acceptChats([{ ...testChat, kind: GroupKind.dm, peerLastReadMessageId: testMessage.id }], store.snapshot());
+      const oldPageRead = firstValueFrom(store.getPeerRead(testChat.id));
+      const old = peer.expect('chats.getReadReceipt', { chatId: wireChat.id });
+      const fresh = store.receiptPrivacyChanges$.pipe(
+        take(1),
+        switchMap(() => store.getPeerRead(testChat.id)),
+      );
+      const freshPageRead = firstValueFrom(fresh);
+
+      store.invalidateReadReceiptPrivacy();
+      expect(store.chat(testChat.id).peerLastReadMessageId).toBeUndefined();
+      const replacement = peer.expect('chats.getReadReceipt', { chatId: wireChat.id });
+      replacement.flush({ lastReadMessageId: null });
+      expect((await freshPageRead).lastReadMessageId).toBeNull();
+      old.flush({ lastReadMessageId: wireMessage.id });
+      await oldPageRead;
+      expect(store.chat(testChat.id).peerLastReadMessageId).toBeNull();
+      peer.expectNone('chats.getReadReceipt');
+    });
+
     it('keeps unrelated chat and thread receipts stable during a scoped privacy event and delayed response', async () => {
       const otherId = encodeId('9007199254742999');
       const otherRoot = encodeId('9007199254743999');
@@ -576,7 +895,7 @@ describe('ChatStore', () => {
     expect(store.chat(testChat.id).peerLastReadMessageId).toBe(testMessage.id);
   });
 
-  it('keeps thread reaction counts independent from the chat scope', () => {
+  it('keeps thread reaction state independent from the chat scope', async () => {
     const rootId = encodeId('9007199254741999');
     const thread = {
       chatId: testChat.id,
@@ -592,49 +911,39 @@ describe('ChatStore', () => {
       unreadReactions: 2,
     };
     store.acceptThreads([thread], store.snapshot(), store.subscriptionSnapshot());
-    expect(store.thread(rootId)?.unreadReactions).toBe(2);
-
-    store.applyReactionRead(testChat.id, rootId, 0);
-    expect(store.thread(rootId)?.unreadReactions).toBe(0);
-    peer.expectNone('groups.get');
-  });
-
-  it('carries chat and thread unread mentions from list snapshots', () => {
-    store.acceptChats([{ ...testChat, unreadMentions: 2 }], store.snapshot());
-    expect(store.unreadMentions(testChat.id)).toBe(2);
-    expect(store.chat(testChat.id).unreadMentions).toBe(2);
-
-    const rootId = encodeId('9007199254741998');
-    store.acceptThreads(
-      [
-        {
+    const threadScope = { ...main, threadId: decodeId(rootId) };
+    const chatRead = store.getReadState(testChat.id);
+    const threadRead = store.getThreadReadState(testChat.id, rootId);
+    (await peer.expectAsync('chats.getUnreadStates', { conversations: [main, threadScope] })).flush({
+      ...revisions,
+      states: [main, threadScope].map((scope) => wireUnreadState(scope, { hasUnreadReaction: true })),
+    });
+    await Promise.all([chatRead, threadRead]);
+    expect(store.thread(rootId)?.unreadReactions).toBe(1);
+    events.next({
+      type: ServerWsMessageType.conversationReadStateChanged,
+      payload: {
+        change: {
+          kind: 'reactionsRead',
           chatId: testChat.id,
-          chatKind: testChat.kind,
-          chatName: testChat.name ?? '测试群',
-          threadRootMessage: { ...testMessage, id: rootId, mentions: [] },
-          replyCount: 1,
-          lastReplyAt: '2026-09-05T12:00:00Z',
-          subscribedAt: '2026-09-05T12:00:00Z',
-          archived: false,
-          unreadCount: 0,
-          unreadMentions: 1,
-          unreadReactions: 0,
+          threadId: rootId,
+          personalRevision: '2',
+          hasUnreadReaction: false,
+          reactionsReadAt: testMessage.createdAt,
         },
-      ],
-      store.snapshot(),
-      store.subscriptionSnapshot(),
-    );
-    expect(store.unreadMentions(testChat.id, rootId)).toBe(1);
-    expect(store.thread(rootId)?.unreadMentions).toBe(1);
-    peer.expectNone('groups.get');
+      },
+    });
+    expect(store.thread(rootId)?.unreadReactions).toBe(0);
+    expect(store.unreadReactions(testChat.id)).toBe(1);
   });
+
   it('fences held details and list snapshots on root revocation, including while rewinding', async () => {
     const other = { ...testChat, id: encodeId('400'), name: 'other' };
     const oldVersion = store.snapshot();
     store.acceptChats([testChat, other], oldVersion);
     store.watchReadStates([{ chatId: testChat.id }]);
     TestBed.tick();
-    publish(true, testChat.id, undefined, true);
+    await publish(true);
     const detail = store.ensureDetails(testChat.id);
     const held = peer.expect('groups.get', { chatId: wireChat.id });
     const rewind = store.markUnread(testChat.id);
@@ -643,7 +952,7 @@ describe('ChatStore', () => {
     store.changes$.subscribe((event) => {
       if (event.kind === ChatChangeKind.Removed) removed(store.isAccessible(event.chatId, event.threadId));
     });
-    publish(false);
+    await publish(false);
     expect(removed).toHaveBeenCalledWith(false);
     expect(store.get(testChat.id)).toBeUndefined();
     expect(store.chat(testChat.id).lastMessage).toBeUndefined();
@@ -653,14 +962,14 @@ describe('ChatStore', () => {
     await Promise.all([detail, rewind]);
     store.acceptChats([{ ...testChat, name: 'old' }, other], oldVersion);
     expect(store.get(testChat.id)).toBeUndefined();
-    publish(true);
+    await publish(true);
     store.acceptChats([{ ...testChat, name: 'old' }], oldVersion);
     expect(store.get(testChat.id)).toBeUndefined();
     store.acceptChats([{ ...testChat, name: 'new' }], store.snapshot());
     expect(store.get(testChat.id)?.name).toBe('new');
   });
 
-  it('isolates thread revocation, fences old lists and resets access on account switch', () => {
+  it('isolates thread revocation, fences old lists and resets access on account switch', async () => {
     const rootId = encodeId('500');
     const otherRoot = encodeId('501');
     const thread = {
@@ -682,18 +991,18 @@ describe('ChatStore', () => {
     store.acceptThreads([thread, other], version, subscriptionVersion);
     store.watchReadStates([{ chatId: testChat.id, threadId: rootId }, { chatId: testChat.id }]);
     TestBed.tick();
-    publish(true, testChat.id, rootId, true);
-    publish(false, testChat.id, rootId);
+    await publish(true, rootId);
+    await publish(false, rootId);
     expect(store.isAccessible(testChat.id)).toBe(true);
     expect(store.isAccessible(testChat.id, rootId)).toBe(false);
     expect(store.threadSummary(rootId)).toBeUndefined();
     expect(store.threadSummary(otherRoot)).toBeDefined();
-    publish(true, testChat.id, rootId);
+    await publish(true, rootId);
     store.acceptThreads([thread], version, subscriptionVersion);
     expect(store.threadSummary(rootId)).toBeUndefined();
     store.acceptThreads([thread], store.snapshot(), store.subscriptionSnapshot());
     expect(store.threadSummary(rootId)).toBeDefined();
-    publish(false);
+    await publish(false);
     expect(store.isAccessible(testChat.id, otherRoot)).toBe(false);
     expect(store.threadSummary(otherRoot)).toBeUndefined();
     TestBed.inject(SessionStore).user.set({ ...testUser, uid: 2 });
@@ -805,11 +1114,13 @@ describe('ChatStore', () => {
   });
 
   it('uses required chat and thread identifiers for a thread read refresh', async () => {
-    vi.useFakeTimers();
     const loading = store.getThreadReadState(testChat.id, testChat.id);
-    await vi.advanceTimersByTimeAsync(100);
-    peer.expect('threads.getReadState', { chatId: wireChat.id, threadRootId: wireChat.id }).flush({ unreadCount: 0 });
-    await loading;
+    const scope = { ...main, threadId: wireChat.id };
+    (await peer.expectAsync('chats.getUnreadStates', { conversations: [scope] })).flush({
+      ...revisions,
+      states: [wireUnreadState(scope, { lastReadMessageId: wireMessage.id })],
+    });
+    expect(await loading).toMatchObject({ lastReadMessageId: testMessage.id, unreadCount: 0 });
   });
 });
 
@@ -841,7 +1152,19 @@ describe('mute expiry', () => {
   it('expires an active mute without discarding unread data or fetching message history', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-08T10:00:00Z'));
-    store.acceptChats([{ ...testChat, mutedUntil: '2026-09-08T10:00:02Z' }], store.snapshot());
+    TestBed.inject(SessionStore).user.set(testUser);
+    TestBed.tick();
+    const mutedUntil = '2026-09-08T10:00:02Z';
+    store.acceptChats([{ ...testChat, mutedUntil }], store.snapshot());
+    const read = store.getReadState(testChat.id);
+    await Promise.resolve();
+    const scope = { chatId: wireChat.id };
+    peer.expect('chats.getUnreadStates', { conversations: [scope] }).flush({
+      sharedRevision: '1',
+      personalRevision: '1',
+      states: [wireUnreadState(scope, { muted: true, mutedUntil, muteOverride: false, unreadMessageCount: 2 })],
+    });
+    await read;
     TestBed.tick();
     expect(store.isMuted(testChat.id)).toBe(true);
     await vi.advanceTimersByTimeAsync(2001);

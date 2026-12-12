@@ -125,7 +125,7 @@ export class RpcTestPeer {
     return socket;
   }
 
-  authenticate(options: { uid?: number; clientId?: string } = {}): void {
+  authenticate(options: { uid?: number; clientId?: string; unreadSync?: boolean } = {}): void {
     this.injector
       .get(RpcTransport)
       .open({ token: 'fixture-token', appVersion: 'test' })
@@ -140,6 +140,7 @@ export class RpcTestPeer {
       authenticated: true,
       uid: options.uid ?? 1,
       clientId: options.clientId ?? 'fixture-client',
+      ...(options.unreadSync === false ? {} : { unreadSync: 1 }),
     });
   }
 

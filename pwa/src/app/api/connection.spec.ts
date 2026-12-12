@@ -65,57 +65,15 @@ describe('Connection', () => {
 
     connection.watchPresence(7, [2], [testChat.id]);
     peer.expect('presence.watch', { requestId: 7, userIds: [2], chatIds: [wireChat.id] }).flush(null);
-    connection.watchConversationUnread(
-      8,
-      [
-        {
-          key: 'custom',
-          selector: {
-            include: [{ chatId: testChat.id, threadId: testMessage.id }],
-            exclude: [{ chatId: testChat.id }],
-          },
-        },
-      ],
-      true,
-    );
-    peer
-      .expect('conversations.watchUnread', {
-        requestId: 8,
-        appBadge: true,
-        views: [
-          {
-            key: 'custom',
-            selector: {
-              include: [{ chatId: wireChat.id, threadId: wireMessage.id }],
-              exclude: [{ chatId: wireChat.id }],
-            },
-          },
-        ],
-      })
-      .flush(null);
-    connection.watchConversationStates(9, [{ chatId: testChat.id, threadId: testMessage.id }]);
-    peer
-      .expect('conversations.watchStates', {
-        requestId: 9,
-        conversations: [{ chatId: wireChat.id, threadId: wireMessage.id }],
-      })
-      .flush(null);
-
-    peer.notify('events.conversationStates', {
-      requestId: 9,
-      full: true,
-      states: [
-        {
-          chatId: wireChat.id,
-          threadId: wireMessage.id,
-          lastReadMessageId: wireMessage.id,
-          accessible: true,
-          unreadCount: 0,
-          unreadMentions: 0,
-          unreadReactions: 0,
-        },
-      ],
-    });
+    const change = {
+      kind: 'advanced',
+      chatId: wireChat.id,
+      threadId: wireMessage.id,
+      lastReadMessageId: wireMessage.id,
+      caughtUp: true,
+      personalRevision: '1',
+    };
+    peer.notify('events.conversationReadStateChanged', { change });
     peer.notify('events.message', wireMessage);
     peer.notify('events.messagesBulkDeleted', { chatId: wireChat.id, messageIds: [wireMessage.id] });
     peer.notify('events.chatMembershipChanged', { chatId: wireChat.id });
@@ -123,16 +81,10 @@ describe('Connection', () => {
     peer.notify('events.unknown', { ignored: true });
 
     expect(events).toHaveBeenNthCalledWith(1, {
-      type: ServerWsMessageType.conversationStates,
-      payload: expect.objectContaining({
-        states: [
-          expect.objectContaining({
-            chatId: testChat.id,
-            threadId: testMessage.id,
-            lastReadMessageId: testMessage.id,
-          }),
-        ],
-      }),
+      type: ServerWsMessageType.conversationReadStateChanged,
+      payload: {
+        change: { ...change, chatId: testChat.id, threadId: testMessage.id, lastReadMessageId: testMessage.id },
+      },
     });
     expect(messages).toHaveBeenCalledWith(testMessage);
     expect(events).toHaveBeenNthCalledWith(3, {
@@ -149,33 +101,41 @@ describe('Connection', () => {
     });
   });
 
-  it('decodes coherent main unread chat IDs and account settings events', () => {
+  it('decodes personal read events without treating decimal revisions as message IDs', () => {
     const events = vi.fn();
     connection.events$.subscribe(events);
     peer.authenticate();
-    peer.notify('events.conversationUnread', {
-      requestId: 1,
-      full: true,
-      summaries: [],
-      appBadgeCount: 1000,
-      mainUnread: {
-        showUnreadMessageCount: true,
-        chats: [{ chatId: wireChat.id, unreadCount: 1000 }],
+    const personalRevision = '9223372036854775807';
+    const advance = {
+      kind: 'advanced',
+      chatId: wireChat.id,
+      threadId: wireMessage.id,
+      lastReadMessageId: wireMessage.id,
+      caughtUp: true,
+      personalRevision,
+    };
+    peer.notify('events.conversationReadStateChanged', { change: advance });
+    expect(events).toHaveBeenCalledWith({
+      type: ServerWsMessageType.conversationReadStateChanged,
+      payload: {
+        change: { ...advance, chatId: testChat.id, threadId: testMessage.id, lastReadMessageId: testMessage.id },
       },
+    });
+    peer.notify('events.readReceiptChanged', {
+      chatId: wireChat.id,
+      peerLastReadMessageId: wireMessage.id,
+      personalRevision,
     });
     expect(events).toHaveBeenLastCalledWith({
-      type: ServerWsMessageType.conversationUnread,
-      payload: {
-        requestId: 1,
-        full: true,
-        summaries: [],
-        appBadgeCount: 1000,
-        mainUnread: {
-          showUnreadMessageCount: true,
-          chats: [{ chatId: testChat.id, unreadCount: 1000 }],
-        },
-      },
+      type: ServerWsMessageType.readReceiptChanged,
+      payload: { chatId: testChat.id, peerLastReadMessageId: testMessage.id, personalRevision },
     });
+  });
+
+  it('delivers live account settings events', () => {
+    const events = vi.fn();
+    connection.events$.subscribe(events);
+    peer.authenticate();
     peer.notify('events.chatSettingsChanged', { showMembershipMessages: false, showUnreadMessageCount: true });
     expect(events).toHaveBeenLastCalledWith({
       type: ServerWsMessageType.chatSettingsChanged,
@@ -311,28 +271,22 @@ describe('Connection', () => {
 
     expect(resync).toHaveBeenCalledTimes(2);
   });
-  it.each(['presence.watch', 'conversations.watchStates', 'conversations.watchUnread'] as const)(
-    'retries only the latest %s scope, including clearing the scope',
-    (method) => {
-      vi.useFakeTimers();
-      peer.authenticate();
-      const failed = vi.fn();
-      const watch = (requestId: number) => {
-        if (method === 'presence.watch') connection.watchPresence(requestId, [], [], failed);
-        else if (method === 'conversations.watchStates') connection.watchConversationStates(requestId, [], failed);
-        else connection.watchConversationUnread(requestId, [], false, failed);
-      };
-      watch(1);
-      peer.expect(method).error(RpcErrorCode.Unavailable);
-      expect(failed).toHaveBeenCalledOnce();
-      vi.advanceTimersByTime(1_000);
-      peer.expect(method, (params) => params['requestId'] === 1).error(RpcErrorCode.Internal);
-      watch(2);
-      peer.expect(method, (params) => params['requestId'] === 2).flush(null);
-      vi.advanceTimersByTime(30_000);
-      peer.expectNone(method);
-    },
-  );
+  it('retries only the latest presence scope, including clearing the scope', () => {
+    const method = 'presence.watch';
+    vi.useFakeTimers();
+    peer.authenticate();
+    const failed = vi.fn();
+    const watch = (requestId: number) => connection.watchPresence(requestId, [], [], failed);
+    watch(1);
+    peer.expect(method).error(RpcErrorCode.Unavailable);
+    expect(failed).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1_000);
+    peer.expect(method, (params) => params['requestId'] === 1).error(RpcErrorCode.Internal);
+    watch(2);
+    peer.expect(method, (params) => params['requestId'] === 2).flush(null);
+    vi.advanceTimersByTime(30_000);
+    peer.expectNone(method);
+  });
 
   it.each([RpcErrorCode.Forbidden, RpcErrorCode.InvalidParams])(
     'reports permanent watch failure without retrying: %s',

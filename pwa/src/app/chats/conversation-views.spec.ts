@@ -1,6 +1,12 @@
-import { ConversationCategory } from '../../generated/models';
+import { ConversationCategory, UnreadCategory, type UnreadCollection } from '../../generated/models';
 import { encodeId } from '../api/snowflake-id';
-import { builtinConversationViews, containsConversation, conversationView } from './conversation-views';
+import {
+  appBadgeFromCollections,
+  builtinConversationViews,
+  containsConversation,
+  conversationView,
+  summarizeBuiltinUnread,
+} from './conversation-views';
 import { ListTab } from './list-tabs';
 
 describe('conversation view definitions', () => {
@@ -16,6 +22,50 @@ describe('conversation view definitions', () => {
       ConversationCategory.dm,
     ]);
     expect(conversationView(selection, true).selector.categories).toHaveLength(4);
+  });
+
+  it('caps message totals but not conversation counts and never counts thread replies in the app badge', () => {
+    const collections: UnreadCollection[] = [
+      {
+        category: UnreadCategory.group,
+        archived: false,
+        muted: false,
+        unreadMessageCount: 1000,
+        unreadConversationCount: 900,
+        badgeConversationCount: 900,
+        hasUnreadMention: false,
+        hasUnreadReaction: false,
+      },
+      {
+        category: UnreadCategory.dm,
+        archived: false,
+        muted: false,
+        unreadMessageCount: 700,
+        unreadConversationCount: 650,
+        badgeConversationCount: 651,
+        hasUnreadMention: false,
+        hasUnreadReaction: false,
+      },
+      {
+        category: UnreadCategory.thread,
+        archived: false,
+        muted: false,
+        unreadMessageCount: 5,
+        unreadConversationCount: 2,
+        badgeConversationCount: 2,
+        hasUnreadMention: true,
+        hasUnreadReaction: true,
+      },
+    ];
+    const messages = { tab: ListTab.Messages, archived: false, requestHistory: false };
+    expect(summarizeBuiltinUnread(conversationView(messages, true), collections)).toMatchObject({
+      unreadUnmutedMessageCount: 1000,
+      unreadUnmutedConversationCount: 1552,
+      unreadUnmutedAttentionCount: 1,
+    });
+    expect(summarizeBuiltinUnread(conversationView(messages, false), collections).unreadUnmutedAttentionCount).toBe(0);
+    expect(appBadgeFromCollections(collections, true)).toBe(1000);
+    expect(appBadgeFromCollections(collections, false)).toBe(1551);
   });
 
   it('keeps explicit chats separate from threads and applies exclusions before inclusion', () => {

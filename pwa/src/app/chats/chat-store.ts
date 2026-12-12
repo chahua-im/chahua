@@ -1,7 +1,7 @@
 import { mentionsUser } from '../markdown/mentions';
 import { computed, DestroyRef, effect, inject, linkedSignal, Service, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { EmptyError, filter, firstValueFrom, from, race, Subject, takeUntil, timer, type Observable } from 'rxjs';
+import { EmptyError, finalize, firstValueFrom, share, Subject, takeUntil, type Observable } from 'rxjs';
 import { RpcApi } from '../../generated/rpc-api';
 import { notificationMuted } from './notification-setting';
 import { allowsSpeaking, effectiveSpeakingMode, SpeakingAction } from './speaking';
@@ -24,6 +24,7 @@ import {
   type GroupInfoResponse,
   type ReadStateResponse,
   type ReadReceiptChangedPayload,
+  type ReadReceiptResponse,
   type MessagePreview,
   type MessageResponse,
   type ThreadListItem,
@@ -32,6 +33,7 @@ import {
   type ThreadSubscriptionStatusResponse,
 } from '../../generated/models';
 import { Connection, ResyncReason } from '../api/connection';
+import { RpcError, RpcErrorCode, RpcTransportError } from '../api/rpc-error';
 import { SessionStore } from '../session/session-store';
 import { conversationStates } from './conversation-states';
 import type { ConversationRef, ConversationState } from '../../generated/models';
@@ -48,6 +50,7 @@ import {
 import { isMembershipMessage } from '../messages/system-message';
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { ChatPins } from './chat-pins';
+import { createUnreadSync } from './unread-sync';
 
 export type ChatInfo = Pick<ChatListItem, 'kind' | 'name' | 'avatar' | 'peer'> &
   Partial<
@@ -64,7 +67,7 @@ type ThreadSummary = Omit<
   ThreadListItem,
   'unreadCount' | 'unreadMentions' | 'unreadReactions' | 'lastReadMessageId' | 'archived'
 >;
-type ThreadRead = { state: ReadStateResponse; version: number; dirty: boolean };
+type CachedRead = { state: ReadStateResponse; dirty: boolean };
 
 const START_OF_HISTORY = encodeId('0');
 
@@ -72,22 +75,13 @@ export function unreadHistoryBoundary(read?: ReadStateResponse, start = START_OF
   return read?.unreadCount ? (read.lastReadMessageId ?? start) : undefined;
 }
 
-type ThreadReadRefresh = {
-  promise: Promise<ReadStateResponse>;
-  consumers: Set<(() => boolean) | undefined>;
-};
 type ThreadActivity = Pick<ThreadUpdatePayload, 'chatId' | 'replyCount' | 'lastReplyAt'>;
 type ThreadActivityUpdate = { activity?: ThreadActivity; previousVersion: number };
 
 function sameThreadActivity(left: ThreadActivity, right: ThreadActivity) {
   return left.chatId === right.chatId && left.replyCount === right.replyCount && left.lastReplyAt === right.lastReplyAt;
 }
-interface ChatReadOperation {
-  version: number;
-  refresh?: { promise: Promise<ReadStateResponse>; retryOnChange: boolean };
-  read?: { messageId: SnowflakeID; promise: Promise<void>; sent: boolean };
-  rewind?: Promise<void>;
-}
+type PendingRead = { target: SnowflakeID; queued?: SnowflakeID; promise: Promise<void> };
 type Subscription = { chatId: SnowflakeID; status?: ThreadSubscriptionStatusResponse; version: number; dirty: boolean };
 export enum ChatChangeKind {
   Read,
@@ -225,7 +219,7 @@ export class ChatStore {
   private readonly messageSync = inject(MessageSync);
   private readonly revokedChats = new Set<SnowflakeID>();
   private readonly revokedThreads = new Map<SnowflakeID, Set<SnowflakeID>>();
-  private readonly legacyAccessWatches = new Map<SnowflakeID, () => void>();
+  private readonly accessWatches = new Map<SnowflakeID, () => void>();
   private readonly mentionAccount = computed(() => this.session.user()?.uid);
   private readonly inaccessible = linkedSignal(() => {
     this.mentionAccount();
@@ -296,10 +290,6 @@ export class ChatStore {
   }
 
   private readonly knownMentions = new Map<SnowflakeID, { mentioned: boolean; version: number }>();
-  private readonly scheduledReads = new Map<SnowflakeID, Promise<ReadStateResponse | undefined>>();
-  private readonly chatRowReads = new Map<SnowflakeID, Promise<void>>();
-  private readonly threadRowReads = new Map<SnowflakeID, Promise<void>>();
-  private readonly threadReadRefreshes = new Map<SnowflakeID, ThreadReadRefresh>();
   private readonly entries = linkedSignal(() => {
     this.mentionAccount();
     return new Map<SnowflakeID, ChatInfo>();
@@ -313,34 +303,61 @@ export class ChatStore {
     this.mentionAccount();
     return new Map<SnowflakeID, { value: Partial<ChatSummary>; previewVersion: number; stateVersion: number }>();
   });
-  private readonly readStates = signal(
-    new Map<SnowflakeID, { state: ReadStateResponse; version: number; dirty: boolean }>(),
-  );
+  private readonly readStates = linkedSignal(() => {
+    this.mentionAccount();
+    return new Map<SnowflakeID, CachedRead>();
+  });
   /** Peer receipts backing DM previews in the chat list, keyed by chat or thread root. */
-  private readonly peerReads = signal(new Map<SnowflakeID, SnowflakeID | undefined>());
-  private readonly threadPeerReads = signal(new Map<SnowflakeID, SnowflakeID | undefined>());
+  private readonly peerReads = linkedSignal(() => {
+    this.mentionAccount();
+    return new Map<SnowflakeID, SnowflakeID | undefined>();
+  });
+  private readonly threadPeerReads = linkedSignal(() => {
+    this.mentionAccount();
+    return new Map<SnowflakeID, SnowflakeID | undefined>();
+  });
+  private readonly peerRevisions = linkedSignal(() => {
+    this.mentionAccount();
+    return new Map<SnowflakeID, bigint>();
+  });
   private readonly peerReadVersions = new Map<SnowflakeID, number>();
   private readonly threadPeerReadVersions = new Map<SnowflakeID, number>();
   private readonly peerReadRequests = new Map<SnowflakeID, { again: boolean }>();
+  private readonly peerReceiptReads = new Map<
+    SnowflakeID,
+    { chatId: SnowflakeID; uid: number | undefined; generation: number; result: Observable<ReadReceiptResponse> }
+  >();
   private readonly receiptPrivacyVersions = new Map<SnowflakeID, number>();
-  private readonly readOperations = new Map<SnowflakeID, ChatReadOperation>();
-  private readonly threadSummaries = signal(new Map<SnowflakeID, { value: ThreadSummary; version: number }>());
-  private readonly threadReads = signal(new Map<SnowflakeID, ThreadRead>());
-  private readonly threadRowActivity = new WeakMap<ThreadRead, ThreadActivity>();
+  private readConnectionVersion = 0;
+  private readonly rewinds = new Map<SnowflakeID, Promise<void>>();
+  private readonly threadSummaries = linkedSignal(() => {
+    this.mentionAccount();
+    return new Map<SnowflakeID, { value: ThreadSummary; version: number }>();
+  });
+  private readonly threadReads = linkedSignal(() => {
+    this.mentionAccount();
+    return new Map<SnowflakeID, CachedRead>();
+  });
   private readonly threadActivityUpdates = new WeakMap<{ version: number }, ThreadActivityUpdate>();
-  private readonly subscriptions = signal(new Map<SnowflakeID, Subscription>());
+  private readonly subscriptions = linkedSignal(() => {
+    this.mentionAccount();
+    return new Map<SnowflakeID, Subscription>();
+  });
   private subscriptionVersion = 0;
   private readonly subscriptionRequests = new Map<SnowflakeID, Promise<void>>();
-  private readonly readRequests = new Map<SnowflakeID, { messageId: SnowflakeID; promise: Promise<void> }>();
+  private readonly readRequests = new Map<SnowflakeID, PendingRead>();
   private readonly pinScopes = new Map<SnowflakeID, ChatPins>();
   private readonly changes = new Subject<{
     kind: ChatChangeKind;
     chatId: SnowflakeID;
     threadId?: SnowflakeID;
     readThrough?: SnowflakeID;
+    rewound?: boolean;
   }>();
+  private markedUnreadKey?: SnowflakeID;
   readonly changes$ = this.changes.asObservable();
-  private readonly stateWatch = conversationStates(this.realtime, this.session, this.destroyRef, (states) =>
+  readonly unreadSync = createUnreadSync(this.realtime, this.session, this.rpc, this.destroyRef);
+  private readonly stateWatch = conversationStates(this.session, this.unreadSync, (states) =>
     this.acceptReadStates(states),
   );
   watchReadStates(scopes: readonly ConversationRef[]) {
@@ -350,6 +367,15 @@ export class ChatStore {
     const key = threadId ?? chatId;
     this.inaccessible.update((scopes) => new Set(scopes).add(key));
     this.accessVersions().set(key, this.snapshot());
+    this.clearReadScope(key, threadId != null);
+    if (threadId == null) {
+      for (const [rootId, { value }] of this.threadSummaries()) {
+        if (value.chatId === chatId) this.clearReadScope(rootId, true);
+      }
+      for (const [rootId, subscription] of this.subscriptions()) {
+        if (subscription.chatId === chatId && !this.threadSummaries().has(rootId)) this.clearReadScope(rootId, true);
+      }
+    }
     for (const pins of this.pinScopes.values()) {
       if (pins.chatId === chatId && (!threadId || pins.threadId === threadId)) pins.clear();
     }
@@ -377,6 +403,23 @@ export class ChatStore {
       }
       return next;
     });
+  }
+
+  private clearReadScope(key: SnowflakeID, thread: boolean) {
+    this.readRequests.delete(key);
+    this.peerReadRequests.delete(key);
+    const states = thread ? this.threadReads : this.readStates;
+    if (states().has(key)) {
+      const next = new Map(states());
+      next.delete(key);
+      states.set(next);
+    }
+    const receipts = thread ? this.threadPeerReads : this.peerReads;
+    if (receipts().has(key)) {
+      const next = new Map(receipts());
+      next.delete(key);
+      receipts.set(next);
+    }
   }
 
   private invalidatePinPreviews(chatId: SnowflakeID) {
@@ -442,46 +485,67 @@ export class ChatStore {
   }
 
   private acceptReadStates(states: ConversationState[]) {
-    for (const state of states) {
-      const { chatId, threadId, accessible } = state;
-      if (this.revokedChats.has(chatId)) continue;
+    for (const {
+      chatId,
+      threadId,
+      accessible,
+      lastReadMessageId,
+      unreadCount,
+      unreadMentions,
+      unreadReactions,
+    } of states) {
       const key = threadId ?? chatId;
+      const markedUnread = this.markedUnreadKey === key;
+      if (markedUnread) this.markedUnreadKey = undefined;
+      if (this.revokedChats.has(chatId) || (threadId != null && !this.isAccessible(chatId))) continue;
       const regainedAccess = accessible && this.inaccessible().has(key);
       const restored = regainedAccess && threadId == null;
-      if (!accessible) this.removeAccess(chatId, threadId);
-      else if (regainedAccess) {
+      if (!accessible) {
+        if (this.isAccessible(chatId, threadId)) this.removeAccess(chatId, threadId);
+        continue;
+      }
+      if (regainedAccess) {
         this.inaccessible.update((scopes) => {
           const next = new Set(scopes);
           next.delete(key);
           return next;
         });
         if (restored) {
-          this.legacyAccessWatches.get(chatId)?.();
-          this.legacyAccessWatches.delete(chatId);
+          this.accessWatches.get(chatId)?.();
+          this.accessWatches.delete(chatId);
         }
       }
-      // Local mutations establish their own cursor. Replace the watch after their
-      // response, so a snapshot started before the mutation cannot undo it.
+      const reads = threadId == null ? this.readStates : this.threadReads;
+      const current = reads().get(key);
+      const previous = current?.state.lastReadMessageId;
+      const rewound = markedUnread || (previous != null && (lastReadMessageId == null || lastReadMessageId < previous));
       if (
-        accessible &&
-        (threadId
-          ? this.readRequests.has(threadId)
-          : this.readOperations.get(chatId)?.read || this.readOperations.get(chatId)?.rewind)
-      ) {
-        if (restored) this.changed(ChatChangeKind.Restored, chatId, threadId);
+        !rewound &&
+        current &&
+        !current.dirty &&
+        current.state.lastReadMessageId === lastReadMessageId &&
+        current.state.unreadCount === unreadCount &&
+        current.state.unreadMentions === unreadMentions &&
+        current.state.unreadReactions === unreadReactions
+      )
         continue;
+      if (rewound) {
+        const pending = this.readRequests.get(key);
+        if (pending) pending.queued = undefined;
       }
-      if (threadId)
-        this.threadReads.update((reads) =>
-          new Map(reads).set(threadId, { state, version: ++this.version, dirty: false }),
+      const state = { lastReadMessageId, unreadCount, unreadMentions, unreadReactions };
+      reads.update((entries) => new Map(entries).set(key, { state, dirty: false }));
+      if (restored) this.changed(ChatChangeKind.Restored, chatId);
+      if (rewound) this.changes.next({ kind: ChatChangeKind.Read, chatId, threadId, rewound: true });
+      else
+        this.changed(
+          ChatChangeKind.Read,
+          chatId,
+          threadId,
+          lastReadMessageId != null && (previous == null || lastReadMessageId > previous)
+            ? lastReadMessageId
+            : undefined,
         );
-      else {
-        const operation = this.readOperations.get(chatId);
-        if (operation) operation.version++;
-        this.applyReadState(chatId, state);
-      }
-      if (restored) this.changed(ChatChangeKind.Restored, chatId, threadId);
-      if (accessible) this.changed(ChatChangeKind.Read, chatId, threadId);
     }
   }
 
@@ -489,8 +553,8 @@ export class ChatStore {
   readonly receiptPrivacyChanges$ = this.receiptPrivacyChanges.asObservable();
 
   invalidateReadReceiptPrivacy(peerUid?: number) {
-    this.receiptPrivacyChanges.next(peerUid);
     const chatIds = new Set([
+      ...[...this.peerReceiptReads.values()].map(({ chatId }) => chatId),
       ...[...this.peerReads().keys()].filter((chatId) => this.get(chatId)?.kind === GroupKind.dm),
       ...[...this.threadSummaries().values()]
         .filter(({ value }) => value.chatKind === GroupKind.dm)
@@ -501,6 +565,7 @@ export class ChatStore {
       // Thread-only list snapshots may not contain the DM peer's profile.
       if (peerUid == null || peer == null || peer === peerUid) this.applyPeerRead({ chatId, privacyChanged: true });
     }
+    this.receiptPrivacyChanges.next(peerUid);
   }
 
   private readonly muteTime = signal(Date.now());
@@ -596,9 +661,15 @@ export class ChatStore {
       account = uid;
       this.revokedChats.clear();
       this.revokedThreads.clear();
-      this.scheduledReads.clear();
-      this.readOperations.clear();
-      this.clearLegacyAccessWatches();
+      this.rewinds.clear();
+      this.readRequests.clear();
+      this.subscriptionRequests.clear();
+      this.peerReadRequests.clear();
+      this.peerReceiptReads.clear();
+      this.peerReadVersions.clear();
+      this.threadPeerReadVersions.clear();
+      this.receiptPrivacyVersions.clear();
+      this.clearAccessWatches();
       this.defaultsVersion++;
       this.defaultsRequest = undefined;
       this.defaultsDirty = false;
@@ -611,6 +682,11 @@ export class ChatStore {
       this.invalidate();
       for (const pins of this.pinScopes.values()) pins.clear();
       this.pinScopes.clear();
+    });
+    this.unreadSync.changes$.pipe(takeUntilDestroyed()).subscribe((states) => this.acceptReadStates(states));
+    this.unreadSync.rewound$.pipe(takeUntilDestroyed()).subscribe(({ chatId, threadId }) => {
+      // UnreadSync signals an accepted markedUnread immediately before delivering its state.
+      this.markedUnreadKey = threadId ?? chatId;
     });
     this.messageSync.revoked$.pipe(takeUntilDestroyed()).subscribe(({ chatId }) => {
       const threads = new Set<SnowflakeID>();
@@ -626,7 +702,7 @@ export class ChatStore {
       this.revokedThreads.set(chatId, threads);
       this.revokedChats.add(chatId);
       this.removeAccess(chatId);
-      this.stateWatch.refresh();
+      this.unreadSync.revoke(chatId);
     });
     this.messageSync.resets$.pipe(takeUntilDestroyed()).subscribe(({ chatId, reason }) => {
       if (
@@ -642,7 +718,7 @@ export class ChatStore {
           for (const id of threads ?? []) next.delete(id);
           return next;
         });
-        this.stateWatch.refresh();
+        this.unreadSync.restore(chatId);
         this.changed(ChatChangeKind.Restored, chatId);
       }
       if (requiresMessagePurge(reason)) this.purgeMessages(chatId);
@@ -672,19 +748,22 @@ export class ChatStore {
       this.knownMentions.clear();
       this.pinResetVersions.clear();
     });
+    effect(() => {
+      if (!this.realtime.connected()) this.clearPeerReceipts();
+    });
     this.realtime.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
       if (reason === ResyncReason.Connected) {
+        this.clearPeerReceipts();
         if (this.messageSync.active()) {
-          this.clearLegacyAccessWatches();
+          this.clearAccessWatches();
         } else if (this.revokedChats.size) {
           // Keep the access fence until a new server snapshot confirms rejoin.
           // A removed chat no longer contributes to the list's visible watch.
           for (const chatId of this.revokedChats) {
-            this.legacyAccessWatches.set(chatId, this.stateWatch.watch([{ chatId }]));
+            this.accessWatches.set(chatId, this.stateWatch.watch([{ chatId }]));
           }
           this.revokedChats.clear();
           this.revokedThreads.clear();
-          this.stateWatch.refresh();
         }
       }
       this.muteTime.set(Date.now());
@@ -711,8 +790,6 @@ export class ChatStore {
             : previous !== next) &&
           this.get(message.chatId)?.kind !== GroupKind.dm
         ) {
-          if (message.replyRootId) this.invalidateThreadReads([message.replyRootId]);
-          else this.invalidateReads(new Set([message.chatId]));
           this.changed(ChatChangeKind.Attention, message.chatId, message.replyRootId);
         }
       }
@@ -721,10 +798,6 @@ export class ChatStore {
         for (const pins of this.pinScopes.values()) pins.receiveChange(event);
       }
       switch (event.type) {
-        case ServerWsMessageType.chatMembershipChanged:
-          // Legacy servers do not push a fresh access snapshot on every rejoin.
-          if (this.legacyAccessWatches.has(event.payload.chatId)) this.stateWatch.refresh();
-          break;
         case ServerWsMessageType.membershipMessagePolicyChanged:
           // Notifications carry no setting snapshot. Failed reads remain stale and retry on normal access.
           void this.refreshMembershipPolicy(event.payload.chatId).catch(() => {});
@@ -736,7 +809,8 @@ export class ChatStore {
           this.acceptMemberSpeakingMode(event.payload);
           break;
         case ServerWsMessageType.readReceiptChanged:
-          if (event.payload.privacyChanged) this.applyPeerRead(event.payload);
+          if (event.payload.privacyChanged || event.payload.peerLastReadMessageId != null)
+            this.applyPeerRead(event.payload);
           break;
         case ServerWsMessageType.friendshipRemoved:
           void this.relationships.get(event.payload.actorUid)?.refresh();
@@ -799,13 +873,26 @@ export class ChatStore {
     });
   }
 
-  private clearLegacyAccessWatches() {
-    for (const stop of this.legacyAccessWatches.values()) stop();
-    this.legacyAccessWatches.clear();
+  private clearAccessWatches() {
+    for (const stop of this.accessWatches.values()) stop();
+    this.accessWatches.clear();
   }
 
-  /** Chat-list previews request the authorized peer receipt after an invalidation event. */
-  applyPeerRead({ chatId, threadRootId, readerUid, privacyChanged }: ReadReceiptChangedPayload) {
+  private clearPeerReceipts() {
+    this.readConnectionVersion = this.snapshot();
+    this.peerReads.set(new Map());
+    this.threadPeerReads.set(new Map());
+  }
+
+  /** Update loaded DM previews from an authorized receipt or an invalidation. */
+  applyPeerRead({
+    chatId,
+    threadRootId,
+    readerUid,
+    privacyChanged,
+    peerLastReadMessageId,
+    personalRevision,
+  }: ReadReceiptChangedPayload) {
     if (privacyChanged) {
       this.receiptPrivacyVersions.set(chatId, ++this.version);
       if (this.peerReads().has(chatId)) void this.refreshPeerRead(chatId, undefined, true);
@@ -814,10 +901,26 @@ export class ChatStore {
       }
       return;
     }
-    const kind =
-      this.get(chatId)?.kind ?? (threadRootId ? this.threadSummaries().get(threadRootId)?.value.chatKind : undefined);
-    if (kind !== GroupKind.dm || readerUid === this.session.user()?.uid) return;
+    if (this.session.user() == null || !this.isAccessible(chatId, threadRootId)) return;
+    const info = this.conversationInfo(chatId, threadRootId ?? undefined);
+    if (
+      info?.kind !== GroupKind.dm ||
+      readerUid === this.session.user()?.uid ||
+      (readerUid != null && info.peer && readerUid !== info.peer.uid)
+    )
+      return;
     if (threadRootId && !this.threadSummaries().has(threadRootId)) return;
+    if (peerLastReadMessageId != null && personalRevision != null) {
+      const key = threadRootId ?? chatId;
+      const revision = BigInt(personalRevision);
+      if ((this.peerRevisions().get(key) ?? -1n) >= revision) return;
+      this.peerRevisions().set(key, revision);
+      const reads = threadRootId ? this.threadPeerReads : this.peerReads;
+      const versions = threadRootId ? this.threadPeerReadVersions : this.peerReadVersions;
+      versions.set(key, this.snapshot());
+      reads.update((entries) => new Map(entries).set(key, peerLastReadMessageId));
+      return;
+    }
     void this.refreshPeerRead(chatId, threadRootId);
   }
 
@@ -838,19 +941,44 @@ export class ChatStore {
     try {
       do {
         request.again = false;
-        const version = versions.get(key);
+        const version = versions.get(key)!;
         try {
-          const receipt = await this.response(this.api.getReadReceipt({ chatId, ...(threadId ? { threadId } : {}) }));
-          if (this.destroyRef.destroyed || this.session.user()?.uid !== uid) return;
-          if (versions.get(key) === version)
+          const receipt = await this.response(this.getPeerRead(chatId, threadId));
+          if (!this.acceptsReadResponse({ chatId, threadId }, uid, version)) return;
+          if (versions.get(key) === version && version >= this.readConnectionVersion)
             reads.update((entries) => new Map(entries).set(key, receipt.lastReadMessageId));
         } catch {
           // A failed refresh keeps the last authorized receipt; privacy invalidation already cleared it.
         }
       } while (request.again && !this.destroyRef.destroyed && this.session.user()?.uid === uid);
     } finally {
-      this.peerReadRequests.delete(key);
+      if (this.peerReadRequests.get(key) === request) this.peerReadRequests.delete(key);
     }
+  }
+
+  /** Share the authorized wire read between list and page callers of the same scope. */
+  getPeerRead(chatId: SnowflakeID, threadId?: SnowflakeID): Observable<ReadReceiptResponse> {
+    const key = threadId ?? chatId;
+    const uid = this.session.user()?.uid;
+    const scope = { chatId, threadId };
+    this.requireReadScope(scope, uid);
+    const generation = Math.max(
+      this.receiptPrivacyVersions.get(chatId) ?? 0,
+      this.readConnectionVersion,
+      this.accessVersions().get(chatId) ?? 0,
+      threadId == null ? 0 : (this.accessVersions().get(threadId) ?? 0),
+    );
+    const pending = this.peerReceiptReads.get(key);
+    if (pending && pending.uid === uid && pending.generation === generation) return pending.result;
+    // A privacy change needs a fresh authorization even if an older read is still in flight.
+    const result = this.api.getReadReceipt(scope).pipe(
+      finalize(() => {
+        if (this.peerReceiptReads.get(key)?.result === result) this.peerReceiptReads.delete(key);
+      }),
+      share(),
+    );
+    this.peerReceiptReads.set(key, { chatId, uid, generation, result });
+    return result;
   }
 
   snapshot() {
@@ -867,7 +995,12 @@ export class ChatStore {
     const key = threadId ?? chatId;
     const reads = threadId ? this.threadPeerReads : this.peerReads;
     const versions = threadId ? this.threadPeerReadVersions : this.peerReadVersions;
-    if (!reads().has(key) || Math.max(versions.get(key) ?? 0, this.receiptPrivacyVersions.get(chatId) ?? 0) > version)
+    if (
+      !this.acceptsSnapshot(chatId, version, threadId) ||
+      !reads().has(key) ||
+      Math.max(versions.get(key) ?? 0, this.receiptPrivacyVersions.get(chatId) ?? 0, this.readConnectionVersion) >
+        version
+    )
       return;
     versions.set(key, version);
     reads.update((entries) => new Map(entries).set(key, readThrough));
@@ -1053,7 +1186,7 @@ export class ChatStore {
       membershipMessagePolicy: this.membershipPolicy(id),
       ...this.entries().get(id)!,
       ...this.summaries().get(id)?.value,
-      ...this.readStates().get(id)!.state,
+      ...(this.readStates().get(id)?.state ?? { unreadCount: 0 }),
       peerLastReadMessageId: this.peerReads().get(id),
       isMuted: this.isMuted(id),
     } as ChatListItem;
@@ -1063,7 +1196,6 @@ export class ChatStore {
     chats = chats.filter((chat) => this.isAccessible(chat.id) && (this.accessVersions().get(chat.id) ?? 0) <= version);
     if (policyGeneration !== this.revision) return;
     const summaries = new Map(this.summaries());
-    const reads = new Map(this.readStates());
     for (const chat of chats) {
       const current = summaries.get(chat.id);
       const lastMessage = this.listPreview(chat.lastMessage, version, chat.id);
@@ -1090,17 +1222,6 @@ export class ChatStore {
         previewVersion,
         stateVersion: Math.max(current?.stateVersion ?? 0, version),
       });
-      if ((reads.get(chat.id)?.version ?? 0) <= version)
-        reads.set(chat.id, {
-          state: {
-            lastReadMessageId: chat.lastReadMessageId,
-            unreadCount: chat.unreadCount,
-            unreadMentions: chat.unreadMentions ?? 0,
-            unreadReactions: chat.unreadReactions ?? 0,
-          },
-          version,
-          dirty: false,
-        });
     }
     this.applyChatStates(
       chats.map((chat) => [chat.id, chat] as const),
@@ -1108,11 +1229,16 @@ export class ChatStore {
       true,
       summaries,
     );
-    this.readStates.set(reads);
     this.peerReads.update((reads) => {
       const next = new Map(reads);
       for (const chat of chats) {
-        if (Math.max(this.peerReadVersions.get(chat.id) ?? 0, this.receiptPrivacyVersions.get(chat.id) ?? 0) > version)
+        if (
+          Math.max(
+            this.peerReadVersions.get(chat.id) ?? 0,
+            this.receiptPrivacyVersions.get(chat.id) ?? 0,
+            this.readConnectionVersion,
+          ) > version
+        )
           continue;
         next.set(chat.id, chat.peerLastReadMessageId);
         this.peerReadVersions.set(chat.id, version);
@@ -1126,17 +1252,7 @@ export class ChatStore {
   private receiveMessage(message: MessageResponse) {
     if (!this.isAccessible(message.chatId)) return;
     const previous = this.summaries().get(message.chatId)?.value.lastMessage;
-    if (previous?.id === message.id) {
-      const lastRead = this.readStates().get(message.chatId)?.state.lastReadMessageId;
-      if (
-        !previous.isDeleted &&
-        message.sender.uid === this.session.user()?.uid &&
-        (!lastRead || lastRead < message.id)
-      )
-        this.invalidateReads(new Set([message.chatId]));
-      return;
-    }
-    this.invalidateReads(new Set([message.chatId]));
+    if (previous?.id === message.id) return;
     if (
       !this.isChatMessageVisible(message) ||
       (previous && previous.id > message.id && this.isChatMessageVisible({ ...previous, chatId: message.chatId }))
@@ -1319,139 +1435,76 @@ export class ChatStore {
     }
   }
 
-  /** A targeted list read can satisfy an unread refresh with the same row's read state. */
-  shareListRowRead(id: SnowflakeID, request: Promise<void>, kind: 'chat' | 'thread') {
-    const rows = kind === 'thread' ? this.threadRowReads : this.chatRowReads;
-    const shared = Promise.allSettled([rows.get(id), request]).then(() => {
-      if (rows.get(id) === shared) rows.delete(id);
-    });
-    rows.set(id, shared);
-  }
-
-  private async readAfterListRow<T>(scope: ConversationRef, uid: number | undefined, cached: () => T | undefined) {
-    const { chatId, threadId } = scope;
-    const rows = threadId == null ? this.chatRowReads : this.threadRowReads;
-    const id = threadId ?? chatId;
-    let row = rows.get(id);
-    this.requireReadScope(scope, uid);
-    if (!row) return;
-    const changed = this.changes$.pipe(
-      filter((change) => {
-        if (change.chatId !== chatId) return false;
-        return change.kind === ChatChangeKind.Removed
-          ? change.threadId == null || change.threadId === threadId
-          : change.kind === ChatChangeKind.Read && (change.threadId ?? undefined) === threadId && cached() != null;
-      }),
+  private acceptsReadResponse({ chatId, threadId }: ConversationRef, uid: number | undefined, version: number) {
+    return (
+      !this.destroyRef.destroyed && uid === this.session.user()?.uid && this.acceptsSnapshot(chatId, version, threadId)
     );
-    while (true) {
-      const read = cached();
-      if (read != null || !row) return read;
-      await this.response(race(from(row), changed));
-      this.requireReadScope(scope, uid);
-      row = rows.get(id);
-    }
   }
 
-  private requireReadScope({ chatId, threadId }: ConversationRef, uid: number | undefined) {
-    if (this.destroyRef.destroyed || uid !== this.session.user()?.uid || !this.isAccessible(chatId, threadId))
-      throw new EmptyError();
+  private requireReadScope(scope: ConversationRef, uid: number | undefined) {
+    if (!this.acceptsReadResponse(scope, uid, this.version)) throw new EmptyError();
   }
 
-  private watchedReadState(chatId: SnowflakeID) {
-    return this.stateWatch.ready({ chatId }) ? this.readStates().get(chatId)?.state : undefined;
-  }
-
-  scheduleReadState(chatId: SnowflakeID): Promise<ReadStateResponse | undefined> {
-    const cached = this.watchedReadState(chatId);
-    if (cached) return Promise.resolve(cached);
-    const pending = this.scheduledReads.get(chatId);
-    if (pending) return pending;
+  private async selectUnread(scope: ConversationRef) {
     const uid = this.session.user()?.uid;
-    const scope = { chatId };
-    const request = this.response(timer(100))
-      .then(async () => {
-        this.requireReadScope(scope, uid);
-        const currentReadState = () => this.watchedReadState(chatId) ?? this.cachedReadState(chatId);
-        const cached = currentReadState() ?? (await this.readAfterListRow(scope, uid, currentReadState));
-        if (cached) return cached;
-        await this.stateWatch.waitForSnapshot(scope);
-        this.requireReadScope(scope, uid);
-        const current = currentReadState();
-        if (current) return current;
-        if (!this.stateWatch.selected(scope)) return this.getReadState(chatId);
-        return this.stateWatch.claimFallback(scope) ? this.readState(chatId, false) : undefined;
-      })
-      .finally(() => {
-        if (this.scheduledReads.get(chatId) === request) this.scheduledReads.delete(chatId);
-      });
-    this.scheduledReads.set(chatId, request);
-    return request;
+    const version = this.version;
+    this.requireReadScope(scope, uid);
+    const state = await this.unreadSync.select(scope);
+    if (this.readConnectionVersion > version || !this.acceptsReadResponse(scope, uid, version)) throw new EmptyError();
+    if (!state.accessible) throw new EmptyError();
+    // A newer event may already have replaced the selected state.
+    return this.cachedScopeRead(scope.chatId, scope.threadId)?.state ?? state;
+  }
+
+  private cachedScopeRead(chatId: SnowflakeID, threadId?: SnowflakeID) {
+    if (!this.isAccessible(chatId, threadId)) return undefined;
+    return threadId == null ? this.readStates().get(chatId) : this.threadReads().get(threadId);
   }
 
   cachedReadState(chatId: SnowflakeID) {
-    const read = this.readStates().get(chatId);
-    return read && !read.dirty ? read.state : undefined;
+    const read = this.cachedScopeRead(chatId);
+    return read && !read.dirty && this.unreadSync.isFresh({ chatId }) ? read.state : undefined;
   }
 
   lastReadMessageId(chatId: SnowflakeID, threadId?: SnowflakeID) {
-    const read = threadId ? this.threadReads().get(threadId) : this.readStates().get(chatId);
+    const read = this.cachedScopeRead(chatId, threadId);
     return read?.state.lastReadMessageId;
   }
 
   unreadCount(chatId: SnowflakeID, threadId?: SnowflakeID) {
-    const read = threadId ? this.threadReads().get(threadId) : this.readStates().get(chatId);
+    const read = this.cachedScopeRead(chatId, threadId);
     return read?.state.unreadCount ?? 0;
   }
 
   unreadReactions(chatId: SnowflakeID, threadId?: SnowflakeID) {
-    const read = threadId ? this.threadReads().get(threadId) : this.readStates().get(chatId);
+    const read = this.cachedScopeRead(chatId, threadId);
     return read?.state.unreadReactions ?? 0;
   }
 
   cachedUnreadReactions(chatId: SnowflakeID, threadId?: SnowflakeID) {
-    const read = threadId ? this.threadReads().get(threadId) : this.readStates().get(chatId);
-    return read && !read.dirty ? read.state.unreadReactions : undefined;
+    const read = this.cachedScopeRead(chatId, threadId);
+    return read && !read.dirty && this.unreadSync.isFresh({ chatId, threadId })
+      ? read.state.unreadReactions
+      : undefined;
   }
 
   cachedUnreadMentions(chatId: SnowflakeID, threadId?: SnowflakeID) {
-    const read = threadId ? this.threadReads().get(threadId) : this.readStates().get(chatId);
-    return read && !read.dirty ? read.state.unreadMentions : undefined;
+    const read = this.cachedScopeRead(chatId, threadId);
+    return read && !read.dirty && this.unreadSync.isFresh({ chatId, threadId }) ? read.state.unreadMentions : undefined;
   }
 
   unreadMentions(chatId: SnowflakeID, threadId?: SnowflakeID) {
-    const read = threadId ? this.threadReads().get(threadId) : this.readStates().get(chatId);
+    const read = this.cachedScopeRead(chatId, threadId);
     return read?.state.unreadMentions ?? 0;
   }
 
-  /** Apply a chat-level reaction acknowledge response (count for the scope). */
+  /** Reconcile an unversioned reaction acknowledgement without replacing ordered events. */
   applyReactionRead(chatId: SnowflakeID, threadId: SnowflakeID | undefined, unreadReactions: number) {
-    if (this.stateWatch.selected({ chatId, threadId })) this.stateWatch.refresh();
-    const version = ++this.version;
-    if (threadId) {
-      const current = this.threadReads().get(threadId);
-      if (!current) return;
-      this.threadReads.update((reads) =>
-        new Map(reads).set(threadId, {
-          ...current,
-          state: { ...current.state, unreadReactions },
-          version,
-        }),
-      );
-      return;
-    }
-    // Invalidate any in-flight read response so it cannot restore the old count.
-    const operation = this.readOperation(chatId);
-    operation.version++;
-    this.releaseReadOperation(chatId, operation);
-    const current = this.readStates().get(chatId);
-    if (!current) return;
-    this.readStates.update((states) =>
-      new Map(states).set(chatId, {
-        ...current,
-        state: { ...current.state, unreadReactions },
-        version,
-      }),
-    );
+    if (
+      this.isAccessible(chatId, threadId) &&
+      this.cachedUnreadReactions(chatId, threadId) !== Number(unreadReactions > 0)
+    )
+      this.unreadSync.invalidate({ chatId, threadId });
   }
 
   /**
@@ -1459,23 +1512,12 @@ export class ChatStore {
    * Shares its source and dirty tolerance with unreadCount so navigation can use it mid-refresh.
    */
   unreadBoundary(chatId: SnowflakeID, threadId?: SnowflakeID) {
-    const read = threadId ? this.threadReads().get(threadId) : this.readStates().get(chatId);
+    const read = this.cachedScopeRead(chatId, threadId);
     return unreadHistoryBoundary(read?.state, threadId);
   }
 
-  invalidateReads(ids?: ReadonlySet<SnowflakeID>) {
-    const version = ++this.version;
-    this.readStates.update(
-      (states) =>
-        new Map(
-          [...states].map(([id, read]) => (!ids || ids.has(id) ? [id, { ...read, dirty: true, version }] : [id, read])),
-        ),
-    );
-    for (const [id, operation] of this.readOperations) if (!ids || ids.has(id)) operation.version++;
-  }
-
-  private applyReadState(chatId: SnowflakeID, state: ReadStateResponse) {
-    this.readStates.update((states) => new Map(states).set(chatId, { state, version: ++this.version, dirty: false }));
+  private invalidateReads() {
+    this.readStates.update((states) => new Map([...states].map(([id, read]) => [id, { ...read, dirty: true }])));
   }
 
   private applyChatState(chatId: SnowflakeID, state: ChatState, version = this.snapshot()) {
@@ -1519,137 +1561,123 @@ export class ChatStore {
     this.changes.next({ kind, chatId, threadId, readThrough });
   }
   getReadState(chatId: SnowflakeID): Promise<ReadStateResponse> {
-    return this.readState(chatId, true);
+    const cached = this.cachedReadState(chatId);
+    return cached ? Promise.resolve(cached) : this.selectUnread({ chatId });
   }
 
-  private readState(chatId: SnowflakeID, retryOnChange: boolean): Promise<ReadStateResponse> {
-    const current = this.readOperations.get(chatId)?.refresh;
-    if (current) {
-      current.retryOnChange ||= retryOnChange;
-      return current.promise;
-    }
-    const cached = this.cachedReadState(chatId);
-    return cached ? Promise.resolve(cached) : this.refreshUnread(chatId, retryOnChange);
+  markRead(chatId: SnowflakeID, messageId: SnowflakeID): Promise<void> {
+    if (this.rewinds.has(chatId)) return Promise.resolve();
+    return this.markConversationRead({ chatId }, messageId);
   }
-  private refreshUnread(chatId: SnowflakeID, retryOnChange = true): Promise<ReadStateResponse> {
-    const operation = this.readOperation(chatId);
-    operation.version++;
-    const current = operation.refresh;
+
+  private markConversationRead(scope: ConversationRef, messageId: SnowflakeID): Promise<void> {
+    const { chatId, threadId } = scope;
+    const key = threadId ?? chatId;
+    if (this.destroyRef.destroyed || !this.isAccessible(chatId, threadId)) return Promise.resolve();
+    if (!this.unreadSync.available()) return Promise.reject(new RpcTransportError('disconnected'));
+    const current = this.readRequests.get(key);
     if (current) {
-      current.retryOnChange ||= retryOnChange;
+      if (messageId > (current.queued ?? current.target)) current.queued = messageId;
       return current.promise;
     }
     const uid = this.session.user()?.uid;
-    const request = (async () => {
-      while (true) {
-        const version = operation.version;
-        const state = await firstValueFrom(
-          this.api.getUnreadCount({ chatId }).pipe(takeUntilDestroyed(this.destroyRef)),
-        );
-        this.requireReadScope({ chatId }, uid);
-        // A message or successful read arrived during this request; its count may already be included.
-        if (version !== operation.version) {
-          const watched = this.watchedReadState(chatId);
-          if (watched) return watched;
-          // Live badge updates leave the known counts in place after an invalidated fallback.
-          if (!operation.refresh?.retryOnChange) return this.readStates().get(chatId)?.state ?? state;
-          continue;
-        }
-        this.applyReadState(chatId, state);
-        return state;
-      }
-    })().finally(() => {
-      operation.refresh = undefined;
-      this.releaseReadOperation(chatId, operation);
-    });
-    operation.refresh = { promise: request, retryOnChange };
-    return request;
-  }
-  markRead(chatId: SnowflakeID, messageId: SnowflakeID): Promise<void> {
-    const operation = this.readOperation(chatId);
-    if (operation.rewind) return Promise.resolve();
-    const current = operation.read;
-    if (current) {
-      if (messageId > current.messageId) current.messageId = messageId;
-      return current.promise;
-    }
-    const lastRead = this.readStates().get(chatId)?.state.lastReadMessageId;
-    if (lastRead && messageId <= lastRead) {
-      this.releaseReadOperation(chatId, operation);
-      return Promise.resolve();
-    }
-    const request = { messageId, promise: Promise.resolve(), sent: false };
+    const version = this.version;
+    const valid = () => this.acceptsReadResponse(scope, uid, version) && this.readConnectionVersion <= version;
+    const acknowledged = () => {
+      const read = this.cachedScopeRead(chatId, threadId);
+      return !read?.dirty && this.unreadSync.isFresh(scope) ? read?.state.lastReadMessageId : undefined;
+    };
+    const previous = acknowledged();
+    if (previous != null && messageId <= previous) return Promise.resolve();
+    const request: PendingRead = { target: messageId, promise: Promise.resolve() };
     request.promise = (async () => {
-      while (true) {
-        await firstValueFrom(timer(1000).pipe(takeUntilDestroyed(this.destroyRef)), { defaultValue: 0 });
-        if (this.destroyRef.destroyed || operation.read !== request || !this.isAccessible(chatId)) return;
-        const target = request.messageId;
-        const version = operation.version;
-        const accessVersion = this.version;
-        const refreshing = !!operation.refresh;
-        request.sent = true;
-        let state = await firstValueFrom(
-          this.api.markAsRead({ chatId, messageId: target }).pipe(takeUntilDestroyed(this.destroyRef)),
+      do {
+        const target = request.target;
+        const cursor = acknowledged();
+        if (cursor != null && target <= cursor) return;
+        const result = await this.response(this.api.advanceRead({ ...scope, messageId: target })).catch(
+          (error: unknown) => {
+            if (valid()) this.reconcileUnknownRead(scope, error);
+            throw error;
+          },
         );
-        if (!this.isAccessible(chatId) || (this.accessVersions().get(chatId) ?? 0) > accessVersion) return;
-        this.changed(ChatChangeKind.Read, chatId, undefined, state.lastReadMessageId ?? target);
-        const lastRead = this.readStates().get(chatId)?.state.lastReadMessageId;
-        if (!lastRead || (state.lastReadMessageId && state.lastReadMessageId >= lastRead)) {
-          this.applyReadState(chatId, state);
-        }
-        if (operation.read !== request) return;
-        // Concurrent WebSocket/GET snapshots may straddle this read; reconcile without guessing a delta.
-        if (this.stateWatch.selected({ chatId })) this.stateWatch.refresh();
-        else if (refreshing || version !== operation.version) state = await this.refreshUnread(chatId);
-        request.sent = false;
-        if (operation.read !== request || request.messageId <= (state.lastReadMessageId ?? target)) return;
-      }
-    })().finally(() => {
-      if (operation.read === request) operation.read = undefined;
-      this.releaseReadOperation(chatId, operation);
-    });
-    operation.read = request;
+        if (!valid()) return;
+        this.unreadSync.advanced(scope, result);
+        if (this.readRequests.get(key) !== request) return;
+        const known = this.cachedScopeRead(chatId, threadId);
+        if (!known || known.dirty || !this.unreadSync.isFresh(scope)) await this.selectUnread(scope);
+        const through = this.lastReadMessageId(chatId, threadId);
+        const queued = request.queued;
+        if (queued == null || queued <= target || (through != null && queued <= through)) return;
+        request.target = queued;
+        request.queued = undefined;
+      } while (valid() && this.readRequests.get(key) === request);
+    })()
+      .catch((error: unknown) => {
+        if (!this.destroyRef.destroyed && uid === this.session.user()?.uid) throw error;
+      })
+      .finally(() => {
+        if (this.readRequests.get(key) === request) this.readRequests.delete(key);
+      });
+    this.readRequests.set(key, request);
     return request.promise;
   }
+
+  private reconcileUnknownRead(scope: ConversationRef, error: unknown) {
+    // Publication can fail after commit. An access/target error also invalidates the known scope.
+    if (
+      (error instanceof RpcTransportError && error.sent) ||
+      (error instanceof RpcError &&
+        (error.code === RpcErrorCode.Internal ||
+          error.code === RpcErrorCode.DispatcherInternal ||
+          error.code === RpcErrorCode.NotFound ||
+          error.code === RpcErrorCode.Forbidden))
+    ) {
+      const key = scope.threadId ?? scope.chatId;
+      const reads = scope.threadId == null ? this.readStates : this.threadReads;
+      const current = reads().get(key);
+      if (current && !current.dirty) reads.update((entries) => new Map(entries).set(key, { ...current, dirty: true }));
+      this.unreadSync.invalidate(scope);
+      // Don't repeat the write. A live connection can reconcile even an unselected scope.
+      void this.selectUnread(scope).catch(() => {});
+    }
+  }
   markUnread(chatId: SnowflakeID): Promise<void> {
-    const operation = this.readOperation(chatId);
-    const current = operation.rewind;
-    if (current) return current;
-    const reading = operation.read;
-    operation.read = undefined;
+    const pending = this.rewinds.get(chatId);
+    if (pending) return pending;
+    if (!this.unreadSync.available()) return Promise.reject(new RpcTransportError('disconnected'));
+    const scope = { chatId };
+    const uid = this.session.user()?.uid;
+    const version = this.version;
+    const valid = () => this.acceptsReadResponse(scope, uid, version) && this.readConnectionVersion <= version;
+    const reading = this.readRequests.get(chatId);
+    this.readRequests.delete(chatId);
     const action = (async () => {
-      // A sent read must settle first; a target still waiting for its timer can be discarded.
-      if (reading?.sent) await reading.promise.catch(() => undefined);
-      if (this.destroyRef.destroyed) return;
-      const version = operation.version;
-      const accessVersion = this.version;
-      const refreshing = !!operation.refresh;
-      const state = await firstValueFrom(this.api.markAsUnread({ chatId }).pipe(takeUntilDestroyed(this.destroyRef)));
-      if (!this.isAccessible(chatId) || (this.accessVersions().get(chatId) ?? 0) > accessVersion) return;
-      if (this.destroyRef.destroyed) return;
-      this.applyReadState(chatId, state);
-      this.changed(ChatChangeKind.Read, chatId);
-      if (this.stateWatch.selected({ chatId })) this.stateWatch.refresh();
-      else if (refreshing || version !== operation.version) await this.refreshUnread(chatId);
+      // A sent read must settle before rewinding; its queued higher target is discarded.
+      if (reading) await reading.promise.catch(() => undefined);
+      if (!valid()) return;
+      try {
+        await this.response(this.api.markAsUnread(scope));
+      } catch (error) {
+        if (valid()) this.reconcileUnknownRead(scope, error);
+        throw error;
+      }
+      if (!valid()) return;
+      // The response has no revision, so reconcile instead of overwriting ordered events.
+      const previous = this.lastReadMessageId(chatId);
+      this.unreadSync.invalidate(scope);
+      const state = await this.selectUnread(scope);
+      // An already-unread cursor produces no server event. Release any submitted
+      // higher watermark so the page can acknowledge it on the next visit.
+      if (valid() && state.unreadCount && state.lastReadMessageId === previous)
+        this.changes.next({ kind: ChatChangeKind.Read, chatId, rewound: true });
     })().finally(() => {
-      operation.rewind = undefined;
-      this.releaseReadOperation(chatId, operation);
+      if (this.rewinds.get(chatId) === action) this.rewinds.delete(chatId);
     });
-    operation.rewind = action;
+    this.rewinds.set(chatId, action);
     return action;
   }
-  private readOperation(chatId: SnowflakeID) {
-    let operation = this.readOperations.get(chatId);
-    if (!operation) {
-      operation = { version: 0 };
-      this.readOperations.set(chatId, operation);
-    }
-    return operation;
-  }
-  private releaseReadOperation(chatId: SnowflakeID, operation: ChatReadOperation) {
-    if (operation.refresh || operation.read || operation.rewind) return;
-    if (this.readOperations.get(chatId) === operation) this.readOperations.delete(chatId);
-  }
+
   setArchived(chatId: SnowflakeID, archived: boolean) {
     return this.changeChatState(
       chatId,
@@ -1763,7 +1791,7 @@ export class ChatStore {
     return {
       ...summary,
       archived: status?.archived ?? false,
-      ...this.threadReads().get(rootId)!.state,
+      ...(this.threadReads().get(rootId)?.state ?? { unreadCount: 0 }),
       peerLastReadMessageId: this.threadPeerReads().get(rootId),
     };
   }
@@ -1782,7 +1810,6 @@ export class ChatStore {
       );
     });
     const summaries = new Map(this.threadSummaries());
-    const reads = new Map(this.threadReads());
     for (const thread of threads) {
       const { archived, unreadCount, unreadMentions, unreadReactions, lastReadMessageId, ...summary } = thread;
       const rootId = summary.threadRootMessage.id;
@@ -1804,36 +1831,20 @@ export class ChatStore {
         const root = current && current.version > version ? current.value.threadRootMessage : threadRootMessage;
         summaries.set(rootId, { value: { ...summary, threadRootMessage: root, lastReply }, version: summaryVersion });
       }
-      const readVersion = this.threadSnapshotVersion(reads.get(rootId), version, rowActivity);
-      if (readVersion != null) {
-        const read: ThreadRead = {
-          state: {
-            lastReadMessageId,
-            unreadCount,
-            unreadMentions: unreadMentions ?? 0,
-            unreadReactions: unreadReactions ?? 0,
-          },
-          version: readVersion,
-          dirty: false,
-        };
-        reads.set(rootId, read);
-        if (rowActivity && readVersion === version) {
-          const { chatId, replyCount, lastReplyAt } = rowActivity;
-          this.threadRowActivity.set(read, { chatId, replyCount, lastReplyAt });
-        }
-      }
       if ((this.subscriptions().get(rootId)?.version ?? 0) <= subscriptionVersion)
         this.setSubscription(thread.chatId, rootId, { subscribed: true, archived }, subscriptionVersion);
     }
     this.threadSummaries.set(summaries);
-    this.threadReads.set(reads);
     this.threadPeerReads.update((reads) => {
       const next = new Map(reads);
       for (const thread of threads) {
         const rootId = thread.threadRootMessage.id;
         if (
-          Math.max(this.threadPeerReadVersions.get(rootId) ?? 0, this.receiptPrivacyVersions.get(thread.chatId) ?? 0) >
-          version
+          Math.max(
+            this.threadPeerReadVersions.get(rootId) ?? 0,
+            this.receiptPrivacyVersions.get(thread.chatId) ?? 0,
+            this.readConnectionVersion,
+          ) > version
         )
           continue;
         next.set(rootId, thread.peerLastReadMessageId);
@@ -1871,83 +1882,27 @@ export class ChatStore {
     return summary?.chatId === chatId && !!summary.lastReply && !summary.lastReply.isDeleted;
   }
 
-  threadUpdateNeedsRead(update: ThreadUpdatePayload) {
-    // A row already carries the read state for its activity. Only reuse it for a
-    // matching notification while that exact read state is still current.
-    const { threadRootId } = update;
-    const read = this.threadReads().get(threadRootId);
-    const version = ++this.version;
-    if (!read) return true;
-    const activity = this.threadRowActivity.get(read);
-    this.threadRowActivity.delete(read);
-    if (!read.dirty && activity && sameThreadActivity(activity, update)) return false;
-    const next = { ...read, dirty: true, version };
-    this.recordThreadActivity(read, next, update);
-    this.threadReads.update((reads) => new Map(reads).set(threadRootId, next));
-    return true;
-  }
-
-  invalidateThreadReads(rootIds?: readonly SnowflakeID[]) {
-    const version = ++this.version;
-    this.threadReads.update(
-      (reads) =>
-        new Map(
-          [...reads].map(([id, read]) =>
-            !rootIds || rootIds.includes(id) ? [id, { ...read, dirty: true, version }] : [id, read],
-          ),
-        ),
-    );
+  private invalidateThreadReads() {
+    this.threadReads.update((reads) => new Map([...reads].map(([id, read]) => [id, { ...read, dirty: true }])));
   }
 
   getThreadReadState(
     chatId: SnowflakeID,
     rootId: SnowflakeID,
-    { immediate = false, isNeeded }: { immediate?: boolean; isNeeded?: () => boolean } = {},
+    { isNeeded }: { isNeeded?: () => boolean } = {},
   ): Promise<ReadStateResponse> {
-    const pending = this.threadReadRefreshes.get(rootId);
-    if (pending) {
-      pending.consumers.add(isNeeded);
-      return pending.promise;
-    }
-    const scope = { chatId, threadId: rootId };
-    const readCache = () => {
-      const cached = this.threadReads().get(rootId);
-      return cached && (!cached.dirty || (!immediate && this.stateWatch.ready(scope))) ? cached.state : undefined;
-    };
-    const cached = readCache();
-    if (cached) return Promise.resolve(cached);
-    const uid = this.session.user()?.uid;
-    const consumers = new Set([isNeeded]);
-    const promise = (async () => {
-      let delay = !immediate;
-      while (true) {
-        if (delay) await this.response(timer(100));
-        delay = true;
-        this.requireReadScope(scope, uid);
-        const shared = this.threadRowReads.has(rootId) ? await this.readAfterListRow(scope, uid, readCache) : undefined;
-        const read = shared ?? readCache();
-        if (read) return read;
-        if (![...consumers].some((needsRead) => !needsRead || needsRead())) throw new EmptyError();
-        const version = this.version;
-        const state = await this.response(this.threadsApi.getReadState({ chatId, threadRootId: rootId }));
-        const current = this.threadReads().get(rootId);
-        if (current && current.version > version) {
-          if (!current.dirty) return current.state;
-          continue;
-        }
-        this.threadReads.update((states) =>
-          new Map(states).set(rootId, { state, version: ++this.version, dirty: false }),
-        );
-        return state;
-      }
-    })().finally(() => this.threadReadRefreshes.delete(rootId));
-    this.threadReadRefreshes.set(rootId, { promise, consumers });
-    return promise;
+    const cached = this.cachedScopeRead(chatId, rootId);
+    if (cached && !cached.dirty && this.unreadSync.isFresh({ chatId, threadId: rootId }))
+      return Promise.resolve(cached.state);
+    return isNeeded && !isNeeded() ? Promise.reject(new EmptyError()) : this.selectUnread({ chatId, threadId: rootId });
   }
 
   threadReadState(chatId: SnowflakeID, rootId: SnowflakeID) {
     const read = this.threadReads().get(rootId);
-    return this.threadSummaries().get(rootId)?.value.chatId === chatId && read && !read.dirty
+    return this.threadSummaries().get(rootId)?.value.chatId === chatId &&
+      read &&
+      !read.dirty &&
+      this.unreadSync.isFresh({ chatId, threadId: rootId })
       ? { lastReadMessageId: read.state.lastReadMessageId }
       : undefined;
   }
@@ -1984,15 +1939,19 @@ export class ChatStore {
     for (const [id, entry] of affected) this.setSubscription(entry.chatId, id, undefined);
   }
   loadSubscription(chatId: SnowflakeID, rootId: SnowflakeID): Promise<void> {
-    if (this.subscription(chatId, rootId) || this.destroyRef.destroyed) return Promise.resolve();
+    const scope = { chatId, threadId: rootId };
+    const uid = this.session.user()?.uid;
+    const accessVersion = this.version;
+    if (this.subscription(chatId, rootId) || !this.acceptsReadResponse(scope, uid, accessVersion))
+      return Promise.resolve();
     const pending = this.subscriptionRequests.get(rootId);
     if (pending) return pending;
     if (!this.subscriptions().has(rootId)) this.setSubscription(chatId, rootId, undefined);
     const request = (async () => {
-      while (!this.destroyRef.destroyed) {
+      while (true) {
         const version = ++this.subscriptionVersion;
         const status = await this.response(this.threadsApi.getSubscriptionStatus({ chatId, threadRootId: rootId }));
-        if (this.destroyRef.destroyed) return;
+        if (!this.acceptsReadResponse(scope, uid, accessVersion)) return;
         if (this.subscriptions().get(rootId)!.version <= version) {
           this.setSubscription(chatId, rootId, status, version);
           return;
@@ -2001,9 +1960,11 @@ export class ChatStore {
       }
     })()
       .catch((error: unknown) => {
-        if (!this.destroyRef.destroyed) throw error;
+        if (this.acceptsReadResponse(scope, uid, accessVersion)) throw error;
       })
-      .finally(() => this.subscriptionRequests.delete(rootId));
+      .finally(() => {
+        if (this.subscriptionRequests.get(rootId) === request) this.subscriptionRequests.delete(rootId);
+      });
     this.subscriptionRequests.set(rootId, request);
     return request;
   }
@@ -2013,19 +1974,26 @@ export class ChatStore {
     change: Partial<ThreadSubscriptionStatusResponse>,
     request: Observable<unknown>,
   ) {
+    const scope = { chatId, threadId: rootId };
+    const uid = this.session.user()?.uid;
+    const accessVersion = this.version;
     const previous = this.cachedSubscription(chatId, rootId);
     if (previous) this.setSubscription(chatId, rootId, { ...previous, ...change });
     const version = this.subscriptions().get(rootId)?.version;
     try {
       await this.response(request);
-      if (this.destroyRef.destroyed) return;
+      if (!this.acceptsReadResponse(scope, uid, accessVersion)) return;
       this.changed(ChatChangeKind.Membership, chatId, rootId);
       if (!previous) {
         this.setSubscription(chatId, rootId, undefined);
         await this.loadSubscription(chatId, rootId);
       }
     } catch (error) {
-      if (!this.destroyRef.destroyed && previous && this.subscriptions().get(rootId)?.version === version)
+      if (
+        previous &&
+        this.acceptsReadResponse(scope, uid, accessVersion) &&
+        this.subscriptions().get(rootId)?.version === version
+      )
         this.setSubscription(chatId, rootId, previous);
       throw error;
     }
@@ -2057,51 +2025,7 @@ export class ChatStore {
     );
   }
   markThreadRead(chatId: SnowflakeID, rootId: SnowflakeID, messageId: SnowflakeID): Promise<void> {
-    if (this.destroyRef.destroyed) return Promise.resolve();
-    const current = this.readRequests.get(rootId);
-    if (current) {
-      if (messageId > current.messageId) current.messageId = messageId;
-      return current.promise;
-    }
-    const previous = this.threadReads().get(rootId)?.state.lastReadMessageId;
-    if (previous && messageId <= previous) return Promise.resolve();
-    const request = { messageId, promise: Promise.resolve() };
-    request.promise = (async () => {
-      while (!this.destroyRef.destroyed) {
-        await this.response(timer(1000));
-        if (this.destroyRef.destroyed || !this.isAccessible(chatId, rootId)) return;
-        const target = request.messageId;
-        const version = this.snapshot();
-        let state = await this.response(
-          this.threadsApi.markAsRead({ chatId, threadRootId: rootId, messageId: target }),
-        );
-        if (
-          !this.isAccessible(chatId, rootId) ||
-          Math.max(this.accessVersions().get(chatId) ?? 0, this.accessVersions().get(rootId) ?? 0) > version
-        )
-          return;
-        const current = this.threadReads().get(rootId);
-        if (!this.stateWatch.selected({ chatId, threadId: rootId }) && current && current.version > version) {
-          state =
-            !current.dirty && (current.state.lastReadMessageId ?? rootId) >= (state.lastReadMessageId ?? rootId)
-              ? current.state
-              : await this.getThreadReadState(chatId, rootId);
-        }
-        if (this.destroyRef.destroyed) return;
-        this.changed(ChatChangeKind.Read, chatId, rootId, state.lastReadMessageId ?? target);
-        this.threadReads.update((states) =>
-          new Map(states).set(rootId, { state, version: ++this.version, dirty: false }),
-        );
-        if (this.stateWatch.selected({ chatId, threadId: rootId })) this.stateWatch.refresh();
-        if (request.messageId <= (state.lastReadMessageId ?? target)) return;
-      }
-    })()
-      .catch((error: unknown) => {
-        if (!this.destroyRef.destroyed) throw error;
-      })
-      .finally(() => this.readRequests.delete(rootId));
-    this.readRequests.set(rootId, request);
-    return request.promise;
+    return this.markConversationRead({ chatId, threadId: rootId }, messageId);
   }
   private response<T>(source: Observable<T>) {
     return firstValueFrom(source.pipe(takeUntilDestroyed(this.destroyRef)));

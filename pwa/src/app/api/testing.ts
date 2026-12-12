@@ -6,7 +6,9 @@ import {
   GroupKind,
   MessageType,
   ServerWsMessageType,
+  UnreadCategory,
   type ServerWsMessage,
+  type UnreadState,
 } from '../../generated/models';
 import { isMessageChange, type MessageChange, type PinChange } from '../messages/message-change';
 import { decodeId, encodeId } from './snowflake-id';
@@ -59,19 +61,42 @@ export const wireMessage = {
   chatId: decodeId(testMessage.chatId),
 };
 
+/** Wire unread fixtures use decimal IDs just like real selective responses. */
+export function wireUnreadState(
+  scope: { chatId: string; threadId?: string },
+  patch: Partial<Omit<UnreadState, 'chatId' | 'threadId' | 'lastReadMessageId'>> & {
+    lastReadMessageId?: string | null;
+  } = {},
+) {
+  return {
+    ...scope,
+    category: scope.threadId == null ? UnreadCategory.group : UnreadCategory.thread,
+    archived: false,
+    muted: false,
+    unreadMessageCount: 0,
+    lastReadMessageId: null,
+    reactionsReadAt: null,
+    hasUnreadMention: false,
+    hasUnreadReaction: false,
+    ...(scope.threadId == null ? {} : { subscribed: true }),
+    ...patch,
+  };
+}
+
 export function mockRealtime({
   messages$ = new Subject<MessageResponse>(),
   events$ = new Subject<ServerWsMessage>(),
   resync$ = new Subject<void>() as Observable<ResyncReason | void>,
   connected = signal(true),
+  unreadSync = signal(true),
 } = {}) {
   return {
     connected,
+    unreadSync,
     state: computed(() => (connected() ? RpcConnectionState.Authenticated : RpcConnectionState.Reconnecting)),
     browserOnline: signal(true),
     checkingConnection: signal(false),
     failure: signal<RpcConnectionFailure | undefined>(undefined),
-    watchConversationStates: () => {},
     events$: merge(
       events$,
       messages$.pipe(map((payload): ServerWsMessage => ({ type: ServerWsMessageType.message, payload }))),
@@ -91,6 +116,5 @@ export function mockRealtime({
     redactKnownRecalls: (message: MessageResponse) => message,
     redactKnownRecallPreview: (preview: MessagePreview | undefined) => preview,
     watchPresence: () => {},
-    watchConversationUnread: () => {},
   };
 }

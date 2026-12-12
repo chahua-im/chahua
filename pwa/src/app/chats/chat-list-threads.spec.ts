@@ -11,12 +11,13 @@ import {
   FriendRequestStatus,
   NotificationType,
   ServerWsMessageType,
+  UnreadCategory,
 } from '../../generated/models';
 import { Connection, ResyncReason } from '../api/connection';
 import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
 import { decodeId, encodeId } from '../api/snowflake-id';
-import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage } from '../api/testing';
+import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage, wireUnreadState } from '../api/testing';
 import { SessionStore } from '../session/session-store';
 import { ChatListError, ChatListStore, FriendRequestAction } from './chat-list-store';
 import { ChatStore } from './chat-store';
@@ -80,11 +81,15 @@ describe('ChatListStore threads and friend requests', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRpcTesting(),
-        { provide: Connection, useValue: mockRealtime({ messages$: messages, events$: events, resync$: resync }) },
+        {
+          provide: Connection,
+          useValue: mockRealtime({ messages$: messages, events$: events, resync$: resync }),
+        },
       ],
     });
     peer = TestBed.inject(RpcTestPeer);
     peer.authenticate();
+    TestBed.inject(SessionStore).user.set(testUser);
     scope = createEnvironmentInjector([ChatListStore, ChatStore], TestBed.inject(EnvironmentInjector));
     disposed = false;
     inbox = scope.get(ChatListStore);
@@ -106,10 +111,28 @@ describe('ChatListStore threads and friend requests', () => {
     }
   });
 
-  async function flushReads() {
-    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(100);
-    else await new Promise((resolve) => setTimeout(resolve, 110));
+  const topic = { chatId: wireChat.id, threadId: '100' };
+  const readRequestFor = (threadId = '100') =>
+    peer.expect('chats.getUnreadStates', { conversations: [{ ...topic, threadId }] });
+  const advance = (messageId: string) => peer.expect('chats.advanceRead', { ...topic, messageId });
+
+  async function readTopic(
+    unreadMessageCount = 2,
+    lastReadMessageId: string | null = null,
+    threadId = '100',
+    personalRevision = '1',
+  ) {
     await settle();
+    readRequestFor(threadId).flush({
+      personalRevision,
+      sharedRevision: '1',
+      states: [wireUnreadState({ ...topic, threadId }, { unreadMessageCount, lastReadMessageId })],
+    });
+    await settle();
+  }
+
+  function invalidateTopic() {
+    scope.get(ChatStore).unreadSync.invalidate({ chatId: testChat.id, threadId: rootId });
   }
 
   async function settle() {
@@ -138,14 +161,14 @@ describe('ChatListStore threads and friend requests', () => {
     await settle();
   }
 
-  async function startThreads(row: object = wireThread) {
+  async function startThreads(row: object = wireThread, count = 2) {
     await showThreads();
     peer.expect('threads.list', listThreadsParams()).flush(structuredClone({ threads: [row], nextCursor: 'older' }));
-    await settle();
+    await readTopic(count);
   }
 
   it.each(['early success', 'in-flight success', 'newer update', 'failed'])(
-    'shares the recalled thread row with its unread refresh (%s)',
+    'reconciles a recalled thread once, independently of preview timing (%s)',
     async (result) => {
       vi.useFakeTimers();
       const previous = { ...wireMessage, id: '101', createdAt: '2026-09-05T11:00:00Z', mentions: [] };
@@ -175,10 +198,7 @@ describe('ChatListStore threads and friend requests', () => {
           type: ServerWsMessageType.messageUpdated,
           payload: { ...testMessage, id: rootId, message: '更新后的话题根', threadInfo: { replyCount: 1 } },
         });
-      if (result !== 'early success') {
-        await flushReads();
-        peer.expectNone('threads.getReadState');
-      }
+      if (result !== 'early success') await readTopic(1);
       if (result === 'failed') {
         row.error(RpcErrorCode.Unavailable);
       } else {
@@ -189,17 +209,17 @@ describe('ChatListStore threads and friend requests', () => {
         });
       }
       await settle();
-      if (result === 'failed' || newer) peer.expect('threads.getReadState', threadParams()).flush({ unreadCount: 1 });
-      await flushReads();
+      if (result === 'early success') await readTopic(1);
+      await settle();
       expect(threads.items()[0].unreadCount).toBe(1);
       if (result !== 'failed') expect(threads.items()[0].lastReply?.id).toBe(encodeId(newer ? latest.id : previous.id));
       if (result === 'in-flight success') expect(threads.items()[0].threadRootMessage.message).toBe('更新后的话题根');
-      peer.expectNone('threads.getReadState');
+      peer.expectNone('chats.getUnreadStates');
     },
   );
 
   it.each([true, false])(
-    'reuses read state only for a late thread update covered by the recalled row (matches: %s)',
+    'keeps calibrated unread state independent of late reply metadata (matches: %s)',
     async (matches) => {
       vi.useFakeTimers();
       await startThreads();
@@ -211,7 +231,7 @@ describe('ChatListStore threads and friend requests', () => {
       peer.expect('threads.list', listThreadsParams(false, undefined, '100')).flush({
         threads: [{ ...wireThread, replyCount: 1, unreadCount: 1 }],
       });
-      await settle();
+      await readTopic(1);
       expect(threads.items()[0].unreadCount).toBe(1);
 
       events.next({
@@ -223,13 +243,10 @@ describe('ChatListStore threads and friend requests', () => {
           lastReplyAt: testMessage.createdAt,
         },
       });
-      await flushReads();
-      if (!matches) {
-        peer.expect('threads.getReadState', threadParams()).flush({ unreadCount: 2 });
-        await settle();
-      }
-      expect(threads.items()[0].unreadCount).toBe(matches ? 1 : 2);
-      peer.expectNone('threads.getReadState');
+      await settle();
+      expect(threads.items()[0].replyCount).toBe(matches ? 1 : 2);
+      expect(threads.items()[0].unreadCount).toBe(1);
+      peer.expectNone('chats.getUnreadStates');
     },
   );
 
@@ -253,7 +270,7 @@ describe('ChatListStore threads and friend requests', () => {
       });
       await settle();
       peer.expect('threads.list', listThreadsParams(false, undefined, '100')).flush({ threads: [current] });
-      await settle();
+      await readTopic(1);
 
       const zero = {
         type: ServerWsMessageType.threadUpdate,
@@ -263,19 +280,22 @@ describe('ChatListStore threads and friend requests', () => {
       await settle();
       const row = peer.expect('threads.list', listThreadsParams(false, undefined, '100'));
       expect(threads.items()[0].lastReply?.id).toBe(encodeId(latest.id));
+      const stale = readRequestFor();
       events.next(zero);
+      stale.flush({ sharedRevision: '1', personalRevision: '1', states: [wireUnreadState(topic)] });
+      await readTopic(survives ? 1 : 0);
       row.flush({ threads: survives ? [current] : [] });
-      await flushReads();
+      await settle();
 
       expect(threads.items().map((item) => item.lastReply?.id)).toEqual(survives ? [encodeId(latest.id)] : []);
       peer.expectNone('threads.list');
-      peer.expectNone('threads.getReadState');
+      peer.expectNone('chats.getUnreadStates');
     },
   );
 
   it('keeps a new live reply visible when a full thread refresh omits its row', async () => {
     vi.useFakeTimers();
-    await startThreads({ ...wireThread, lastReply: { ...wireMessage, id: '101', mentions: [] }, replyCount: 1 });
+    await startThreads({ ...wireThread, lastReply: { ...wireMessage, id: '101', mentions: [] }, replyCount: 1 }, 0);
     const refresh = threads.refresh();
     await settle();
     const page = peer.expect('threads.list', listThreadsParams());
@@ -300,15 +320,15 @@ describe('ChatListStore threads and friend requests', () => {
         },
       ],
     });
-    await flushReads();
+    await settle();
     expect(threads.items()[0]).toMatchObject({ lastReply: { id: latest.id }, unreadCount: 1 });
     peer.expectNone('threads.list');
-    peer.expectNone('threads.getReadState');
+    peer.expectNone('chats.getUnreadStates');
   });
 
   it('keeps a new live reply visible when an earlier thread row returns empty', async () => {
     vi.useFakeTimers();
-    await startThreads({ ...wireThread, lastReply: { ...wireMessage, id: '101', mentions: [] }, replyCount: 1 });
+    await startThreads({ ...wireThread, lastReply: { ...wireMessage, id: '101', mentions: [] }, replyCount: 1 }, 0);
     events.next({
       type: ServerWsMessageType.threadUpdate,
       payload: { chatId: testChat.id, threadRootId: rootId, replyCount: 0, lastReplyAt: testMessage.createdAt },
@@ -316,6 +336,7 @@ describe('ChatListStore threads and friend requests', () => {
     await settle();
     const params = listThreadsParams(false, undefined, '100');
     const row = peer.expect('threads.list', params);
+    await readTopic(0);
     const latest = {
       ...testMessage,
       id: encodeId('103'),
@@ -341,60 +362,49 @@ describe('ChatListStore threads and friend requests', () => {
         },
       ],
     });
-    await flushReads();
+    await settle();
     expect(threads.items()[0]).toMatchObject({ lastReply: { id: latest.id }, unreadCount: 1 });
     peer.expectNone('threads.list');
-    peer.expectNone('threads.getReadState');
+    peer.expectNone('chats.getUnreadStates');
   });
 
   it.each([true, false])(
-    'recovers thread unread errors from accepted WS state (RPC fails first: %s)',
+    'keeps the latest authoritative state across a failed read (failure first: %s)',
     async (failsFirst) => {
-      TestBed.inject(SessionStore).user.set(testUser);
-      const watch = vi.spyOn(TestBed.inject(Connection), 'watchConversationStates');
       await startThreads();
-      updatedThread();
-      await flushReads();
-      const unread = peer.expect('threads.getReadState', threadParams());
+      invalidateTopic();
+      await settle();
+      const unread = readRequestFor();
       if (failsFirst) {
         unread.error(RpcErrorCode.Unavailable);
         await settle();
         expect(threads.error()).toBe(ChatListError.Unread);
+        expect(threads.items()[0].unreadCount).toBe(2);
       }
-      const payload = {
-        requestId: watch.mock.calls.at(-1)![0],
-        full: true,
-        states: [
-          {
-            chatId: testChat.id,
-            threadId: rootId,
-            accessible: true,
-            unreadCount: 1,
-            unreadMentions: 0,
-            unreadReactions: 0,
-          },
-        ],
-      };
       events.next({
-        type: ServerWsMessageType.conversationStates,
-        payload: { ...payload, requestId: payload.requestId - 1 },
+        type: ServerWsMessageType.conversationReadStateChanged,
+        payload: {
+          change: {
+            kind: 'markedUnread',
+            personalRevision: '2',
+            state: {
+              ...wireUnreadState(topic, { unreadMessageCount: 1 }),
+              chatId: testChat.id,
+              threadId: rootId,
+              category: UnreadCategory.thread,
+              lastReadMessageId: null,
+            },
+          },
+        },
       });
       await settle();
-      const metadata = scope.get(ChatStore);
-      expect(metadata.threadReadState(testChat.id, rootId)).toBeUndefined();
-      if (failsFirst) expect(threads.error()).toBe(ChatListError.Unread);
-
-      events.next({ type: ServerWsMessageType.conversationStates, payload });
-      await settle();
-      expect(metadata.unreadCount(testChat.id, rootId)).toBe(1);
+      expect(threads.items()[0].unreadCount).toBe(1);
       expect(threads.error()).toBeUndefined();
       if (!failsFirst) {
         unread.error(RpcErrorCode.Unavailable);
         await settle();
         expect(threads.error()).toBeUndefined();
       }
-      metadata.invalidateThreadReads([rootId]);
-      expect(threads.error()).toBeUndefined();
     },
   );
 
@@ -426,10 +436,10 @@ describe('ChatListStore threads and friend requests', () => {
       await startThreads();
       const paging = threads.loadMore();
       await settle();
-      updatedThread();
-      await flushReads();
+      invalidateTopic();
+      await settle();
       const pageRequest = peer.expect('threads.list', listThreadsParams(false, 'older'));
-      const readRequest = peer.expect('threads.getReadState', threadParams());
+      const readRequest = readRequestFor();
       for (const request of unreadFirst ? [readRequest, pageRequest] : [pageRequest, readRequest]) {
         request.error(RpcErrorCode.Unavailable);
         await settle();
@@ -443,9 +453,8 @@ describe('ChatListStore threads and friend requests', () => {
       await retry;
       expect(threads.listError()).toBeUndefined();
       expect(threads.error()).toBe(ChatListError.Unread);
-      await flushReads();
-      peer.expect('threads.getReadState', threadParams()).flush({ unreadCount: 3 });
-      await settle();
+      await threads.retry();
+      await readTopic(3);
       expect(threads.error()).toBeUndefined();
       const more = threads.loadMore();
       await settle();
@@ -488,8 +497,9 @@ describe('ChatListStore threads and friend requests', () => {
     expect(threads.items()).toEqual(before);
     resync.next(ResyncReason.Connected);
     await settle();
+    peer.expect('users.getNotificationSettings').flush(testUser);
     peer.expect('threads.list', listThreadsParams()).flush({ threads: [wireThread] });
-    await settle();
+    await readTopic();
   });
 
   it('still calibrates request history on a healthy foreground', async () => {
@@ -534,6 +544,7 @@ describe('ChatListStore threads and friend requests', () => {
     await hideLists();
     receivedRequest();
     resync.next();
+    peer.expect('users.getNotificationSettings').flush(testUser);
     await settle();
     peer.verify();
     await showRequests(true);
@@ -608,13 +619,14 @@ describe('ChatListStore threads and friend requests', () => {
     updatedThread();
     membershipChanged();
     resync.next();
+    peer.expect('users.getNotificationSettings').flush(testUser);
     await settle();
     peer.verify();
     await showThreads();
     peer
       .expect('threads.list', listThreadsParams())
       .flush(structuredClone({ threads: [{ ...wireThread, replyCount: 3 }] }));
-    await settle();
+    await readTopic();
     expect(threads.items()[0].replyCount).toBe(3);
     await showThreads(true);
     peer.expect('threads.list', listThreadsParams(true)).flush({ threads: [] });
@@ -628,7 +640,7 @@ describe('ChatListStore threads and friend requests', () => {
     expect(inbox['chatInfo'].threadReadState(testChat.id, rootId)).toEqual({ lastReadMessageId: undefined });
     expect(inbox['chatInfo'].threadReadState(testChat.id, encodeId('200'))).toBeUndefined();
     await hideLists();
-    updatedThread();
+    invalidateTopic();
     expect(inbox['chatInfo'].threadReadState(testChat.id, rootId)).toBeUndefined();
     peer.verify();
   });
@@ -645,7 +657,7 @@ describe('ChatListStore threads and friend requests', () => {
     peer
       .expect('threads.list', listThreadsParams())
       .flush(structuredClone({ threads: [{ ...wireThread, replyCount: 3 }] }));
-    await settle();
+    await readTopic(3);
     expect(threads.items()[0].replyCount).toBe(3);
     expect(threads.loading()).toBe(false);
   });
@@ -676,6 +688,7 @@ describe('ChatListStore threads and friend requests', () => {
     await settle();
     const old = peer.expect('threads.list', listThreadsParams(false, 'older'));
     updatedThread();
+    messages.next({ ...testMessage, replyRootId: rootId });
     old.flush(
       structuredClone({
         threads: [{ ...wireThread, threadRootMessage: { ...wireThread.threadRootMessage, id: '99' } }],
@@ -683,11 +696,7 @@ describe('ChatListStore threads and friend requests', () => {
       }),
     );
     await loading;
-    await flushReads();
-    peer
-      .expect('threads.getReadState', threadParams())
-      .flush({ unreadCount: 3, unreadMentions: 1, unreadReactions: 0 });
-    await settle();
+    await readTopic(1, null, '99');
     peer.expectNone('threads.list');
     expect(threads.items().map((item) => item.threadRootMessage.id)).toEqual([rootId, encodeId('99')]);
     expect(threads.items()[0].replyCount).toBe(3);
@@ -716,27 +725,20 @@ describe('ChatListStore threads and friend requests', () => {
     peer.verify();
   });
 
-  it('coalesces replies into one targeted read and defers hidden rows until activation', async () => {
+  it('counts a duplicate reply once and maintains hidden rows without refetching', async () => {
     await startThreads();
     const reply = { ...testMessage, replyRootId: rootId };
     TestBed.inject(Connection).accept(reply);
     messages.next(reply);
-    await flushReads();
-    peer
-      .expect('threads.getReadState', threadParams())
-      .flush({ unreadCount: 3, unreadMentions: 1, unreadReactions: 0 });
     await settle();
+    expect(threads.items()[0].unreadCount).toBe(3);
     peer.expectNone('threads.list');
     await hideLists();
     messages.next({ ...reply, id: encodeId('9007199254741004') });
-    await flushReads();
+    await settle();
     peer.verify();
     await showThreads();
-    await flushReads();
-    peer
-      .expect('threads.getReadState', threadParams())
-      .flush({ unreadCount: 4, unreadMentions: 1, unreadReactions: 0 });
-    await settle();
+    expect(threads.items()[0].unreadCount).toBe(4);
     peer.expectNone('threads.list');
   });
 
@@ -760,11 +762,7 @@ describe('ChatListStore threads and friend requests', () => {
   });
 
   it('withdraws the latest reply immediately while keeping unread counts authoritative', async () => {
-    await showThreads();
-    peer
-      .expect('threads.list', listThreadsParams())
-      .flush(structuredClone({ threads: [{ ...wireThread, lastReply: wireMessage }] }));
-    await settle();
+    await startThreads({ ...wireThread, lastReply: wireMessage });
     events.next({
       type: ServerWsMessageType.messageDeleted,
       payload: { ...testMessage, replyRootId: rootId, isDeleted: true, message: undefined, attachments: [] },
@@ -776,7 +774,7 @@ describe('ChatListStore threads and friend requests', () => {
         threads: [{ ...wireThread, lastReply: { ...wireMessage, isDeleted: true }, unreadCount: 1 }],
       }),
     );
-    await settle();
+    await readTopic(1);
     expect(threads.items()[0]).toMatchObject({ lastReply: { isDeleted: true }, unreadCount: 1 });
   });
 
@@ -784,7 +782,7 @@ describe('ChatListStore threads and friend requests', () => {
     await showThreads();
     const original = { ...wireThread, lastReply: wireMessage };
     peer.expect('threads.list', listThreadsParams()).flush(structuredClone({ threads: [original] }));
-    await settle();
+    await readTopic();
     await showThreads(true);
     peer
       .expect('threads.list', listThreadsParams(true))
@@ -792,7 +790,7 @@ describe('ChatListStore threads and friend requests', () => {
     await settle();
     const change = {
       type: ServerWsMessageType.messagesBulkDeleted as const,
-      payload: { chatId: testChat.id, messageIds: [rootId, testMessage.id] },
+      payload: { chatId: testChat.id, messageIds: [rootId, testMessage.id], threadRootIds: [rootId] },
     };
     const updates = TestBed.inject(Connection);
     updates.acceptChange(change);
@@ -816,7 +814,7 @@ describe('ChatListStore threads and friend requests', () => {
         ],
       }),
     );
-    await settle();
+    await readTopic(0);
     expect(threads.items()[0].unreadCount).toBe(0);
     await showThreads();
     peer.expect('threads.list', listThreadsParams(false, undefined, decodeId(rootId))).flush({ threads: [] });
@@ -901,6 +899,7 @@ describe('ChatListStore threads and friend requests', () => {
     const refresh = inbox['chatInfo'].loadSubscription(testChat.id, rootId);
     const stale = peer.expect('threads.getSubscriptionStatus', threadParams());
     resync.next();
+    peer.expect('users.getNotificationSettings').flush(testUser);
     stale.flush({ subscribed: true, archived: false });
     await settle();
     peer.expect('threads.getSubscriptionStatus', threadParams()).flush({ subscribed: false, archived: true });
@@ -959,18 +958,18 @@ describe('ChatListStore threads and friend requests', () => {
     peer.expectNone('threads.list');
   });
 
-  it('coalesces topic reads and preserves their result over an older list response', async () => {
+  it('preserves serialized topic reads over an older list response', async () => {
     await startThreads();
-    vi.useFakeTimers();
-    const reading = inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('101'));
-    expect(inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('102'))).toBe(reading);
     void threads.refresh();
     await settle();
     const stale = peer.expect('threads.list', listThreadsParams());
-    await vi.advanceTimersByTimeAsync(1000);
-    peer
-      .expect('threads.markAsRead', threadParams({ messageId: '102' }))
-      .flush({ lastReadMessageId: '102', unreadCount: 0 });
+    const reading = inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('101'));
+    const first = advance('101');
+    expect(inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('102'))).toBe(reading);
+    peer.expectNone('chats.advanceRead');
+    first.flush({ lastReadMessageId: '101', caughtUp: false, personalRevision: '2' });
+    await readTopic(1, '101', '100', '2');
+    advance('102').flush({ lastReadMessageId: '102', caughtUp: true, personalRevision: '3' });
     await settle();
     expect(threads.items()[0].unreadCount).toBe(0);
     stale.flush(structuredClone({ threads: [wireThread] }));
@@ -978,23 +977,18 @@ describe('ChatListStore threads and friend requests', () => {
 
     await reading;
     expect(threads.items()[0].lastReadMessageId).toBe(encodeId('102'));
-    peer.expectNone('threads.markAsRead');
+    peer.expectNone('chats.advanceRead');
   });
 
   it('reconciles a late read response after a newer reply was already listed', async () => {
     await startThreads();
     vi.useFakeTimers();
     const reading = inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('102'));
-    await vi.advanceTimersByTimeAsync(1000);
-    const delayed = peer.expect('threads.markAsRead', threadParams({ messageId: '102' }));
+    const delayed = advance('102');
     updatedThread();
+    messages.next({ ...testMessage, id: encodeId('103'), replyRootId: rootId });
     await settle();
-    await flushReads();
-    peer
-      .expect('threads.getReadState', threadParams())
-      .flush({ lastReadMessageId: '102', unreadCount: 1, unreadMentions: 0, unreadReactions: 0 });
-    await settle();
-    delayed.flush({ lastReadMessageId: '102', unreadCount: 0 });
+    delayed.flush({ lastReadMessageId: '102', caughtUp: true, personalRevision: '2' });
     await settle();
 
     await reading;
@@ -1006,30 +1000,27 @@ describe('ChatListStore threads and friend requests', () => {
     const list = peer.expect('threads.list', listThreadsParams());
     const subscription = inbox['chatInfo'].loadSubscription(testChat.id, rootId);
     const status = peer.expect('threads.getSubscriptionStatus', threadParams());
-    vi.useFakeTimers();
     const reading = inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('102'));
+    const mark = advance('102');
     destroy();
     list.flush({ threads: [wireThread] });
     status.flush({ subscribed: false, archived: false });
+    mark.flush({ lastReadMessageId: '102', caughtUp: true, personalRevision: '2' });
     updatedThread();
     resync.next();
-    await vi.advanceTimersByTimeAsync(2000);
     await Promise.all([reading, subscription]);
     peer.verify();
     expect(refreshCounts).not.toHaveBeenCalled();
   });
 
   it('ignores a late read without sending its queued higher watermark after destruction', async () => {
-    vi.useFakeTimers();
     const reading = inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('101'));
-    await vi.advanceTimersByTimeAsync(1000);
-    const read = peer.expect('threads.markAsRead', threadParams({ messageId: '101' }));
+    const read = advance('101');
     inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('102'));
     destroy();
-    read.flush({ lastReadMessageId: '101', unreadCount: 0 });
-    await vi.advanceTimersByTimeAsync(2000);
+    read.flush({ lastReadMessageId: '101', caughtUp: true, personalRevision: '2' });
     await reading;
-    peer.verify();
+    peer.expectNone('chats.advanceRead');
   });
 
   it('shares request activation and ignores a late reply after the last consumer leaves', async () => {
@@ -1089,19 +1080,19 @@ describe('ChatListStore threads and friend requests', () => {
     peer
       .expect('threads.list', listThreadsParams())
       .flush(structuredClone({ threads: [{ ...wireThread, lastReadMessageId: '101' }] }));
-    await settle();
+    await readTopic(2, '101');
     await showThreads(true);
     peer.expect('threads.list', listThreadsParams(true)).flush(
       structuredClone({
         threads: [{ ...wireThread, archived: true, threadRootMessage: { ...wireThread.threadRootMessage, id: '200' } }],
       }),
     );
-    await settle();
+    await readTopic(0, null, '200');
     expect(inbox['chatInfo'].threadReadState(testChat.id, rootId)).toEqual({ lastReadMessageId: encodeId('101') });
     expect(inbox['chatInfo'].threadReadState(testChat.id, encodeId('200'))).toEqual({ lastReadMessageId: undefined });
     expect(inbox['chatInfo'].threadReadState(encodeId('999'), rootId)).toBeUndefined();
     await hideLists();
-    updatedThread();
+    invalidateTopic();
     expect(inbox['chatInfo'].threadReadState(testChat.id, rootId)).toBeUndefined();
     expect(inbox['chatInfo'].threadReadState(testChat.id, encodeId('200'))).toEqual({ lastReadMessageId: undefined });
     peer.verify();
@@ -1111,12 +1102,8 @@ describe('ChatListStore threads and friend requests', () => {
     await startThreads();
     await showThreads(true);
     const old = peer.expect('threads.list', listThreadsParams(true));
-    vi.useFakeTimers();
     const reading = inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('102'));
-    await vi.advanceTimersByTimeAsync(1000);
-    peer
-      .expect('threads.markAsRead', threadParams({ messageId: '102' }))
-      .flush({ lastReadMessageId: '102', unreadCount: 0 });
+    advance('102').flush({ lastReadMessageId: '102', caughtUp: true, personalRevision: '3' });
     await settle();
     old.flush(structuredClone({ threads: [{ ...wireThread, archived: true }] }));
     await settle();
@@ -1132,6 +1119,34 @@ describe('ChatListStore threads and friend requests', () => {
     expect(cached.unreadCount).toBe(0);
     peer.expectNone('threads.list');
   });
+  it('calibrates a negotiated thread once for overlapping notifications without rereading its row', async () => {
+    await startThreads();
+    updatedThread();
+    for (let i = 0; i < 2; i++)
+      events.next({
+        type: ServerWsMessageType.notification,
+        payload: {
+          chatId: testChat.id,
+          threadRootId: rootId,
+          messageId: testMessage.id,
+          actorUid: 2,
+          notificationType: NotificationType.reaction,
+        },
+      });
+    await settle();
+    const read = readRequestFor();
+    expect(threads.items()[0]).toMatchObject({ replyCount: 3, unreadCount: 2, unreadReactions: 0 });
+    read.flush({
+      personalRevision: '1',
+      sharedRevision: '2',
+      states: [wireUnreadState(topic, { unreadMessageCount: 3, hasUnreadReaction: true })],
+    });
+    await settle();
+    expect(threads.items()[0]).toMatchObject({ replyCount: 3, unreadCount: 3, unreadReactions: 1 });
+    peer.expectNone('chats.getUnreadStates');
+    peer.expectNone('threads.list');
+  });
+
   it('refreshes a mention on a deep loaded row without reading any list pages', async () => {
     await startThreads();
     const older = { ...wireThread, threadRootMessage: { ...wireThread.threadRootMessage, id: '99' } };
@@ -1139,6 +1154,7 @@ describe('ChatListStore threads and friend requests', () => {
     await settle();
     peer.expect('threads.list', listThreadsParams(false, 'older')).flush({ threads: [older], nextCursor: 'tail' });
     await paging;
+    await readTopic(2, null, '99');
     for (let i = 0; i < 3; i++)
       events.next({
         type: ServerWsMessageType.notification,
@@ -1150,10 +1166,12 @@ describe('ChatListStore threads and friend requests', () => {
           notificationType: NotificationType.mention,
         },
       });
-    await flushReads();
-    peer
-      .expect('threads.getReadState', threadParams({ threadRootId: '99' }))
-      .flush({ unreadCount: 3, unreadMentions: 1, unreadReactions: 0 });
+    await settle();
+    readRequestFor('99').flush({
+      personalRevision: '1',
+      sharedRevision: '2',
+      states: [wireUnreadState({ ...topic, threadId: '99' }, { unreadMessageCount: 3, hasUnreadMention: true })],
+    });
     await settle();
     expect(threads.items()).toHaveLength(2);
     expect(threads.items()[1].unreadMentions).toBe(1);
@@ -1172,8 +1190,9 @@ describe('ChatListStore threads and friend requests', () => {
       }),
     );
     await paging;
+    await readTopic(1, null, '99');
     messages.next({ ...testMessage, id: encodeId('203'), replyRootId: encodeId('200') });
-    await flushReads();
+    await settle();
     peer.expectNone('threads.list');
     events.next({
       type: ServerWsMessageType.threadUpdate,
@@ -1184,14 +1203,13 @@ describe('ChatListStore threads and friend requests', () => {
         lastReplyAt: testMessage.createdAt,
       },
     });
-    await flushReads();
-    peer.expect('threads.list', listThreadsParams()).flush(
+    (await peer.expectAsync('threads.list', listThreadsParams())).flush(
       structuredClone({
         threads: [{ ...wireThread, threadRootMessage: { ...wireThread.threadRootMessage, id: '200' } }, wireThread],
         nextCursor: 'older',
       }),
     );
-    await settle();
+    await readTopic(1, null, '200');
     expect(threads.items()).toHaveLength(3);
     peer.expectNone('threads.list');
     const more = threads.loadMore();
@@ -1209,6 +1227,7 @@ describe('ChatListStore threads and friend requests', () => {
       .expect('threads.list', listThreadsParams(false, 'older'))
       .flush({ threads: [olderThread], nextCursor: 'tail' });
     await more;
+    await readTopic(1, null, '99');
     const refreshing = threads.refresh();
     await settle();
     peer
@@ -1241,17 +1260,12 @@ describe('ChatListStore threads and friend requests', () => {
   });
   it('shares a settled read result and deduplicates repeated reads', async () => {
     await startThreads();
-    vi.useFakeTimers();
     const reading = inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('102'));
-    await vi.advanceTimersByTimeAsync(1000);
-    peer
-      .expect('threads.markAsRead', threadParams({ messageId: '102' }))
-      .flush({ lastReadMessageId: '102', unreadCount: 0 });
+    advance('102').flush({ lastReadMessageId: '102', caughtUp: true, personalRevision: '3' });
     await reading;
     expect(threads.items()[0].unreadCount).toBe(0);
     await inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('102'));
-    await vi.advanceTimersByTimeAsync(1000);
-    peer.expectNone('threads.markAsRead');
+    peer.expectNone('chats.advanceRead');
   });
 
   it('keeps the newer read and subscription state after an older overlapping list finishes', async () => {
@@ -1264,7 +1278,7 @@ describe('ChatListStore threads and friend requests', () => {
         threads: [{ ...wireThread, archived: true, lastReadMessageId: '102', unreadCount: 1 }],
       }),
     );
-    await settle();
+    await readTopic(1, '102');
     old.flush(structuredClone({ threads: [wireThread] }));
     await settle();
     expect(inbox['chatInfo'].threadReadState(testChat.id, rootId)?.lastReadMessageId).toBe(encodeId('102'));
@@ -1273,18 +1287,15 @@ describe('ChatListStore threads and friend requests', () => {
     releaseArchive();
   });
 
-  it('accepts a later list snapshot after reading an unlisted thread', async () => {
-    vi.useFakeTimers();
+  it('calibrates an unlisted thread after reading, independent of the later list snapshot', async () => {
     const reading = inbox['chatInfo'].markThreadRead(testChat.id, rootId, encodeId('102'));
-    await vi.advanceTimersByTimeAsync(1000);
-    peer
-      .expect('threads.markAsRead', threadParams({ messageId: '102' }))
-      .flush({ lastReadMessageId: '102', unreadCount: 0 });
+    advance('102').flush({ lastReadMessageId: '102', caughtUp: true, personalRevision: '3' });
+    await readTopic(1, '102', '100', '3');
     await reading;
     await showThreads();
     peer
       .expect('threads.list', listThreadsParams())
-      .flush(structuredClone({ threads: [{ ...wireThread, lastReadMessageId: '102', unreadCount: 1 }] }));
+      .flush(structuredClone({ threads: [{ ...wireThread, lastReadMessageId: '101', unreadCount: 2 }] }));
     await settle();
     expect(threads.items()[0].unreadCount).toBe(1);
   });

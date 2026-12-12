@@ -4,16 +4,16 @@
 
 **Show unread message count** is a server-backed account setting, shared across devices and clients. It defaults to **off**. Off counts unread chats/conversations; on counts unread messages. Changing it does not mark anything read, change mute/archive state, or change which conversations belong to a scope. Concurrent settings patches preserve omitted preferences.
 
-The native Apple client applies this preference to its app icon, active top-tab numbers, and back badge. PWA exposes and synchronizes the same setting for the server-owned app badge; its existing top-tab and archive counting behavior is unchanged. The preference remains shared because APNs must select the same unit while a client is not running.
+The native Apple client applies this preference to its app icon, active top-tab numbers, and back badge. The web app applies the same setting to the app icon, not to tabs or archive counts. The preference remains shared because APNs must select the same unit while a client is not running.
 
 ## Scope and units
 
-“Main” means non-archived main group chats and direct chats. App-icon and back badges exclude muted chats, including effective account defaults, per-chat overrides, and active timed mutes. Thread replies do not contribute to these badges. Folders are a future feature, not part of the current scope model; category tabs are filters, not folders.
+“Main” means non-archived main group chats and direct chats. In message-count mode the app icon excludes muted chats, including effective account defaults, per-chat overrides, and active timed mutes. In conversation-count mode the PWA app icon and push badge count each Main chat once if it has unmuted unread messages, any unread mention, or any unread reaction. Mentions and reactions count even when muted and never count a chat twice. Thread activity does not contribute. The native back badge continues to exclude muted chats in both modes. Folders are a future feature, not part of the current scope model; category tabs are filters, not folders.
 
 | Surface | Toggle off | Toggle on | Scope / precedence |
 | --- | --- | --- | --- |
 | Chat or thread row | Unread messages | Unread messages | The row's conversation, including muted unread state; mention/reaction indicators remain separate |
-| App icon / Dock / browser app badge | Unread Main chats | Unread Main messages | Eligible Main chats; never the currently selected tab or loaded page |
+| App icon / Dock / browser app badge | Eligible Main chats, including mention or reaction attention on the PWA and in push | Unmuted unread Main messages | Never the currently selected tab or loaded page |
 | Apple active top tab | Unread conversations | Unread messages | Tab's eligible unmuted scope; unread mentions/replies replace the numeric badge with `@` |
 | PWA active top tab | Unread conversations | Unread conversations | Existing PWA policy; unread mentions/replies replace the numeric badge with `@` |
 | Apple archive entry | Unread conversations | Unread conversations | Archived scope corresponding to the current tab, including muted conversations; always numeric, never replaced by `@` |
@@ -35,13 +35,15 @@ The setting changes only the counting unit. Reading or receiving messages in the
 
 ## Authoritative delivery
 
-The existing account unread watch supplies `appBadgeCount` for the app icon and a coherent `mainUnread` snapshot for route-local exclusions. The snapshot contains its own `showUnreadMessageCount` mode and eligible positive-unread chat entries (`chatId`, `unreadCount`). It reuses backend unread counting; no per-navigation recount or exclusion subscription is required.
+The web app requires `unreadSync: 1`. It uses the first page's account-wide collections immediately, then maintains those totals from live changes after loading all [unread contributions](../backend/docs/message-sync.md#unread-snapshots). It reconciles uncertain keys with `chats.getUnreadStates`. The conversation-mode app icon sums `badgeConversationCount` for Main across mute buckets; tabs and archive entries do not use that field.
+
+On native legacy connections the account unread watch supplies `appBadgeCount` for the app icon and a coherent `mainUnread` snapshot for route-local exclusions. The snapshot contains its own `showUnreadMessageCount` mode and eligible positive-unread chat entries (`chatId`, `unreadCount`). It reuses backend unread counting; no per-navigation recount or exclusion subscription is required.
 
 A present `mainUnread` replaces the entire previous snapshot, including an empty chat list. An omitted field in a partial frame retains the previous snapshot; omission in a full frame means the snapshot is unavailable. Changes in membership, per-chat counts, or counting mode must publish a replacement even when the final aggregate number is unchanged. Request identity and full-snapshot readiness prevent stale subscriptions from restoring obsolete data. Disconnect, account reset, and unread-watch errors invalidate the Apple back snapshot; unknown state hides the badge rather than estimating it.
 
 Clients must not subtract independently delivered row/read-state counts from an app-icon total. The Apple back badge selects the unit from the same `mainUnread` snapshot as the per-chat counts, excludes the current parent chat, and only then sums/caps. Individual backend message counts and aggregate message badges are capped at 1,000; chat counts are not subject to this message-count cap. UI compact labels may apply their existing visual limits (for example `99+`) without changing counting semantics. Zero hides an in-app badge or clears the app-icon badge.
 
-Backend APNs badge values and foreground app-icon values honor the same persisted account preference and eligibility policy. A local-only display toggle is insufficient: background notifications must not switch the icon back to another counting unit.
+Backend push badges and PWA app-icon values honor the same persisted account preference and eligibility policy. A local-only display toggle is insufficient: background notifications must not switch the icon back to another counting unit.
 
 ## When to advance the read position
 
@@ -57,7 +59,7 @@ Send the pending message ID, not a request to mark everything read. A newer mess
 
 ## Update behavior
 
-Message arrival/deletion/publication, read-state changes on any device, archive/mute changes, timed-mute expiry, membership/access changes, membership-message visibility, and the count-mode preference can change the authoritative result. Clients consume server snapshots instead of incrementing local estimates or summing loaded list pages. Hidden membership messages follow the existing unread visibility policy.
+Message arrival/deletion/publication, read-state changes on any device, archive/mute changes, timed-mute expiry, membership/access changes, membership-message visibility, and the count-mode preference can change the authoritative result. Use the complete account snapshot as the baseline. Never sum loaded list pages or infer a message count by subtracting message IDs. Hidden membership messages follow the existing unread visibility policy.
 
 ## Examples
 

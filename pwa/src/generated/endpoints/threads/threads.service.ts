@@ -392,6 +392,9 @@ export class ThreadsService {
     );
   }
   /**
+   * Deprecated: use `POST /chats/unread-states` for batched, revisioned reads.
+   * See the legacy read retirement criteria in backend/docs/message-sync.md.
+   * @deprecated
    * @summary GET /chats/:chat_id/threads/:thread_root_id/read-state — Read position in a thread.
    */
   getThreadReadStateInChat<TData = ReadStateResponse>(
@@ -631,6 +634,9 @@ export class ThreadsService {
     });
   }
   /**
+   * Deprecated: use thread collections in `POST /chats/unread-snapshot` to avoid a separate account recount.
+   * See the legacy read retirement criteria in backend/docs/message-sync.md.
+   * @deprecated
    * @summary GET /threads/unread — Get total unread thread and message counts for the current user.
    */
   getUnreadThreadCount<TData = UnreadThreadCountResponse>(options?: HttpClientBodyOptions): Observable<TData>;
@@ -704,8 +710,9 @@ export class ThreadsService {
     });
   }
   /**
-   * Deprecated: use `GET /chats/{chat_id}/threads/{thread_root_id}/read-state`.
-   * Retained so clients released before the chat-scoped route keep working.
+   * Deprecated: use `POST /chats/unread-states` with the parent chat ID for batched, revisioned reads.
+   * See the legacy read retirement criteria in backend/docs/message-sync.md.
+   * @deprecated
    * @summary GET /threads/:thread_root_id/read-state — Get the user's read position for a thread.
    */
   getThreadReadState<TData = ReadStateResponse>(

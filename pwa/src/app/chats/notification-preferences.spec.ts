@@ -6,7 +6,7 @@ import { GroupKind, NotificationSettingMode, ServerWsMessageType, type ServerWsM
 import { Connection, ResyncReason } from '../api/connection';
 import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
-import { mockRealtime, testChat, testMessage, testUser, wireChat } from '../api/testing';
+import { mockRealtime, testChat, testMessage, testUser, wireChat, wireUnreadState } from '../api/testing';
 import { encodeId } from '../api/snowflake-id';
 import { shouldNotify } from '../pwa/notification-policy';
 import { SessionStore } from '../session/session-store';
@@ -311,6 +311,15 @@ describe('notification preferences', () => {
   it('temporary mute preserves the exception and restores it at expiry', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-23T00:00:00Z'));
+    const loading = store.getReadState(testChat.id);
+    await Promise.resolve();
+    const scope = { chatId: wireChat.id };
+    peer.expect('chats.getUnreadStates', { conversations: [scope] }).flush({
+      sharedRevision: '1',
+      personalRevision: '1',
+      states: [wireUnreadState(scope, { muted: true, unreadMessageCount: 2 })],
+    });
+    await loading;
     events.next({ type: ServerWsMessageType.chatNotificationSettingChanged, payload: snapshot(false) });
     const save = store.setNotificationSetting(testChat.id, {
       mode: NotificationSettingMode.temporarilyMuted,

@@ -214,7 +214,9 @@ export class RpcApi {
   } as const;
 
   readonly conversations = {
+    /** @deprecated Negotiate unreadSync: 1 and use chats.getUnreadSnapshot, chats.getUnreadStates and live events instead of repeated server recounts. See the legacy read retirement criteria in backend/docs/message-sync.md. */
     watchUnread: (params: ConversationsWatchUnreadParams) => this.#call<null>('conversations.watchUnread', params),
+    /** @deprecated Negotiate unreadSync: 1 and use chats.getUnreadSnapshot, chats.getUnreadStates and live events instead of repeated server recounts. See the legacy read retirement criteria in backend/docs/message-sync.md. */
     watchStates: (params: ConversationsWatchStatesParams) => this.#call<null>('conversations.watchStates', params),
   } as const;
 
@@ -236,6 +238,7 @@ export class RpcApi {
     markAsRead: (params: ChatsMarkAsReadParams) => this.#call<Shared.ReadStateResponse>('chats.markAsRead', params),
     markAsUnread: (params: ChatsMarkAsUnreadParams) =>
       this.#call<Shared.ReadStateResponse>('chats.markAsUnread', params),
+    /** @deprecated Use chats.getUnreadStates to batch chat and thread reads with revision information. See the legacy read retirement criteria in backend/docs/message-sync.md. */
     getUnreadCount: (params: ChatsGetUnreadCountParams) =>
       this.#call<Shared.ReadStateResponse>('chats.getUnreadCount', params),
     getReadReceipt: (params: ChatsGetReadReceiptParams) =>
@@ -321,6 +324,7 @@ export class RpcApi {
     list: (params: ThreadsListParams = {}) => this.#call<Shared.ListThreadsResponse>('threads.list', params),
     listForwardSources: (params: ThreadsListForwardSourcesParams) =>
       this.#call<ThreadsListForwardSourcesResponse>('threads.listForwardSources', params),
+    /** @deprecated Use the thread collections in chats.getUnreadSnapshot to avoid a separate account recount. See the legacy read retirement criteria in backend/docs/message-sync.md. */
     getUnreadCount: (params: ThreadsGetUnreadCountParams = {}) =>
       this.#call<Shared.UnreadThreadCountResponse>('threads.getUnreadCount', params),
     listForChat: (params: ThreadsListForChatParams) =>
@@ -329,6 +333,7 @@ export class RpcApi {
       this.#call<Shared.ListThreadParticipantsResponse>('threads.listParticipants', params),
     /** @deprecated Use chats.advanceRead to avoid recounting unread items. See the legacy read retirement criteria in backend/docs/message-sync.md. */
     markAsRead: (params: ThreadsMarkAsReadParams) => this.#call<Shared.ReadStateResponse>('threads.markAsRead', params),
+    /** @deprecated Use chats.getUnreadStates to batch chat and thread reads with revision information. See the legacy read retirement criteria in backend/docs/message-sync.md. */
     getReadState: (params: ThreadsGetReadStateParams) =>
       this.#call<Shared.ReadStateResponse>('threads.getReadState', params),
     getSubscriptionStatus: (params: ThreadsGetSubscriptionStatusParams) =>

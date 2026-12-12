@@ -9,6 +9,7 @@ import {
   SystemMessageKind,
   NotificationType,
   ServerWsMessageType,
+  UnreadCategory,
   type MessageResponse,
   type ServerWsMessage,
 } from '../../generated/models';
@@ -16,7 +17,7 @@ import { Connection, ResyncReason } from '../api/connection';
 import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
 import { decodeId, encodeId } from '../api/snowflake-id';
-import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage } from '../api/testing';
+import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage, wireUnreadState } from '../api/testing';
 import { ChatListError, ChatListStore, type ChatQuery } from './chat-list-store';
 import { ChatStore } from './chat-store';
 import { SessionStore } from '../session/session-store';
@@ -31,12 +32,17 @@ describe('ChatListStore', () => {
   let events: Subject<ServerWsMessage>;
   let resync: Subject<ResyncReason | void>;
   let connected: WritableSignal<boolean>;
+  let autoSelect: boolean;
+  const main = { chatId: wireChat.id };
+  const revisions = { sharedRevision: '1', personalRevision: '1' };
+  const metadataRow = { ...testChat, unreadCount: 0, unreadMentions: undefined, unreadReactions: undefined };
 
   beforeEach(() => {
     incoming = new Subject<MessageResponse>();
     events = new Subject<ServerWsMessage>();
     resync = new Subject<ResyncReason | void>();
     connected = signal(true);
+    autoSelect = true;
     TestBed.configureTestingModule({
       providers: [
         provideRpcTesting(),
@@ -72,12 +78,13 @@ describe('ChatListStore', () => {
     return peer.expect('threads.list', params);
   }
 
-  function expectUnread(chatId: string) {
-    return peer.expect('chats.getUnreadCount', { chatId });
+  function expectUnread(chatId = wireChat.id) {
+    return peer.expect('chats.getUnreadStates', { conversations: [{ chatId }] });
   }
 
-  function failStateWatch(requestId: number) {
-    events.next({ type: ServerWsMessageType.conversationStatesError, payload: { requestId } });
+  function authWithManualSelections() {
+    autoSelect = false;
+    TestBed.inject(SessionStore).user.set(testUser);
   }
 
   function expectReceipt(chatId: string, threadId?: string) {
@@ -85,11 +92,7 @@ describe('ChatListStore', () => {
   }
 
   function expectMarkRead(chatId: string, messageId: string) {
-    return peer.expect('chats.markAsRead', { chatId, messageId });
-  }
-
-  function expectMarkUnread(chatId: string) {
-    return peer.expect('chats.markAsUnread', { chatId });
+    return peer.expect('chats.advanceRead', { chatId, messageId });
   }
 
   function expectArchive(chatId: string) {
@@ -116,8 +119,15 @@ describe('ChatListStore', () => {
   }
 
   async function settle() {
-    for (let step = 0; step < 12; step++) await Promise.resolve();
+    for (let step = 0; step < 8; step++) await Promise.resolve();
     TestBed.tick();
+    for (let step = 0; step < 4; step++) await Promise.resolve();
+    if (autoSelect) {
+      for (const request of peer.match('chats.getUnreadStates')) {
+        const scopes = request.params?.['conversations'] as { chatId: string; threadId?: string }[];
+        request.flush({ ...revisions, states: scopes.map((scope) => wireUnreadState(scope)) });
+      }
+    }
   }
 
   function reconnect() {
@@ -362,7 +372,6 @@ describe('ChatListStore', () => {
   it('refreshes the loaded depth atomically on filter changes and ignores hidden activity for ordering', async () => {
     const session = TestBed.inject(SessionStore);
     session.user.set(testUser);
-    const watch = vi.spyOn(messages, 'watchConversationStates');
     const bId = '9007199254740994';
     const aVisible = { ...wireMessage, createdAt: '2026-10-24T10:00:00Z' };
     const aHidden = {
@@ -404,14 +413,6 @@ describe('ChatListStore', () => {
     });
     await flushReads();
     peer.expectNone('chats.getUnreadCount');
-    events.next({
-      type: ServerWsMessageType.conversationStates,
-      payload: {
-        requestId: watch.mock.calls.at(-1)![0],
-        full: true,
-        states: [{ chatId: testChat.id, accessible: true, unreadCount: 3, unreadMentions: 0, unreadReactions: 0 }],
-      },
-    });
     await settle();
     expect(query.items().map((chat) => decodeId(chat.id))).toEqual([bId, wireChat.id]);
     expect(query.items()[1].lastMessageAt).toBe(aVisible.createdAt);
@@ -432,93 +433,38 @@ describe('ChatListStore', () => {
     await settle();
   });
 
-  it.each([true, false])('recovers unread errors from accepted WS state (RPC fails first: %s)', async (failsFirst) => {
-    TestBed.inject(SessionStore).user.set(testUser);
-    const watch = vi.spyOn(messages, 'watchConversationStates');
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    failStateWatch(watch.mock.calls.at(-1)![0]);
-    incoming.next(testMessage);
-    await flushReads();
-    const unread = expectUnread(wireChat.id);
-    if (failsFirst) {
-      unread.error(RpcErrorCode.Unavailable, 'Unavailable');
-      await settle();
-      expect(query.error()).toBe(ChatListError.Unread);
-    }
-    const payload = {
-      requestId: watch.mock.calls.at(-1)![0],
-      full: true,
-      states: [{ chatId: testChat.id, accessible: true, unreadCount: 1, unreadMentions: 0, unreadReactions: 0 }],
-    };
-    events.next({
-      type: ServerWsMessageType.conversationStates,
-      payload: { ...payload, requestId: payload.requestId - 1 },
+  it('clears only the selectively recovered row error and preserves a failed page', async () => {
+    authWithManualSelections();
+    const other = { chatId: '9007199254740995' };
+    expectChats().flush({
+      chatSettings: { showMembershipMessages: true },
+      chats: [wireChat, { ...wireChat, id: other.chatId }],
+      nextCursor: wireChat.id,
     });
     await settle();
-    expect(data['chatInfo'].cachedReadState(testChat.id)).toBeUndefined();
-    if (failsFirst) expect(query.error()).toBe(ChatListError.Unread);
-
-    events.next({ type: ServerWsMessageType.conversationStates, payload });
+    const batch = peer.expect('chats.getUnreadStates');
+    expect(batch.params?.['conversations']).toEqual(expect.arrayContaining([main, other]));
+    batch.error(RpcErrorCode.Unavailable);
+    expect(query.error()).toBe(ChatListError.Unread);
+    const paging = query.loadMore();
+    expectChats({ limit: 50, after: wireChat.id }).error(RpcErrorCode.Unavailable);
+    await paging;
+    const sync = TestBed.inject(ChatStore).unreadSync;
+    sync.invalidate({ chatId: testChat.id });
     await settle();
-    expect(data['chatInfo'].cachedReadState(testChat.id)?.unreadCount).toBe(1);
-    expect(query.error()).toBeUndefined();
-    if (!failsFirst) {
-      unread.error(RpcErrorCode.Unavailable, 'Unavailable');
-      await settle();
-      expect(query.error()).toBeUndefined();
-    }
-    data['chatInfo'].invalidateReads(new Set([testChat.id]));
-    expect(query.error()).toBeUndefined();
-  });
-
-  it('clears only the recovered chat unread error and preserves a failed page', async () => {
-    TestBed.inject(SessionStore).user.set(testUser);
-    const watch = vi.spyOn(messages, 'watchConversationStates');
-    const other = encodeId('123');
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [wireChat, { ...wireChat, id: '123' }],
-        nextCursor: wireChat.id,
-      }),
-    );
-    await settle();
-    failStateWatch(watch.mock.calls.at(-1)![0]);
-    incoming.next(testMessage);
-    incoming.next({ ...testMessage, chatId: other });
-    await flushReads();
-    for (const id of [wireChat.id, '123']) expectUnread(id).error(RpcErrorCode.Unavailable, 'Unavailable');
-    await settle();
-    const more = query.loadMore();
-    expectChats({ limit: 50, after: wireChat.id }).error(RpcErrorCode.Unavailable, 'Unavailable');
-    await more;
-    const state = { accessible: true, unreadCount: 0, unreadMentions: 0, unreadReactions: 0 };
-    const requestId = watch.mock.calls.at(-1)![0];
-    events.next({
-      type: ServerWsMessageType.conversationStates,
-      payload: {
-        requestId,
-        full: true,
-        states: [{ ...state, chatId: testChat.id }],
-      },
-    });
-    await settle();
-    expect(query.listError()).toBe(ChatListError.More);
+    expectUnread().flush({ ...revisions, states: [wireUnreadState(main, { unreadMessageCount: 1 })] });
+    expect(query.items().find(({ id }) => id === testChat.id)?.unreadCount).toBe(1);
     expect(query.error()).toBe(ChatListError.More);
     const retry = query.retry();
-    expectChats({ limit: 50, after: wireChat.id }).flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
+    expectChats({ limit: 50, after: wireChat.id }).flush({
+      chatSettings: { showMembershipMessages: true },
+      chats: [],
+    });
     await retry;
     expect(query.error()).toBe(ChatListError.Unread);
-    events.next({
-      type: ServerWsMessageType.conversationStates,
-      payload: {
-        requestId,
-        full: false,
-        states: [{ ...state, chatId: other }],
-      },
-    });
+    await query.retry();
     await settle();
+    expectUnread(other.chatId).flush({ ...revisions, states: [wireUnreadState(other)] });
     expect(query.error()).toBeUndefined();
   });
 
@@ -550,78 +496,23 @@ describe('ChatListStore', () => {
     expect(query.error()).toBeUndefined();
   });
 
-  it.each([
-    { paging: false, unreadFirst: false },
-    { paging: false, unreadFirst: true },
-    { paging: true, unreadFirst: false },
-    { paging: true, unreadFirst: true },
-  ])('keeps list failures recoverable with overlapping unread failures: %j', async ({ paging, unreadFirst }) => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [wireChat],
-        nextCursor: wireChat.id,
-      }),
-    );
+  it('keeps the unread failure over a metadata refresh until the failed selection is retried', async () => {
+    authWithManualSelections();
+    const list = { chatSettings: { showMembershipMessages: true }, chats: [wireChat] };
+    expectChats().flush(list);
     await settle();
-    const pending = paging ? query.loadMore() : query.refresh();
-    incoming.next(testMessage);
-    await flushReads();
-    const listParams = paging ? { limit: 50, after: wireChat.id } : { limit: 50 };
-    const listRequest = expectChats(listParams);
-    const unreadRequest = expectUnread(decodeId(testChat.id));
-    for (const request of unreadFirst ? [unreadRequest, listRequest] : [listRequest, unreadRequest]) {
-      request.error(RpcErrorCode.Unavailable, 'Unavailable');
-      await settle();
-    }
-    await pending;
-    const error = paging ? ChatListError.More : ChatListError.Load;
-    expect(query.listError()).toBe(error);
-    expect(query.error()).toBe(error);
-    expect(query.items()).toHaveLength(1);
-
-    const retry = query.retry();
-    expectChats(listParams).flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: paging ? [] : [wireChat],
-        nextCursor: wireChat.id,
-      }),
-    );
-    await retry;
-    expect(query.listError()).toBeUndefined();
-    expect(query.hasMore()).toBe(true);
-    // A successful page must not clear an unread failure in an unrelated row.
-    expect(query.error()).toBe(paging ? ChatListError.Unread : undefined);
-    incoming.next(testMessage);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 1 });
-    await settle();
-    expect(query.error()).toBeUndefined();
-    const more = query.loadMore();
-    expectChats({ limit: 50, after: wireChat.id }).flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
-    await more;
-    expect(query.hasMore()).toBe(false);
-  });
-
-  it('keeps an unread failure when an older list response cannot refresh that read state', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    query.refresh();
-    incoming.next(testMessage);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).error(RpcErrorCode.Unavailable, 'Unavailable');
-    await settle();
-    expect(query.error()).toBe(ChatListError.Unread);
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    expect(data['chatInfo'].cachedReadState(testChat.id)).toBeUndefined();
-    expect(query.listError()).toBeUndefined();
+    expectUnread().error(RpcErrorCode.Unavailable);
     expect(query.error()).toBe(ChatListError.Unread);
     query.refresh();
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
+    expectChats().flush(list);
     await settle();
+    expect(query.error()).toBe(ChatListError.Unread);
+    await query.retry();
+    await settle();
+    expectUnread().flush({ ...revisions, states: [wireUnreadState(main, { unreadMessageCount: 4 })] });
     expect(query.error()).toBeUndefined();
+    expect(query.items()[0].unreadCount).toBe(4);
+    peer.expectNone('chats.list');
   });
 
   it('refreshes a loaded DM preview receipt when the peer reads', async () => {
@@ -678,60 +569,19 @@ describe('ChatListStore', () => {
     release();
   });
 
-  it('derives tab badges from unmuted conversation counts and mentions', async () => {
-    TestBed.inject(SessionStore).user.set(testUser);
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [] }));
+  it('coalesces activity on one row and ignores an unrelated edit with the same mention', async () => {
+    authWithManualSelections();
+    const list = { chatSettings: { showMembershipMessages: true }, chats: [wireChat] };
+    expectChats().flush(list);
     await settle();
-    const watch = vi.fn();
-    (TestBed.inject(Connection) as unknown as { watchConversationUnread: typeof watch }).watchConversationUnread =
-      watch;
-    const release = data.viewUnread.activate();
-    TestBed.tick();
-    const summary = (key: string, count: number, attention: number) => ({
-      key,
-      unreadMessageCount: 10,
-      unreadUnmutedMessageCount: 5,
-      unreadConversationCount: 6,
-      unreadUnmutedConversationCount: count,
-      unreadAttentionCount: 2,
-      unreadUnmutedAttentionCount: attention,
-    });
-    events.next({
-      type: ServerWsMessageType.conversationUnread,
-      payload: {
-        full: true,
-        requestId: watch.mock.calls.at(-1)![0],
-        summaries: [
-          summary('messages', 3, 0),
-          summary('groups', 0, 1),
-          summary('friends', 2, 0),
-          summary('threads', 1, 0),
-        ],
-        appBadgeCount: 7,
-      },
-    });
-    await settle();
-    expect(data.tabBadges(false)).toEqual({
-      messages: { count: 3, mention: false },
-      groups: { count: 0, mention: true },
-      friends: { count: 2, mention: false },
-      threads: { count: 1, mention: false },
-    });
-    expect(data.tabBadges(true).messages).toEqual({ count: 0, mention: false });
-    release();
-  });
-  it('coalesces message and mention notifications and ignores unrelated known edits', async () => {
-    TestBed.inject(SessionStore).user.set(testUser);
-    const watch = vi.spyOn(messages, 'watchConversationStates');
-    TestBed.tick();
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    (await peer.expectAsync('chats.list', { limit: 50 })).flush(
-      structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }),
-    );
-    await settle();
-    failStateWatch(watch.mock.calls.at(-1)![0]);
-    incoming.next({ ...testMessage, sender: { ...testMessage.sender, uid: 2 }, mentions: [{ uid: 1, gender: 0 }] });
+    expectUnread().flush({ ...revisions, states: [wireUnreadState(main, { unreadMessageCount: 2 })] });
+
+    const incomingMessage = {
+      ...testMessage,
+      sender: { ...testMessage.sender, uid: 2 },
+      mentions: [{ uid: 1, gender: 0 }],
+    };
+    incoming.next(incomingMessage);
     events.next({
       type: ServerWsMessageType.notification,
       payload: {
@@ -741,164 +591,66 @@ describe('ChatListStore', () => {
         notificationType: NotificationType.mention,
       },
     });
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 3, unreadMentions: 1 });
     await settle();
+    expect(query.items()[0]).toMatchObject({ unreadCount: 3, unreadMentions: 1 });
     events.next({
       type: ServerWsMessageType.messageUpdated,
-      payload: {
-        ...testMessage,
-        message: 'edited text only',
-        mentions: [{ uid: 1, gender: 0 }],
-      },
+      payload: { ...incomingMessage, message: 'edited text only', isEdited: true },
     });
-    await flushReads();
-    peer.expectNone('chats.getUnreadCount');
-    expect(query.items()[0].unreadMentions).toBe(1);
-  });
-
-  it('defers notifications while the document is hidden even if the list remains active', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    events.next({
-      type: ServerWsMessageType.notification,
-      payload: {
-        chatId: testChat.id,
-        messageId: testMessage.id,
-        actorUid: 2,
-        notificationType: NotificationType.mention,
-      },
-    });
-    await flushReads();
-    peer.expectNone('chats.getUnreadCount');
-    hidden.mockReturnValue(false);
-    document.dispatchEvent(new Event('visibilitychange'));
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 3, unreadMentions: 1 });
     await settle();
     expect(query.items()[0].unreadMentions).toBe(1);
-  });
-
-  it('ignores constructed DM mentions but still updates ordinary message unread counts', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, kind: GroupKind.dm }],
-      }),
-    );
-    await settle();
+    peer.expectNone('chats.getUnreadStates');
     events.next({
-      type: ServerWsMessageType.notification,
-      payload: {
-        chatId: testChat.id,
-        messageId: testMessage.id,
-        actorUid: 2,
-        notificationType: NotificationType.mention,
-      },
-    });
-    await flushReads();
-    peer.expectNone('chats.getUnreadCount');
-    incoming.next({ ...testMessage, sender: { ...testMessage.sender, uid: 2 } });
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 3, unreadMentions: 0 });
-    await settle();
-    expect(query.items()[0].unreadCount).toBe(3);
-  });
-
-  it('refreshes the chat reaction count on a directed reaction notification', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-
-    events.next({
-      type: ServerWsMessageType.notification,
-      payload: {
-        notificationType: NotificationType.reaction,
-        chatId: testChat.id,
-        messageId: testMessage.id,
-        threadRootId: undefined,
-        actorUid: 2,
-      },
-    });
-    await settle();
-
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush(
-      structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 0, unreadReactions: 1 }),
-    );
-    await settle();
-    TestBed.tick();
-    expect(query.items()[0].unreadReactions).toBe(1);
-  });
-
-  it('refreshes the chat mention count on a directed mention notification', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-
-    events.next({
-      type: ServerWsMessageType.notification,
-      payload: {
-        notificationType: NotificationType.mention,
-        chatId: testChat.id,
-        messageId: testMessage.id,
-        threadRootId: undefined,
-        actorUid: 2,
-      },
-    });
-    await settle();
-
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush(
-      structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 0, unreadMentions: 1 }),
-    );
-    await settle();
-    TestBed.tick();
-    expect(query.items()[0].unreadMentions).toBe(1);
-  });
-
-  it('clears the last reaction badge after its removal broadcast', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, unreadReactions: 1 }],
-      }),
-    );
-    await settle();
-    events.next({
-      type: ServerWsMessageType.notification,
-      payload: {
-        notificationType: NotificationType.reaction,
-        chatId: testChat.id,
-        messageId: testMessage.id,
-        threadRootId: undefined,
-        actorUid: 2,
-      },
-    });
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 0, unreadReactions: 0 });
-    await settle();
-    expect(query.items()[0].unreadReactions).toBe(0);
-  });
-
-  it('clears a row mention badge without fetching a global summary when an edit removes it', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, unreadMentions: 1 }],
-      }),
-    );
-    await settle();
-    await settle();
-    messages.acceptChange({
       type: ServerWsMessageType.messageUpdated,
-      payload: { ...testMessage, message: 'edited', mentions: [] },
+      payload: { ...incomingMessage, message: 'removed the mention', mentions: [], isEdited: true },
     });
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 1, unreadMentions: 0 });
     await settle();
-    await settle();
+    expect(query.items()[0].unreadMentions).toBe(1);
+    expectUnread().flush({
+      ...revisions,
+      sharedRevision: '2',
+      states: [wireUnreadState(main, { unreadMessageCount: 3 })],
+    });
     expect(query.items()[0].unreadMentions).toBe(0);
-    peer.expectNone('chats.getTotalUnreadCount');
+    peer.expectNone('chats.list');
+  });
+
+  it('ignores DM mentions but tracks reaction activity and reconciles its removal', async () => {
+    authWithManualSelections();
+    expectChats().flush({
+      chatSettings: { showMembershipMessages: true },
+      chats: [{ ...wireChat, kind: GroupKind.dm }],
+    });
+    await settle();
+    const dm = wireUnreadState(main, { category: UnreadCategory.dm });
+    expectUnread().flush({ ...revisions, states: [dm] });
+    const notification = { chatId: testChat.id, messageId: testMessage.id, actorUid: 2 };
+    events.next({
+      type: ServerWsMessageType.notification,
+      payload: { ...notification, notificationType: NotificationType.mention },
+    });
+    expect(query.items()[0].unreadMentions).toBe(0);
+    const reaction = { added: true, createdAt: testMessage.createdAt };
+    events.next({
+      type: ServerWsMessageType.notification,
+      payload: { ...notification, notificationType: NotificationType.reaction, reaction },
+    });
+    expect(query.items()[0]).toMatchObject({ unreadCount: 0, unreadMentions: 0, unreadReactions: 1 });
+    await settle();
+    peer.expectNone('chats.getUnreadStates');
+    events.next({
+      type: ServerWsMessageType.notification,
+      payload: {
+        ...notification,
+        notificationType: NotificationType.reaction,
+        reaction: { ...reaction, added: false },
+      },
+    });
+    await settle();
+    expect(query.items()[0].unreadReactions).toBe(1);
+    expectUnread().flush({ ...revisions, sharedRevision: '2', states: [dm] });
+    expect(query.items()[0].unreadReactions).toBe(0);
+    peer.expectNone('chats.list');
   });
 
   it('loads archives separately and excludes topic messages from main chat previews', async () => {
@@ -945,7 +697,7 @@ describe('ChatListStore', () => {
     expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
     await settle();
     TestBed.tick();
-    expect(query.items()).toEqual([testChat]);
+    expect(query.items()).toEqual([metadataRow]);
     reconnect();
     expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
     await settle();
@@ -963,7 +715,7 @@ describe('ChatListStore', () => {
     );
     await settle();
     TestBed.tick();
-    expect(query.items()).toEqual([testChat]);
+    expect(query.items()).toEqual([metadataRow]);
     const loading = query.loadMore();
     const dm = { ...testChat, id: encodeId('9007199254740995'), kind: GroupKind.dm };
     expectChats({ limit: 50, after: '9007199254740993' }).flush({
@@ -972,7 +724,7 @@ describe('ChatListStore', () => {
       nextCursor: null,
     });
     await loading;
-    expect(query.items()).toEqual([testChat, dm]);
+    expect(query.items()).toEqual([metadataRow, { ...metadataRow, id: dm.id, kind: GroupKind.dm }]);
     expect(query.hasMore()).toBe(false);
     const info = TestBed.inject(ChatStore);
     expect(info.get(dm.id)?.kind).toBe(GroupKind.dm);
@@ -1034,7 +786,8 @@ describe('ChatListStore', () => {
     expect(query.items()).toHaveLength(60);
   });
 
-  it('updates the preview once and uses the authoritative live unread count without losing pagination', async () => {
+  it('updates the preview and unread state once without losing pagination', async () => {
+    authWithManualSelections();
     expectChats().flush(
       structuredClone({
         chatSettings: { showMembershipMessages: true },
@@ -1044,11 +797,12 @@ describe('ChatListStore', () => {
     );
     await settle();
     TestBed.tick();
+    expectUnread().flush({ ...revisions, states: [wireUnreadState(main, { unreadMessageCount: 6 })] });
     const loading = query.loadMore();
-    incoming.next(testMessage);
-    incoming.next(testMessage);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 7 });
+    const message = { ...testMessage, sender: { ...testMessage.sender, uid: 2 } };
+    incoming.next(message);
+    incoming.next(message);
+    peer.expectNone('chats.getUnreadStates');
     expectChats({ limit: 50, after: '9007199254740993' }).flush(
       structuredClone({
         chatSettings: { showMembershipMessages: true },
@@ -1057,6 +811,9 @@ describe('ChatListStore', () => {
       }),
     );
     await loading;
+    await settle();
+    const pageScope = { chatId: '9007199254740995' };
+    expectUnread(pageScope.chatId).flush({ ...revisions, states: [wireUnreadState(pageScope)] });
     expect(query.items()).toHaveLength(2);
     expect(query.items()[0].lastMessage?.id).toBe(testMessage.id);
     expect(query.items()[0].unreadCount).toBe(7);
@@ -1163,74 +920,41 @@ describe('ChatListStore', () => {
     peer.expectNone('chats.list');
   });
 
-  it.each([false, true])('shares the row read for a recalled mention (row read fails: %s)', async (fails) => {
-    TestBed.inject(SessionStore).user.set(testUser);
-    const watch = vi.spyOn(messages, 'watchConversationStates');
-    expectChats().flush({
-      chatSettings: { showMembershipMessages: true },
-      chats: [
-        {
-          ...wireChat,
-          lastMessage: { ...wireMessage, sender: { ...wireMessage.sender, uid: 2 }, mentions: [{ uid: 1, gender: 0 }] },
-          unreadMentions: 1,
-        },
-      ],
-    });
-    await settle();
-    messages.acceptChange({
-      type: ServerWsMessageType.messageUpdated,
-      payload: { ...testMessage, isDeleted: true, message: undefined, mentions: [], threadInfo: { replyCount: 1 } },
-    });
-    await settle();
-    const row = expectChats({ limit: 1, chatId: wireChat.id, archived: false });
-    await flushReads();
-    peer.expectNone('chats.getUnreadCount');
-
-    if (fails) {
-      row.error(RpcErrorCode.Internal);
-      failStateWatch(watch.mock.calls.at(-1)![0]);
-      (await peer.expectAsync('chats.getUnreadCount', { chatId: wireChat.id })).flush({
-        unreadCount: 0,
-        unreadMentions: 0,
-      });
-    } else {
-      row.flush({ chatSettings: { showMembershipMessages: true }, chats: [{ ...wireChat, unreadMentions: 0 }] });
-    }
-    await settle();
-    expect(query.items()[0].unreadMentions).toBe(0);
-    peer.expectNone('chats.getUnreadCount');
-  });
-
-  it('withdraws a live preview immediately and retires it after the authoritative tombstone arrives', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    incoming.next(testMessage);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 7 });
-    await settle();
-    query.refresh();
-    const stale = expectChats();
-    const deleted = { ...testMessage, message: undefined, isDeleted: true, attachments: [], mentions: [] };
-    messages.acceptChange({ type: ServerWsMessageType.messageDeleted, payload: deleted });
-    expect(query.items()[0].lastMessage).toMatchObject({ id: testMessage.id, isDeleted: true });
-    expect(query.items()[0].unreadCount).toBe(7);
-    await settle();
-    stale.flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    expectChats({ limit: 1, chatId: wireChat.id, archived: false }).flush(
-      structuredClone({
+  it.each([false, true])(
+    'reconciles unread state independently of the recalled row (metadata fails: %s)',
+    async (fails) => {
+      authWithManualSelections();
+      const list = {
         chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastMessage: { ...wireMessage, isDeleted: true, message: null }, unreadCount: 3 }],
-      }),
-    );
-    await settle();
-    expect(query.items()[0]).toMatchObject({ lastMessage: { isDeleted: true }, unreadCount: 3 });
-    incoming.next(testMessage);
-    expect(query.items()[0].lastMessage?.isDeleted).toBe(true);
-    await flushReads();
-    peer.expectNone('chats.getUnreadCount');
-    await settle();
-  });
+        chats: [{ ...wireChat, lastMessage: wireMessage, unreadCount: 30 }],
+      };
+      expectChats().flush(list);
+      await settle();
+      expectUnread().flush({
+        ...revisions,
+        states: [wireUnreadState(main, { unreadMessageCount: 7, hasUnreadMention: true })],
+      });
+      messages.acceptChange({
+        type: ServerWsMessageType.messageDeleted,
+        payload: { ...testMessage, isDeleted: true, message: undefined, attachments: [], mentions: [] },
+      });
+      expect(query.items()[0]).toMatchObject({ lastMessage: { isDeleted: true }, unreadCount: 7 });
+      await settle();
+      const row = expectChats({ limit: 1, chatId: wireChat.id, archived: false });
+      const unread = expectUnread();
+      if (fails) row.error(RpcErrorCode.Internal);
+      else
+        row.flush({
+          ...list,
+          chats: [{ ...wireChat, lastMessage: { ...wireMessage, isDeleted: true }, unreadCount: 30 }],
+        });
+      unread.flush({ ...revisions, sharedRevision: '2', states: [wireUnreadState(main, { unreadMessageCount: 3 })] });
+      await settle();
+      expect(query.items()[0]).toMatchObject({ lastMessage: { isDeleted: true }, unreadCount: 3, unreadMentions: 0 });
+      expect(query.error()).toBe(fails ? ChatListError.Row : undefined);
+      peer.expectNone('chats.getUnreadStates');
+    },
+  );
 
   it('waits for bulk reconciliation and refreshes one row without reloading its loaded pages', async () => {
     expectChats().flush(
@@ -1275,36 +999,6 @@ describe('ChatListStore', () => {
     await next;
   });
 
-  it('coalesces bulk withdrawals and takes unread state from the refreshed list', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastMessage: wireMessage, unreadCount: 7 }],
-      }),
-    );
-    await settle();
-    const change = {
-      type: ServerWsMessageType.messagesBulkDeleted as const,
-      payload: { chatId: testChat.id, messageIds: [testMessage.id, encodeId('100')] },
-    };
-    messages.acceptChange(change);
-    messages.acceptChange(change);
-    expect(query.items()[0]).toMatchObject({
-      lastMessage: { isDeleted: true, attachments: [], mentions: [] },
-      unreadCount: 7,
-    });
-    await settle();
-    expectChats({ limit: 1, chatId: wireChat.id, archived: false }).flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastMessage: { ...wireMessage, isDeleted: true }, unreadCount: 4 }],
-      }),
-    );
-    peer.expectNone('chats.getUnreadCount');
-    await settle();
-    expect(query.items()[0].unreadCount).toBe(4);
-  });
-
   it('ignores topic edits and reaction broadcasts, and reloads hidden changed chats on return', async () => {
     expectChats().flush(
       structuredClone({
@@ -1340,342 +1034,78 @@ describe('ChatListStore', () => {
     expect(query.items()[0].lastMessage?.isDeleted).toBe(true);
   });
 
-  it('coalesces visible messages into one read and keeps its result over an older chat-list response', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
+  it('keeps negotiated row unread state over a late metadata list response', async () => {
+    authWithManualSelections();
+    const list = {
+      chatSettings: { showMembershipMessages: true, showUnreadMessageCount: false },
+      chats: [wireChat],
+    };
+    expectChats().flush(list);
     await settle();
-    TestBed.tick();
-    query.refresh();
-    const oldList = expectChats();
-    vi.useFakeTimers();
-    const reading = data['chatInfo'].markRead(testChat.id, encodeId('9007199254741000'));
-    const newer = data['chatInfo'].markRead(testChat.id, testMessage.id);
-    data['chatInfo'].markRead(testChat.id, encodeId('9007199254741001'));
-    await vi.advanceTimersByTimeAsync(1000);
-    const request = expectMarkRead(decodeId(testChat.id), wireMessage.id);
-    request.flush(structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 1 }));
-    await Promise.all([reading, newer]);
-    oldList.flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    expect(query.items()[0].lastReadMessageId).toBe(testMessage.id);
-    expect(query.items()[0].unreadCount).toBe(1);
-    await data['chatInfo'].markRead(testChat.id, encodeId('9007199254741000'));
-    peer.expectNone('chats.getUnreadCount');
-  });
-
-  it('serializes read requests while retaining the largest next visible message', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    TestBed.tick();
-    vi.useFakeTimers();
-    const reading = data['chatInfo'].markRead(testChat.id, testMessage.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    const first = expectMarkRead(decodeId(testChat.id), wireMessage.id);
-    data['chatInfo'].markRead(testChat.id, encodeId('9007199254741010'));
-    data['chatInfo'].markRead(testChat.id, encodeId('9007199254741009'));
-    await vi.advanceTimersByTimeAsync(1000);
-    peer.expectNone('chats.markAsRead');
-    first.flush(structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 4 }));
-    await vi.advanceTimersByTimeAsync(1000);
-    const second = expectMarkRead(decodeId(testChat.id), '9007199254741010');
-    second.flush({ lastReadMessageId: '9007199254741010', unreadCount: 0 });
-    await reading;
-    expect(query.items()[0].unreadCount).toBe(0);
-  });
-
-  it('discards an unread snapshot when a newer live message arrives during its request', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    TestBed.tick();
-    const refreshing = data['chatInfo']['refreshUnread'](testChat.id);
-    await flushReads();
-    const stale = expectUnread(decodeId(testChat.id));
-    incoming.next(testMessage);
-    stale.flush({ lastReadMessageId: '9007199254741000', unreadCount: 0 });
-    await settle();
-    expect(query.items()[0].unreadCount).toBe(testChat.unreadCount);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({
-      lastReadMessageId: '9007199254741000',
-      unreadCount: 1,
+    const scope = { chatId: wireChat.id };
+    const wireState = {
+      ...scope,
+      category: UnreadCategory.group,
+      archived: false,
+      muted: false,
+      lastReadMessageId: null,
+      reactionsReadAt: null,
+      unreadMessageCount: 4,
+      hasUnreadMention: false,
+      hasUnreadReaction: false,
+    };
+    peer.expect('chats.getUnreadStates', { conversations: [scope] }).flush({
+      sharedRevision: '1',
+      personalRevision: '1',
+      states: [wireState],
     });
-    expect(await refreshing).toEqual({ lastReadMessageId: encodeId('9007199254741000'), unreadCount: 1 });
-    expect(query.items()[0].unreadCount).toBe(1);
-  });
-
-  it('applies the server read advancement after our own send, including duplicate RPC-result and WebSocket delivery', async () => {
-    vi.spyOn(TestBed.inject(SessionStore), 'user').mockReturnValue(testUser);
-    const watch = vi.spyOn(messages, 'watchConversationStates');
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
     await settle();
-    TestBed.tick();
-    const initialRead = data['chatInfo']['refreshUnread'](testChat.id);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush(structuredClone({ unreadCount: wireChat.unreadCount }));
-    await initialRead;
-    // A concurrent list fetch can discover our send before either send-response delivery path.
+    expect(query.items()[0].unreadCount).toBe(4);
     query.refresh();
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastMessage: wireMessage }],
-      }),
-    );
-    await settle();
-    incoming.next(testMessage);
-    messages.accept(testMessage);
-    await flushReads();
-    peer.expectNone('chats.getUnreadCount');
+    const metadata = expectChats();
     events.next({
-      type: ServerWsMessageType.conversationStates,
+      type: ServerWsMessageType.conversationReadStateChanged,
       payload: {
-        requestId: watch.mock.calls.at(-1)![0],
-        full: true,
-        states: [
-          {
+        change: {
+          kind: 'markedUnread',
+          personalRevision: '2',
+          state: {
+            ...wireState,
             chatId: testChat.id,
-            accessible: true,
-            lastReadMessageId: testMessage.id,
-            unreadCount: 0,
-            unreadMentions: 0,
-            unreadReactions: 0,
+            unreadMessageCount: 6,
+            hasUnreadMention: true,
           },
-        ],
+        },
       },
     });
     await settle();
-    expect(query.items()[0].lastReadMessageId).toBe(testMessage.id);
-    expect(query.items()[0].unreadCount).toBe(0);
-  });
-
-  it('applies a read response immediately and prevents an older in-flight unread snapshot from undoing it', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
+    expect(query.items()[0]).toMatchObject({ unreadCount: 6, unreadMentions: 1 });
+    metadata.flush({ ...list, chats: [{ ...wireChat, name: 'Renamed' }] });
     await settle();
-    TestBed.tick();
-    const refreshing = data['chatInfo']['refreshUnread'](testChat.id);
-    await flushReads();
-    const oldUnread = expectUnread(decodeId(testChat.id));
-    vi.useFakeTimers();
-    const reading = data['chatInfo'].markRead(testChat.id, testMessage.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    expectMarkRead(decodeId(testChat.id), wireMessage.id).flush(
-      structuredClone({
-        lastReadMessageId: wireMessage.id,
-        unreadCount: 0,
-      }),
-    );
-    await settle();
-    expect(query.items()[0].unreadCount).toBe(0);
-    oldUnread.flush({ lastReadMessageId: null, unreadCount: 2 });
-    await settle();
-    expect(query.items()[0].lastReadMessageId).toBe(testMessage.id);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush(
-      structuredClone({
-        lastReadMessageId: wireMessage.id,
-        unreadCount: 1,
-      }),
-    );
-    await Promise.all([refreshing, reading]);
-    expect(query.items()[0].unreadCount).toBe(1);
-  });
-
-  it('reconciles a live message that arrived after the read command started', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    TestBed.tick();
-    vi.useFakeTimers();
-    const reading = data['chatInfo'].markRead(testChat.id, testMessage.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    const read = expectMarkRead(decodeId(testChat.id), wireMessage.id);
-    incoming.next({ ...testMessage, id: encodeId('9007199254741010') });
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 4 });
-    await vi.advanceTimersByTimeAsync(0);
-    read.flush(structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 1 }));
-    await settle();
-    expect(query.items()[0].unreadCount).toBe(1);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush(structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 2 }));
-    await reading;
-    expect(query.items()[0].unreadCount).toBe(2);
-  });
-
-  it('refreshes read state for out-of-order delivery while preserving the newest preview', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    TestBed.tick();
-    incoming.next({ ...testMessage, id: encodeId('9007199254741010') });
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 5 });
-    await settle();
-    await settle();
-    incoming.next(testMessage);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush(structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 1 }));
-    await settle();
-    expect(query.items()[0].lastMessage?.id).toBe(encodeId('9007199254741010'));
-    expect(query.items()[0].lastReadMessageId).toBe(testMessage.id);
-    expect(query.items()[0].unreadCount).toBe(1);
-  });
-
-  it('can retry a failed read without advancing the local pointer prematurely', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    TestBed.tick();
-    vi.useFakeTimers();
-    const failed = expect(data['chatInfo'].markRead(testChat.id, testMessage.id)).rejects.toBeDefined();
-    await vi.advanceTimersByTimeAsync(1000);
-    expectMarkRead(decodeId(testChat.id), wireMessage.id).error(RpcErrorCode.Internal, 'Internal error');
-    await failed;
-    expect(query.items()[0].lastReadMessageId).toBeUndefined();
-    const retry = data['chatInfo'].markRead(testChat.id, testMessage.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    expectMarkRead(decodeId(testChat.id), wireMessage.id).flush(
-      structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 0 }),
-    );
-    await retry;
-  });
-
-  it('discards a throttled read when marking unread and retains a later newly queued read', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastReadMessageId: '200', unreadCount: 1 }],
-      }),
-    );
-    await settle();
-    vi.useFakeTimers();
-    const oldRead = data['chatInfo'].markRead(testChat.id, encodeId('201'));
-    const unread = data['chatInfo'].markUnread(testChat.id);
-    expect(data['chatInfo'].markUnread(testChat.id)).toBe(unread);
-    await flushReads();
-    const request = expectMarkUnread(decodeId(testChat.id));
-    await data['chatInfo'].markRead(testChat.id, encodeId('202'));
-    request.flush({ lastReadMessageId: '200', unreadCount: 1 });
-    await unread;
-    await vi.advanceTimersByTimeAsync(500);
-    const nextRead = data['chatInfo'].markRead(testChat.id, encodeId('202'));
-    await vi.advanceTimersByTimeAsync(500);
-    await oldRead;
-    peer.expectNone('chats.markAsRead');
-    expect(data['chatInfo'].markRead(testChat.id, encodeId('203'))).toBe(nextRead);
-    await vi.advanceTimersByTimeAsync(500);
-    const next = expectMarkRead(decodeId(testChat.id), '203');
-    next.flush({ lastReadMessageId: '203', unreadCount: 0 });
-    await nextRead;
-  });
-
-  it('waits for a sent read, drops its queued target, and accepts the authoritative unread rewind', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastReadMessageId: '200', unreadCount: 1 }],
-      }),
-    );
-    await settle();
-    vi.useFakeTimers();
-    const reading = data['chatInfo'].markRead(testChat.id, encodeId('201'));
-    await vi.advanceTimersByTimeAsync(1000);
-    const read = expectMarkRead(decodeId(testChat.id), '201');
-    data['chatInfo'].markRead(testChat.id, encodeId('205'));
-    const unread = data['chatInfo'].markUnread(testChat.id);
-    await data['chatInfo'].markRead(testChat.id, encodeId('206'));
+    expect(query.items()[0]).toMatchObject({ name: 'Renamed', unreadCount: 6, unreadMentions: 1 });
+    peer.expectNone('conversations.watchStates');
     peer.expectNone('chats.getUnreadCount');
-    read.flush({ lastReadMessageId: '201', unreadCount: 0 });
+    peer.expectNone('chats.getUnreadStates');
+  });
+
+  it('serializes read requests while retaining the largest next visible message', async () => {
+    authWithManualSelections();
+    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] });
+    await settle();
+    expectUnread().flush({ ...revisions, states: [wireUnreadState(main, { unreadMessageCount: 4 })] });
+    const store = TestBed.inject(ChatStore);
+    const reading = store.markRead(testChat.id, encodeId('101'));
+    const first = expectMarkRead(wireChat.id, '101');
+    void store.markRead(testChat.id, encodeId('102'));
+    void store.markRead(testChat.id, encodeId('104'));
+    peer.expectNone('chats.advanceRead');
+    first.flush({ lastReadMessageId: '101', caughtUp: true, personalRevision: '2' });
+    await settle();
+    expectMarkRead(wireChat.id, '104').flush({ lastReadMessageId: '104', caughtUp: true, personalRevision: '3' });
     await reading;
-    await settle();
-    await flushReads();
-    const request = expectMarkUnread(decodeId(testChat.id));
-    request.flush({ lastReadMessageId: '200', unreadCount: 1 });
-    await unread;
-    await vi.advanceTimersByTimeAsync(2000);
-    peer.expectNone('chats.markAsRead');
-    expect(query.items()[0].lastReadMessageId).toBe(encodeId('200'));
-    expect(query.items()[0].unreadCount).toBe(1);
-  });
-
-  it('still marks unread after a previously sent read fails', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    vi.useFakeTimers();
-    const reading = expect(data['chatInfo'].markRead(testChat.id, encodeId('201'))).rejects.toBeDefined();
-    await vi.advanceTimersByTimeAsync(1000);
-    const unread = data['chatInfo'].markUnread(testChat.id);
-    expectMarkRead(decodeId(testChat.id), '201').error(RpcErrorCode.Internal, 'Internal error');
-    await reading;
-    await settle();
-    await flushReads();
-    expectMarkUnread(decodeId(testChat.id)).flush({ lastReadMessageId: '200', unreadCount: 1 });
-    await unread;
-    expect(query.items()[0].lastReadMessageId).toBe(encodeId('200'));
-  });
-
-  it('prevents an old unread snapshot from overriding a successful rewind', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastReadMessageId: '201', unreadCount: 0 }],
-      }),
-    );
-    await settle();
-    const refreshing = data['chatInfo']['refreshUnread'](testChat.id);
-    await flushReads();
-    const stale = expectUnread(decodeId(testChat.id));
-    const unread = data['chatInfo'].markUnread(testChat.id);
-    expectMarkUnread(decodeId(testChat.id)).flush({ lastReadMessageId: '200', unreadCount: 1 });
-    await settle();
-    expect(query.items()[0].lastReadMessageId).toBe(encodeId('200'));
-    stale.flush({ lastReadMessageId: '201', unreadCount: 0 });
-    await settle();
-    expect(query.items()[0].lastReadMessageId).toBe(encodeId('200'));
-    await flushReads();
-    const fresh = expectUnread(decodeId(testChat.id));
-    fresh.flush({ lastReadMessageId: '200', unreadCount: 1 });
-    await Promise.all([refreshing, unread]);
-    expect(query.items()[0].unreadCount).toBe(1);
-  });
-
-  it('reconciles a new message received while the unread command response was delayed', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastReadMessageId: '201', unreadCount: 0 }],
-      }),
-    );
-    await settle();
-    const unread = data['chatInfo'].markUnread(testChat.id);
-    await flushReads();
-    const delayed = expectMarkUnread(decodeId(testChat.id));
-    incoming.next(testMessage);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ lastReadMessageId: '200', unreadCount: 2 });
-    await settle();
-    delayed.flush({ lastReadMessageId: '200', unreadCount: 1 });
-    await settle();
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ lastReadMessageId: '200', unreadCount: 2 });
-    await unread;
-    expect(query.items()[0].unreadCount).toBe(2);
-  });
-
-  it('preserves state on a failed unread command and permits retry', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastReadMessageId: '201', unreadCount: 0 }],
-      }),
-    );
-    await settle();
-    const failed = expect(data['chatInfo'].markUnread(testChat.id)).rejects.toBeDefined();
-    await flushReads();
-    expectMarkUnread(decodeId(testChat.id)).error(RpcErrorCode.Internal, 'Internal error');
-    await failed;
-    expect(query.items()[0].lastReadMessageId).toBe(encodeId('201'));
-    const retry = data['chatInfo'].markUnread(testChat.id);
-    await flushReads();
-    expectMarkUnread(decodeId(testChat.id)).flush({ lastReadMessageId: '200', unreadCount: 1 });
-    await retry;
-    expect(query.items()[0].lastReadMessageId).toBe(encodeId('200'));
+    expect(query.items()[0]).toMatchObject({ lastReadMessageId: encodeId('104'), unreadCount: 0 });
+    peer.expectNone('chats.advanceRead');
+    peer.expectNone('chats.getUnreadStates');
   });
 
   it('mutes a direct chat indefinitely using server metadata and reconciles later remote changes', async () => {
@@ -1733,169 +1163,44 @@ describe('ChatListStore', () => {
     expect(query.items()[0].mutedUntil).toBeNull();
   });
 
-  it('joins an existing read-state request without invalidating it and fetches a missing deep link', async () => {
+  it('shares a new deep-link selection and recalibrates that cursor after reconnect only on demand', async () => {
+    authWithManualSelections();
     expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
     await settle();
-    const first = data['chatInfo'].getReadState(testChat.id);
-    expect(data['chatInfo'].getReadState(testChat.id)).toBe(first);
-    await flushReads();
-    const initial = expectUnread(decodeId(testChat.id));
-    initial.flush({ lastReadMessageId: '200', unreadCount: 1 });
-    await first;
-    expect(data['chatInfo']['readOperations'].size).toBe(0);
+    const store = TestBed.inject(ChatStore);
+    const first = store.getReadState(testChat.id);
+    const second = store.getReadState(testChat.id);
+    await settle();
+    expectUnread().flush({
+      ...revisions,
+      states: [wireUnreadState(main, { lastReadMessageId: '200', unreadMessageCount: 1 })],
+    });
+    await expect(Promise.all([first, second])).resolves.toMatchObject([{ unreadCount: 1 }, { unreadCount: 1 }]);
     reconnect();
-    const joined = data['chatInfo'].getReadState(testChat.id);
-    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ lastReadMessageId: '200', unreadCount: 2 });
-    expect(await joined).toEqual({ lastReadMessageId: encodeId('200'), unreadCount: 2 });
-    peer.expectNone('chats.getUnreadCount');
-  });
-
-  it('accepts a later list snapshot for read and preview state', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    incoming.next(testMessage);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush(structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 0 }));
-    await settle();
-    expect(data['chatInfo']['readOperations'].size).toBe(0);
-    expect(data['chatInfo'].cachedReadState(testChat.id)?.unreadCount).toBe(0);
-    data.refreshChats();
-    TestBed.tick();
-    peer.expectNone('chats.getUnreadCount');
-    // A different device marked this conversation unread after our previous snapshot.
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastMessage: wireMessage, lastReadMessageId: '200', unreadCount: 2 }],
-      }),
-    );
-    await settle();
-    expect(query.items()[0]).toMatchObject({ lastReadMessageId: encodeId('200'), unreadCount: 2 });
-  });
-
-  it('deduplicates reads for deep links and reloads their state on demand after reconnect', async () => {
     expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
     await settle();
-    vi.useFakeTimers();
-    const reading = data['chatInfo'].markRead(testChat.id, testMessage.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    expectMarkRead(decodeId(testChat.id), wireMessage.id).flush(
-      structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 0 }),
-    );
-    await reading;
-    await data['chatInfo'].markRead(testChat.id, testMessage.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    peer.expectNone('chats.markAsRead');
-    reconnect();
-    const joined = data['chatInfo'].getReadState(testChat.id);
-    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush(structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 1 }));
-    await joined;
-    expect(data['chatInfo']['readOperations'].size).toBe(0);
-    reconnect();
-    peer.expectNone('chats.getUnreadCount');
-    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
+    peer.expectNone('chats.getUnreadStates');
+    const joined = store.getReadState(testChat.id);
     await settle();
+    expectUnread().flush({
+      ...revisions,
+      states: [wireUnreadState(main, { lastReadMessageId: '201', unreadMessageCount: 2 })],
+    });
+    await expect(joined).resolves.toMatchObject({ lastReadMessageId: encodeId('201'), unreadCount: 2 });
   });
 
-  it('keeps a new read over an older list response and accepts the next reload', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
+  it('cancels a selective reconciliation on destruction without issuing another request', async () => {
+    authWithManualSelections();
+    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] });
     await settle();
-    data.refreshChats();
-    TestBed.tick();
-    const oldList = expectChats();
-    vi.useFakeTimers();
-    const reading = data['chatInfo'].markRead(testChat.id, testMessage.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    expectMarkRead(decodeId(testChat.id), wireMessage.id).flush(
-      structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 0 }),
-    );
-    await reading;
-    oldList.flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    expect(query.items()[0]).toMatchObject({ lastReadMessageId: testMessage.id, unreadCount: 0 });
-    data.refreshChats();
-    TestBed.tick();
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastReadMessageId: wireMessage.id, unreadCount: 1 }],
-      }),
-    );
-    await settle();
-    expect(query.items()[0].unreadCount).toBe(1);
-  });
-
-  it('keeps an open conversation read pointer when a fresh list later switches to another query', async () => {
-    const chat = { ...wireChat, lastReadMessageId: wireMessage.id, unreadCount: 0 };
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [chat] }));
-    await settle();
-    query.refresh();
-    peer.expectNone('chats.getUnreadCount');
-    TestBed.tick();
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [chat] }));
-    await settle();
-    selectQuery(true);
-    TestBed.tick();
-    expectChats({ limit: 50, archived: true }).flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
-    await settle();
-    vi.useFakeTimers();
-    const reading = data['chatInfo'].markRead(testChat.id, testMessage.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    peer.expectNone('chats.markAsRead');
-    await reading;
-  });
-
-  it('keeps historical chats without refreshing their reads in the background', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    incoming.next(testMessage);
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).flush({ unreadCount: 1 });
-    await settle();
-    selectQuery(true);
-    TestBed.tick();
-    expectChats({ limit: 50, archived: true }).flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
-    await settle();
-    expect(data['chatInfo']['readOperations'].size).toBe(0);
-    reconnect();
-    peer.expectNone('chats.getUnreadCount');
-    expectChats({ limit: 50, archived: true }).flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
-    await settle();
-  });
-
-  it('cancels a pending read delay and the list request when the service is destroyed', async () => {
-    const list = expectChats();
-    vi.useFakeTimers();
-    const reading = data['chatInfo'].markRead(testChat.id, testMessage.id);
-    TestBed.resetTestingModule();
-    list.flush({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] });
-    expect(query.items()).toEqual([]);
-    await reading;
-    await vi.advanceTimersByTimeAsync(2000);
-    incoming.next(testMessage);
-    resync.next();
-    peer.expectNone('chats.markAsRead');
-    expect(data['chatInfo']['readOperations'].size).toBe(0);
-  });
-
-  it('cancels unread RPC reconciliation on destruction and does not start its queued retry', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    data['chatInfo'].invalidateReads(new Set([testChat.id]));
-    const refreshing = expect(data['chatInfo'].getReadState(testChat.id)).rejects.toBeDefined();
-    await flushReads();
-    const unread = expectUnread(decodeId(testChat.id));
+    const store = TestBed.inject(ChatStore);
+    const refreshing = expect(store.getReadState(testChat.id)).rejects.toBeDefined();
+    const unread = expectUnread();
     incoming.next(testMessage);
     TestBed.resetTestingModule();
-    unread.flush({ lastReadMessageId: wireMessage.id, unreadCount: 1 });
+    unread.flush({ ...revisions, states: [wireUnreadState(main)] });
     await refreshing;
-    await settle();
-    expect(data['chatInfo']['readOperations'].size).toBe(0);
-    peer.expectNone('chats.getUnreadCount');
+    peer.expectNone('chats.getUnreadStates');
   });
 
   it('shares a stable query, its initial request and pagination until its last consumer leaves', async () => {
@@ -1919,12 +1224,12 @@ describe('ChatListStore', () => {
     releaseSecond();
     page.flush({ chatSettings: { showMembershipMessages: true }, chats: [{ ...wireChat, id: '9007199254740995' }] });
     await paging;
-    expect(query.items()).toEqual([testChat]);
+    expect(query.items()).toEqual([metadataRow]);
     expect(query.loadingMore()).toBe(false);
     query.activate();
     await settle();
     peer.expectNone('chats.list');
-    expect(query.items()).toEqual([testChat]);
+    expect(query.items()).toEqual([metadataRow]);
   });
 
   it('cancels a departing query page without applying it to the other query', async () => {
@@ -1950,7 +1255,7 @@ describe('ChatListStore', () => {
     await paging;
     await settle();
     expect(query.items().map((chat) => chat.id)).toEqual([encodeId('9007199254740995')]);
-    expect(regular.items()).toEqual([testChat]);
+    expect(regular.items()).toEqual([metadataRow]);
     selectQuery(false);
     await settle();
     peer.expectNone('chats.list');
@@ -1998,89 +1303,30 @@ describe('ChatListStore', () => {
     expect(new Set(query.items().map((chat) => chat.id))).toEqual(
       new Set([testChat.id, otherId, encodeId('9007199254740997')]),
     );
-    expect(data['chatInfo'].cachedReadState(otherId)?.lastReadMessageId).toBe(testMessage.id);
     expect(query.hasMore()).toBe(false);
   });
 
-  it('does not expose an obsolete by-id count after live unread reconciliation fails', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    incoming.next(testMessage);
-    const failed = expect(data['chatInfo'].getReadState(testChat.id)).rejects.toBeDefined();
-    await flushReads();
-    expectUnread(decodeId(testChat.id)).error(RpcErrorCode.Internal, 'Internal error');
-    await failed;
-    await settle();
-    expect(data['chatInfo'].cachedReadState(testChat.id)).toBeUndefined();
-    expect(query.error()).toBe(ChatListError.Unread);
-    query.refresh();
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, unreadCount: 4 }],
-      }),
-    );
-    await settle();
-    expect(data['chatInfo'].cachedReadState(testChat.id)?.unreadCount).toBe(4);
-  });
-
-  it('serves a fresh by-id read snapshot across queries and falls back after hidden invalidation', async () => {
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastReadMessageId: '200', unreadCount: 3 }],
-      }),
-    );
-    await settle();
-    const regular = query;
-    selectQuery(true);
-    expectChats({ limit: 50, archived: true }).flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
-    await settle();
-    expect(data['chatInfo'].cachedReadState(testChat.id)).toMatchObject({
-      lastReadMessageId: encodeId('200'),
-      unreadCount: 3,
-      unreadMentions: 0,
-      unreadReactions: 0,
+  it('keeps hidden rows while an uncertain unread change waits for the list to become visible', async () => {
+    authWithManualSelections();
+    expectChats().flush({
+      chatSettings: { showMembershipMessages: true },
+      chats: [{ ...wireChat, lastMessage: wireMessage }],
     });
-    data.refreshChats();
-    expect(data['chatInfo'].cachedReadState(testChat.id)).toBeUndefined();
-    expectChats({ limit: 50, archived: true }).flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
     await settle();
-    expect(regular.items()[0].unreadCount).toBe(3);
-    selectQuery(false);
-    expectChats().flush(
-      structuredClone({
-        chatSettings: { showMembershipMessages: true },
-        chats: [{ ...wireChat, lastReadMessageId: '199', unreadCount: 4 }],
-      }),
-    );
-    await settle();
-    expect(data['chatInfo'].cachedReadState(testChat.id)).toMatchObject({
-      lastReadMessageId: encodeId('199'),
-      unreadCount: 4,
-      unreadMentions: 0,
-      unreadReactions: 0,
-    });
-  });
-
-  it('keeps hidden rows and defers unread reads until they are shown', async () => {
-    expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
+    expectUnread().flush({ ...revisions, states: [wireUnreadState(main, { unreadMessageCount: 4 })] });
     releaseQuery();
-    incoming.next(testMessage);
-    peer.expectNone('chats.list');
-    await flushReads();
-    peer.expectNone('chats.getUnreadCount');
-    releaseQuery = query.activate();
-    await flushReads();
-    const unread = expectUnread(decodeId(testChat.id));
-    expect(data['chatInfo'].cachedReadState(testChat.id)).toBeUndefined();
-    expect(query.items()).toHaveLength(1);
-    expect(query.items()[0].lastMessage?.id).toBe(testMessage.id);
-    unread.flush(structuredClone({ lastReadMessageId: wireMessage.id, unreadCount: 5 }));
     await settle();
+    TestBed.inject(ChatStore).unreadSync.invalidate({ chatId: testChat.id });
+    await settle();
+    peer.expectNone('chats.getUnreadStates');
+    releaseQuery = query.activate();
+    await settle();
+    expect(query.items()[0]).toMatchObject({ lastMessage: { id: testMessage.id }, unreadCount: 4 });
+    expectUnread().flush({
+      ...revisions,
+      states: [wireUnreadState(main, { unreadMessageCount: 5, lastReadMessageId: wireMessage.id })],
+    });
     expect(query.items()[0].unreadCount).toBe(5);
-    peer.expectNone('chats.getUnreadCount');
     peer.expectNone('chats.list');
   });
 
@@ -2327,7 +1573,7 @@ describe('ChatListStore', () => {
     expectChats().error(RpcErrorCode.Internal, 'Internal error');
     await settle();
     expect(query.error()).toBe(ChatListError.Load);
-    expect(query.items()).toEqual([testChat]);
+    expect(query.items()).toEqual([metadataRow]);
     expect(query.hasMore()).toBe(false);
     expect(data['chatInfo'].cachedReadState(testChat.id)).toBeUndefined();
     await query.loadMore();
@@ -2353,12 +1599,12 @@ describe('ChatListStore', () => {
       }),
     );
     await settle();
-    expect(query.items()[0]).toMatchObject({ lastReadMessageId: testMessage.id, unreadCount: 0 });
     expect(query.items()[0].lastMessage?.id).toBe(testMessage.id);
     expect(query.hasMore()).toBe(true);
   });
 
   it('shares the latest unread count when switching to a cached query', async () => {
+    authWithManualSelections();
     expectChats().flush(
       structuredClone({
         chatSettings: { showMembershipMessages: true },
@@ -2366,6 +1612,10 @@ describe('ChatListStore', () => {
       }),
     );
     await settle();
+    expectUnread().flush({
+      ...revisions,
+      states: [wireUnreadState(main, { lastReadMessageId: '200', unreadMessageCount: 3 })],
+    });
     const archived = data.chats(true);
     archived.activate();
     expectChats({ limit: 50, archived: true }).flush(
@@ -2377,10 +1627,8 @@ describe('ChatListStore', () => {
     await settle();
     archived.refresh();
     const old = expectChats({ limit: 50, archived: true });
-    vi.useFakeTimers();
     const reading = data['chatInfo'].markRead(testChat.id, encodeId('205'));
-    await vi.advanceTimersByTimeAsync(1000);
-    expectMarkRead(decodeId(testChat.id), '205').flush({ lastReadMessageId: '205', unreadCount: 0 });
+    expectMarkRead(wireChat.id, '205').flush({ lastReadMessageId: '205', caughtUp: true, personalRevision: '2' });
     await reading;
     query.refresh();
     expectChats().flush(
@@ -2487,6 +1735,6 @@ describe('ChatListStore', () => {
     expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] });
     await settle();
     expect(data.chats(false)).toBe(active);
-    expect(active.items()).toEqual([testChat]);
+    expect(active.items()).toEqual([metadataRow]);
   });
 });

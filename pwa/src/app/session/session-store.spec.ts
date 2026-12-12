@@ -84,7 +84,13 @@ describe('SessionStore', () => {
   async function bootstrap(token = 'test-link-token', user = testUser, group = { groupId: 3, name: '三水' }) {
     peer.open();
     (
-      await peer.expectAsync('session.open', { protocolVersion: 1, token, messageSync: 1, appVersion: 'PWA2-dev' })
+      await peer.expectAsync('session.open', {
+        protocolVersion: 1,
+        token,
+        messageSync: 1,
+        unreadSync: 1,
+        appVersion: 'PWA2-dev',
+      })
     ).flush({
       protocolVersion: 1,
       authenticated: true,
@@ -371,8 +377,18 @@ describe('SessionStore', () => {
     });
     await Promise.resolve();
     const dev = await peer.expectAsync('auth.createDevSession');
-    expect(dev.params).toMatchObject({ uid: 7, clientId: expect.stringMatching(/^[0-9a-f]{32}$/) });
-    dev.flush({ token: sessionToken(7, 1) });
+    expect(dev.params).toMatchObject({
+      uid: 7,
+      clientId: expect.stringMatching(/^[0-9a-f]{32}$/),
+      messageSync: 1,
+      unreadSync: 1,
+    });
+    dev.flush({ token: sessionToken(7, 1), messageSync: 1, unreadSync: 1 });
+    const transport = TestBed.inject(RpcTransport);
+    expect(transport.authenticatedUid()).toBe(7);
+    expect(transport.messageSyncActive()).toBe(true);
+    expect(transport.unreadSyncActive()).toBe(true);
+    (await peer.expectAsync('messageSync.resume', { chats: [], last: true })).flush({});
     await Promise.resolve();
     (await peer.expectAsync('auth.refresh', {})).flush({ token: 'refreshed-token' });
     await Promise.resolve();
@@ -395,7 +411,7 @@ describe('SessionStore', () => {
     await Promise.resolve();
     const dev = await peer.expectAsync('auth.createDevSession');
     expect(dev.params?.['uid']).toBe(1);
-    dev.flush({ token: sessionToken(1, 1) });
+    dev.flush({ token: sessionToken(1, 1), unreadSync: 1 });
     await Promise.resolve();
     await refreshProfile();
     await initialize;

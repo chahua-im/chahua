@@ -1552,6 +1552,9 @@ export class ChatsService {
     );
   }
   /**
+   * Deprecated: use `POST /chats/unread-states` for batched, revisioned reads.
+   * See the legacy read retirement criteria in backend/docs/message-sync.md.
+   * @deprecated
    * @summary GET /chats/:chat_id/unread — Get capped unread count for a single chat.
    */
   getChatUnreadCount<TData = ReadStateResponse>(

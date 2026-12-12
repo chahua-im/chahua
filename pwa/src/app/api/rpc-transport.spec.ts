@@ -18,7 +18,9 @@ function openAuthenticated(transport: RpcTransport, peer: RpcTestPeer, token = '
   const received = vi.fn();
   transport.open({ token, appVersion: 'test' }).subscribe({ next: received, error: received });
   peer.open();
-  peer.expect('session.open', { protocolVersion: 1, token, messageSync: 1, appVersion: 'test' }).flush(OPEN_RESULT);
+  peer
+    .expect('session.open', { protocolVersion: 1, token, messageSync: 1, unreadSync: 1, appVersion: 'test' })
+    .flush(OPEN_RESULT);
   return received;
 }
 
@@ -50,29 +52,31 @@ describe('RpcTransport', () => {
     const authenticated = vi.fn();
     transport.state$.subscribe((state) => {
       if (state === RpcConnectionState.Authenticated)
-        authenticated(transport.messageSyncActive(), transport.authenticatedUid());
+        authenticated(transport.messageSyncActive(), transport.unreadSyncActive(), transport.authenticatedUid());
     });
     transport.open({ token: 'token', appVersion: 'test' }).subscribe();
     peer.open();
     peer
-      .expect('session.open', { protocolVersion: 1, token: 'token', messageSync: 1, appVersion: 'test' })
-      .flush({ ...OPEN_RESULT, messageSync: 1 });
-    expect(authenticated).toHaveBeenLastCalledWith(true, 1);
+      .expect('session.open', { protocolVersion: 1, token: 'token', messageSync: 1, unreadSync: 1, appVersion: 'test' })
+      .flush({ ...OPEN_RESULT, messageSync: 1, unreadSync: 1 });
+    expect(authenticated).toHaveBeenLastCalledWith(true, true, 1);
     peer.disconnect();
     expect(transport.messageSyncActive()).toBe(false);
+    expect(transport.unreadSyncActive()).toBe(false);
     expect(transport.authenticatedUid()).toBeUndefined();
     vi.advanceTimersByTime(1_000);
     peer.open();
     peer.expect('session.open').flush(OPEN_RESULT);
-    expect(authenticated).toHaveBeenLastCalledWith(false, 1);
+    expect(authenticated).toHaveBeenLastCalledWith(false, false, 1);
     transport.open({ token: 'other', appVersion: 'test' }).subscribe();
     expect(transport.messageSyncActive()).toBe(false);
     expect(transport.authenticatedUid()).toBeUndefined();
     peer.open();
-    peer.expect('session.open').flush({ ...OPEN_RESULT, uid: 2, messageSync: 1 });
-    expect(authenticated).toHaveBeenLastCalledWith(true, 2);
+    peer.expect('session.open').flush({ ...OPEN_RESULT, uid: 2, unreadSync: 1 });
+    expect(authenticated).toHaveBeenLastCalledWith(false, true, 2);
     transport.close();
     expect(transport.messageSyncActive()).toBe(false);
+    expect(transport.unreadSyncActive()).toBe(false);
     expect(transport.authenticatedUid()).toBeUndefined();
     peer.verify();
   });
@@ -200,7 +204,13 @@ describe('RpcTransport', () => {
     expect(peer.latest).not.toBe(oldSocket);
     peer.open();
     peer
-      .expect('session.open', { protocolVersion: 1, token: 'fixture-token', messageSync: 1, appVersion: 'test' })
+      .expect('session.open', {
+        protocolVersion: 1,
+        token: 'fixture-token',
+        messageSync: 1,
+        unreadSync: 1,
+        appVersion: 'test',
+      })
       .flush(OPEN_RESULT);
     peer.verify();
   });
@@ -218,10 +228,18 @@ describe('RpcTransport', () => {
     const rejected = vi.fn();
     transport.call('messages.list', { chatId: '1' }).subscribe({ error: rejected });
     expect(rejected).toHaveBeenCalledWith(expect.objectContaining({ kind: 'disconnected' }));
+    const binding = vi.fn();
+    transport.state$.subscribe((state) => {
+      if (state === RpcConnectionState.Authenticated)
+        binding(transport.authenticatedUid(), transport.messageSyncActive(), transport.unreadSyncActive());
+    });
     const created = vi.fn();
-    transport.call('auth.createDevSession', { uid: 1, clientId: 'fixture-client' }).subscribe(created);
-    peer.expect('auth.createDevSession', { uid: 1, clientId: 'fixture-client' }).flush({ token: 'new-token' });
-    expect(created).toHaveBeenCalledWith({ token: 'new-token' });
+    const request = { uid: 7, clientId: 'fixture-client', messageSync: 1, unreadSync: 1 };
+    const result = { token: 'new-token', messageSync: 1, unreadSync: 1 };
+    transport.call('auth.createDevSession', request).subscribe(created);
+    peer.expect('auth.createDevSession', request).flush(result);
+    expect(binding).toHaveBeenCalledExactlyOnceWith(7, true, true);
+    expect(created).toHaveBeenCalledWith(result);
     expect(transport.state()).toBe(RpcConnectionState.Authenticated);
     peer.verify();
   });
@@ -313,7 +331,13 @@ describe('RpcTransport', () => {
     vi.advanceTimersByTime(1_000);
     peer.open();
     peer
-      .expect('session.open', { protocolVersion: 1, token: 'replacement-token', messageSync: 1, appVersion: 'test' })
+      .expect('session.open', {
+        protocolVersion: 1,
+        token: 'replacement-token',
+        messageSync: 1,
+        unreadSync: 1,
+        appVersion: 'test',
+      })
       .flush(OPEN_RESULT);
     peer.expectNone('messages.send');
     expect(transport.state()).toBe(RpcConnectionState.Authenticated);
@@ -398,7 +422,13 @@ describe('RpcTransport', () => {
     request.flush(null);
     peer.open();
     peer
-      .expect('session.open', { protocolVersion: 1, token: 'replacement', messageSync: 1, appVersion: 'test' })
+      .expect('session.open', {
+        protocolVersion: 1,
+        token: 'replacement',
+        messageSync: 1,
+        unreadSync: 1,
+        appVersion: 'test',
+      })
       .flush(OPEN_RESULT);
     expect(transport.state()).toBe(RpcConnectionState.Authenticated);
     peer.verify();
@@ -473,7 +503,13 @@ describe('RpcTransport', () => {
     vi.advanceTimersByTime(1_000);
     peer.open();
     peer
-      .expect('session.open', { protocolVersion: 1, token: 'retained-token', messageSync: 1, appVersion: 'test' })
+      .expect('session.open', {
+        protocolVersion: 1,
+        token: 'retained-token',
+        messageSync: 1,
+        unreadSync: 1,
+        appVersion: 'test',
+      })
       .flush(OPEN_RESULT);
     expect(transport.state()).toBe(RpcConnectionState.Authenticated);
     peer.verify();
@@ -511,8 +547,6 @@ describe('RpcTransport', () => {
 
   it.each([
     ['presence.watch', { requestId: 3, userIds: [], chatIds: [] }],
-    ['conversations.watchStates', { requestId: 3, conversations: [] }],
-    ['conversations.watchUnread', { requestId: 3, views: [], appBadge: false }],
     ['session.setAppState', { state: 'inactive' }],
   ])('replaces only unsent %s controls and preserves the final empty scope', (method, latest) => {
     const { transport, peer } = configure(false);
@@ -539,14 +573,12 @@ describe('RpcTransport', () => {
     const held = peer.expect('session.setAppState');
     const errors = vi.fn();
     for (let requestId = 1; requestId <= 20; requestId++) {
-      for (const method of ['presence.watch', 'conversations.watchStates', 'conversations.watchUnread'])
-        transport.call(method, { requestId }).subscribe({ error: errors });
+      transport.call('presence.watch', { requestId }).subscribe({ error: errors });
       transport.call('session.setAppState', { state: 'active' }).subscribe({ error: errors });
     }
     vi.advanceTimersByTime(10_000);
     held.flush(null);
-    for (const method of ['presence.watch', 'conversations.watchStates', 'conversations.watchUnread'])
-      peer.expect(method, { requestId: 20 }).flush(null);
+    peer.expect('presence.watch', { requestId: 20 }).flush(null);
     peer.expect('session.setAppState', { state: 'active' }).flush(null);
     peer.expect('session.ping').flush(null);
     expect(errors).not.toHaveBeenCalled();
@@ -644,7 +676,13 @@ describe('RpcTransport', () => {
     peer.notify('session.unavailable', { reason: 'authLookupUnavailable' });
     peer.open();
     peer
-      .expect('session.open', { protocolVersion: 1, token: 'new-token', messageSync: 1, appVersion: 'test' })
+      .expect('session.open', {
+        protocolVersion: 1,
+        token: 'new-token',
+        messageSync: 1,
+        unreadSync: 1,
+        appVersion: 'test',
+      })
       .flush(OPEN_RESULT);
     expect(transport.state()).toBe(RpcConnectionState.Authenticated);
     peer.verify();
@@ -657,11 +695,23 @@ describe('RpcTransport', () => {
     });
     peer.open();
     peer
-      .expect('session.open', { protocolVersion: 1, token: 'old-token', messageSync: 1, appVersion: 'test' })
+      .expect('session.open', {
+        protocolVersion: 1,
+        token: 'old-token',
+        messageSync: 1,
+        unreadSync: 1,
+        appVersion: 'test',
+      })
       .error(RpcErrorCode.Unauthorized, 'Unauthorized');
     peer.open();
     peer
-      .expect('session.open', { protocolVersion: 1, token: 'new-token', messageSync: 1, appVersion: 'test' })
+      .expect('session.open', {
+        protocolVersion: 1,
+        token: 'new-token',
+        messageSync: 1,
+        unreadSync: 1,
+        appVersion: 'test',
+      })
       .flush(OPEN_RESULT);
     expect(transport.state()).toBe(RpcConnectionState.Authenticated);
     peer.verify();

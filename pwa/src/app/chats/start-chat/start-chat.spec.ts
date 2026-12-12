@@ -10,7 +10,6 @@ import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { mockRealtime, testChat, testUser, wireChat } from '../../api/testing';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { SessionStore } from '../../session/session-store';
-import { ChatListStore } from '../chat-list-store';
 import { ChatStore } from '../chat-store';
 import { SpeakingAction } from '../speaking';
 import { StartChat, StartChatKind } from './start-chat';
@@ -37,7 +36,6 @@ describe('StartChat', () => {
         { provide: Connection, useValue: mockRealtime({ events$: events }) },
         { provide: SessionStore, useValue: { user: signal(testUser) } },
         { provide: ConversationNavigation, useValue: { open: navigate } },
-        { provide: ChatListStore, useValue: { refreshChats: () => store.invalidateReads() } },
       ],
     });
     peer = TestBed.inject(RpcTestPeer);

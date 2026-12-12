@@ -1,54 +1,35 @@
-import { DestroyRef, signal } from '@angular/core';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
-import {
-  ServerWsMessageType,
-  type ConversationState,
-  type MeResponse,
-  type ServerWsMessage,
-} from '../../generated/models';
-import { Connection } from '../api/connection';
+import { ServerWsMessageType, type ServerWsMessage } from '../../generated/models';
+import { Connection, ResyncReason } from '../api/connection';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
 import { encodeId } from '../api/snowflake-id';
-import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage } from '../api/testing';
+import { mockRealtime, testChat, testMessage, testUser, wireChat, wireUnreadState } from '../api/testing';
 import { SessionStore } from '../session/session-store';
 import { ChatListStore } from './chat-list-store';
 import { ChatStore } from './chat-store';
-import { conversationStates } from './conversation-states';
 
-describe('explicit conversation state watches', () => {
-  const watch = vi.fn<Connection['watchConversationStates']>();
-  const user = signal<MeResponse | undefined>(testUser);
+describe('selected conversation states', () => {
+  const main = { chatId: wireChat.id };
+  const scope = { chatId: testChat.id };
+  const user = signal(testUser);
   const connected = signal(true);
   let events: Subject<ServerWsMessage>;
+  let resync: Subject<ResyncReason>;
   let peer: RpcTestPeer;
-  const row = (count = 1): ConversationState => ({
-    chatId: testChat.id,
-    accessible: true,
-    unreadCount: count,
-    unreadMentions: 0,
-    unreadReactions: 0,
-  });
-  const requestId = () => watch.mock.calls.at(-1)![0];
-  const publish = (states = [row()], full = true, id = requestId()) =>
-    events.next({ type: ServerWsMessageType.conversationStates, payload: { requestId: id, full, states } });
-  const settle = async () => {
-    for (let i = 0; i < 12; i++) await Promise.resolve();
-    TestBed.tick();
-  };
+  let store: ChatStore;
+
   beforeEach(() => {
-    watch.mockReset();
     user.set(testUser);
     connected.set(true);
     events = new Subject();
+    resync = new Subject();
     TestBed.configureTestingModule({
       providers: [
-        ...provideRpcTesting(),
-        {
-          provide: Connection,
-          useValue: { ...mockRealtime({ events$: events, connected }), watchConversationStates: watch },
-        },
+        provideRpcTesting(),
+        { provide: Connection, useValue: mockRealtime({ events$: events, resync$: resync, connected }) },
         {
           provide: SessionStore,
           useValue: {
@@ -61,211 +42,131 @@ describe('explicit conversation state watches', () => {
     });
     peer = TestBed.inject(RpcTestPeer);
     peer.authenticate();
-  });
-  afterEach(() => {
-    peer.verify();
-    vi.useRealTimers();
+    store = TestBed.inject(ChatStore);
   });
 
-  it('shares duplicate scopes, rejects old subscriptions, and restores a full snapshot after reconnect', () => {
-    const accept = vi.fn();
-    const state = TestBed.runInInjectionContext(() =>
-      conversationStates(TestBed.inject(Connection), TestBed.inject(SessionStore), TestBed.inject(DestroyRef), accept),
+  afterEach(() => {
+    try {
+      peer.verify();
+    } finally {
+      TestBed.resetTestingModule();
+    }
+  });
+
+  function conversations(states: ReturnType<typeof wireUnreadState>[]) {
+    return { sharedRevision: '1', personalRevision: '1', states };
+  }
+
+  it('shares duplicate scopes, keeps the displayed count across reconnect, and rejects an old reply', async () => {
+    const stop = store.watchReadStates([scope]);
+    const duplicate = store.watchReadStates([scope]);
+    TestBed.tick();
+    (await peer.expectAsync('chats.getUnreadStates', { conversations: [main] })).flush(
+      conversations([wireUnreadState(main, { unreadMessageCount: 2 })]),
     );
-    const leave = state.watch([{ chatId: testChat.id }]);
-    TestBed.tick();
-    const first = requestId();
-    const duplicate = state.watch([{ chatId: testChat.id }]);
-    TestBed.tick();
-    expect(watch).toHaveBeenCalledOnce();
-    publish();
-    expect(state.ready(row())).toBe(true);
+    stop();
+    store.unreadSync.invalidate(scope);
+    const old = await peer.expectAsync('chats.getUnreadStates', { conversations: [main] });
+
     connected.set(false);
     TestBed.tick();
-    expect(state.ready(row())).toBe(false);
+    expect(store.unreadCount(testChat.id)).toBe(2);
+    expect(store.cachedReadState(testChat.id)).toBeUndefined();
     connected.set(true);
-    TestBed.tick();
-    publish([row(9)], false, first);
-    publish([row(9)], false);
-    expect(accept).toHaveBeenCalledOnce();
-    publish([row(0)]);
-    expect(accept).toHaveBeenLastCalledWith([row(0)]);
-    user.set({ ...testUser, uid: 2 });
-    TestBed.tick();
-    publish([row(7)], true, first);
-    expect(accept).toHaveBeenCalledTimes(2);
-    leave();
+    resync.next(ResyncReason.Connected);
+    peer.expect('users.getNotificationSettings').flush({});
+    const current = await peer.expectAsync('chats.getUnreadStates', { conversations: [main] });
+    old.flush(conversations([wireUnreadState(main, { unreadMessageCount: 99 })]));
+    expect(store.unreadCount(testChat.id)).toBe(2);
+    current.flush(conversations([wireUnreadState(main)]));
+    expect(store.unreadCount(testChat.id)).toBe(0);
     duplicate();
     TestBed.tick();
-    expect(watch.mock.calls.at(-1)![1]).toEqual([]);
+    peer.expectNone('chats.getUnreadStates');
   });
 
-  it('requires a full snapshot again after a watch failure and ignores obsolete errors', () => {
-    const accept = vi.fn();
-    const state = TestBed.runInInjectionContext(() =>
-      conversationStates(TestBed.inject(Connection), TestBed.inject(SessionStore), TestBed.inject(DestroyRef), accept),
-    );
-    state.watch([{ chatId: testChat.id }]);
-    TestBed.tick();
-    publish();
-    const failed = watch.mock.calls.at(-1)![2]!;
-    failed(new Error('unavailable'));
-    expect(state.ready(row())).toBe(false);
-    publish([row(2)], false);
-    expect(accept).toHaveBeenCalledOnce();
-    publish([row(3)]);
-    expect(state.ready(row())).toBe(true);
-    expect(accept).toHaveBeenLastCalledWith([row(3)]);
-    state.refresh();
-    publish([row(4)]);
-    failed(new Error('obsolete'));
-    expect(state.ready(row())).toBe(true);
-  });
-
-  it('limits the shared scope set and leaves overflow eligible for a direct RPC read', () => {
-    const state = TestBed.runInInjectionContext(() =>
-      conversationStates(TestBed.inject(Connection), TestBed.inject(SessionStore), TestBed.inject(DestroyRef), vi.fn()),
-    );
-    state.watch(Array.from({ length: 513 }, (_, i) => ({ chatId: encodeId(String(i + 1)) })));
-    TestBed.tick();
-    expect(watch.mock.calls.at(-1)![1]).toHaveLength(512);
-  });
-
-  it('updates a loaded row from WS without a per-message unread RPC and removes revoked membership', async () => {
-    const lists = TestBed.inject(ChatListStore);
-    const query = lists.chats(false);
+  it('keeps a visible row current without reading on every new message and removes it when access is lost', async () => {
+    const query = TestBed.inject(ChatListStore).chats(false);
     query.activate();
-    peer
-      .expect('chats.list', { limit: 50 })
-      .flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await settle();
-    publish([row(2)]);
+    const list = { chatSettings: { showMembershipMessages: true }, chats: [wireChat] };
+    peer.expect('chats.list', { limit: 50 }).flush(list);
+    await Promise.resolve();
+    TestBed.tick();
+    (await peer.expectAsync('chats.getUnreadStates', { conversations: [main] })).flush(
+      conversations([wireUnreadState(main, { unreadMessageCount: 2 })]),
+    );
     events.next({
       type: ServerWsMessageType.message,
       payload: { ...testMessage, sender: { ...testMessage.sender, uid: 2 } },
     });
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    peer.expectNone('chats.getUnreadCount');
-    publish([row(3)], false);
+    await Promise.resolve();
     expect(query.items()[0].unreadCount).toBe(3);
-    const refreshing = query.refresh();
-    const delayed = peer.expect('chats.list', { limit: 50 });
-    publish([{ ...row(0), accessible: false }], false);
+    peer.expectNone('chats.getUnreadStates');
+    query.refresh();
+    const held = peer.expect('chats.list', { limit: 50 });
+    store.unreadSync.invalidate(scope);
+    (await peer.expectAsync('chats.getUnreadStates', { conversations: [main] })).flush(conversations([]));
     expect(query.items()).toEqual([]);
-    delayed.flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
-    await refreshing;
+    held.flush(list);
+    await Promise.resolve();
     expect(query.items()).toEqual([]);
   });
 
-  it.each(['timeout', 'RPC error', 'snapshot error'])(
-    'coalesces and limits live fallback reads after a watch %s',
-    async (failure) => {
-      vi.useFakeTimers();
-      const store = TestBed.inject(ChatStore);
-      store.watchReadStates([{ chatId: testChat.id }]);
-      TestBed.tick();
-      const keys = new Set([testChat.id]);
-      store.acceptChats([testChat], store.snapshot());
-      const previous = store.unreadCount(testChat.id);
-      store.invalidateReads(keys);
-
-      const first = store.scheduleReadState(testChat.id);
-      expect(store.scheduleReadState(testChat.id)).toBe(first);
-      await vi.advanceTimersByTimeAsync(100);
-      peer.expectNone('chats.getUnreadCount');
-      if (failure === 'timeout') {
-        await vi.advanceTimersByTimeAsync(59_899);
-        peer.expectNone('chats.getUnreadCount');
-        await vi.advanceTimersByTimeAsync(1);
-      } else if (failure === 'RPC error') {
-        watch.mock.calls.at(-1)![2]!(new Error('unavailable'));
-      } else {
-        events.next({ type: ServerWsMessageType.conversationStatesError, payload: { requestId: requestId() } });
-      }
-      await settle();
-      const fallback = peer.expect('chats.getUnreadCount', { chatId: wireChat.id });
-      store.invalidateReads(keys);
-      fallback.flush({ unreadCount: 10, unreadMentions: 0, unreadReactions: 0 });
-      await first;
-      expect(store.unreadCount(testChat.id)).toBe(previous);
-
-      await vi.advanceTimersByTimeAsync(59_899);
-      const moreArrivals = store.scheduleReadState(testChat.id);
-      await vi.advanceTimersByTimeAsync(100);
-      await moreArrivals;
-      peer.expectNone('chats.getUnreadCount');
-
-      publish([row(11)]);
-      expect((await store.scheduleReadState(testChat.id))?.unreadCount).toBe(11);
-      peer.expectNone('chats.getUnreadCount');
-    },
-  );
-
-  it('reuses watched thread counters after message invalidation without fetching read-state', async () => {
-    const store = TestBed.inject(ChatStore);
-    const threadId = encodeId('100');
-    store.watchReadStates([{ chatId: testChat.id, threadId }]);
+  it('limits the union of watched scopes while allowing a direct selection outside it', async () => {
+    const refs = Array.from({ length: 513 }, (_, i) => ({ chatId: encodeId(String(i + 1000)) }));
+    const stop = store.watchReadStates(refs);
     TestBed.tick();
-    publish([{ ...row(4), threadId }]);
-    store.invalidateThreadReads([threadId]);
-    expect((await store.getThreadReadState(testChat.id, threadId)).unreadCount).toBe(4);
-    peer.expectNone('threads.getReadState');
-  });
-
-  it('uses a new watch barrier after local reads so a late snapshot cannot undo them', async () => {
-    vi.useFakeTimers();
-    const store = TestBed.inject(ChatStore);
-    store.watchReadStates([{ chatId: testChat.id }]);
-    TestBed.tick();
-    publish([row(3)]);
-    const old = requestId();
-    const reading = store.markRead(testChat.id, testMessage.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    peer.expect('chats.markAsRead', { chatId: wireChat.id, messageId: wireMessage.id }).flush({
-      lastReadMessageId: wireMessage.id,
-      unreadCount: 0,
-      unreadMentions: 0,
-      unreadReactions: 0,
-    });
-    await reading;
-    expect(requestId()).not.toBe(old);
-    publish([row(3)], false, old);
-    expect(store.unreadCount(testChat.id)).toBe(0);
-    publish([{ ...row(0), lastReadMessageId: testMessage.id }]);
-    peer.expectNone('chats.getUnreadCount');
-  });
-});
-
-it('reinstalls the watched scopes when the socket is replaced between render passes', () => {
-  vi.useFakeTimers();
-  TestBed.configureTestingModule({
-    providers: [...provideRpcTesting(), { provide: SessionStore, useValue: { user: signal(testUser) } }],
-  });
-  const peer = TestBed.inject(RpcTestPeer);
-  try {
-    peer.authenticate();
-    const connection = TestBed.inject(Connection);
-    const states = TestBed.runInInjectionContext(() =>
-      conversationStates(connection, TestBed.inject(SessionStore), TestBed.inject(DestroyRef), vi.fn()),
+    for (let start = 0; start < 512; start += 100) {
+      const scopes = refs
+        .slice(start, Math.min(start + 100, 512))
+        .map((_, i) => ({ chatId: String(1000 + start + i) }));
+      (await peer.expectAsync('chats.getUnreadStates', { conversations: scopes })).flush(
+        conversations(scopes.map((scope) => wireUnreadState(scope))),
+      );
+    }
+    await Promise.resolve();
+    peer.expectNone('chats.getUnreadStates');
+    const extra = { chatId: '1512' };
+    const result = store.getReadState(refs.at(-1)!.chatId);
+    (await peer.expectAsync('chats.getUnreadStates', { conversations: [extra] })).flush(
+      conversations([wireUnreadState(extra, { unreadMessageCount: 4 })]),
     );
-    states.watch([{ chatId: testChat.id }]);
-    TestBed.tick();
-    const first = peer.expect('conversations.watchStates');
-    first.flush(null);
-    peer.disconnect();
-    vi.advanceTimersByTime(1_200);
-    peer.open();
-    peer
-      .expect('session.open')
-      .flush({ protocolVersion: 1, authenticated: true, uid: testUser.uid, clientId: 'fixture-client' });
-    TestBed.tick();
-    const restored = peer.expect('conversations.watchStates');
-    expect(restored.params!['requestId']).not.toEqual(first.params!['requestId']);
-    expect(restored.params!['conversations']).toEqual(first.params!['conversations']);
-    restored.flush(null);
-    peer.verify();
-  } finally {
+    await expect(result).resolves.toMatchObject({ unreadCount: 4 });
+    stop();
+  });
+
+  it('reinstalls selection when the real socket is replaced between Angular render passes', async () => {
     TestBed.resetTestingModule();
-    vi.useRealTimers();
-  }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      TestBed.configureTestingModule({
+        providers: [provideRpcTesting(), { provide: SessionStore, useValue: { user } }],
+      });
+      peer = TestBed.inject(RpcTestPeer);
+      peer.authenticate();
+      store = TestBed.inject(ChatStore);
+      store.watchReadStates([scope]);
+      TestBed.tick();
+      await Promise.resolve();
+      peer.expect('chats.getUnreadStates', { conversations: [main] }).flush(conversations([wireUnreadState(main)]));
+      peer.disconnect();
+      vi.advanceTimersByTime(1200);
+      peer.open();
+      peer.expect('session.open').flush({
+        protocolVersion: 1,
+        authenticated: true,
+        uid: testUser.uid,
+        clientId: 'fixture-client',
+        unreadSync: 1,
+      });
+      peer.expect('users.getNotificationSettings').flush({});
+      await Promise.resolve();
+      peer
+        .expect('chats.getUnreadStates', { conversations: [main] })
+        .flush(conversations([wireUnreadState(main, { unreadMessageCount: 3 })]));
+      expect(store.unreadCount(testChat.id)).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

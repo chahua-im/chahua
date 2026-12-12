@@ -15,7 +15,11 @@ export type UnreadState = ConversationRef & {
   hasUnreadMention: boolean;
   hasUnreadReaction: boolean;
   lastReadMessageId: null | SnowflakeID;
+  /** Chat-only override. Absence means inherit the account default. */
+  muteOverride?: boolean;
   muted: boolean;
+  /** Chat-only expiry. Threads use their own archive state. */
+  mutedUntil?: string;
   /** @nullable */
   reactionsReadAt: string | null;
   subscribed?: boolean;

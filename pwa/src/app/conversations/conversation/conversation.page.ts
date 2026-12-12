@@ -91,7 +91,7 @@ import {
 } from '../../../generated/models';
 import { connectionStatus } from '../../api/connection-status';
 import { Connection, ResyncReason } from '../../api/connection';
-import { RpcError, RpcErrorCode } from '../../api/rpc-error';
+import { RpcError, RpcErrorCode, RpcTransportError } from '../../api/rpc-error';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { ChatAvatar, conversationAvatar } from '../../chats/chat-avatar/chat-avatar';
 import { ChatMute } from '../../chats/chat-mute/chat-mute';
@@ -188,6 +188,7 @@ type NavigationTarget = (ConversationTarget | { type: ConversationTargetKind.Unr
   origin?: NavigationOrigin;
 };
 const ATTENTION_SPINNER_DELAY_MS = 150;
+const READ_PAUSE_MS = 1000;
 const READING_SCROLL_INTENT_MS = 1000;
 const BOTTOM_TOLERANCE_PX = 1;
 
@@ -214,6 +215,12 @@ interface ConversationEntry {
   version: number;
 }
 
+interface ReadProgress {
+  entry: ConversationEntry;
+  uid: number;
+  message: MessageResponse;
+}
+
 @Component({
   selector: 'app-conversation',
   templateUrl: './conversation.page.html',
@@ -226,7 +233,7 @@ interface ConversationEntry {
     '(document:visibilitychange)': 'visibilityChanged()',
     '(window:focus)': 'windowActivityChanged()',
     '(window:blur)': 'windowActivityChanged()',
-    '(window:pagehide)': 'saveDraft(); saveReadingPosition()',
+    '(window:pagehide)': 'saveDraft(); saveReadingPosition(); flushReadProgress()',
   },
   imports: [
     ConversationViewportHeader,
@@ -1013,7 +1020,7 @@ export class ConversationPage implements OnDestroy {
   private readonly receiptScope = computed(() => {
     const chat = this.chatInfo.get(this.id());
     const uid = this.session.user()?.uid;
-    if (chat?.kind !== GroupKind.dm || uid == null) return undefined;
+    if (chat?.kind !== GroupKind.dm || uid == null || !this.accessible()) return undefined;
     return { chatId: this.id(), threadId: this.threadId(), uid };
   });
   private readonly receiptScopeKey = computed(() => {
@@ -1029,6 +1036,10 @@ export class ConversationPage implements OnDestroy {
     computation: (): SnowflakeID | undefined => undefined,
   });
   private readonly receiptFresh = linkedSignal({ source: this.receiptScopeKey, computation: () => 0 });
+  private readonly receiptRevisions = linkedSignal({
+    source: this.receiptScopeKey,
+    computation: (): { scope?: bigint; root?: bigint } => ({}),
+  });
   private receiptRequestVersion = 0;
   private receiptRequest?: { key: string; again: number };
   protected readonly isReadByPeer = (message: MessageContent) => {
@@ -1048,11 +1059,8 @@ export class ConversationPage implements OnDestroy {
       if (changed) this.receiptRequest.again |= mask;
       return;
     }
+    if (clear) this.clearPeerReads();
     const version = ++this.receiptRequestVersion;
-    if (clear) {
-      this.readReceiptId.set(undefined);
-      this.rootReadReceiptId.set(undefined);
-    }
     if (!scope || !this.active() || !key) return;
     const request = { key, again: mask };
     this.receiptRequest = request;
@@ -1062,17 +1070,11 @@ export class ConversationPage implements OnDestroy {
         request.again = 0;
         this.receiptFresh.update((fresh) => fresh & ~requested);
         const listVersion = this.chatInfo.snapshot();
+        const revisions = this.receiptRevisions();
         const receipts = await firstValueFrom(
           forkJoin({
-            scope:
-              requested & 1
-                ? this.api.chats.getReadReceipt({
-                    chatId: scope.chatId,
-                    ...(scope.threadId ? { threadId: scope.threadId } : {}),
-                  })
-                : of(undefined),
-            root:
-              requested & 2 && scope.threadId ? this.api.chats.getReadReceipt({ chatId: scope.chatId }) : of(undefined),
+            scope: requested & 1 ? this.chatInfo.getPeerRead(scope.chatId, scope.threadId) : of(undefined),
+            root: requested & 2 && scope.threadId ? this.chatInfo.getPeerRead(scope.chatId) : of(undefined),
           }).pipe(takeUntilDestroyed(this.destroyRef)),
         );
         const current = this.receiptScope();
@@ -1085,11 +1087,12 @@ export class ConversationPage implements OnDestroy {
           this.active() &&
           !this.destroyRef.destroyed
         ) {
-          if (receipts.scope) {
+          const latest = this.receiptRevisions();
+          if (receipts.scope && revisions.scope === latest.scope) {
             this.readReceiptId.set(receipts.scope.lastReadMessageId);
             this.chatInfo.acceptPeerRead(scope.chatId, scope.threadId, receipts.scope.lastReadMessageId, listVersion);
           }
-          if (receipts.root) {
+          if (receipts.root && revisions.root === latest.root) {
             this.rootReadReceiptId.set(receipts.root.lastReadMessageId);
             this.chatInfo.acceptPeerRead(scope.chatId, undefined, receipts.root.lastReadMessageId, listVersion);
           }
@@ -1105,6 +1108,27 @@ export class ConversationPage implements OnDestroy {
   private invalidateReadReceipt(privacyChanged = false) {
     void this.refreshReadReceipt(privacyChanged);
   }
+
+  private clearPeerReads() {
+    this.receiptRequestVersion++;
+    this.receiptRequest = undefined;
+    this.receiptFresh.set(0);
+    this.readReceiptId.set(undefined);
+    this.rootReadReceiptId.set(undefined);
+  }
+
+  private receivePeerRead(mask: number, messageId: SnowflakeID, revision: string) {
+    if (!this.receiptScope()) return;
+    const key = mask === 1 ? 'scope' : 'root';
+    const revisions = this.receiptRevisions();
+    const previous = revisions[key];
+    const next = BigInt(revision);
+    if (previous != null && next <= previous) return;
+    this.receiptRevisions.set({ ...revisions, [key]: next });
+    (mask === 1 ? this.readReceiptId : this.rootReadReceiptId).set(messageId);
+    this.receiptFresh.update((fresh) => fresh | mask);
+  }
+
   private readonly olderCursor = computed(() => this.conversation.page()?.olderCursor);
   protected readonly outgoing = computed(() => this.outbox.items().filter((item) => item.chatId === this.id()));
   protected readonly hideMembershipMessages = computed(
@@ -1176,10 +1200,6 @@ export class ConversationPage implements OnDestroy {
       ...entries[index],
     }));
   });
-  private readonly confirmedElements = computed(() => {
-    const rows = this.rows();
-    return this.messageElements().filter((_, index) => !!rows[index]?.confirmed);
-  });
   /** Message node by id; messageElements stays index-aligned with messages. */
   private messageElement(messageId: SnowflakeID): HTMLElement | undefined {
     const index = this.messages().findIndex((message) => message.message().id === messageId);
@@ -1210,7 +1230,19 @@ export class ConversationPage implements OnDestroy {
   protected readonly visibleDate = signal<string | undefined>(undefined);
   protected readonly active = signal(false);
   private entered = false;
+  private leaving = false;
   private navigationVersion = 0;
+  private pendingRead?: ReadProgress;
+  private submittedRead?: ReadProgress;
+  private readPause?: ReturnType<typeof setTimeout>;
+  private acknowledgedReadId?: SnowflakeID;
+  private readViewport?: {
+    rows: readonly { key: string }[];
+    first: number;
+    end: number;
+    top: number;
+    through?: SnowflakeID;
+  };
   private subscriptionVersion = 0;
   private retryAction = () => {};
   private readonly position = signal<ScrollPosition | undefined>(undefined);
@@ -1421,6 +1453,9 @@ export class ConversationPage implements OnDestroy {
     this.chatInfo.receiptPrivacyChanges$.pipe(takeUntilDestroyed()).subscribe((peerUid) => {
       if (peerUid == null || peerUid === this.peerUid()) this.invalidateReadReceipt(true);
     });
+    effect(() => {
+      if (!this.realtime.connected()) untracked(() => this.clearPeerReads());
+    });
     effect((onCleanup) => {
       const uid = this.peerUid();
       if (this.active() && uid && uid !== this.session.user()?.uid)
@@ -1429,6 +1464,7 @@ export class ConversationPage implements OnDestroy {
     effect(() => {
       if (!this.receiptScopeKey() || !this.active()) {
         this.receiptRequestVersion++;
+        this.receiptRequest = undefined;
         return;
       }
       untracked(() => this.invalidateReadReceipt());
@@ -1449,6 +1485,7 @@ export class ConversationPage implements OnDestroy {
       onCleanup(() =>
         untracked(() => {
           this.saveDraft({ chatId: id, threadId });
+          this.flushReadProgress();
           void this.leaveReactionSession(entry);
         }),
       );
@@ -1483,7 +1520,7 @@ export class ConversationPage implements OnDestroy {
     effect((onCleanup) => {
       if (this.active()) onCleanup(this.chatInfo.watchReadStates([{ chatId: this.id(), threadId: this.threadId() }]));
     });
-    this.chatInfo.changes$.pipe(takeUntilDestroyed()).subscribe(({ kind, chatId, threadId, readThrough }) => {
+    this.chatInfo.changes$.pipe(takeUntilDestroyed()).subscribe(({ kind, chatId, threadId, readThrough, rewound }) => {
       if (kind === ChatChangeKind.MessagePurge && chatId === this.id() && this.isCurrent()) void this.loadPins();
       if (
         kind === ChatChangeKind.Removed &&
@@ -1503,6 +1540,8 @@ export class ConversationPage implements OnDestroy {
       }
       if (chatId !== this.id() || (threadId ?? undefined) !== (this.threadId() ?? undefined)) return;
       if (kind === ChatChangeKind.Read) {
+        if (rewound) this.resetReadProgress();
+        this.observeAcknowledgedRead();
         if (readThrough != null) this.dismissReadThrough(readThrough);
         return;
       }
@@ -1523,21 +1562,24 @@ export class ConversationPage implements OnDestroy {
         !this.position();
       if (!this.messageSync.active()) this.conversation.receive(message);
       if (follow) this.position.set({ type: PositionKind.Follow });
-      else if (!this.threadId()) void this.chatInfo.scheduleReadState(this.id()).catch(() => {});
     });
     this.realtime.events$.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event.type === ServerWsMessageType.readReceiptChanged && event.payload.chatId === this.id()) {
-        const { readerUid, threadRootId, privacyChanged } = event.payload;
+        const { readerUid, threadRootId, privacyChanged, peerLastReadMessageId, personalRevision } = event.payload;
         if (privacyChanged || readerUid == null) void this.refreshReadReceipt(privacyChanged === true, true);
         else if (readerUid !== this.session.user()?.uid) {
-          if ((threadRootId ?? undefined) === this.threadId()) void this.refreshReadReceipt(false, true, 1);
-          else if (!threadRootId && this.threadId()) void this.refreshReadReceipt(false, true, 2);
+          const mask =
+            (threadRootId ?? undefined) === this.threadId() ? 1 : threadRootId == null && this.threadId() ? 2 : 0;
+          if (mask && peerLastReadMessageId != null && personalRevision != null)
+            this.receivePeerRead(mask, peerLastReadMessageId, personalRevision);
+          else if (mask) void this.refreshReadReceipt(false, true, mask);
         }
       }
       if ('chatId' in event.payload && event.payload.chatId === this.id()) {
         const recalled = isMessageChange(event) ? recalledMessageIds(event) : undefined;
         if (recalled?.length) {
           const ids = new Set(recalled);
+          if (this.pendingRead && ids.has(this.pendingRead.message.id)) this.pendingRead = undefined;
           const replyId = this.replyTo()?.id ?? this.savedReplyId();
           if (replyId != null && ids.has(replyId)) this.markReplyDeleted();
           if (this.selectedMessages().size) {
@@ -1620,6 +1662,7 @@ export class ConversationPage implements OnDestroy {
         this.mentionDirty = true;
         this.mentionChanged = true;
       }
+      const clearReceipts = reason === ResyncReason.Connected;
       if (this.isCurrent()) {
         const entry = this.entryKey();
         if (this.replyNeedsRefresh) void this.restoreReply();
@@ -1642,13 +1685,13 @@ export class ConversationPage implements OnDestroy {
         }
         this.restoreConversation();
         void this.loadPins();
-        this.invalidateReadReceipt();
+        this.invalidateReadReceipt(clearReceipts);
         void this.refreshConversationMetadata()
           .catch(() => {})
           .then(() => {
             if (this.isCurrent(entry)) void this.trackScroll();
           });
-      }
+      } else if (clearReceipts) this.clearPeerReads();
     });
     this.navigation.requests$.pipe(takeUntilDestroyed()).subscribe(({ chatId, target, threadId }) => {
       if (this.isCurrent() && chatId === this.id() && threadId === this.threadId()) void this.goTo(target);
@@ -1699,8 +1742,11 @@ export class ConversationPage implements OnDestroy {
       this.messageElements();
       this.position();
       this.pendingEntryRead();
+      this.pendingNavigation();
       this.conversation.provisional();
+      this.conversation.loading();
       if (!this.active()) return;
+      if (!this.canObserveReadProgress()) this.cancelReadPause();
       if (this.automaticScrollPaused()) untracked(() => this.pauseFollowing());
       if (!this.forwardCovered()) void this.positionAndRead();
     });
@@ -1733,6 +1779,8 @@ export class ConversationPage implements OnDestroy {
   private releaseOutbox?: () => void;
 
   private activate(id: SnowflakeID, threadId?: SnowflakeID) {
+    this.leaving = false;
+    this.resetReadProgress();
     this.stopReplyLookup();
     this.replyNeedsRefresh = false;
     this.saveReadingPosition();
@@ -1786,6 +1834,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   ionViewWillEnter() {
+    this.leaving = false;
     if (this.active()) return;
     if (!this.conversation.page()) {
       this.activate(this.id(), this.threadId());
@@ -1811,6 +1860,8 @@ export class ConversationPage implements OnDestroy {
   }
 
   ionViewWillLeave() {
+    this.leaving = true;
+    this.flushReadProgress();
     this.saveDraft();
     void this.leaveReactionSession();
   }
@@ -1841,6 +1892,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   private leave(retainRange = false) {
+    this.flushReadProgress();
     const data = this.router.routerState.snapshot.root.firstChild?.data;
     const retainComposer = retainRange && (data?.['modal'] || data?.['preserveConversation']);
     this.saveDraft();
@@ -1926,9 +1978,7 @@ export class ConversationPage implements OnDestroy {
       const cached = this.chatInfo.threadReadState(chatId, threadId);
       return cached
         ? boundary(cached)
-        : this.chatInfo
-            .getThreadReadState(chatId, threadId, { immediate: true, isNeeded })
-            .then(boundary, () => threadId);
+        : this.chatInfo.getThreadReadState(chatId, threadId, { isNeeded }).then(boundary, () => threadId);
     }
     const cached = this.chatInfo.cachedReadState(chatId);
     return cached
@@ -1940,6 +1990,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   protected async goTo(target: NavigationTarget, replying = false, fromId?: SnowflakeID, startedAt?: number) {
+    this.cancelReadPause();
     this.saveReadingPosition();
     this.readingScroll = undefined;
     const resume = target.type === ConversationTargetKind.Resume;
@@ -2097,6 +2148,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   private clearMessagePreviews() {
+    this.resetReadProgress();
     this.threadRootVersion++;
     this.threadRootRead = undefined;
     this.threadRootUpdate = undefined;
@@ -2275,6 +2327,7 @@ export class ConversationPage implements OnDestroy {
 
   protected windowActivityChanged() {
     if (!this.active()) return;
+    this.cancelReadPause();
     if (isAppForeground(this.document)) void this.trackScroll();
     else this.pauseFollowing();
   }
@@ -2394,13 +2447,17 @@ export class ConversationPage implements OnDestroy {
     void this.enterReactionSession();
   }
 
-  private async ackReactions(entry: ReturnType<ConversationPage['entryKey']>, readThrough?: string) {
+  private async ackReactions(entry: ConversationEntry, readThrough?: string) {
     const { chatId, threadId } = entry;
+    const uid = this.session.user()?.uid;
     try {
       const response = await firstValueFrom(this.api.chats.acknowledgeReactions({ chatId, threadId, readThrough }));
-      if (entry === this.entryKey()) this.chatInfo.applyReactionRead(chatId, threadId, response.unreadReactions);
+      if (entry === this.entryKey() && uid === this.session.user()?.uid)
+        this.chatInfo.applyReactionRead(chatId, threadId, response.unreadReactions);
       return response.unreadReactions;
-    } catch {
+    } catch (error) {
+      if (error instanceof RpcTransportError && error.sent && uid != null && uid === this.session.user()?.uid)
+        this.chatInfo.unreadSync.invalidate({ chatId, threadId });
       // Leave the cursor unchanged so the next entry retries.
       return undefined;
     }
@@ -2908,8 +2965,9 @@ export class ConversationPage implements OnDestroy {
     }
     this.visibleDate.set(rows[first]?.message.createdAt);
     this.updateFloatingDate(first, viewport.top);
-    if (!provisional && this.pendingEntryRead() !== version && this.document.hasFocus())
-      this.markVisibleMessagesRead(viewport);
+    if (viewport.height > 0 && this.canObserveReadProgress())
+      this.observeReadProgress(scroll, viewport, first, bottomLow, currentTop);
+    else this.cancelReadPause();
     return bounds;
   }
 
@@ -3046,33 +3104,154 @@ export class ConversationPage implements OnDestroy {
     this.hiddenDateKey.set(rows[dateRow]?.key);
   }
 
-  private markVisibleMessagesRead(viewport: DOMRect) {
-    const elements = this.confirmedElements();
-    // Message bottoms are ordered, so finding the last visible bottom needs only log(n) layout reads.
-    let low = 0;
-    let high = elements.length - 1;
-    let visible = -1;
-    while (low <= high) {
-      const mid = (low + high) >>> 1;
-      if (elements[mid].nativeElement.getBoundingClientRect().bottom <= viewport.bottom) {
-        visible = mid;
-        low = mid + 1;
-      } else high = mid - 1;
+  private canObserveReadProgress() {
+    return (
+      this.entered &&
+      !this.leaving &&
+      this.isCurrent() &&
+      this.accessible() &&
+      !this.position() &&
+      !this.pendingNavigation() &&
+      !this.viewingJumpTarget &&
+      !!this.conversation.page() &&
+      !this.conversation.provisional() &&
+      !this.conversation.loading() &&
+      this.pendingEntryRead() !== this.navigationVersion &&
+      !this.automaticScrollPaused()
+    );
+  }
+
+  private observeReadProgress(scroll: HTMLElement, viewport: DOMRect, first: number, bottomRow: number, top: number) {
+    const uid = this.session.user()?.uid;
+    if (uid == null) return;
+    const entry = this.entryKey();
+    const acknowledged = this.observeAcknowledgedRead();
+    const rows = this.rows();
+    const elements = this.messageElements();
+    let end = Math.min(bottomRow + 1, rows.length);
+    if (end > first && elements[end - 1].nativeElement.getBoundingClientRect().top >= viewport.bottom) end--;
+    if (first < end && elements[first].nativeElement.getBoundingClientRect().bottom <= viewport.top) first = end;
+
+    const eligible = (message?: MessageResponse): message is MessageResponse =>
+      !!message && !message.isDeleted && !message.audioPending && message.id !== entry.threadId;
+    const messages = this.messages();
+    let visible: MessageResponse | undefined;
+    for (let index = end - 1; index >= first; index--) {
+      const message = rows[index].confirmed;
+      if (!eligible(message) || messages[index]?.message().id !== message.id) continue;
+      const rect = elements[index].nativeElement.getBoundingClientRect();
+      if (rect.height > 0 && rect.bottom > viewport.top && rect.bottom <= viewport.bottom) {
+        visible = message;
+        break;
+      }
     }
-    const element = elements[visible]?.nativeElement;
-    const messageId = element?.getAttribute('data-message-id');
-    const confirmedId =
-      element && messageId && element.getBoundingClientRect().bottom > viewport.top ? encodeId(messageId) : undefined;
-    if (confirmedId) {
-      if (this.returnMessageIds().some((id) => id <= confirmedId))
-        this.returnMessageIds.update((ids) => ids.filter((id) => id > confirmedId));
-      const threadId = this.threadId();
-      void (
-        threadId
-          ? this.chatInfo.markThreadRead(this.id(), threadId, confirmedId)
-          : this.chatInfo.markRead(this.id(), confirmedId)
-      ).catch(() => {});
+
+    const previous = this.readViewport;
+    // Compare visible rows even when the viewport did not move, such as after async media layout.
+    const through = visible?.id;
+    if (
+      !previous ||
+      previous.top !== top ||
+      previous.through !== through ||
+      previous.end - previous.first !== end - first
+    ) {
+      this.cancelReadPause();
+    } else if (previous.rows !== rows || previous.first !== first) {
+      for (let index = first; index < end; index++) {
+        if (rows[index].key === previous.rows[previous.first + index - first].key) continue;
+        this.cancelReadPause();
+        break;
+      }
     }
+    if (
+      previous?.rows !== rows ||
+      previous.first !== first ||
+      previous.end !== end ||
+      previous.top !== top ||
+      previous.through !== through
+    )
+      this.readViewport = { rows, first, end, top, through };
+
+    if (visible) {
+      const id = visible.id;
+      if (this.returnMessageIds().some((target) => target <= id))
+        this.returnMessageIds.update((ids) => ids.filter((target) => target > id));
+      const pending = this.pendingRead;
+      const submitted = this.submittedRead;
+      if (
+        (acknowledged == null || id > acknowledged) &&
+        (!submitted || submitted.entry !== entry || submitted.uid !== uid || id > submitted.message.id) &&
+        (!pending || pending.entry !== entry || pending.uid !== uid || id > pending.message.id)
+      )
+        this.pendingRead = { entry, uid, message: visible };
+      if (this.pendingRead && this.conversation.atLatest()) {
+        for (let index = rows.length - 1; index >= 0; index--) {
+          const last = rows[index].confirmed;
+          if (!eligible(last)) continue;
+          if (visible === last) {
+            this.flushReadProgress();
+            return;
+          }
+          break;
+        }
+      }
+    }
+    if (this.pendingRead && this.readPause == null) {
+      const pause = setTimeout(() => {
+        // A native scroll or resize can precede its delivered event.
+        if (this.canObserveReadProgress()) this.measureScroll(scroll, false);
+        if (this.readPause !== pause) return;
+        this.cancelReadPause();
+        if (this.canObserveReadProgress()) this.flushReadProgress();
+      }, READ_PAUSE_MS);
+      this.readPause = pause;
+    }
+  }
+
+  private observeAcknowledgedRead() {
+    const cursor = this.chatInfo.lastReadMessageId(this.id(), this.threadId());
+    if (this.acknowledgedReadId != null && (cursor == null || cursor < this.acknowledgedReadId))
+      this.resetReadProgress();
+    this.acknowledgedReadId = cursor;
+    return cursor;
+  }
+
+  private cancelReadPause() {
+    clearTimeout(this.readPause);
+    this.readPause = undefined;
+  }
+
+  private resetReadProgress() {
+    this.cancelReadPause();
+    this.pendingRead = undefined;
+    this.submittedRead = undefined;
+    this.acknowledgedReadId = undefined;
+    this.readViewport = undefined;
+  }
+
+  protected flushReadProgress() {
+    this.cancelReadPause();
+    this.readViewport = undefined;
+    const pending = this.pendingRead;
+    this.pendingRead = undefined;
+    if (!pending || pending.uid !== this.session.user()?.uid) return;
+    const { chatId, threadId } = pending.entry;
+    const { message } = pending;
+    const acknowledged = this.chatInfo.lastReadMessageId(chatId, threadId);
+    if (
+      !this.chatInfo.isAccessible(chatId, threadId) ||
+      (acknowledged != null && message.id <= acknowledged) ||
+      (isMembershipMessage(message) &&
+        !threadId &&
+        (!this.preferences.showMembershipMessages() || this.chatInfo.membershipPolicy(chatId)?.canView === false))
+    )
+      return;
+    this.submittedRead = pending;
+    void (
+      threadId ? this.chatInfo.markThreadRead(chatId, threadId, message.id) : this.chatInfo.markRead(chatId, message.id)
+    ).catch(() => {
+      if (this.submittedRead === pending) this.submittedRead = undefined;
+    });
   }
 
   private trackSelectionScroll(
@@ -3129,6 +3308,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   protected onScrollStart() {
+    this.cancelReadPause();
     this.scrolling.scrollStart();
     const geometry = this.contentGeometry;
     if (this.selecting() && geometry?.entry === this.entryKey())
@@ -3145,6 +3325,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   protected async onScroll() {
+    this.cancelReadPause();
     const entry = this.entryKey();
     const version = this.navigationVersion;
     const provisional = this.conversation.provisional();

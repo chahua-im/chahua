@@ -18,9 +18,7 @@ import { conversationView } from './conversation-views';
 import { ListTab, type ListSelection } from './list-tabs';
 import {
   FriendRequestStatus,
-  GroupKind,
   MessageType,
-  NotificationType,
   ServerWsMessageType,
   SystemMessageKind,
   type ChatListItem,
@@ -87,15 +85,12 @@ interface QueryState {
   loadingMore: WritableSignal<boolean>;
   loadedThrough: WritableSignal<number>;
   listError: WritableSignal<ChatListError | undefined>;
-  unreadErrors: WritableSignal<ReadonlySet<SnowflakeID>>;
   dirty: WritableSignal<boolean>;
   consumers: Set<symbol>;
   generation: number;
   recentVersion: number;
   cancel: Subject<void>;
   requests: Map<ListFetch, Promise<void>>;
-  /** Chats whose unread changed while no list was visible; refreshed by id on activation. */
-  pendingUnread: Set<SnowflakeID>;
   pendingRows: Map<SnowflakeID, number>;
   rowRequests: Map<SnowflakeID, Promise<void>>;
   rowErrors: WritableSignal<ReadonlySet<SnowflakeID>>;
@@ -118,13 +113,11 @@ function createThreadQuery(archived: boolean) {
     loadingMore: signal(false),
     loadedThrough: signal(Infinity),
     listError: signal<ChatListError | undefined>(undefined),
-    unreadErrors: signal<ReadonlySet<SnowflakeID>>(new Set()),
     dirty: true,
     version: 0,
     consumers: 0,
     headOnly: false,
     headBoundary: -Infinity,
-    pendingReads: new Set<SnowflakeID>(),
     pendingRows: new Map<SnowflakeID, number>(),
     rowRequests: new Map<SnowflakeID, Promise<void>>(),
     rowErrors: signal<ReadonlySet<SnowflakeID>>(new Set()),
@@ -133,13 +126,16 @@ function createThreadQuery(archived: boolean) {
 }
 type ThreadQuery = ReturnType<typeof createThreadQuery>;
 
-function listErrors(state: Pick<QueryState, 'ids' | 'listError' | 'rowErrors' | 'unreadErrors'>) {
+function listErrors(
+  state: Pick<QueryState, 'ids' | 'listError' | 'rowErrors'>,
+  unreadErrors: Signal<ReadonlySet<SnowflakeID>>,
+) {
   const listError = computed(() => state.listError() ?? (state.rowErrors().size ? ChatListError.Row : undefined));
   const error = computed(() => {
     const listFailure = listError();
     if (listFailure != null) return listFailure;
-    const unreadErrors = state.unreadErrors();
-    return unreadErrors.size && state.ids().some((id) => unreadErrors.has(id)) ? ChatListError.Unread : undefined;
+    const unread = unreadErrors();
+    return unread.size && state.ids().some((id) => unread.has(id)) ? ChatListError.Unread : undefined;
   });
   return { listError, error };
 }
@@ -157,7 +153,6 @@ export class ChatListStore {
   private readonly membershipStates = new Map<SnowflakeID, string>();
   private rowRevision = 0;
   private threadRefreshPending?: Promise<void>;
-  private readonly threadMessages = new Set<SnowflakeID>();
   private readonly friendsApi = this.rpc.friends;
   private readonly threadsApi = this.rpc.threads;
   private readonly activeRequests = this.requestCache(false);
@@ -166,7 +161,7 @@ export class ChatListStore {
   private readonly archivedThreads = this.threadCache(true);
   private readonly session = inject(SessionStore);
   readonly selection = signal<ListSelection>({ tab: ListTab.Messages, archived: false, requestHistory: false });
-  readonly viewUnread = conversationUnread(this.realtime, this.session, this.destroyRef);
+  readonly viewUnread = conversationUnread(this.session, this.chatInfo.unreadSync);
   readonly unread = {
     activate: this.viewUnread.activate,
     value: computed(() => {
@@ -228,7 +223,6 @@ export class ChatListStore {
       for (const { state } of [this.activeThreads, this.archivedThreads]) {
         if (!state.consumers) continue;
         if (state.dirty) void this.loadThreads(state);
-        this.flushThreadReads(state);
         this.flushRows(state);
       }
     };
@@ -259,12 +253,6 @@ export class ChatListStore {
         this.refreshChats();
         return;
       }
-      if (kind === ChatChangeKind.Read) {
-        if (threadId)
-          for (const { state } of [this.activeThreads, this.archivedThreads]) this.clearUnreadErrors(state, [threadId]);
-        else for (const { state } of this.queries.values()) this.clearUnreadErrors(state, [chatId]);
-        return;
-      }
       if (kind === ChatChangeKind.Removed || kind === ChatChangeKind.MessagePurge) {
         const removedThreads = new Set(
           [this.activeThreads.state, this.archivedThreads.state]
@@ -276,7 +264,6 @@ export class ChatListStore {
             state.ids.update((ids) => ids.filter((id) => id !== chatId));
             state.pendingRows.delete(chatId);
             this.clearRowError(state, chatId);
-            state.pendingUnread.delete(chatId);
           }
           if (kind === ChatChangeKind.MessagePurge) this.invalidateQuery(state);
         }
@@ -285,7 +272,6 @@ export class ChatListStore {
           for (const id of removedThreads) {
             state.pendingRows.delete(id);
             this.clearRowError(state, id);
-            state.pendingReads.delete(id);
           }
           if (kind === ChatChangeKind.MessagePurge) {
             this.invalidate(state);
@@ -297,11 +283,6 @@ export class ChatListStore {
       if (kind === ChatChangeKind.Restored) {
         this.refreshChats();
         void this.invalidateThreads();
-        return;
-      }
-      if (kind === ChatChangeKind.Attention) {
-        if (threadId) this.refreshThreadRead(threadId);
-        else this.queueUnread(chatId);
         return;
       }
       if (kind === ChatChangeKind.PinPreviewStale) {
@@ -329,12 +310,6 @@ export class ChatListStore {
           break;
         case ServerWsMessageType.message:
           this.receiveMessage(event.payload);
-          if (event.payload.replyRootId) {
-            this.threadMessages.add(event.payload.id);
-            if (this.threadMessages.size > 256) this.threadMessages.delete(this.threadMessages.values().next().value!);
-            this.chatInfo.invalidateThreadReads([event.payload.replyRootId]);
-            this.refreshThreadRead(event.payload.replyRootId, true, false);
-          }
           break;
         case ServerWsMessageType.friendRequestReceived:
         case ServerWsMessageType.friendRequestResolved:
@@ -355,7 +330,10 @@ export class ChatListStore {
           const { chatId, threadRootId } = event.payload;
           if (this.chatInfo.threadUpdateNeedsRow(event.payload))
             this.queueRow(chatId, threadRootId, { supersede: false, listedOnly: true });
-          else if (this.chatInfo.threadUpdateNeedsRead(event.payload)) this.refreshThreadRead(threadRootId);
+          else if (
+            ![this.activeThreads.state, this.archivedThreads.state].some((state) => state.ids().includes(threadRootId))
+          )
+            void this.scheduleThreadHead();
           break;
         }
         case ServerWsMessageType.threadMembershipChanged:
@@ -374,21 +352,6 @@ export class ChatListStore {
             this.chatInfo.applyPeerRead(event.payload);
           }
           break;
-        case ServerWsMessageType.notification: {
-          const { chatId, threadRootId, notificationType } = event.payload;
-          const kind =
-            this.chatInfo.get(chatId)?.kind ??
-            (threadRootId ? this.chatInfo.thread(threadRootId)?.chatKind : undefined);
-          if (kind === GroupKind.dm && notificationType !== NotificationType.reaction) break;
-          if (threadRootId) {
-            this.chatInfo.invalidateThreadReads([threadRootId]);
-            this.refreshThreadRead(threadRootId, this.threadMessages.has(event.payload.messageId));
-          } else {
-            this.chatInfo.invalidateReads(new Set([chatId]));
-            this.queueUnread(chatId);
-          }
-          break;
-        }
       }
     });
   }
@@ -417,20 +380,18 @@ export class ChatListStore {
       loadingMore: signal(false),
       loadedThrough: signal(Infinity),
       listError: signal(undefined),
-      unreadErrors: signal<ReadonlySet<SnowflakeID>>(new Set()),
       dirty: signal(true),
       consumers: new Set(),
       generation: 0,
       recentVersion: 0,
       cancel: new Subject(),
       requests: new Map(),
-      pendingUnread: new Set(),
       pendingRows: new Map(),
       rowRequests: new Map(),
       rowErrors: signal<ReadonlySet<SnowflakeID>>(new Set()),
       headStale: false,
     };
-    const errors = listErrors(state);
+    const errors = listErrors(state, this.chatInfo.unreadSync.stateErrors);
     const handle: ChatQuery = {
       items: computed(() =>
         state
@@ -459,19 +420,17 @@ export class ChatListStore {
           if (!state.consumers.size && state.requests.size) this.cancelQuery(state);
         };
       },
-      refresh: () => {
-        this.chatInfo.invalidateReads(new Set(state.ids()));
-        this.invalidateQuery(state);
+      refresh: () => this.invalidateQuery(state),
+      retry: async () => {
+        if (errors.error() === ChatListError.Unread) return this.chatInfo.unreadSync.retryStates(state.ids());
+        if (errors.listError() === ChatListError.Row && !state.dirty()) return this.retryRows(state);
+        return this.fetchQuery(
+          state,
+          state.listError() === ChatListError.More && !state.dirty() && state.cursor()
+            ? ListFetch.More
+            : ListFetch.Load,
+        );
       },
-      retry: () =>
-        errors.listError() === ChatListError.Row && !state.dirty()
-          ? this.retryRows(state)
-          : this.fetchQuery(
-              state,
-              state.listError() === ChatListError.More && !state.dirty() && state.cursor()
-                ? ListFetch.More
-                : ListFetch.Load,
-            ),
       loadMore: () => {
         if (!state.consumers.size || state.dirty() || state.loading() || !state.cursor()) return Promise.resolve();
         return this.fetchQuery(state, ListFetch.More);
@@ -495,7 +454,6 @@ export class ChatListStore {
   private invalidateQuery(query: QueryState) {
     query.dirty.set(true);
     this.cancelQuery(query);
-    query.pendingUnread.clear();
     query.headStale = false;
     query.listError.set(undefined);
     if (query.consumers.size && !document.hidden && !this.destroyRef.destroyed)
@@ -505,7 +463,6 @@ export class ChatListStore {
   /** Reconciles a list hidden from view without reloading rows that live events kept current. */
   private reconcile(query: QueryState) {
     if (!query.consumers.size || this.destroyRef.destroyed) return;
-    for (const chatId of query.pendingUnread) void this.syncHiddenUnread(query, chatId);
     if (!query.headStale || query.dirty() || query.requests.size) return;
     query.headStale = false;
     void this.fetchQuery(query, ListFetch.Recent);
@@ -621,10 +578,6 @@ export class ChatListStore {
         !this.chatInfo.chat(id).lastMessage?.isDeleted
       )
         this.finishRow(query, id);
-    this.clearUnreadErrors(
-      query,
-      page.chats.map(({ id }) => id),
-    );
   }
 
   /** Applies each page before reading the next, up to the depth already loaded or the tail. */
@@ -704,7 +657,6 @@ export class ChatListStore {
       return;
     }
     const active = [...this.queries.values()].map(({ state }) => state).filter((query) => query.consumers.size);
-    this.queueUnread(message.chatId);
     if (!this.chatInfo.isChatMessageVisible(message)) return;
     for (const query of active) {
       if (!query.ids().includes(message.chatId)) {
@@ -717,42 +669,7 @@ export class ChatListStore {
     // A hidden list keeps its rows; live previews cover the message itself, so record only the gaps.
     for (const { state } of this.queries.values()) {
       if (state.consumers.size || state.dirty()) continue;
-      if (!state.ids().includes(message.chatId)) {
-        state.headStale = true;
-        continue;
-      }
-      state.pendingUnread.add(message.chatId);
-    }
-  }
-
-  private clearUnreadErrors(query: QueryState | ThreadQuery, ids: readonly SnowflakeID[]) {
-    if (!query.unreadErrors().size) return;
-    query.unreadErrors.update((errors) => {
-      const remaining = new Set(errors);
-      for (const id of ids) {
-        // A list response can be older than a live invalidation and be rejected by ChatStore.
-        // Only an accepted, current read snapshot resolves that scope's unread failure.
-        const thread = 'generation' in query ? undefined : this.chatInfo.thread(id);
-        const fresh =
-          'generation' in query
-            ? this.chatInfo.cachedReadState(id)
-            : thread && this.chatInfo.threadReadState(thread.chatId, id);
-        if (fresh) remaining.delete(id);
-      }
-      return remaining;
-    });
-  }
-
-  private async syncHiddenUnread(query: QueryState, chatId: SnowflakeID) {
-    try {
-      await this.chatInfo.scheduleReadState(chatId);
-      if (!this.chatInfo.cachedReadState(chatId)) return;
-      query.pendingUnread.delete(chatId);
-      this.clearUnreadErrors(query, [chatId]);
-    } catch {
-      // Keep it pending: activation retries and only a visible list reports the failure.
-      if (query.consumers.size && !this.destroyRef.destroyed && !this.chatInfo.cachedReadState(chatId))
-        query.unreadErrors.update((ids) => new Set(ids).add(chatId));
+      if (!state.ids().includes(message.chatId)) state.headStale = true;
     }
   }
 
@@ -876,10 +793,6 @@ export class ChatListStore {
               continue;
             if (dirty()) return;
             this.chatInfo.acceptChats(page.chats, version, policyGeneration);
-            this.clearUnreadErrors(
-              query,
-              page.chats.map((chat) => chat.id),
-            );
             query.ids.update((ids) => [
               ...new Set([
                 ...ids.filter((value) => value !== id),
@@ -898,13 +811,8 @@ export class ChatListStore {
             if (!page.threads.length) {
               // A reply received during the read can make an empty snapshot obsolete.
               if (this.hasNewThreadReply(query, id, lastReplyId)) continue;
-              query.pendingReads.delete(id);
             }
             this.chatInfo.acceptThreads(page.threads, version, subscriptionVersion, id);
-            this.clearUnreadErrors(
-              query,
-              page.threads.map((thread) => thread.threadRootMessage.id),
-            );
             query.ids.update((ids) => [
               ...new Set([
                 ...ids.filter((value) => value !== id),
@@ -929,7 +837,6 @@ export class ChatListStore {
           if (pending != null && pending !== revision) this.flushRows(query);
         });
       query.rowRequests.set(id, request);
-      this.chatInfo.shareListRowRead(id, request, 'generation' in query ? 'chat' : 'thread');
     }
   }
 
@@ -944,51 +851,9 @@ export class ChatListStore {
     );
   }
 
-  private queueUnread(chatId: SnowflakeID) {
-    for (const { state } of this.queries.values()) {
-      if (!state.ids().includes(chatId)) continue;
-      state.pendingUnread.add(chatId);
-      if (state.consumers.size && !document.hidden) void this.syncHiddenUnread(state, chatId);
-    }
-  }
-
-  private refreshThreadRead(rootId: SnowflakeID, newMessage = true, discover = true) {
-    let known = false;
+  private scheduleThreadHead() {
     for (const { state } of [this.activeThreads, this.archivedThreads]) {
-      if (!state.ids().includes(rootId)) continue;
-      known = true;
-      state.pendingReads.add(rootId);
-      this.flushThreadReads(state);
-    }
-    if (!known && discover) void this.scheduleThreadHead(newMessage);
-  }
-
-  private flushThreadReads(state: ThreadQuery) {
-    if (!state.consumers || document.hidden || state.dirty) return;
-    for (const id of state.pendingReads) {
-      const thread = this.chatInfo.thread(id);
-      if (!thread) {
-        state.pendingReads.delete(id);
-        continue;
-      }
-      const isNeeded = () => !!state.consumers && !document.hidden && state.pendingReads.has(id);
-      void this.chatInfo
-        .getThreadReadState(thread.chatId, id, { isNeeded })
-        .then(() => {
-          state.pendingReads.delete(id);
-          this.clearUnreadErrors(state, [id]);
-        })
-        .catch(() => {
-          if (isNeeded() && !this.chatInfo.threadReadState(thread.chatId, id))
-            state.unreadErrors.update((ids) => new Set(ids).add(id));
-        });
-    }
-  }
-
-  private scheduleThreadHead(headOnly = true) {
-    for (const { state } of [this.activeThreads, this.archivedThreads]) {
-      if (!headOnly) state.headOnly = false;
-      else if (!state.dirty) state.headOnly = state.ids().length > 0;
+      if (!state.dirty) state.headOnly = state.ids().length > 0;
       state.dirty = true;
       state.version++;
     }
@@ -1011,7 +876,6 @@ export class ChatListStore {
 
   refreshChats() {
     if (this.destroyRef.destroyed) return;
-    this.chatInfo.invalidateReads();
     for (const { state } of this.queries.values()) this.invalidateQuery(state);
   }
 
@@ -1065,7 +929,7 @@ export class ChatListStore {
 
   private threadCache(archived: boolean) {
     const state = createThreadQuery(archived);
-    const errors = listErrors(state);
+    const errors = listErrors(state, this.chatInfo.unreadSync.stateErrors);
     return {
       state,
       view: {
@@ -1086,13 +950,14 @@ export class ChatListStore {
           this.invalidate(state);
           return this.loadThreads(state);
         },
-        retry: () =>
-          errors.listError() === ChatListError.Row && !state.dirty
-            ? this.retryRows(state)
-            : this.loadThreads(
-                state,
-                state.listError() === ChatListError.More && !state.dirty ? state.cursor() : undefined,
-              ),
+        retry: async () => {
+          if (errors.error() === ChatListError.Unread) return this.chatInfo.unreadSync.retryStates(state.ids());
+          if (errors.listError() === ChatListError.Row && !state.dirty) return this.retryRows(state);
+          return this.loadThreads(
+            state,
+            state.listError() === ChatListError.More && !state.dirty ? state.cursor() : undefined,
+          );
+        },
         loadMore: () => {
           const cursor = state.cursor();
           return (
@@ -1107,7 +972,6 @@ export class ChatListStore {
     current.consumers++;
     this.watchActivity.update((value) => value + 1);
     if (current.dirty) void this.loadThreads(current);
-    else this.flushThreadReads(current);
     this.flushRows(current);
     let active = true;
     return () => {
@@ -1128,7 +992,6 @@ export class ChatListStore {
     current.dirty = true;
     current.headOnly = false;
     current.version++;
-    this.chatInfo.invalidateThreadReads(current.ids());
   }
 
   private response<T>(source: Observable<T>, cancel?: Observable<void>) {
@@ -1234,10 +1097,6 @@ export class ChatListStore {
                 !this.chatInfo.thread(id)?.lastReply?.isDeleted
               )
                 this.finishRow(current, id);
-            this.clearUnreadErrors(
-              current,
-              page.threads.map((thread) => thread.threadRootMessage.id),
-            );
             const returned = new Set(
               page.threads
                 .filter((thread) =>
@@ -1260,7 +1119,6 @@ export class ChatListStore {
             if (!before) current.recovery.settle(true);
             current.dirty = false;
             current.headOnly = false;
-            this.flushThreadReads(current);
             this.flushRows(current);
             return;
           }
