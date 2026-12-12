@@ -98,7 +98,7 @@ impl Drop for SyncFixture {
     }
 }
 
-fn wait_for_blocked_writer(conn: &mut PgConnection, pid: i32) {
+pub(super) fn wait_for_blocked_writer(conn: &mut PgConnection, pid: i32) {
     use diesel::sql_types::{Bool, Integer};
     use std::time::{Duration, Instant};
 
@@ -123,7 +123,7 @@ fn wait_for_blocked_writer(conn: &mut PgConnection, pid: i32) {
     }
 }
 
-fn backend_pid(conn: &mut PgConnection) -> i32 {
+pub(super) fn backend_pid(conn: &mut PgConnection) -> i32 {
     diesel::select(diesel::dsl::sql::<diesel::sql_types::Integer>(
         "pg_backend_pid()",
     ))

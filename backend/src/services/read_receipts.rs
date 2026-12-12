@@ -9,6 +9,7 @@ use diesel::PgConnection;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::dto::conversations::ConversationRef;
 use crate::dto::ws::{ReadReceiptChangedPayload, ServerWsMessage};
 use crate::errors::AppError;
 use crate::metrics::queries::{measure_receipt_query, ReceiptQuery};
@@ -16,6 +17,7 @@ use crate::models::{GroupKind, ReadReceiptVisibility};
 use crate::schema::{
     blocks, friendships, group_membership, groups, messages, thread_user_states, user_extra,
 };
+use crate::services::unread::publication::ReadRevisions;
 use crate::services::ws_registry::ConnectionRegistry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -514,28 +516,77 @@ pub fn dm_chat_id_for_pair(
         .optional()
 }
 
-/// Broadcast an invalidation to both devices sets when a DM receipt changes.
-pub fn broadcast_read_receipt_changed_if_dm(
+/// Legacy devices get an invalidation. Only the authorized peer can receive
+/// the actual receipt; a revision alone may also reflect a subscription change.
+pub(crate) fn publish_advanced_receipt(
     conn: &mut PgConnection,
-    registry: &Arc<ConnectionRegistry>,
-    chat_id: i64,
-    privacy_changed: bool,
-    reader_uid: Option<i32>,
-    thread_root_id: Option<i64>,
-) -> Result<(), diesel::result::Error> {
-    let Some(participants) = dm_participants(conn, chat_id)? else {
+    registry: &ConnectionRegistry,
+    reader: i32,
+    conversation: ConversationRef,
+    target: i64,
+    revisions: &ReadRevisions,
+) -> Result<(), AppError> {
+    let chat_id = conversation.chat_id;
+    let Some(peer) = dm_peer_for_member(conn, chat_id, reader)? else {
         return Ok(());
     };
+    let payload = ReadReceiptChangedPayload {
+        chat_id,
+        reader_uid: Some(reader),
+        thread_root_id: conversation.thread_id,
+        privacy_changed: None,
+        peer_last_read_message_id: None,
+        personal_revision: None,
+    };
+    let invalidation = Arc::new(ServerWsMessage::ReadReceiptChanged(payload.clone()));
+    registry.broadcast_to_uids(&[reader], invalidation.clone());
+    let Some(revision) = revisions
+        .for_peer(peer)
+        .filter(|_| registry.has_unread_sync(peer))
+    else {
+        registry.broadcast_to_uids(&[peer], invalidation);
+        return Ok(());
+    };
+
+    // The write already committed. Serialize the fresh policy check *and enqueue*
+    // with privacy changes, which take the exclusive version in finalize_sync_pending.
+    // The check must run in a separate statement after any lock wait.
+    conn.transaction(|conn| {
+        diesel::sql_query("SELECT pg_advisory_xact_lock_shared(hashtextextended('list_sync_dm:' || $1::bigint, 0))")
+            .bind::<diesel::sql_types::BigInt, _>(chat_id)
+            .execute(conn)?;
+        use crate::schema::list_sync_personal as stamp;
+        let current = diesel::select(diesel::dsl::exists(
+            stamp::table.find((peer, chat_id, conversation.thread_id.unwrap_or(0)))
+                .filter(stamp::seq.eq(revision))
+                .filter(stamp::removed.eq(false)),
+        )).get_result::<bool>(conn)?;
+        if current && get_read_receipt(conn, peer, chat_id, conversation.thread_id)? == Some(target) {
+            let upgraded = ReadReceiptChangedPayload {
+                peer_last_read_message_id: Some(target),
+                personal_revision: Some(revision),
+                ..payload
+            };
+            registry.publish_receipt(peer, invalidation, Arc::new(ServerWsMessage::ReadReceiptChanged(upgraded)));
+        } else {
+            registry.broadcast_to_uids(&[peer], invalidation);
+        }
+        Ok(())
+    })
+}
+
+fn invalidate_privacy(registry: &ConnectionRegistry, chat_id: i64, uid: i32, peer_uid: i32) {
     let message = Arc::new(ServerWsMessage::ReadReceiptChanged(
         ReadReceiptChangedPayload {
-            reader_uid,
-            thread_root_id,
+            reader_uid: None,
+            thread_root_id: None,
             chat_id,
-            privacy_changed: privacy_changed.then_some(true),
+            privacy_changed: Some(true),
+            peer_last_read_message_id: None,
+            personal_revision: None,
         },
     ));
-    registry.broadcast_to_uids(&[participants.first, participants.second], message);
-    Ok(())
+    registry.broadcast_to_uids(&[uid, peer_uid], message);
 }
 
 /// Invalidate every current-friend DM affected by one user's global policy.
@@ -593,15 +644,7 @@ pub fn broadcast_privacy_changed_for_peers(
         );
     }
     for (chat_id, peer_uid) in dm_chats {
-        let message = Arc::new(ServerWsMessage::ReadReceiptChanged(
-            ReadReceiptChangedPayload {
-                reader_uid: None,
-                thread_root_id: None,
-                chat_id,
-                privacy_changed: Some(true),
-            },
-        ));
-        registry.broadcast_to_uids(&[uid, peer_uid], message);
+        invalidate_privacy(registry, chat_id, uid, peer_uid);
     }
     Ok(())
 }
@@ -614,7 +657,7 @@ pub fn broadcast_pair_privacy_changed(
     peer_uid: i32,
 ) -> Result<(), diesel::result::Error> {
     if let Some(chat_id) = dm_chat_id_for_pair(conn, uid, peer_uid)? {
-        broadcast_read_receipt_changed_if_dm(conn, registry, chat_id, true, None, None)?;
+        invalidate_privacy(registry, chat_id, uid, peer_uid);
     }
     Ok(())
 }

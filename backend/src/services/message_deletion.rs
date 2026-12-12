@@ -108,9 +108,8 @@ pub fn reconcile_deletions(
     chat_id: i64,
     impact: &DeletionImpact,
 ) -> Result<(), AppError> {
-    for (&root_id, deleted_ids) in &impact.reply_ids {
+    for &root_id in impact.reply_ids.keys() {
         threads::recalculate_thread_meta(conn, chat_id, root_id)?;
-        threads::shift_thread_read_pointers_on_delete(conn, root_id, deleted_ids)?;
     }
 
     // Deleting the last reply can hide a previously deleted root outside the
@@ -129,6 +128,10 @@ pub fn reconcile_deletions(
         .load(conn)?;
     if !hidden_chat_ids.is_empty() {
         chat::shift_chat_read_pointers_on_delete(conn, chat_id, &hidden_chat_ids)?;
+    }
+    // A thread read locks the chat membership before the thread cursor.
+    for (&root_id, deleted_ids) in &impact.reply_ids {
+        threads::shift_thread_read_pointers_on_delete(conn, root_id, deleted_ids)?;
     }
     let last_id: Option<i64> = groups::table
         .find(chat_id)
@@ -286,6 +289,87 @@ mod tests {
         assert!(validate_message_ids(vec![1; 101]).is_err());
         assert!(validate_message_ids((1..=100).collect()).is_ok());
         assert_eq!(validate_message_ids(vec![3, 1, 3]).unwrap(), vec![1, 3]);
+    }
+
+    #[test]
+    fn mixed_recall_waits_for_chat_membership_before_locking_thread_cursor() {
+        use crate::{
+            dto::conversations::AdvanceReadRequest,
+            schema::thread_user_states,
+            services::{
+                sync_test_support::{backend_pid, wait_for_blocked_writer, SyncFixture},
+                unread::advance::advance_read,
+                ws_registry::{ConnectionRegistry, WsMetrics},
+            },
+        };
+        use diesel::connection::SimpleConnection;
+        use std::sync::Arc;
+
+        let Some(fixture) = SyncFixture::new() else {
+            return;
+        };
+        let mut reader = fixture.connect();
+        reader
+            .batch_execute(
+                "BEGIN;
+             INSERT INTO groups(id,name) VALUES (10,'chat');
+             INSERT INTO messages(id,chat_id,sender_uid,message_type,client_generated_id,created_at,
+                                  reply_root_id,has_thread) VALUES
+               (100,10,2,'text','root',now(),NULL,true),
+               (101,10,2,'text','main',now(),NULL,false),
+               (102,10,2,'text','recalled-reply',now(),100,false),
+               (103,10,2,'text','surviving-reply',now(),100,false);
+             INSERT INTO group_membership(chat_id,uid,last_read_message_id) VALUES (10,1,101);
+             INSERT INTO thread_user_states(chat_id,thread_root_id,uid,last_read_message_id)
+             VALUES (10,100,1,102);
+             COMMIT;",
+            )
+            .unwrap();
+
+        let mut deleter = fixture.connect();
+        let pid = backend_pid(&mut deleter);
+        let mut deletion = None;
+        let progress = reader.transaction::<_, AppError, _>(|reader| {
+            reader.batch_execute(
+                "SELECT 1 FROM group_membership WHERE chat_id=10 AND uid=1 FOR NO KEY UPDATE;",
+            )?;
+            deletion = Some(std::thread::spawn(move || {
+                delete_selection(&mut deleter, 10, 2, false, &[101, 102]).map(|_| ())
+            }));
+            wait_for_blocked_writer(reader, pid);
+            let registry = Arc::new(ConnectionRegistry::new(Arc::new(WsMetrics::new(
+                &prometheus::Registry::new(),
+            ))));
+            advance_read(
+                1,
+                AdvanceReadRequest {
+                    chat_id: 10,
+                    thread_id: Some(100),
+                    message_id: 103,
+                },
+                reader,
+                &registry,
+            )
+        });
+        deletion.unwrap().join().unwrap().unwrap();
+
+        assert_eq!(progress.unwrap().last_read_message_id, Some(103));
+        assert_eq!(
+            thread_user_states::table
+                .find((10_i64, 100_i64, 1))
+                .select(thread_user_states::last_read_message_id)
+                .first::<Option<i64>>(&mut reader)
+                .unwrap(),
+            Some(103)
+        );
+        assert_eq!(
+            group_membership::table
+                .find((10_i64, 1))
+                .select(group_membership::last_read_message_id)
+                .first::<Option<i64>>(&mut reader)
+                .unwrap(),
+            Some(100)
+        );
     }
 
     #[test]

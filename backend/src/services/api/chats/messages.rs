@@ -26,10 +26,11 @@ use crate::services::media::MediaStore;
 use crate::services::message_search::MessageSearchService;
 use crate::services::message_visibility::{history_query, MessageVisibility};
 use crate::services::messages::{
-    attach_metadata, authorize_message_send, insert_attachment_links, load_username_by_uid,
-    parse_attachment_ids, project_message_id_conflict, send_client_message,
+    attach_metadata, authorize_sender_message, insert_attachment_links, load_username_by_uid,
+    parse_attachment_ids, project_message_id_conflict, record_sender_read, send_client_message,
     sync_edited_message_mentions, validate_message, PreparedAttachments, PreparedMessageSend,
-    SendMessageOutcome, SendPreparedMessageDeps, MESSAGE_ID_CONFLICT,
+    SendMessageOutcome, SendMessageResult, SendPreparedMessageDeps, SenderReadPolicy,
+    SenderReadPublication, MESSAGE_ID_CONFLICT,
 };
 use crate::services::push::PushService;
 use crate::services::single_forwarding::{
@@ -383,12 +384,19 @@ pub async fn post_message(
         Utc::now(),
     )?;
     deps.link_previews.drafts.apply(uid, &mut previews);
-    let (send_result, receipt_advanced) = {
+    let read_policy = SenderReadPolicy::from_mark_read(mark_read);
+    let (send_result, read) = {
         let mut transaction = AsyncTransaction::begin(conn)?;
         let conn = transaction.connection();
         let result = async {
-            let target =
-                authorize_message_send(conn, chat_id, None, uid, deps.restricted_user_group_ids)?;
+            let target = authorize_sender_message(
+                conn,
+                chat_id,
+                None,
+                uid,
+                deps.restricted_user_group_ids,
+                read_policy,
+            )?;
             let send_result = send_client_message(
                 conn,
                 SendPreparedMessageDeps {
@@ -419,28 +427,26 @@ pub async fn post_message(
                 },
             )
             .await?;
-            let receipt_advanced = match &send_result {
-                SendMessageOutcome::Created(sent) if mark_read => {
-                    crate::services::chat::mark_chat_as_read(conn, chat_id, uid, sent.response.id)?;
-                    crate::services::read_receipts::advance_chat_read_receipt(
-                        conn,
-                        chat_id,
-                        uid,
-                        sent.response.id,
-                    )?
+            let read = match &send_result {
+                SendMessageOutcome::Created(sent) => {
+                    record_sender_read(conn, &sent.response, read_policy)?
+                        .map(|read| read.finalize(conn, uid))
+                        .transpose()?
                 }
-                _ => false,
+                SendMessageOutcome::Duplicate(_) => None,
             };
-            Ok((send_result, receipt_advanced))
+            Ok((send_result, read))
         }
         .await;
         transaction.finish(result)?
     };
 
-    deps.ws_registry.invalidate_unread(&[uid]);
     let response = match send_result {
         SendMessageOutcome::Created(send_result) => {
             let send_result = *send_result;
+            if read.is_none() {
+                deps.ws_registry.invalidate_unread(&[uid]);
+            }
             send_result
                 .side_effects
                 .fire(deps.ws_registry, deps.push_service);
@@ -462,15 +468,8 @@ pub async fn post_message(
         SendMessageOutcome::Duplicate(response) => *response,
     };
 
-    if receipt_advanced {
-        crate::services::read_receipts::broadcast_read_receipt_changed_if_dm(
-            conn,
-            deps.ws_registry,
-            chat_id,
-            false,
-            Some(uid),
-            None,
-        )?;
+    if let Some(read) = read {
+        read.publish(conn, deps.ws_registry, uid)?;
     }
     Ok(response)
 }
@@ -482,16 +481,18 @@ pub async fn forward_messages(
     conn: &mut PgConnection,
     deps: ForwardMessagesDeps<'_>,
 ) -> Result<MessageResponse, AppError> {
-    let (send_result, receipt_advanced, subscription_changes) = {
+    let read_policy = SenderReadPolicy::IfCaughtUp;
+    let (send_result, read, subscription_changes) = {
         let mut transaction = AsyncTransaction::begin(conn)?;
         let conn = transaction.connection();
         let result = async {
-            let target = authorize_message_send(
+            let target = authorize_sender_message(
                 conn,
                 dest_chat_id,
                 body.thread_id,
                 uid,
                 deps.restricted_user_group_ids,
+                read_policy,
             )?;
             let prepared = match prepare_forward_message(
                 conn,
@@ -529,42 +530,11 @@ pub async fn forward_messages(
             )
             .await?;
             let SendMessageOutcome::Created(created) = &send_result else {
-                return Ok((send_result, false, Vec::new()));
+                return Ok((send_result, None, Vec::new()));
             };
-            let (receipt_advanced, subscription_changes) = if let Some(root) = &target.thread_root {
-                let thread_state = crate::services::threads::record_thread_send(
-                    conn,
-                    &created.response,
-                    &created.member_uids,
-                    root,
-                    crate::services::threads::ThreadSendOptions {
-                        publish_immediately: true,
-                        subscribe_mentioned_users: false,
-                        mark_read: true,
-                    },
-                )?;
-                (
-                    thread_state.receipt_advanced,
-                    thread_state.subscription_changes,
-                )
-            } else {
-                crate::services::chat::mark_chat_as_read(
-                    conn,
-                    dest_chat_id,
-                    uid,
-                    created.response.id,
-                )?;
-                (
-                    crate::services::read_receipts::advance_chat_read_receipt(
-                        conn,
-                        dest_chat_id,
-                        uid,
-                        created.response.id,
-                    )?,
-                    Vec::new(),
-                )
-            };
-            Ok((send_result, receipt_advanced, subscription_changes))
+            let (read, subscription_changes) =
+                record_forward_send(conn, created, target.thread_root.as_ref())?;
+            Ok((send_result, read, subscription_changes))
         }
         .await;
         transaction.finish(result)?
@@ -577,15 +547,8 @@ pub async fn forward_messages(
     created
         .side_effects
         .fire(deps.ws_registry, deps.push_service);
-    if receipt_advanced {
-        crate::services::read_receipts::broadcast_read_receipt_changed_if_dm(
-            conn,
-            deps.ws_registry,
-            dest_chat_id,
-            false,
-            Some(uid),
-            body.thread_id,
-        )?;
+    if let Some(read) = read {
+        read.publish(conn, deps.ws_registry, uid)?;
     }
     if let Some(thread_id) = body.thread_id {
         for changed_uid in subscription_changes {
@@ -622,16 +585,18 @@ pub async fn forward_message(
     conn: &mut PgConnection,
     deps: ForwardMessageDeps<'_>,
 ) -> Result<MessageResponse, AppError> {
-    let (send_result, receipt_advanced, subscription_changes) = {
+    let read_policy = SenderReadPolicy::IfCaughtUp;
+    let (send_result, read, subscription_changes) = {
         let mut transaction = AsyncTransaction::begin(conn)?;
         let conn = transaction.connection();
         let result = async {
-            let target = authorize_message_send(
+            let target = authorize_sender_message(
                 conn,
                 chat_id,
                 body.thread_id,
                 uid,
                 deps.restricted_user_group_ids,
+                read_policy,
             )?;
             let prepared = match prepare_single_forward(
                 conn,
@@ -670,7 +635,7 @@ pub async fn forward_message(
                             .ok_or(AppError::Internal("Failed to build message response"))?;
                     return Ok((
                         SendMessageOutcome::Duplicate(Box::new(response)),
-                        false,
+                        None,
                         Vec::new(),
                     ));
                 }
@@ -690,37 +655,11 @@ pub async fn forward_message(
                 }
             };
             let SendMessageOutcome::Created(created) = &send_result else {
-                return Ok((send_result, false, Vec::new()));
+                return Ok((send_result, None, Vec::new()));
             };
-            let (receipt_advanced, subscription_changes) = if let Some(root) = &target.thread_root {
-                let thread_state = crate::services::threads::record_thread_send(
-                    conn,
-                    &created.response,
-                    &created.member_uids,
-                    root,
-                    crate::services::threads::ThreadSendOptions {
-                        publish_immediately: true,
-                        subscribe_mentioned_users: false,
-                        mark_read: true,
-                    },
-                )?;
-                (
-                    thread_state.receipt_advanced,
-                    thread_state.subscription_changes,
-                )
-            } else {
-                crate::services::chat::mark_chat_as_read(conn, chat_id, uid, created.response.id)?;
-                (
-                    crate::services::read_receipts::advance_chat_read_receipt(
-                        conn,
-                        chat_id,
-                        uid,
-                        created.response.id,
-                    )?,
-                    Vec::new(),
-                )
-            };
-            Ok((send_result, receipt_advanced, subscription_changes))
+            let (read, subscription_changes) =
+                record_forward_send(conn, created, target.thread_root.as_ref())?;
+            Ok((send_result, read, subscription_changes))
         }
         .await;
         transaction.finish(result)?
@@ -735,15 +674,8 @@ pub async fn forward_message(
     if let Some(search) = deps.message_search {
         search.index_messages(vec![created.inserted_message.id]);
     }
-    if receipt_advanced {
-        crate::services::read_receipts::broadcast_read_receipt_changed_if_dm(
-            conn,
-            deps.ws_registry,
-            chat_id,
-            false,
-            Some(uid),
-            body.thread_id,
-        )?;
+    if let Some(read) = read {
+        read.publish(conn, deps.ws_registry, uid)?;
     }
     if let Some(thread_id) = body.thread_id {
         for changed_uid in subscription_changes {
@@ -770,6 +702,38 @@ pub async fn forward_message(
         .await;
     }
     Ok(created.response)
+}
+
+/// Finish a newly created forward's writes before allocating its read revision.
+pub(crate) fn record_forward_send(
+    conn: &mut PgConnection,
+    sent: &SendMessageResult,
+    thread_root: Option<&Message>,
+) -> QueryResult<(Option<SenderReadPublication>, Vec<i32>)> {
+    let read_policy = SenderReadPolicy::IfCaughtUp;
+    let (read, subscription_changes) = if let Some(root) = thread_root {
+        let state = crate::services::threads::record_thread_send(
+            conn,
+            &sent.response,
+            &sent.member_uids,
+            root,
+            crate::services::threads::ThreadSendOptions {
+                publish_immediately: true,
+                subscribe_mentioned_users: false,
+                read_policy,
+            },
+        )?;
+        (state.read, state.subscription_changes)
+    } else {
+        (
+            record_sender_read(conn, &sent.response, read_policy)?,
+            Vec::new(),
+        )
+    };
+    let read = read
+        .map(|read| read.finalize(conn, sent.response.sender.uid))
+        .transpose()?;
+    Ok((read, subscription_changes))
 }
 
 async fn forward_conflict(
@@ -819,16 +783,18 @@ pub async fn post_thread_message(
         Utc::now(),
     )?;
     deps.link_previews.drafts.apply(uid, &mut previews);
-    let (send_result, receipt_advanced, subscription_changes) = {
+    let read_policy = SenderReadPolicy::from_mark_read(mark_read);
+    let (send_result, read, subscription_changes) = {
         let mut transaction = AsyncTransaction::begin(conn)?;
         let conn = transaction.connection();
         let result = async {
-            let target = authorize_message_send(
+            let target = authorize_sender_message(
                 conn,
                 chat_id,
                 Some(thread_id),
                 uid,
                 deps.restricted_user_group_ids,
+                read_policy,
             )?;
             let root_msg = target.thread_root.as_ref().ok_or(AppError::Internal(
                 "Thread authorization did not return a thread root",
@@ -863,28 +829,25 @@ pub async fn post_thread_message(
                 },
             )
             .await?;
-            let send_result = match send_result {
-                SendMessageOutcome::Created(send_result) => *send_result,
-                SendMessageOutcome::Duplicate(response) => {
-                    return Ok((SendMessageOutcome::Duplicate(response), false, Vec::new()));
-                }
+            let SendMessageOutcome::Created(created) = &send_result else {
+                return Ok((send_result, None, Vec::new()));
             };
             let thread_state = crate::services::threads::record_thread_send(
                 conn,
-                &send_result.response,
-                &send_result.member_uids,
+                &created.response,
+                &created.member_uids,
                 root_msg,
                 crate::services::threads::ThreadSendOptions {
                     publish_immediately,
                     subscribe_mentioned_users: true,
-                    mark_read,
+                    read_policy,
                 },
             )?;
-            Ok((
-                SendMessageOutcome::Created(Box::new(send_result)),
-                thread_state.receipt_advanced,
-                thread_state.subscription_changes,
-            ))
+            let read = thread_state
+                .read
+                .map(|read| read.finalize(conn, uid))
+                .transpose()?;
+            Ok((send_result, read, thread_state.subscription_changes))
         }
         .await;
         transaction.finish(result)?
@@ -897,7 +860,9 @@ pub async fn post_thread_message(
     let response = send_result.response;
     let member_uids = send_result.member_uids;
     let msg_side_effects = send_result.side_effects;
-    deps.ws_registry.invalidate_unread(&[uid]);
+    if read.is_none() {
+        deps.ws_registry.invalidate_unread(&[uid]);
+    }
     msg_side_effects.fire(deps.ws_registry, deps.push_service);
     if !previews.work.is_empty() {
         deps.link_previews.enqueue(LinkPreviewJob::new(
@@ -912,15 +877,8 @@ pub async fn post_thread_message(
     if matches!(response.message_type, MessageType::Audio) {
         crate::services::audio_transcode::enqueue_message(response.id);
     }
-    if receipt_advanced {
-        crate::services::read_receipts::broadcast_read_receipt_changed_if_dm(
-            conn,
-            deps.ws_registry,
-            chat_id,
-            false,
-            Some(uid),
-            Some(thread_id),
-        )?;
+    if let Some(read) = read {
+        read.publish(conn, deps.ws_registry, uid)?;
     }
     for changed_uid in subscription_changes {
         crate::services::threads::broadcast_thread_membership_changed_to_user(
@@ -1158,6 +1116,7 @@ pub async fn patch_message(
             thread_root_id: edited_thread_root_id,
             actor_uid: uid,
             actor_name: Some(actor_name),
+            reaction: None,
         };
         deps.ws_registry.broadcast_to_uids(
             &added_mention_uids,

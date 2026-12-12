@@ -35,7 +35,7 @@ async fn bound_shared(
                 generation: 0,
                 version: TokenVersion::V2,
             },
-            false,
+            ConnectionCapabilities::default(),
         )
         .await
         .expect("test session binds");

@@ -97,6 +97,8 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
     ("ListChatsResponse", &["nextCursor"]),
     ("ListSyncRemoval", &["chatId", "threadId"]),
     ("ReadStateResponse", &["lastReadMessageId"]),
+    ("AdvanceReadRequest", &["chatId", "threadId", "messageId"]),
+    ("AdvanceReadResponse", &["lastReadMessageId"]),
     ("UnreadMentionIdsResponse", &["messageIds"]),
     ("UnreadReactionIdsResponse", &["messageIds"]),
     ("ConversationRef", &["chatId", "threadId"]),
@@ -228,7 +230,10 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
         &["threadRootId", "chatId"],
     ),
     ("ChatArchiveStateChangedPayload", &["chatId"]),
-    ("ReadReceiptChangedPayload", &["chatId", "threadRootId"]),
+    (
+        "ReadReceiptChangedPayload",
+        &["chatId", "threadRootId", "peerLastReadMessageId"],
+    ),
     (
         "PinUpdatePayload",
         &["chatId", "pinId", "messageId", "threadRootId"],

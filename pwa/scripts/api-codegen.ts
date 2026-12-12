@@ -24,6 +24,8 @@ type Operation = { parameters?: Parameter[]; requestBody?: Content; responses?: 
 type OpenApiDocument = { components: { schemas: Record<string, Schema> }; paths: Record<string, PathItem> };
 type OpenRpcMethod = {
   name: string;
+  deprecated?: boolean;
+  description?: string;
   params?: Array<{ name: string; required?: boolean; schema: Schema }>;
   result?: { schema: Schema };
   'x-params-schema'?: Schema;
@@ -606,7 +608,8 @@ function generateRpcApi(rpc: OpenRpcDocument, openApi: OpenApiDocument): string 
             const required =
               paramsSchema?.properties &&
               Object.keys(paramsSchema.properties).some((key) => paramsSchema.required?.includes(key));
-            return `    ${methodProperty(name)}: (params: ${paramsType}${required ? '' : ' = {}'}) => this.#call<${resultType}>(${JSON.stringify(method.name)}, params),`;
+            const deprecation = method.deprecated ? `    /** @deprecated ${method.description ?? ''} */\n` : '';
+            return `${deprecation}    ${methodProperty(name)}: (params: ${paramsType}${required ? '' : ' = {}'}) => this.#call<${resultType}>(${JSON.stringify(method.name)}, params),`;
           })
           .join('\n')}\n  } as const;`,
     )

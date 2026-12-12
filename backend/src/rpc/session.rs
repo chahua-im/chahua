@@ -28,7 +28,7 @@ use crate::{
         auth::{AuthTokenResponse, DevSessionRequest},
         message_sync::{MessageSyncPageParams, MessageSyncResumeParams},
         rpc::{
-            auth::AuthCreateDevSessionParams,
+            auth::{AuthCreateDevSessionParams, AuthCreateDevSessionResult},
             conversations::{ConversationsWatchStatesParams, ConversationsWatchUnreadParams},
             notifications::{
                 SessionInvalidatedReason, SessionNotification, SessionUnavailableReason,
@@ -47,7 +47,7 @@ use crate::{
         message_sync::{ReplayService, SyncDriver, SyncError, SyncSink},
         presence::{snapshot_after_pending_changes, validate_presence_watch, PresenceWatch},
         unread,
-        ws_registry::{AppPresenceState, ConnectionEntry},
+        ws_registry::{AppPresenceState, ConnectionCapabilities, ConnectionEntry},
     },
 };
 
@@ -126,7 +126,7 @@ pub enum RpcControlCommand {
     },
     CreateDevSession {
         params: AuthCreateDevSessionParams,
-        reply: ControlReply<AuthTokenResponse>,
+        reply: ControlReply<AuthCreateDevSessionResult>,
     },
     Refresh {
         reply: ControlReply<AuthTokenResponse>,
@@ -789,7 +789,7 @@ impl SessionShared {
         &self,
         services: &RpcServices,
         session: VerifiedSession,
-        sync_enabled: bool,
+        capabilities: ConnectionCapabilities,
     ) -> Result<(), RpcError> {
         if self.transport.is_closed() {
             return Err(RpcError::with_message(
@@ -797,15 +797,11 @@ impl SessionShared {
                 "Session unavailable",
             ));
         }
-        let (entry, registry_events) = if sync_enabled {
-            services
-                .ws_registry
-                .register_sync(session.uid, session.client_id.clone())
-        } else {
-            services
-                .ws_registry
-                .register(session.uid, session.client_id.clone())
-        };
+        let (entry, registry_events) = services.ws_registry.register_with_capabilities(
+            session.uid,
+            session.client_id.clone(),
+            capabilities,
+        );
         let sync_driver = entry.message_sync.as_ref().map(|subscription| {
             Arc::new(Mutex::new(SyncDriver::new(
                 session.uid,
@@ -1433,12 +1429,16 @@ async fn bind_authenticated(
     services: &RpcServices,
     session: VerifiedSession,
     app_version: Option<String>,
-    sync_enabled: bool,
+    capabilities: ConnectionCapabilities,
 ) -> Result<SessionOpenResult, RpcError> {
-    let response = SessionOpenResult::authenticated(&session, sync_enabled.then_some(1));
+    let response = SessionOpenResult::authenticated(
+        &session,
+        capabilities.message_sync.then_some(1),
+        capabilities.unread_sync.then_some(1),
+    );
     let app_version = shared.binding_app_version(app_version).await;
     record_bind_activity(services, &session, app_version).await?;
-    shared.bind(services, session, sync_enabled).await?;
+    shared.bind(services, session, capabilities).await?;
     Ok(response)
 }
 
@@ -1587,7 +1587,10 @@ async fn handle_control(
                             services,
                             session,
                             params.app_version,
-                            params.message_sync == Some(1),
+                            ConnectionCapabilities {
+                                message_sync: params.message_sync == Some(1),
+                                unread_sync: params.unread_sync == Some(1),
+                            },
                         )
                         .await
                     }
@@ -1640,9 +1643,16 @@ async fn handle_control(
                     tracing::error!(?error, "RPC development-session worker failed");
                     RpcError::new(RpcErrorCode::DispatcherInternal)
                 })??;
-                let response = issued.response;
-                bind_authenticated(shared, services, issued.session, None, false).await?;
-                Ok(response)
+                let capabilities = ConnectionCapabilities {
+                    message_sync: params.message_sync == Some(1),
+                    unread_sync: params.unread_sync == Some(1),
+                };
+                bind_authenticated(shared, services, issued.session, None, capabilities).await?;
+                Ok(AuthCreateDevSessionResult {
+                    token: issued.response.token,
+                    message_sync: capabilities.message_sync.then_some(1),
+                    unread_sync: capabilities.unread_sync.then_some(1),
+                })
             }
             .await;
             let _ = reply.send(result);

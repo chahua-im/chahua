@@ -182,10 +182,13 @@ fn send_and_reaction_can_commit_across_the_author_membership_lock() {
                 .find(chat + 1)
                 .select(crate::models::Message::as_select())
                 .first(conn)?;
-            assert_eq!(
-                crate::services::reactions::insert_reaction(conn, &message, 4306, "👍".into())?,
-                1
-            );
+            assert!(crate::services::reactions::insert_reaction(
+                conn,
+                &message,
+                4306,
+                "👍".into()
+            )?
+            .is_some());
             Ok::<_, diesel::result::Error>(())
         })
         .unwrap();
@@ -237,15 +240,13 @@ fn reply_and_root_changes_can_commit_across_the_root_lock() {
                         .find(root)
                         .select(crate::models::Message::as_select())
                         .first(conn)?;
-                    assert_eq!(
-                        crate::services::reactions::insert_reaction(
-                            conn,
-                            &message,
-                            4306,
-                            "👍".into()
-                        )?,
-                        1
-                    );
+                    assert!(crate::services::reactions::insert_reaction(
+                        conn,
+                        &message,
+                        4306,
+                        "👍".into()
+                    )?
+                    .is_some());
                     Ok::<_, diesel::result::Error>(())
                 })
                 .unwrap();

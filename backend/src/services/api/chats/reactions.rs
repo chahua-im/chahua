@@ -3,6 +3,7 @@ use diesel::PgConnection;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::dto::{
+    conversations::ReactionChange,
     messages::{ReactionDetailGroup, ReactionDetailResponse, ReactionReactor, ReactionSummary},
     ws::{NotificationPayload, NotificationType, ReactionUpdatePayload, ServerWsMessage},
 };
@@ -11,7 +12,7 @@ use crate::models::Message;
 use crate::schema::{group_membership, message_reactions, messages};
 use crate::services::api::members::check_membership;
 use crate::services::avatars::AvatarService;
-use crate::services::messages::{load_username_by_uid, load_usernames_by_uids};
+use crate::services::messages::load_usernames_by_uids;
 use crate::services::social;
 use crate::services::ws_registry::ConnectionRegistry;
 
@@ -45,7 +46,8 @@ fn broadcast_reaction_update(
     registry: &ConnectionRegistry,
     chat_id: i64,
     message_id: i64,
-) -> Vec<i32> {
+    actor: Option<i32>,
+) -> (Vec<i32>, Option<String>) {
     let counts: Vec<(String, i64)> = message_reactions::table
         .filter(message_reactions::message_id.eq(message_id))
         .group_by(message_reactions::emoji)
@@ -78,10 +80,11 @@ fn broadcast_reaction_update(
         .values()
         .flatten()
         .copied()
+        .chain(actor)
         .collect::<std::collections::HashSet<i32>>()
         .into_iter()
         .collect();
-    let names = load_usernames_by_uids(conn, &all_uids);
+    let mut names = load_usernames_by_uids(conn, &all_uids);
     let avatars = avatars.lookup(&all_uids);
 
     let reactions: Vec<ReactionSummary> = counts
@@ -118,7 +121,10 @@ fn broadcast_reaction_update(
         reactions,
     }));
     registry.broadcast_to_uids(&member_uids, ws_msg);
-    member_uids
+    (
+        member_uids,
+        actor.and_then(|uid| names.remove(&uid).flatten()),
+    )
 }
 pub fn get_reaction_details(
     uid: i32,
@@ -225,20 +231,32 @@ pub fn put_reaction(
 
     let inserted = crate::services::reactions::insert_reaction(conn, &message, uid, emoji)?;
 
-    let member_uids = broadcast_reaction_update(conn, avatars, registry, chat_id, message_id);
+    let (member_uids, actor_name) = broadcast_reaction_update(
+        conn,
+        avatars,
+        registry,
+        chat_id,
+        message_id,
+        (inserted.is_some() && message.sender_uid != uid).then_some(uid),
+    );
 
     // Directed unread-reaction notification to the message author. Only on a
     // genuinely new row (re-putting the same emoji is a no-op) and never for
     // self-reactions or authors who are no longer chat members.
-    if inserted > 0 && message.sender_uid != uid && member_uids.contains(&message.sender_uid) {
-        let actor_name = load_username_by_uid(conn, uid)?.unwrap_or_else(|| "Someone".to_string());
+    if let Some(created_at) =
+        inserted.filter(|_| message.sender_uid != uid && member_uids.contains(&message.sender_uid))
+    {
         let payload = NotificationPayload {
             notification_type: NotificationType::Reaction,
             chat_id,
             message_id,
             thread_root_id: message.reply_root_id,
             actor_uid: uid,
-            actor_name: Some(actor_name),
+            actor_name: Some(actor_name.unwrap_or_else(|| "Someone".to_string())),
+            reaction: Some(ReactionChange {
+                added: true,
+                created_at,
+            }),
         };
         registry.broadcast_to_uids(
             &[message.sender_uid],
@@ -286,9 +304,11 @@ pub fn delete_reaction(
                 .filter(message_reactions::user_uid.eq(uid))
                 .filter(message_reactions::emoji.eq(&emoji)),
         )
-        .execute(conn)?;
+        .returning(message_reactions::created_at)
+        .get_result(conn)
+        .optional()?;
 
-        if deleted > 0
+        if deleted.is_some()
             && !diesel::select(diesel::dsl::exists(
                 message_reactions::table.filter(message_reactions::message_id.eq(message_id)),
             ))
@@ -301,8 +321,9 @@ pub fn delete_reaction(
         Ok((message, deleted))
     })?;
 
-    if deleted > 0 {
-        let member_uids = broadcast_reaction_update(conn, avatars, registry, chat_id, message_id);
+    if let Some(created_at) = deleted {
+        let (member_uids, _) =
+            broadcast_reaction_update(conn, avatars, registry, chat_id, message_id, None);
         // Removing a reaction changes the author's unread count too. Notify only
         // that user rather than making every chat member refetch unread state.
         if message.sender_uid != uid && member_uids.contains(&message.sender_uid) {
@@ -315,6 +336,10 @@ pub fn delete_reaction(
                     thread_root_id: message.reply_root_id,
                     actor_uid: uid,
                     actor_name: None,
+                    reaction: Some(ReactionChange {
+                        added: false,
+                        created_at,
+                    }),
                 })),
             );
         }

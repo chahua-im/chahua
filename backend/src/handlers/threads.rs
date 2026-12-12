@@ -140,8 +140,9 @@ pub struct ThreadRootIdPath {
 
 /// POST /threads/:thread_root_id/read — Mark a thread as read.
 ///
-/// Deprecated: use `POST /chats/{chat_id}/threads/{thread_root_id}/read`.
-/// Retained so clients released before the chat-scoped route keep working.
+/// Deprecated: use `POST /chats/advance-read` to avoid recounting unread items.
+/// See the legacy read retirement criteria in backend/docs/message-sync.md.
+#[deprecated]
 #[utoipa::path(
     post,
     path = "/{thread_root_id}/read",
@@ -236,6 +237,10 @@ pub struct ThreadSubscribePath {
 }
 
 /// POST /chats/:chat_id/threads/:thread_root_id/read — Mark a thread as read.
+///
+/// Deprecated: use `POST /chats/advance-read` to avoid recounting unread items.
+/// See the legacy read retirement criteria in backend/docs/message-sync.md.
+#[deprecated]
 #[utoipa::path(
     post,
     path = "/",
@@ -473,6 +478,7 @@ async fn unarchive_thread(
 ///
 /// These are the cross-chat inbox endpoints, plus the deprecated per-thread
 /// read routes that predate the chat-scoped equivalents in [`thread_router`].
+#[expect(deprecated, reason = "Serve legacy thread reads during client rollout")]
 pub fn router() -> OpenApiRouter<crate::AppState> {
     OpenApiRouter::new()
         .routes(utoipa_axum::routes!(get_threads))
@@ -485,6 +491,7 @@ pub fn router() -> OpenApiRouter<crate::AppState> {
 ///
 /// Keep every thread-scoped endpoint in this router so callers mount one
 /// cohesive subtree rather than composing individual thread features.
+#[expect(deprecated, reason = "Serve legacy thread reads during client rollout")]
 pub fn thread_router() -> OpenApiRouter<crate::AppState> {
     OpenApiRouter::new()
         .routes(utoipa_axum::routes!(get_thread_participants))

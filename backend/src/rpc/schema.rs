@@ -99,7 +99,7 @@ fn method_document(
 ) -> Result<Value, String> {
     let descriptors = object_descriptors(&params_schema, components, name)?;
 
-    Ok(json!({
+    let mut method = json!({
         "name": name,
         "paramStructure": "by-name",
         "params": descriptors,
@@ -107,7 +107,12 @@ fn method_document(
         "result": {"name": "result", "schema": result_schema},
         "errors": error_descriptors(),
         "x-execution-class": execution_class_name(execution_class),
-    }))
+    });
+    if matches!(name, "chats.markAsRead" | "threads.markAsRead") {
+        method["deprecated"] = json!(true);
+        method["description"] = json!("Use chats.advanceRead to avoid recounting unread items. See the legacy read retirement criteria in backend/docs/message-sync.md.");
+    }
+    Ok(method)
 }
 
 fn error_descriptors() -> Vec<Value> {

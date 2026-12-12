@@ -7,6 +7,8 @@
  */
 
 export * from './acknowledgeReactionsBody';
+export * from './advanceReadRequest';
+export * from './advanceReadResponse';
 export * from './bulkDeletedPayload';
 export * from './bulkDeleteMessagesBody';
 export * from './chatAttachmentKindFilter';

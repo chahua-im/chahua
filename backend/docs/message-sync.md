@@ -6,7 +6,9 @@ Both protocols on `/ws` can opt in. A ticket client adds `messageSync: 1` to
 its `auth` frame and receives `messageSyncHello` with `{version: 1}` before any
 other server frame. A JSON-RPC client adds `messageSync: 1` to its
 `session.open` with a token, and enables sync only if the authenticated result
-echoes `messageSync: 1`. Anonymous and development-session binds do not enable
+echoes `messageSync: 1`. A development client requests the same capability on
+`auth.createDevSession` after anonymous `session.open`, and enables sync only
+if the binding result echoes `messageSync: 1`. Anonymous sessions do not enable
 sync. Non-negotiating clients keep legacy history and live message events.
 
 Message and chat IDs are decimal Snowflake strings. Page `requestId` is an
@@ -263,6 +265,66 @@ keys omitted from the result. Unsubscribed threads remain accessible but do
 not contribute to account summaries. Without saved thread state, message
 count is zero, both read cursors are absent, and mention and reaction flags
 are evaluated independently. Reading state never subscribes the viewer.
+
+## Read progress and personal events
+
+Use `chats.advanceRead` (`POST /chats/advance-read`) with a decimal `chatId`,
+an optional `threadId` and the `messageId` the viewer reached. Follow the
+[client read-position rules](../../docs/badges.md#when-to-advance-the-read-position).
+The response contains `lastReadMessageId`, `caughtUp` and `personalRevision`.
+A stale request returns the current position; it does not rewind it. A thread
+root is not a reply. Reading messages does not acknowledge reactions.
+
+`caughtUp` means there was no eligible message beyond the resulting cursor
+when checked. It does **not** cover later arrivals. Deduct only known visible
+messages through the acknowledged position, not the difference between IDs.
+Reconcile a gap, uncertain outcome or saturated count with `chats.getUnreadStates`
+rather than guessing how many messages remain.
+
+Negotiate `unreadSync: 1` independently of message sync. With an authenticated
+JSON-RPC `session.open` or `auth.createDevSession`, require the matching
+`unreadSync` in the binding result. With ticket `auth`, require
+`unreadSyncHello {version: 1}` (after `messageSyncHello` if both are enabled).
+Negotiation applies to one connection, not all devices of an account.
+The PWA requires confirmation and reports an unread sync error if it is absent;
+deploy a compatible backend before deploying the PWA. Native clients may still
+use the legacy reads and watches without confirmation.
+
+Every opted-in connection of the reader, including the sender, receives
+`conversationReadStateChanged` (`events.conversationReadStateChanged` in RPC).
+Its `change` object has one of these `kind` values:
+
+- `advanced`: `chatId`, optional `threadId`, and the same fields as the compact
+  read response. Ordinary sends advance the sender. A forward advances only
+  if the destination had no earlier unread messages. A separately sent legacy
+  forward comment (`markRead: false`) uses the same check.
+- `markedUnread`: replace the contribution with `state` at `personalRevision`.
+  The peer's receipt does not rewind.
+- `reactionsRead`: `chatId`, optional `threadId`, `reactionsReadAt`,
+  `hasUnreadReaction` and `personalRevision`. Directed reaction notifications
+  include `reaction.added` and the original `reaction.createdAt`. Ignore
+  reactions at or before the read boundary; reconcile ambiguous removals.
+
+An authorized direct-message peer can receive `peerLastReadMessageId` and
+its own `personalRevision` on `readReceiptChanged`. Without a cursor this is
+an invalidation only. Clear cached receipts on privacy changes before refetching.
+
+Apply responses and events through the same path. Compare personal revisions
+separately for each conversation and each of message progress, reaction
+progress and peer receipts. Delivery can be duplicated or out of order.
+Record changes while taking or reconciling a snapshot, and retain messages
+and reactions newer than its read boundaries. Live events neither advance
+the list checkpoint nor queue for offline delivery. Reconcile on reconnect.
+
+### Legacy read retirement
+
+`chats.markAsRead`, `threads.markAsRead` and their HTTP routes (including the
+unscoped thread route) still return counts for deployed clients. Prefer
+`chats.advanceRead` to avoid those recounts. Retire the legacy reads and client
+fallbacks only after Apple, Android and web support the replacement, at least
+30 days have passed since the last of those releases, legacy usage in
+[`api_requests_total`](metrics.md) is negligible, and removal is explicitly
+approved. Legacy unread watches remain available during client adoption.
 
 ## Database restore
 

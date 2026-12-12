@@ -8,12 +8,13 @@
 import type { SnowflakeID } from './snowflakeID';
 
 /**
- * Invalidation-only signal for a direct-message receipt. The cursor itself
- * stays private to the HTTP endpoint; privacy changes let clients clear a
- * previously rendered receipt before their authorized refetch completes.
+ * A direct-message receipt update. Legacy connections receive an invalidation;
+ * unread sync connections can receive an authorized peer cursor and revision.
  */
 export interface ReadReceiptChangedPayload {
   chatId: SnowflakeID;
+  peerLastReadMessageId?: SnowflakeID;
+  personalRevision?: string;
   privacyChanged?: boolean;
   /** Reader whose cursor advanced. Absent for legacy or privacy invalidations. */
   readerUid?: number;

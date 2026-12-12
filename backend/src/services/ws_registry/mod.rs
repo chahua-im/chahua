@@ -4,6 +4,7 @@
 mod metrics;
 pub use metrics::WsMetrics;
 
+use crate::dto::conversations::{ConversationReadStateChangedPayload, ReadChange};
 use crate::dto::ws::{OnlineClientStatus, PresenceUpdatePayload, ServerWsMessage};
 use crate::services::client_tracking::LastSeen;
 use crate::services::message_sync::SyncSubscription;
@@ -118,11 +119,18 @@ impl AppPresenceState {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ConnectionCapabilities {
+    pub message_sync: bool,
+    pub unread_sync: bool,
+}
+
 /// Per-connection state: sender to push messages to the socket task, last ping time for timeout.
 pub struct ConnectionEntry {
     pub conn_id: u64,
     pub client_id: String,
     pub message_sync: Option<Arc<SyncSubscription>>,
+    unread_sync: bool,
     pub tx: mpsc::Sender<Arc<ServerWsMessage>>,
     /// Sticky, coalescing invalidation independent of the lossy ordinary-event queue.
     pub unread_changed: Arc<tokio::sync::Notify>,
@@ -264,30 +272,22 @@ impl ConnectionRegistry {
         let _ = self.last_seen.set(last_seen);
     }
 
-    /// Register a new connection for the authenticated user and client. Returns the entry (to
-    /// update last_ping_at) and the receiver for the send task. Caller must call
-    /// `remove_connection(uid, conn_id)` when the socket closes.
+    #[cfg(test)]
     pub fn register(
         &self,
         uid: i32,
         client_id: String,
     ) -> (Arc<ConnectionEntry>, mpsc::Receiver<Arc<ServerWsMessage>>) {
-        self.register_inner(uid, client_id, None)
+        self.register_with_capabilities(uid, client_id, ConnectionCapabilities::default())
     }
 
-    pub fn register_sync(
+    /// Register an authenticated connection with only its negotiated capabilities.
+    /// Caller must call `remove_connection(uid, conn_id)` when the socket closes.
+    pub(crate) fn register_with_capabilities(
         &self,
         uid: i32,
         client_id: String,
-    ) -> (Arc<ConnectionEntry>, mpsc::Receiver<Arc<ServerWsMessage>>) {
-        self.register_inner(uid, client_id, Some(Arc::new(SyncSubscription::default())))
-    }
-
-    fn register_inner(
-        &self,
-        uid: i32,
-        client_id: String,
-        message_sync: Option<Arc<SyncSubscription>>,
+        capabilities: ConnectionCapabilities,
     ) -> (Arc<ConnectionEntry>, mpsc::Receiver<Arc<ServerWsMessage>>) {
         let conn_id = next_conn_id();
         let (tx, rx) = mpsc::channel(256);
@@ -306,7 +306,10 @@ impl ConnectionRegistry {
             conn_id,
             client_id,
             tx,
-            message_sync,
+            message_sync: capabilities
+                .message_sync
+                .then(|| Arc::new(SyncSubscription::default())),
+            unread_sync: capabilities.unread_sync,
             unread_changed: Arc::new(tokio::sync::Notify::new()),
             states_changed: Arc::new(tokio::sync::Notify::new()),
             lagged: tokio::sync::Notify::new(),
@@ -380,8 +383,7 @@ impl ConnectionRegistry {
     pub fn broadcast_to_uids(&self, uids: &[i32], message: Arc<ServerWsMessage>) {
         if matches!(
             &*message,
-            ServerWsMessage::ReactionUpdated(_)
-                | ServerWsMessage::Message(_)
+            ServerWsMessage::Message(_)
                 | ServerWsMessage::MessageUpdated(_)
                 | ServerWsMessage::MessageDeleted(_)
                 | ServerWsMessage::MessagesBulkDeleted(_)
@@ -436,19 +438,69 @@ impl ConnectionRegistry {
                             continue;
                         }
                     }
-                    if entry.tx.try_send(message.clone()).is_err() {
-                        tracing::warn!(
-                            uid,
-                            conn_id = entry.conn_id,
-                            "ws broadcast queue rejected message; reconnect required"
-                        );
-                        self.metrics.record_message_dropped(msg_type);
-                        entry.lagged.notify_one();
-                    } else {
-                        self.metrics.record_message_pushed(msg_type);
-                    }
+                    self.push_event(entry, &message, msg_type);
                 }
             }
+        }
+    }
+
+    /// Whether the user currently has a negotiated unread sync connection.
+    pub fn has_unread_sync(&self, uid: i32) -> bool {
+        self.inner
+            .get(&uid)
+            .is_some_and(|entries| entries.iter().any(|entry| entry.unread_sync))
+    }
+
+    /// Publish ephemeral personal read progress only to the user's unread sync connections.
+    pub fn publish_read_change(&self, uid: i32, change: ReadChange) {
+        let Some(entries) = self.inner.get(&uid) else {
+            return;
+        };
+        let mut recipients = entries.iter().filter(|entry| entry.unread_sync).peekable();
+        if recipients.peek().is_none() {
+            return;
+        }
+        let message = Arc::new(ServerWsMessage::ConversationReadStateChanged(
+            ConversationReadStateChangedPayload { change },
+        ));
+        let msg_type = message.message_type();
+        for entry in recipients {
+            self.push_event(entry, &message, msg_type);
+        }
+    }
+
+    /// Publish exactly one receipt shape to each connection.
+    pub fn publish_receipt(
+        &self,
+        uid: i32,
+        legacy: Arc<ServerWsMessage>,
+        upgraded: Arc<ServerWsMessage>,
+    ) {
+        if let Some(entries) = self.inner.get(&uid) {
+            let legacy_type = legacy.message_type();
+            let upgraded_type = upgraded.message_type();
+            for entry in entries.iter() {
+                let (message, msg_type) = if entry.unread_sync {
+                    (&upgraded, upgraded_type)
+                } else {
+                    (&legacy, legacy_type)
+                };
+                self.push_event(entry, message, msg_type);
+            }
+        }
+    }
+
+    fn push_event(&self, entry: &ConnectionEntry, message: &Arc<ServerWsMessage>, msg_type: &str) {
+        if entry.tx.try_send(message.clone()).is_err() {
+            tracing::warn!(
+                uid = entry.uid,
+                conn_id = entry.conn_id,
+                "ws broadcast queue rejected message; reconnect required"
+            );
+            self.metrics.record_message_dropped(msg_type);
+            entry.lagged.notify_one();
+        } else {
+            self.metrics.record_message_pushed(msg_type);
         }
     }
 
@@ -645,12 +697,20 @@ mod tests {
 
     #[tokio::test]
     async fn sync_connections_wake_without_legacy_message_frames_and_close_on_removal() {
+        use futures::FutureExt;
+
         let registry = registry();
-        let (_legacy, mut legacy_rx) = registry.register(7, "legacy".into());
-        let (sync, mut sync_rx) = registry.register_sync(7, "sync".into());
+        let message_sync = ConnectionCapabilities {
+            message_sync: true,
+            unread_sync: false,
+        };
+        let (legacy, mut legacy_rx) = registry.register(7, "legacy".into());
+        let (sync, mut sync_rx) =
+            registry.register_with_capabilities(7, "sync".into(), message_sync);
         let subscription = sync.message_sync.as_ref().unwrap();
         subscription.attach([42]);
-        let (hidden, mut hidden_rx) = registry.register_sync(8, "hidden".into());
+        let (hidden, mut hidden_rx) =
+            registry.register_with_capabilities(8, "hidden".into(), message_sync);
         let hidden_subscription = hidden.message_sync.as_ref().unwrap();
         hidden_subscription.attach([42]);
         while legacy_rx.try_recv().is_ok() {}
@@ -685,6 +745,10 @@ mod tests {
         )
         .await
         .unwrap();
+        for entry in [&legacy, &sync] {
+            assert!(entry.unread_changed.notified().now_or_never().is_none());
+            assert!(entry.states_changed.notified().now_or_never().is_none());
+        }
 
         crate::services::chat::publish_membership_changed(&registry, 7, 43);
         assert!(matches!(
@@ -704,10 +768,96 @@ mod tests {
 
         registry.remove_connection(7, sync.conn_id);
         assert!(subscription.is_closed());
-        let (stale, _rx) = registry.register_sync(8, "stale".into());
+        let (stale, _rx) = registry.register_with_capabilities(8, "stale".into(), message_sync);
         stale.last_ping_at.store(0, Ordering::Relaxed);
         registry.prune_stale(1);
         assert!(stale.message_sync.as_ref().unwrap().is_closed());
+    }
+
+    #[test]
+    fn mixed_connections_receive_only_their_own_read_changes_and_receipt_shape() {
+        use crate::dto::{
+            conversations::{AdvanceReadResponse, ConversationRef},
+            ws::ReadReceiptChangedPayload,
+        };
+
+        let registry = registry();
+        let (_, mut legacy) = registry.register_with_capabilities(
+            7,
+            "same-client".into(),
+            ConnectionCapabilities {
+                message_sync: true,
+                unread_sync: false,
+            },
+        );
+        let unread_sync = ConnectionCapabilities {
+            message_sync: false,
+            unread_sync: true,
+        };
+        let (_, mut upgraded) =
+            registry.register_with_capabilities(7, "same-client".into(), unread_sync);
+        let (_, mut other_user) =
+            registry.register_with_capabilities(8, "other".into(), unread_sync);
+        for receiver in [&mut legacy, &mut upgraded, &mut other_user] {
+            while receiver.try_recv().is_ok() {}
+        }
+
+        let change = ReadChange::Advanced {
+            conversation: ConversationRef {
+                chat_id: 42,
+                thread_id: None,
+            },
+            progress: AdvanceReadResponse {
+                last_read_message_id: Some(i64::MAX),
+                caught_up: true,
+                personal_revision: 6,
+            },
+        };
+        registry.publish_read_change(7, change);
+        let invalidation = ReadReceiptChangedPayload {
+            chat_id: 42,
+            privacy_changed: None,
+            reader_uid: None,
+            thread_root_id: None,
+            peer_last_read_message_id: None,
+            personal_revision: None,
+        };
+        let receipt = ReadReceiptChangedPayload {
+            reader_uid: Some(8),
+            peer_last_read_message_id: Some(i64::MAX),
+            personal_revision: Some(i64::MAX - 1),
+            ..invalidation.clone()
+        };
+        registry.publish_receipt(
+            7,
+            Arc::new(ServerWsMessage::ReadReceiptChanged(invalidation)),
+            Arc::new(ServerWsMessage::ReadReceiptChanged(receipt)),
+        );
+
+        assert!(matches!(
+            &*upgraded.try_recv().unwrap(),
+            ServerWsMessage::ConversationReadStateChanged(_)
+        ));
+        for (receiver, expected) in [
+            (
+                &mut upgraded,
+                serde_json::json!({
+                    "chatId": "42",
+                    "readerUid": 8,
+                    "peerLastReadMessageId": "9223372036854775807",
+                    "personalRevision": "9223372036854775806"
+                }),
+            ),
+            (&mut legacy, serde_json::json!({"chatId": "42"})),
+        ] {
+            let event = receiver.try_recv().unwrap();
+            assert_eq!(
+                serde_json::to_value(&*event).unwrap(),
+                serde_json::json!({"type": "readReceiptChanged", "payload": expected})
+            );
+            assert!(receiver.try_recv().is_err());
+        }
+        assert!(other_user.try_recv().is_err());
     }
 
     #[tokio::test]

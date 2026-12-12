@@ -141,6 +141,80 @@ pub struct ConversationStatesPayload {
     pub states: Vec<ConversationState>,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvanceReadRequest {
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(value_type = String)]
+    pub chat_id: i64,
+    #[serde(default, with = "crate::serde_i64_string::opt")]
+    #[schema(value_type = Option<String>)]
+    pub thread_id: Option<i64>,
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(value_type = String)]
+    pub message_id: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvanceReadResponse {
+    #[serde(serialize_with = "crate::serde_i64_string::opt::serialize")]
+    #[schema(value_type = Option<String>, required = true)]
+    pub last_read_message_id: Option<i64>,
+    /// No eligible message followed the resulting cursor at the time of the check.
+    pub caught_up: bool,
+    #[serde(serialize_with = "crate::serde_i64_string::serialize")]
+    #[schema(value_type = String)]
+    pub personal_revision: i64,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ConversationReadStateChangedPayload {
+    pub change: ReadChange,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ReadChange {
+    Advanced {
+        #[serde(flatten)]
+        conversation: ConversationRef,
+        #[serde(flatten)]
+        progress: AdvanceReadResponse,
+    },
+    MarkedUnread {
+        state: UnreadState,
+        #[serde(
+            rename = "personalRevision",
+            serialize_with = "crate::serde_i64_string::serialize"
+        )]
+        #[schema(value_type = String)]
+        personal_revision: i64,
+    },
+    ReactionsRead {
+        #[serde(flatten)]
+        conversation: ConversationRef,
+        #[serde(rename = "reactionsReadAt")]
+        reactions_read_at: DateTime<Utc>,
+        #[serde(rename = "hasUnreadReaction")]
+        has_unread_reaction: bool,
+        #[serde(
+            rename = "personalRevision",
+            serialize_with = "crate::serde_i64_string::serialize"
+        )]
+        #[schema(value_type = String)]
+        personal_revision: i64,
+    },
+}
+
+/// The original creation time is also supplied on removal for cursor comparison.
+#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionChange {
+    pub added: bool,
+    pub created_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnreadSnapshotRequest {

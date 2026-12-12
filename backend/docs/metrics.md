@@ -201,6 +201,9 @@ histogram_quantile(0.95,
   `chats.difference` (HEAD is classified as `unknown`).
   `users.getAuthToken` is legacy signing, distinct from the shared `auth.refresh`
   operation. Other equivalent HTTP and RPC operations use the same API label.
+  Compare `chats.advanceRead` with `chats.markAsRead` and `threads.markAsRead`
+  across both transports to measure legacy read usage. Snapshot and selective
+  reads use `chats.getUnreadSnapshot` and `chats.getUnreadStates`.
 - `status` is the numeric HTTP status for HTTP, or the HTTP-equivalent status
   below for RPC. HTTP 2xx and 3xx and RPC successes use `error_code="none"`;
   failures use the native numeric HTTP status or RPC error code as a string.

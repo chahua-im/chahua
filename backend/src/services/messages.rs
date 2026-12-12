@@ -17,6 +17,7 @@ use super::message_previews::load_message_previews;
 use crate::{
     dto::{
         attachments::{AttachmentResponse, AttachmentSnapshot},
+        conversations::{AdvanceReadResponse, ConversationRef},
         messages::{
             ForwardedBundlePayloadItem, ForwardedBundleRefSnapshot, ForwardedFromInfo,
             ForwardedMessagePreviewResponse, ForwardedMessagePreviewSnapshot,
@@ -40,18 +41,25 @@ use crate::{
     schema::{
         attachments, forwarded_bundles, group_membership, groups, media, message_attachments,
         message_mentions, message_reactions, messages as messages_schema, stickers,
-        user_favorite_stickers,
+        thread_user_states, user_favorite_stickers,
     },
     services::{
         avatars::AvatarService,
+        chat,
         media::MediaStore,
         push::{PushJob, PushMessagePreview, PushMessagePreviewSticker, PushService},
+        read_receipts,
         social::{self, DmSendAuthorizationError},
         speaking::{self, SpeakingAction},
+        threads,
+        unread::{advance, publication},
         user::{lookup_user_profiles, lookup_usernames, UserProfile},
         ws_registry::ConnectionRegistry,
     },
-    utils::ids::{self, IdGen},
+    utils::{
+        ids::{self, IdGen},
+        transaction::AsyncTransaction,
+    },
 };
 
 // ---------------------------------------------------------------------------
@@ -1733,6 +1741,7 @@ pub fn build_message_side_effects(
                 thread_root_id: response.reply_root_id,
                 actor_uid: sender_uid,
                 actor_name: Some(actor_name.clone()),
+                reaction: None,
             };
             let notification = std::sync::Arc::new(ServerWsMessage::Notification(payload));
             for uid in &mentioned_member_uids {
@@ -1747,6 +1756,7 @@ pub fn build_message_side_effects(
                 thread_root_id: response.reply_root_id,
                 actor_uid: sender_uid,
                 actor_name: Some(actor_name),
+                reaction: None,
             };
             notifications.push((
                 uid,
@@ -2085,6 +2095,29 @@ pub fn validate_message(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SenderReadPolicy {
+    Always,
+    IfCaughtUp,
+}
+
+impl SenderReadPolicy {
+    /// Old clients send forwarding comments as ordinary messages with markRead:false.
+    pub(crate) fn from_mark_read(mark_read: bool) -> Self {
+        if mark_read {
+            Self::Always
+        } else {
+            Self::IfCaughtUp
+        }
+    }
+
+    pub(crate) fn lock_chat(self, conn: &mut PgConnection, chat_id: i64) -> QueryResult<()> {
+        // A conditional send must not overtake a concurrent send that has
+        // allocated a message ID but has not committed it yet.
+        speaking::lock_chat(conn, chat_id, matches!(self, Self::IfCaughtUp))
+    }
+}
+
 /// Authorize a user-originated message send and return its validated target
 /// context. Call inside the write transaction, before any other write locks.
 /// System messages intentionally bypass this boundary because some
@@ -2096,7 +2129,25 @@ pub fn authorize_message_send(
     uid: i32,
     restricted_user_group_ids: &[i32],
 ) -> Result<AuthorizedMessageTarget, MessageSendAuthorizationError> {
-    speaking::lock_chat(conn, chat_id, false)?;
+    authorize_sender_message(
+        conn,
+        chat_id,
+        thread_id,
+        uid,
+        restricted_user_group_ids,
+        SenderReadPolicy::Always,
+    )
+}
+
+pub(crate) fn authorize_sender_message(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    thread_id: Option<i64>,
+    uid: i32,
+    restricted_user_group_ids: &[i32],
+    read_policy: SenderReadPolicy,
+) -> Result<AuthorizedMessageTarget, MessageSendAuthorizationError> {
+    read_policy.lock_chat(conn, chat_id)?;
     MessageSendMembership::load(conn, chat_id, uid)?
         .ok_or(MessageSendAuthorizationError::NotChatMember)?
         .authorize(conn, chat_id, thread_id, uid, restricted_user_group_ids)
@@ -2197,6 +2248,119 @@ impl MessageSendMembership {
     }
 }
 
+/// A send may update subscriptions as well as its sender's read state. Only
+/// cursor or receipt changes generate an advance event.
+pub(crate) struct PendingSenderRead {
+    conversation: ConversationRef,
+    receipt_message_id: Option<i64>,
+}
+
+pub(crate) struct SenderReadPublication {
+    conversation: ConversationRef,
+    progress: AdvanceReadResponse,
+    receipt_message_id: Option<i64>,
+    revisions: publication::ReadRevisions,
+}
+
+pub(crate) fn record_sender_read(
+    conn: &mut PgConnection,
+    response: &MessageResponse,
+    policy: SenderReadPolicy,
+) -> QueryResult<Option<PendingSenderRead>> {
+    let uid = response.sender.uid;
+    let chat_id = response.chat_id;
+    let thread_id = response.reply_root_id;
+    let conversation = ConversationRef { chat_id, thread_id };
+    if matches!(policy, SenderReadPolicy::IfCaughtUp) {
+        // Lock the cursor so a concurrent mark-unread cannot slip between
+        // the caught-up check and the write. A reply already has a sender row
+        // from record_thread_send's subscription step.
+        let cursor = match thread_id {
+            Some(thread_id) => thread_user_states::table
+                .filter(thread_user_states::chat_id.eq(chat_id))
+                .filter(thread_user_states::thread_root_id.eq(thread_id))
+                .filter(thread_user_states::uid.eq(uid))
+                .select(thread_user_states::last_read_message_id)
+                .for_no_key_update()
+                .first(conn)?,
+            None => group_membership::table
+                .filter(group_membership::chat_id.eq(chat_id))
+                .filter(group_membership::uid.eq(uid))
+                .select(group_membership::last_read_message_id)
+                .for_no_key_update()
+                .first(conn)?,
+        };
+        if !advance::caught_up_except(conn, uid, conversation, cursor, response.id)? {
+            return Ok(None);
+        }
+    }
+    let (advanced, receipt_advanced) = match thread_id {
+        Some(thread_id) => (
+            threads::mark_thread_as_read(conn, chat_id, thread_id, uid, response.id)?,
+            read_receipts::advance_thread_read_receipt(conn, chat_id, thread_id, uid, response.id)?,
+        ),
+        None => (
+            chat::mark_chat_as_read(conn, chat_id, uid, response.id)?,
+            read_receipts::advance_chat_read_receipt(conn, chat_id, uid, response.id)?,
+        ),
+    };
+    Ok((advanced || receipt_advanced).then_some(PendingSenderRead {
+        conversation,
+        receipt_message_id: receipt_advanced.then_some(response.id),
+    }))
+}
+
+impl PendingSenderRead {
+    /// Call as the final operation of the send transaction, after all writes.
+    pub(crate) fn finalize(
+        self,
+        conn: &mut PgConnection,
+        uid: i32,
+    ) -> QueryResult<SenderReadPublication> {
+        let conversation = self.conversation;
+        let last_read_message_id = match conversation.thread_id {
+            Some(thread_id) => threads::get_thread_last_read_message_id(
+                conn,
+                conversation.chat_id,
+                thread_id,
+                uid,
+            )?,
+            None => chat::get_chat_last_read_message_id(conn, conversation.chat_id, uid)?,
+        };
+        let caught_up = advance::caught_up(conn, uid, conversation, last_read_message_id)?;
+        let revisions = publication::finalize(conn, uid)?;
+        Ok(SenderReadPublication {
+            conversation,
+            progress: AdvanceReadResponse {
+                last_read_message_id,
+                caught_up,
+                personal_revision: revisions.personal_revision,
+            },
+            receipt_message_id: self.receipt_message_id,
+            revisions,
+        })
+    }
+}
+
+impl SenderReadPublication {
+    pub(crate) fn publish(
+        self,
+        conn: &mut PgConnection,
+        registry: &Arc<ConnectionRegistry>,
+        uid: i32,
+    ) -> Result<(), AppError> {
+        publication::publish_advance(
+            conn,
+            registry,
+            uid,
+            self.conversation,
+            self.progress,
+            self.receipt_message_id,
+            self.revisions,
+        )
+    }
+}
+
 // ---------------------------------------------------------------------------
 // send_prepared_message (shared by messages, invites, pins)
 // ---------------------------------------------------------------------------
@@ -2206,7 +2370,18 @@ pub async fn send_prepared_message(
     deps: SendPreparedMessageDeps<'_>,
     prepared: PreparedMessageSend,
 ) -> Result<SendMessageOutcome, AppError> {
-    send_prepared_message_inner(conn, deps, prepared, false).await
+    if prepared.message_type != MessageType::System {
+        // Invites already hold the shared lock from send authorization.
+        return send_prepared_message_inner(conn, deps, prepared, false).await;
+    }
+
+    // Announcements run after the action they describe commits. They bypass
+    // send authorization, but still participate in append ordering.
+    let mut transaction = AsyncTransaction::begin(conn)?;
+    let conn = transaction.connection();
+    speaking::lock_chat(conn, prepared.chat_id, false)?;
+    let result = send_prepared_message_inner(conn, deps, prepared, false).await;
+    transaction.finish(result)
 }
 
 /// Use the authorization from this write transaction. Forwards keep their source's mention metadata.

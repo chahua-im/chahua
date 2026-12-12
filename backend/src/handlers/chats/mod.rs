@@ -179,6 +179,10 @@ async fn get_difference(
 }
 
 /// POST /chats/:chat_id/read — Mark messages as read up to a specific message ID.
+///
+/// Deprecated: use `POST /chats/advance-read` to avoid recounting unread items.
+/// See the legacy read retirement criteria in backend/docs/message-sync.md.
+#[deprecated]
 #[utoipa::path(
     post,
     path = "/read",
@@ -546,6 +550,7 @@ async fn unarchive_chat(
 // Router
 // ---------------------------------------------------------------------------
 
+#[expect(deprecated, reason = "Serve legacy chat reads during client rollout")]
 pub fn router() -> OpenApiRouter<crate::AppState> {
     OpenApiRouter::new()
         .routes(utoipa_axum::routes!(get_chats))

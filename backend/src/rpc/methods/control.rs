@@ -4,7 +4,7 @@ use crate::dto::auth::AuthTokenResponse;
 use crate::dto::message_sync::{MessageSyncPageParams, MessageSyncResumeParams};
 use crate::dto::rpc::session::EmptyResult;
 use crate::dto::rpc::{
-    auth::{AuthCreateDevSessionParams, AuthRefreshParams},
+    auth::{AuthCreateDevSessionParams, AuthCreateDevSessionResult, AuthRefreshParams},
     conversations::{ConversationsWatchStatesParams, ConversationsWatchUnreadParams},
     presence::PresenceWatchParams,
     session::{SessionOpenParams, SessionOpenResult, SessionPingParams, SessionSetAppStateParams},
@@ -99,7 +99,7 @@ pub async fn create_dev_session(
     context: &RpcCallContext,
     _services: &RpcServices,
     params: AuthCreateDevSessionParams,
-) -> Result<AuthTokenResponse, RpcError> {
+) -> Result<AuthCreateDevSessionResult, RpcError> {
     command(context, |reply| RpcControlCommand::CreateDevSession {
         params,
         reply,

@@ -4,7 +4,6 @@ use diesel::PgConnection;
 
 use crate::errors::AppError;
 use crate::schema::{group_membership, groups, messages as messages_schema};
-use crate::services::unread::UnreadService;
 
 /// Call after membership commits, even when its system announcement is hidden or fails.
 pub fn publish_membership_changed(
@@ -26,13 +25,6 @@ pub fn indefinite_mute_until() -> DateTime<Utc> {
         .with_timezone(&Utc)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChatReadState {
-    pub last_read_message_id: Option<i64>,
-    pub unread_count: i64,
-    pub receipt_advanced: bool,
-}
-
 pub fn get_chat_last_read_message_id(
     conn: &mut PgConnection,
     chat_id: i64,
@@ -52,6 +44,15 @@ pub fn mark_chat_as_read(
     uid: i32,
     message_id: i64,
 ) -> Result<bool, diesel::result::Error> {
+    Ok(advance_chat_cursor(conn, chat_id, uid, message_id)?.is_some())
+}
+
+fn advance_chat_cursor(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    uid: i32,
+    message_id: i64,
+) -> QueryResult<Option<i64>> {
     use crate::schema::group_membership::dsl as gm_dsl;
 
     let message_id = if super::system_messages::load_membership_message_filter(conn, uid, chat_id)?
@@ -77,7 +78,7 @@ pub fn mark_chat_as_read(
     // explicit reaction-acknowledge endpoint, so entering/reading messages
     // never clears a reaction badge as a side effect.
 
-    Ok(updated > 0)
+    Ok((updated > 0).then_some(message_id))
 }
 
 /// Use a single statement snapshot: a visible arrival between two separate
@@ -116,27 +117,26 @@ fn skip_hidden_membership_tail(
         .id)
 }
 
-pub fn mark_chat_as_read_state(
+/// Apply an authorized explicit read with the membership row already locked.
+pub(crate) fn apply_chat_read(
     conn: &mut PgConnection,
-    unread_service: &UnreadService,
     chat_id: i64,
     uid: i32,
     message_id: i64,
-) -> Result<ChatReadState, diesel::result::Error> {
-    let receipt_advanced = conn.transaction(|conn| {
-        mark_chat_as_read(conn, chat_id, uid, message_id)?;
-        crate::services::read_receipts::advance_chat_read_receipt(conn, chat_id, uid, message_id)
-    })?;
-
-    let last_read_message_id = get_chat_last_read_message_id(conn, chat_id, uid)?;
-    let unread_count =
-        unread_service.count_chat_unread(conn, uid, chat_id, last_read_message_id)?;
-
-    Ok(ChatReadState {
-        last_read_message_id,
-        unread_count,
-        receipt_advanced,
-    })
+    current: Option<i64>,
+) -> QueryResult<(Option<i64>, bool)> {
+    let receipt_advanced =
+        super::read_receipts::advance_chat_read_receipt(conn, chat_id, uid, message_id)?;
+    // Reading the current boundary for the first time can skip its hidden
+    // membership tail. A replay must not consume subsequently arriving events.
+    let should_advance = current.is_none_or(|id| message_id > id)
+        || (current == Some(message_id) && receipt_advanced);
+    let last_read_message_id = if should_advance {
+        advance_chat_cursor(conn, chat_id, uid, message_id)?.or(current)
+    } else {
+        current
+    };
+    Ok((last_read_message_id, receipt_advanced))
 }
 
 // ---------------------------------------------------------------------------
@@ -236,7 +236,7 @@ pub fn shift_chat_read_pointers_on_delete(
 
 #[cfg(test)]
 mod tests {
-    use crate::constants::MAX_UNREAD_COUNT;
+    use crate::{constants::MAX_UNREAD_COUNT, services::unread::UnreadService};
 
     #[test]
     fn hidden_membership_unreads_and_read_advancement_preserve_visible_messages() {
@@ -277,22 +277,21 @@ mod tests {
             assert_eq!(counts[&uid], 2);
             assert_eq!(counts[&other], 1000);
             assert_eq!(unread.count_user_unread_summary(conn, uid)?.unread_count, 2);
+            let read = |conn: &mut PgConnection, message_id| -> QueryResult<_> {
+                let current = get_chat_last_read_message_id(conn, chat, uid)?;
+                let (cursor, _) = apply_chat_read(conn, chat, uid, message_id, current)?;
+                Ok((cursor, unread.count_chat_unread(conn, uid, chat, cursor)?))
+            };
             // Reading the old boundary may skip 301, but never the unseen normal message 302.
-            let state = mark_chat_as_read_state(conn, &unread, chat, uid, 987669300)?;
-            assert_eq!(state.last_read_message_id, Some(987669301));
-            assert_eq!(state.unread_count, 2);
+            assert_eq!(read(conn, 987669300)?, (Some(987669301), 2));
             // Reading 302 skips 303 and stops at the unknown (visible) system event.
-            let state = mark_chat_as_read_state(conn, &unread, chat, uid, 987669302)?;
-            assert_eq!(state.last_read_message_id, Some(987669303));
-            assert_eq!(state.unread_count, 1);
-            let state = mark_chat_as_read_state(conn, &unread, chat, uid, 987669304)?;
-            assert_eq!(state.last_read_message_id, Some(987670504));
-            assert_eq!(state.unread_count, 0);
-            mark_chat_as_read(conn, chat, uid, 987669300)?;
-            assert_eq!(get_chat_last_read_message_id(conn, chat, uid)?, state.last_read_message_id);
+            assert_eq!(read(conn, 987669302)?, (Some(987669303), 1));
+            assert_eq!(read(conn, 987669304)?, (Some(987670504), 0));
+            let (cursor, _) = read(conn, 987669300)?;
+            assert_eq!(cursor, Some(987670504));
             // Re-enabling cannot resurrect unread events already covered by the saved cursor.
             crate::services::user::save_chat_settings(conn, uid, UpdateChatSettings {show_membership_messages: Some(true), ..Default::default()})?;
-            assert_eq!(unread.count_chat_unread(conn, uid, chat, state.last_read_message_id)?, 0);
+            assert_eq!(unread.count_chat_unread(conn, uid, chat, cursor)?, 0);
             mark_chat_as_read(conn, chat, other, 987669302)?;
             assert_eq!(get_chat_last_read_message_id(conn, chat, other)?, Some(987669302));
             // The account switch applies to group main scopes only, never DMs.

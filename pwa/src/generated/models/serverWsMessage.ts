@@ -10,6 +10,7 @@ import type { ChatMembershipChangedPayload } from './chatMembershipChangedPayloa
 import type { ChatNotificationSettingResponse } from './chatNotificationSettingResponse';
 import type { BulkDeletedPayload } from './chats/bulkDeletedPayload';
 import type { ChatSettings } from './chatSettings';
+import type { ConversationReadStateChangedPayload } from './conversationReadStateChangedPayload';
 import type { ConversationStatesPayload } from './conversationStatesPayload';
 import type { ConversationUnreadErrorPayload } from './conversationUnreadErrorPayload';
 import type { ConversationUnreadPayload } from './conversationUnreadPayload';
@@ -37,6 +38,7 @@ import type { ReadReceiptChangedPayload } from './readReceiptChangedPayload';
 import type { StickerPackOrderUpdatePayload } from './stickerPackOrderUpdatePayload';
 import type { ThreadMembershipChangedPayload } from './threadMembershipChangedPayload';
 import type { ThreadUpdatePayload } from './threadUpdatePayload';
+import type { UnreadSyncHello } from './unreadSyncHello';
 import type { NotificationExceptionsCleared } from './users/notificationExceptionsCleared';
 
 export type ServerWsMessage =
@@ -97,6 +99,10 @@ export type ServerWsMessage =
       type: 'messageSyncResumed';
     }
   | {
+      payload: UnreadSyncHello;
+      type: 'unreadSyncHello';
+    }
+  | {
       payload: PresenceUpdatePayload;
       type: 'presenceUpdate';
     }
@@ -119,6 +125,10 @@ export type ServerWsMessage =
   | {
       payload: ConversationUnreadErrorPayload;
       type: 'conversationUnreadError';
+    }
+  | {
+      payload: ConversationReadStateChangedPayload;
+      type: 'conversationReadStateChanged';
     }
   | {
       payload: ThreadUpdatePayload;

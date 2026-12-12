@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { NotificationType } from './notificationType';
+import type { ReactionChange } from './reactionChange';
 import type { SnowflakeID } from './snowflakeID';
 
 /**
@@ -19,5 +20,6 @@ export interface NotificationPayload {
   chatId: SnowflakeID;
   messageId: SnowflakeID;
   notificationType: NotificationType;
+  reaction?: ReactionChange;
   threadRootId?: SnowflakeID;
 }

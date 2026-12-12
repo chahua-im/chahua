@@ -6,6 +6,7 @@ import type {
   AttachmentsGetConfigParams,
   AttachmentsListForChatParams,
   AuthCreateDevSessionParams,
+  AuthCreateDevSessionResult,
   AuthRefreshParams,
   BlocksCreateParams,
   BlocksDeleteParams,
@@ -195,6 +196,14 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   AddMemberBody: {
     role: 'GroupRole',
   },
+  AdvanceReadRequest: {
+    chatId: 1,
+    messageId: 1,
+    threadId: 1,
+  },
+  AdvanceReadResponse: {
+    lastReadMessageId: 1,
+  },
   AttachmentResponse: {
     id: 1,
     state: 'AttachmentState',
@@ -289,6 +298,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   ClearExceptionsQuery: {
     kind: 'GroupKind',
+  },
+  ConversationReadStateChangedPayload: {
+    change: 'ReadChange',
   },
   ConversationRef: {
     chatId: 1,
@@ -910,6 +922,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     messageId: 1,
     notificationType: 'NotificationType',
+    reaction: 'ReactionChange',
     threadRootId: 1,
   },
   OnlineClientConnectionResponse: {
@@ -1023,8 +1036,15 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     messageId: 1,
   },
+  ReadChange: {
+    chatId: 1,
+    lastReadMessageId: 1,
+    threadId: 1,
+    state: 'UnreadState',
+  },
   ReadReceiptChangedPayload: {
     chatId: 1,
+    peerLastReadMessageId: 1,
     threadRootId: 1,
   },
   ReadReceiptQuery: {
@@ -1438,7 +1458,7 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   },
   'auth.createDevSession': {
     params: 'AuthCreateDevSessionParams',
-    result: 'AuthTokenResponse',
+    result: 'AuthCreateDevSessionResult',
   },
   'auth.refresh': {
     params: 'AuthRefreshParams',
@@ -1466,6 +1486,10 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   'chats.getUnreadStates': {
     params: 'UnreadStatesRequest',
     result: 'UnreadStatesResponse',
+  },
+  'chats.advanceRead': {
+    params: 'AdvanceReadRequest',
+    result: 'AdvanceReadResponse',
   },
   'messageSync.resume': {
     params: 'MessageSyncResumeParams',
@@ -2016,6 +2040,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'conversations.watchStates': 'control',
   'chats.getUnreadSnapshot': 'read',
   'chats.getUnreadStates': 'read',
+  'chats.advanceRead': 'mutation',
   'messageSync.resume': 'control',
   'messageSync.page': 'control',
   'messages.list': 'read',
@@ -2172,12 +2197,14 @@ export const rpcEvents: Record<string, JsonCodec> = {
   'events.messageSyncRevoked': 'MessageSyncRevoked',
   'events.messageSyncPageResult': 'MessageSyncPageResult',
   'events.messageSyncResumed': 'MessageSyncResumed',
+  'events.unreadSyncHello': 'UnreadSyncHello',
   'events.presenceUpdate': 'PresenceUpdatePayload',
   'events.presenceSnapshot': 'PresenceSnapshotPayload',
   'events.conversationUnread': 'ConversationUnreadPayload',
   'events.conversationStates': 'ConversationStatesPayload',
   'events.conversationStatesError': 'ConversationUnreadErrorPayload',
   'events.conversationUnreadError': 'ConversationUnreadErrorPayload',
+  'events.conversationReadStateChanged': 'ConversationReadStateChangedPayload',
   'events.threadUpdate': 'ThreadUpdatePayload',
   'events.threadMembershipChanged': 'ThreadMembershipChangedPayload',
   'events.chatArchiveStateChanged': 'ChatArchiveStateChangedPayload',
@@ -2215,12 +2242,14 @@ export interface RpcEventMap {
   'events.messageSyncRevoked': Shared.MessageSyncRevoked;
   'events.messageSyncPageResult': Shared.MessageSyncPageResult;
   'events.messageSyncResumed': Shared.MessageSyncResumed;
+  'events.unreadSyncHello': Shared.UnreadSyncHello;
   'events.presenceUpdate': Shared.PresenceUpdatePayload;
   'events.presenceSnapshot': Shared.PresenceSnapshotPayload;
   'events.conversationUnread': Shared.ConversationUnreadPayload;
   'events.conversationStates': Shared.ConversationStatesPayload;
   'events.conversationStatesError': Shared.ConversationUnreadErrorPayload;
   'events.conversationUnreadError': Shared.ConversationUnreadErrorPayload;
+  'events.conversationReadStateChanged': Shared.ConversationReadStateChangedPayload;
   'events.threadUpdate': Shared.ThreadUpdatePayload;
   'events.threadMembershipChanged': Shared.ThreadMembershipChangedPayload;
   'events.chatArchiveStateChanged': Shared.ChatArchiveStateChangedPayload;

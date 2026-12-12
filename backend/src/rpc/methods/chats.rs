@@ -3,14 +3,24 @@ use crate::dto::chats::{
     UnreadMentionIdsResponse, UnreadReactionIdsResponse, UnreadReactionsAckResponse,
 };
 use crate::dto::conversations::{
-    ReadStateResponse, UnreadSnapshotRequest, UnreadSnapshotResponse, UnreadStatesRequest,
-    UnreadStatesResponse,
+    AdvanceReadRequest, AdvanceReadResponse, ReadStateResponse, UnreadSnapshotRequest,
+    UnreadSnapshotResponse, UnreadStatesRequest, UnreadStatesResponse,
 };
 use crate::dto::read_receipts::ReadReceiptResponse;
 use crate::dto::rpc::chats::*;
 use crate::errors::AppError;
 use crate::rpc::{RpcCallContext, RpcServices};
-use crate::services::unread::retrieval;
+use crate::services::unread::{advance, retrieval};
+
+pub(super) async fn advance_read(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    request: AdvanceReadRequest,
+) -> Result<AdvanceReadResponse, AppError> {
+    let uid = context.uid()?;
+    let mut conn = services.db.get()?;
+    advance::advance_read(uid, request, &mut conn, &services.ws_registry)
+}
 
 pub(super) async fn get_unread_snapshot(
     context: &RpcCallContext,

@@ -568,6 +568,142 @@ async fn send_call(client: &mut Client, id: &str, method: &str, params: Value) {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unread_sync_negotiates_independently_and_delivers_to_mixed_connections() {
+    use crate::dto::{
+        conversations::{AdvanceReadResponse, ConversationRef, ReadChange},
+        ws::{ReadReceiptChangedPayload, ServerWsMessage},
+    };
+    use std::sync::Arc;
+
+    let Some(services) = crate::rpc::test_support::services().await else {
+        return;
+    };
+    let server = server(&services).await;
+    let issue = |client_id| {
+        services
+            .auth_token_service
+            .issue_session(1, client_id, 0)
+            .unwrap()
+    };
+    let header = issue("unread-header");
+    let ticket_token = services
+        .auth_token_service
+        .issue_legacy_session(1, "unread-ticket", 0)
+        .unwrap();
+    let mut upgraded_ticket = connect(&server, &header).await;
+    send_wire(
+        &mut upgraded_ticket,
+        json!({"type":"auth", "ticket":ticket_token, "messageSync":1, "unreadSync":1}),
+    )
+    .await;
+    assert_eq!(
+        next_wire(&mut upgraded_ticket).await,
+        json!({"type":"messageSyncHello", "payload":{"version":1}})
+    );
+    assert_eq!(
+        next_wire(&mut upgraded_ticket).await,
+        json!({"type":"unreadSyncHello", "payload":{"version":1}})
+    );
+    let mut legacy_ticket = connect(&server, &header).await;
+    send_wire(
+        &mut legacy_ticket,
+        json!({"type":"auth", "ticket":ticket_token, "unreadSync":"1"}),
+    )
+    .await;
+    assert_eq!(
+        next_wire(&mut legacy_ticket).await["type"],
+        "presenceUpdate"
+    );
+
+    let mut upgraded_rpc = connect(&server, &header).await;
+    send_call(
+        &mut upgraded_rpc,
+        "open",
+        "session.open",
+        json!({"protocolVersion":1, "token":issue("unread-rpc"), "unreadSync":1}),
+    )
+    .await;
+    let opened = next_wire(&mut upgraded_rpc).await;
+    assert_eq!(opened["id"], "open");
+    assert_eq!(opened["result"]["unreadSync"], 1);
+    assert!(opened["result"].get("messageSync").is_none());
+    let mut legacy_rpc = connect(&server, &header).await;
+    send_call(
+        &mut legacy_rpc,
+        "open",
+        "session.open",
+        json!({"protocolVersion":1, "token":issue("message-only-rpc"), "messageSync":1, "unreadSync":2}),
+    )
+    .await;
+    let opened = next_wire(&mut legacy_rpc).await;
+    assert_eq!(opened["id"], "open");
+    assert_eq!(opened["result"]["messageSync"], 1);
+    assert!(opened["result"].get("unreadSync").is_none());
+
+    services.ws_registry.publish_read_change(
+        1,
+        ReadChange::Advanced {
+            conversation: ConversationRef {
+                chat_id: 42,
+                thread_id: None,
+            },
+            progress: AdvanceReadResponse {
+                last_read_message_id: Some(88),
+                caught_up: true,
+                personal_revision: 2,
+            },
+        },
+    );
+    let invalidation = ReadReceiptChangedPayload {
+        chat_id: 42,
+        privacy_changed: None,
+        reader_uid: None,
+        thread_root_id: None,
+        peer_last_read_message_id: None,
+        personal_revision: None,
+    };
+    let receipt = ReadReceiptChangedPayload {
+        peer_last_read_message_id: Some(99),
+        personal_revision: Some(3),
+        ..invalidation.clone()
+    };
+    services.ws_registry.publish_receipt(
+        1,
+        Arc::new(ServerWsMessage::ReadReceiptChanged(invalidation)),
+        Arc::new(ServerWsMessage::ReadReceiptChanged(receipt)),
+    );
+
+    let ticket_change = after_presence(&mut upgraded_ticket).await;
+    let rpc_change = after_presence(&mut upgraded_rpc).await;
+    assert_eq!(ticket_change["type"], "conversationReadStateChanged");
+    assert_eq!(rpc_change["method"], "events.conversationReadStateChanged");
+    assert_eq!(rpc_change["params"], ticket_change["payload"]);
+
+    let legacy_payload = json!({"chatId":"42"});
+    let upgraded_payload = json!({
+        "chatId":"42", "peerLastReadMessageId":"99", "personalRevision":"3"
+    });
+    for (client, payload) in [
+        (&mut upgraded_ticket, &upgraded_payload),
+        (&mut legacy_ticket, &legacy_payload),
+    ] {
+        assert_eq!(
+            after_presence(client).await,
+            json!({"type":"readReceiptChanged", "payload":payload})
+        );
+    }
+    for (client, params) in [
+        (&mut upgraded_rpc, &upgraded_payload),
+        (&mut legacy_rpc, &legacy_payload),
+    ] {
+        assert_eq!(
+            after_presence(client).await,
+            json!({"jsonrpc":"2.0", "method":"events.readReceiptChanged", "params":params})
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn message_sync_both_protocols_isolate_live_events_and_order_rpc_pages() {
     let Some(services) = crate::rpc::test_support::services().await else {

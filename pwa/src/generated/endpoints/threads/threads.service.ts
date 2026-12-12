@@ -333,6 +333,9 @@ export class ThreadsService {
     );
   }
   /**
+   * Deprecated: use `POST /chats/advance-read` to avoid recounting unread items.
+   * See the legacy read retirement criteria in backend/docs/message-sync.md.
+   * @deprecated
    * @summary POST /chats/:chat_id/threads/:thread_root_id/read — Mark a thread as read.
    */
   markThreadReadInChat<TData = ReadStateResponse>(
@@ -658,8 +661,9 @@ export class ThreadsService {
     });
   }
   /**
-   * Deprecated: use `POST /chats/{chat_id}/threads/{thread_root_id}/read`.
-   * Retained so clients released before the chat-scoped route keep working.
+   * Deprecated: use `POST /chats/advance-read` to avoid recounting unread items.
+   * See the legacy read retirement criteria in backend/docs/message-sync.md.
+   * @deprecated
    * @summary POST /threads/:thread_root_id/read — Mark a thread as read.
    */
   markThreadRead<TData = ReadStateResponse>(

@@ -34,7 +34,7 @@ pub fn insert_reaction(
     message: &Message,
     actor_uid: i32,
     emoji: String,
-) -> QueryResult<usize> {
+) -> QueryResult<Option<DateTime<Utc>>> {
     conn.transaction(|conn| {
         // Match deletion's message-before-membership lock order. This UPDATE
         // takes NO KEY UPDATE, allowing concurrent foreign-key key-share locks.
@@ -52,7 +52,7 @@ pub fn insert_reaction(
             })
             .on_conflict_do_nothing()
             .execute(conn)?;
-        Ok(inserted)
+        Ok((inserted > 0).then_some(created_at))
     })
 }
 
@@ -155,7 +155,7 @@ mod tests {
             // requests a snapshot. The snapshot must wait and include that insert.
             let reader = conn
                 .transaction::<_, diesel::result::Error, _>(|conn| {
-                    assert_eq!(insert_reaction(conn, &message, ACTOR, "👍".into())?, 1);
+                    assert!(insert_reaction(conn, &message, ACTOR, "👍".into())?.is_some());
                     let (ready, started) = mpsc::channel();
                     let url = url.clone();
                     let reader = std::thread::spawn(move || {
@@ -198,19 +198,21 @@ mod tests {
                     });
                     wait_until_blocked(conn, started.recv().unwrap());
                     assert_eq!(
-                        service.acknowledge_chat_unread_reactions(
-                            conn,
-                            AUTHOR,
-                            CHAT,
-                            scope,
-                            Some(snapshot.read_through),
-                        )?,
+                        service
+                            .acknowledge_chat_unread_reactions(
+                                conn,
+                                AUTHOR,
+                                CHAT,
+                                scope,
+                                Some(snapshot.read_through),
+                            )?
+                            .0,
                         0
                     );
                     Ok(writer)
                 })
                 .unwrap();
-            assert_eq!(writer.join().unwrap().unwrap(), 1);
+            assert!(writer.join().unwrap().unwrap().unwrap() > snapshot.read_through);
             assert_eq!(
                 service
                     .count_chat_unread_reactions(&mut conn, AUTHOR, CHAT, scope)
@@ -223,14 +225,16 @@ mod tests {
             assert_eq!(snapshot.message_ids, vec![message_id.to_string()]);
             // Omitting readThrough uses the same serialized database clock.
             assert_eq!(
-                service
-                    .acknowledge_chat_unread_reactions(&mut conn, AUTHOR, CHAT, scope, None)
-                    .unwrap(),
+                conn.transaction::<_, diesel::result::Error, _>(|conn| {
+                    service.acknowledge_chat_unread_reactions(conn, AUTHOR, CHAT, scope, None)
+                })
+                .unwrap()
+                .0,
                 0
             );
             assert_eq!(
                 insert_reaction(&mut conn, &message, ACTOR, "🎉".into()).unwrap(),
-                0
+                None
             );
         }
     }
@@ -296,7 +300,7 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(writer.join().unwrap().unwrap(), 1);
+        assert!(writer.join().unwrap().unwrap().is_some());
         assert_eq!(
             group_membership::table
                 .filter(group_membership::chat_id.eq(CHAT_ID))

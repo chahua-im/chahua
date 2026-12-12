@@ -99,7 +99,7 @@ macro_rules! register_methods {
 
 register_methods! {
     ("session.open", crate::dto::rpc::session::SessionOpenParams, crate::dto::rpc::session::SessionOpenResult, Session, control::open),
-    ("auth.createDevSession", crate::dto::rpc::auth::AuthCreateDevSessionParams, crate::dto::auth::AuthTokenResponse, Session, control::create_dev_session),
+    ("auth.createDevSession", crate::dto::rpc::auth::AuthCreateDevSessionParams, crate::dto::rpc::auth::AuthCreateDevSessionResult, Session, control::create_dev_session),
     ("auth.refresh", crate::dto::rpc::auth::AuthRefreshParams, crate::dto::auth::AuthTokenResponse, Session, control::refresh),
     ("session.ping", crate::dto::rpc::session::SessionPingParams, (), Control, control::ping),
     ("session.setAppState", crate::dto::rpc::session::SessionSetAppStateParams, (), Control, control::set_app_state),
@@ -108,6 +108,7 @@ register_methods! {
     ("conversations.watchStates", crate::dto::rpc::conversations::ConversationsWatchStatesParams, (), Control, control::watch_states),
     ("chats.getUnreadSnapshot", crate::dto::conversations::UnreadSnapshotRequest, crate::dto::conversations::UnreadSnapshotResponse, Read, chats::get_unread_snapshot),
     ("chats.getUnreadStates", crate::dto::conversations::UnreadStatesRequest, crate::dto::conversations::UnreadStatesResponse, Read, chats::get_unread_states),
+    ("chats.advanceRead", crate::dto::conversations::AdvanceReadRequest, crate::dto::conversations::AdvanceReadResponse, Mutation, chats::advance_read),
     ("messageSync.resume", crate::dto::message_sync::MessageSyncResumeParams, crate::dto::rpc::session::EmptyResult, Control, control::message_sync_resume),
     ("messageSync.page", crate::dto::message_sync::MessageSyncPageParams, crate::dto::rpc::session::EmptyResult, Control, control::message_sync_page),
 ("messages.list", crate::dto::rpc::messages::MessagesListParams, crate::dto::messages::ListMessagesResponse, Read, messages::list),

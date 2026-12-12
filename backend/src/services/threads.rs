@@ -19,7 +19,8 @@ use crate::schema::{
 use crate::services::avatars::AvatarService;
 use crate::services::media::MediaStore;
 use crate::services::messages::{
-    build_message_preview, build_sender, extract_mention_uids, MessagePreviewInput,
+    build_message_preview, build_sender, extract_mention_uids, record_sender_read,
+    MessagePreviewInput, PendingSenderRead, SenderReadPolicy,
 };
 use crate::services::read_receipts;
 use crate::services::user::lookup_user_profiles;
@@ -27,14 +28,14 @@ use crate::services::ws_registry::ConnectionRegistry;
 use std::sync::Arc;
 
 pub(crate) struct ThreadSendState {
-    pub receipt_advanced: bool,
+    pub read: Option<PendingSenderRead>,
     pub subscription_changes: Vec<i32>,
 }
 
 pub(crate) struct ThreadSendOptions {
     pub publish_immediately: bool,
     pub subscribe_mentioned_users: bool,
-    pub mark_read: bool,
+    pub read_policy: SenderReadPolicy,
 }
 
 /// Persist thread state in the same transaction as a newly created message.
@@ -53,18 +54,7 @@ pub(crate) fn record_thread_send(
     if ensure_thread_subscription(conn, chat_id, thread_id, uid)? {
         subscription_changes.push(uid);
     }
-    let receipt_advanced = if options.mark_read {
-        mark_thread_as_read(conn, chat_id, thread_id, uid, response.id)?;
-        crate::services::read_receipts::advance_thread_read_receipt(
-            conn,
-            chat_id,
-            thread_id,
-            uid,
-            response.id,
-        )?
-    } else {
-        false
-    };
+    let read = record_sender_read(conn, response, options.read_policy)?;
     if root.sender_uid != uid
         && member_uids.contains(&root.sender_uid)
         && ensure_thread_user_state(conn, chat_id, thread_id, root.sender_uid, true)?
@@ -94,7 +84,7 @@ pub(crate) fn record_thread_send(
         .execute(conn)?;
     }
     Ok(ThreadSendState {
-        receipt_advanced,
+        read,
         subscription_changes,
     })
 }
@@ -241,12 +231,6 @@ struct ThreadUnreadCountRow {
     unread_count: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadReadState {
-    pub last_read_message_id: Option<i64>,
-    pub unread_count: i64,
-    pub receipt_advanced: bool,
-}
 pub fn get_thread_unread_count(
     conn: &mut PgConnection,
     thread_root_id: i64,
@@ -276,31 +260,32 @@ pub fn get_thread_unread_count(
         .get_result::<ThreadUnreadCountRow>(conn)
         .map(|row| row.unread_count.min(MAX_UNREAD_COUNT))
 }
-pub fn mark_thread_read(
+
+/// Apply an authorized reply read in the caller's transaction.
+pub(crate) fn apply_thread_read(
     conn: &mut PgConnection,
     chat_id: i64,
     thread_root_id: i64,
     uid: i32,
     message_id: i64,
-) -> Result<ThreadReadState, diesel::result::Error> {
-    let receipt_advanced = conn.transaction(|conn| {
-        mark_thread_as_read(conn, chat_id, thread_root_id, uid, message_id)?;
-        crate::services::read_receipts::advance_thread_read_receipt(
-            conn,
-            chat_id,
-            thread_root_id,
-            uid,
-            message_id,
-        )
-    })?;
-    let last_read_message_id = get_thread_last_read_message_id(conn, chat_id, thread_root_id, uid)?;
-    let unread_count = get_thread_unread_count(conn, thread_root_id, uid, last_read_message_id)?;
-
-    Ok(ThreadReadState {
-        last_read_message_id,
-        unread_count,
-        receipt_advanced,
-    })
+) -> QueryResult<(Option<i64>, bool)> {
+    ensure_thread_user_state(conn, chat_id, thread_root_id, uid, false)?;
+    mark_thread_as_read(conn, chat_id, thread_root_id, uid, message_id)?;
+    let receipt_advanced = super::read_receipts::advance_thread_read_receipt(
+        conn,
+        chat_id,
+        thread_root_id,
+        uid,
+        message_id,
+    )?;
+    // The UPDATEs did not lock the row on a duplicate or stale request.
+    // Keep the observed cursor stable until the matching revision is read.
+    let last_read_message_id = thread_user_states::table
+        .find((chat_id, thread_root_id, uid))
+        .select(thread_user_states::last_read_message_id)
+        .for_no_key_update()
+        .first(conn)?;
+    Ok((last_read_message_id, receipt_advanced))
 }
 
 /// Update `last_read_message_id` on `thread_user_states` (only advances forward).

@@ -30,6 +30,8 @@ pub enum ClientWsMessage {
         ticket: String,
         #[serde(default)]
         message_sync: Option<serde_json::Value>,
+        #[serde(default)]
+        unread_sync: Option<serde_json::Value>,
     },
     Ping {
         state: Option<OnlineClientStatus>,
@@ -99,12 +101,14 @@ macro_rules! server_ws_messages {
             MessageSyncRevoked(crate::dto::message_sync::MessageSyncRevoked) => "messageSyncRevoked",
             MessageSyncPageResult(crate::dto::message_sync::MessageSyncPageResult) => "messageSyncPageResult",
             MessageSyncResumed(crate::dto::message_sync::MessageSyncResumed) => "messageSyncResumed",
+            UnreadSyncHello(crate::dto::ws::UnreadSyncHello) => "unreadSyncHello",
             PresenceUpdate(crate::dto::ws::PresenceUpdatePayload) => "presenceUpdate",
             PresenceSnapshot(crate::dto::ws::PresenceSnapshotPayload) => "presenceSnapshot",
             ConversationUnread(crate::dto::conversations::ConversationUnreadPayload) => "conversationUnread",
             ConversationStates(crate::dto::conversations::ConversationStatesPayload) => "conversationStates",
             ConversationStatesError(crate::dto::conversations::ConversationUnreadErrorPayload) => "conversationStatesError",
             ConversationUnreadError(crate::dto::conversations::ConversationUnreadErrorPayload) => "conversationUnreadError",
+            ConversationReadStateChanged(crate::dto::conversations::ConversationReadStateChangedPayload) => "conversationReadStateChanged",
             ThreadUpdate(crate::dto::ws::ThreadUpdatePayload) => "threadUpdate",
             ThreadMembershipChanged(crate::dto::ws::ThreadMembershipChangedPayload) => "threadMembershipChanged",
             ChatArchiveStateChanged(crate::dto::ws::ChatArchiveStateChangedPayload) => "chatArchiveStateChanged",
@@ -156,6 +160,12 @@ macro_rules! define_server_ws_message {
 }
 
 server_ws_messages!(define_server_ws_message);
+
+/// Confirms unread sync negotiation after ticket authentication.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct UnreadSyncHello {
+    pub version: u8,
+}
 
 /// Invalidate the recipient's chat-list row after joining, independently of system messages.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -268,9 +278,8 @@ pub struct ChatArchiveStateChangedPayload {
     pub muted_until: Option<DateTime<Utc>>,
 }
 
-/// Invalidation-only signal for a direct-message receipt. The cursor itself
-/// stays private to the HTTP endpoint; privacy changes let clients clear a
-/// previously rendered receipt before their authorized refetch completes.
+/// A direct-message receipt update. Legacy connections receive an invalidation;
+/// unread sync connections can receive an authorized peer cursor and revision.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadReceiptChangedPayload {
@@ -288,6 +297,18 @@ pub struct ReadReceiptChangedPayload {
     )]
     #[schema(value_type = Option<String>)]
     pub thread_root_id: Option<i64>,
+    #[serde(
+        with = "crate::serde_i64_string::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>)]
+    pub peer_last_read_message_id: Option<i64>,
+    #[serde(
+        with = "crate::serde_i64_string::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>)]
+    pub personal_revision: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -370,6 +391,8 @@ pub struct NotificationPayload {
     pub actor_uid: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reaction: Option<crate::dto::conversations::ReactionChange>,
 }
 
 #[cfg(test)]
@@ -419,7 +442,9 @@ mod tests {
     #[test]
     fn auth_accepts_optional_sync_versions_without_changing_legacy_auth() {
         for value in ["null", "2", "\"future\""] {
-            let text = format!(r#"{{"type":"auth","ticket":"session","messageSync":{value}}}"#);
+            let text = format!(
+                r#"{{"type":"auth","ticket":"session","messageSync":{value},"unreadSync":{value}}}"#
+            );
             assert!(matches!(
                 serde_json::from_str::<ClientWsMessage>(&text).unwrap(),
                 ClientWsMessage::Auth { ticket, .. } if ticket == "session"
@@ -537,13 +562,15 @@ mod tests {
     }
 
     #[test]
-    fn read_receipt_invalidation_never_serializes_a_cursor() {
+    fn legacy_receipt_invalidation_omits_cursor_and_revision() {
         let ordinary = serde_json::to_value(ServerWsMessage::ReadReceiptChanged(
             ReadReceiptChangedPayload {
                 reader_uid: None,
                 thread_root_id: None,
                 chat_id: 9_223_372_036_854_775_807,
                 privacy_changed: None,
+                peer_last_read_message_id: None,
+                personal_revision: None,
             },
         ))
         .unwrap();
@@ -559,6 +586,8 @@ mod tests {
                 thread_root_id: None,
                 chat_id: 7,
                 privacy_changed: Some(true),
+                peer_last_read_message_id: None,
+                personal_revision: None,
             },
         ))
         .unwrap();
@@ -706,6 +735,7 @@ mod tests {
             thread_root_id: Some(99),
             actor_uid: 5,
             actor_name: Some("alice".to_string()),
+            reaction: None,
         }))
         .expect("serialize notification event");
 
@@ -728,6 +758,7 @@ mod tests {
             thread_root_id: None,
             actor_uid: 5,
             actor_name: None,
+            reaction: None,
         }))
         .expect("serialize reply notification event");
 
@@ -745,10 +776,18 @@ mod tests {
             thread_root_id: None,
             actor_uid: 5,
             actor_name: None,
+            reaction: Some(crate::dto::conversations::ReactionChange {
+                added: false,
+                created_at: chrono::DateTime::UNIX_EPOCH,
+            }),
         }))
         .expect("serialize reaction notification event");
 
         assert_eq!(value["payload"]["notificationType"], json!("reaction"));
+        assert_eq!(
+            value["payload"]["reaction"],
+            json!({"added":false,"createdAt":"1970-01-01T00:00:00Z"})
+        );
         assert_eq!(value["payload"]["threadRootId"], json!(null));
         assert!(value["payload"].get("actorName").is_none());
     }

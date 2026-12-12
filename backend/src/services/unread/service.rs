@@ -25,7 +25,7 @@ use moka::sync::Cache;
 
 use crate::constants::MAX_UNREAD_COUNT;
 use crate::models::GroupKind;
-use crate::schema::{group_membership, groups};
+use crate::schema::{group_membership, groups, thread_user_states};
 use crate::services::notification_preferences::{
     load_notification_defaults, load_notification_defaults_for_users, ChatNotificationSetting,
 };
@@ -639,57 +639,56 @@ impl UnreadService {
         Ok(rows.into_iter().map(|r| r.message_id).collect())
     }
 
-    /// Mark the conversation scope's reactions read (chat-level read state).
-    ///
-    /// This is the only writer of the reaction cursor now: ordinary message
-    /// reads are decoupled. The cursor only advances (`GREATEST`), so a stale or
-    /// repeated call is a no-op. Callers must already have authorized `uid` for
-    /// the chat and, for a thread scope, for the thread root.
-    pub fn acknowledge_chat_unread_reactions(
+    /// Acknowledge reactions in an authorized scope within the caller's
+    /// transaction. Return the remaining legacy count and the persisted cursor
+    /// only when it changed. Ordinary message reads never move this cursor.
+    pub(crate) fn acknowledge_chat_unread_reactions(
         &self,
         conn: &mut PgConnection,
         uid: i32,
         chat_id: i64,
         thread_root_id: Option<i64>,
         read_through: Option<DateTime<Utc>>,
-    ) -> Result<i64, DieselError> {
-        conn.transaction(|conn| {
-            let now = crate::services::reactions::lock_scope(conn, chat_id, uid)?;
-            let read_through = read_through.unwrap_or(now).min(now);
-            match thread_root_id {
-                Some(thread_id) => {
-                    let inserted = crate::services::threads::ensure_thread_user_state(
-                        conn, chat_id, thread_id, uid, false,
-                    )?;
-                    sql_query(
-                        "UPDATE thread_user_states
-                         SET last_reactions_read_at =
-                             CASE WHEN $5 THEN $4 ELSE
-                             GREATEST(COALESCE(last_reactions_read_at, '-infinity'::timestamptz), $4) END
-                         WHERE chat_id = $1 AND thread_root_id = $2 AND uid = $3",
-                    )
-                    .bind::<diesel::sql_types::BigInt, _>(chat_id)
-                    .bind::<diesel::sql_types::BigInt, _>(thread_id)
-                    .bind::<diesel::sql_types::Integer, _>(uid)
-                    .bind::<diesel::sql_types::Timestamptz, _>(read_through)
-                    .bind::<diesel::sql_types::Bool, _>(inserted)
-                    .execute(conn)?;
-                }
-                None => {
-                    sql_query(
-                        "UPDATE group_membership
-                         SET last_reactions_read_at =
-                             GREATEST(COALESCE(last_reactions_read_at, '-infinity'::timestamptz), $3)
-                         WHERE chat_id = $1 AND uid = $2",
-                    )
-                    .bind::<diesel::sql_types::BigInt, _>(chat_id)
-                    .bind::<diesel::sql_types::Integer, _>(uid)
-                    .bind::<diesel::sql_types::Timestamptz, _>(read_through)
-                    .execute(conn)?;
-                }
+    ) -> Result<(i64, Option<DateTime<Utc>>), DieselError> {
+        let now = crate::services::reactions::lock_scope(conn, chat_id, uid)?;
+        let read_through = read_through.unwrap_or(now).min(now);
+        let cursor = match thread_root_id {
+            Some(thread_id) => {
+                let inserted = crate::services::threads::ensure_thread_user_state(
+                    conn, chat_id, thread_id, uid, false,
+                )?;
+                use thread_user_states::dsl as ts;
+                diesel::update(
+                    ts::thread_user_states
+                        .find((chat_id, thread_id, uid))
+                        .filter(
+                            ts::last_reactions_read_at
+                                .lt(read_through)
+                                .or::<_, diesel::sql_types::Bool>(inserted),
+                        ),
+                )
+                .set(ts::last_reactions_read_at.eq(read_through))
+                .returning(ts::last_reactions_read_at)
+                .get_result(conn)
+                .optional()?
             }
-            self.count_chat_unread_reactions(conn, uid, chat_id, thread_root_id)
-        })
+            None => {
+                use group_membership::dsl as gm;
+                diesel::update(
+                    gm::group_membership
+                        .find((chat_id, uid))
+                        .filter(gm::last_reactions_read_at.lt(read_through)),
+                )
+                .set(gm::last_reactions_read_at.eq(read_through))
+                .returning(gm::last_reactions_read_at)
+                .get_result(conn)
+                .optional()?
+            }
+        };
+        Ok((
+            self.count_chat_unread_reactions(conn, uid, chat_id, thread_root_id)?,
+            cursor,
+        ))
     }
 
     fn count_membership_unread_summary(
@@ -2109,13 +2108,13 @@ mod tests {
                 vec![msg_a],
             );
             assert_eq!(
-                service.acknowledge_chat_unread_reactions(conn, author, chat_id, None, Some(boundary))?,
+                service.acknowledge_chat_unread_reactions(conn, author, chat_id, None, Some(boundary))?.0,
                 1,
             );
 
             // Explicit chat-level acknowledge clears the scope.
             assert_eq!(
-                service.acknowledge_chat_unread_reactions(conn, author, chat_id, None, None)?,
+                service.acknowledge_chat_unread_reactions(conn, author, chat_id, None, None)?.0,
                 0
             );
 
@@ -2170,7 +2169,7 @@ mod tests {
             );
 
             assert_eq!(
-                service.acknowledge_chat_unread_reactions(conn, author, chat_id, Some(thread_root), None)?,
+                service.acknowledge_chat_unread_reactions(conn, author, chat_id, Some(thread_root), None)?.0,
                 0
             );
             // The main-scope reaction from message B is untouched.
@@ -2265,8 +2264,8 @@ mod tests {
                 crate::services::reactions::insert_reaction(conn, &message, ACTOR, "👍".into())?;
                 let delta = service.snapshot_chat_unread_reactions(conn, AUTHOR, CHAT, scope, 1000, Some(empty.read_through))?;
                 assert_eq!(delta.message_ids, vec![message_id.to_string()]);
-                assert_eq!(service.acknowledge_chat_unread_reactions(conn, AUTHOR, CHAT, scope, Some(empty.read_through))?, 1);
-                assert_eq!(service.acknowledge_chat_unread_reactions(conn, AUTHOR, CHAT, scope, Some(delta.read_through))?, 0);
+                assert_eq!(service.acknowledge_chat_unread_reactions(conn, AUTHOR, CHAT, scope, Some(empty.read_through))?.0, 1);
+                assert_eq!(service.acknowledge_chat_unread_reactions(conn, AUTHOR, CHAT, scope, Some(delta.read_through))?.0, 0);
                 // An old after value cannot resurrect reactions read on another device.
                 assert!(service.snapshot_chat_unread_reactions(conn, AUTHOR, CHAT, scope, 1000, Some(old))?.message_ids.is_empty());
             }

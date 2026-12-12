@@ -201,7 +201,16 @@ async fn run_worker(
         );
         let started_at = Instant::now();
 
-        if let Err(err) = process_message(state.clone(), job.message_id).await {
+        // The single worker performs synchronous pool checkout and row/advisory
+        // lock waits. Keep them off executor threads, including during publication.
+        let runtime = tokio::runtime::Handle::current();
+        let state = state.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            runtime.block_on(process_message(state, job.message_id))
+        })
+        .await
+        .expect("audio processing task failed");
+        if let Err(err) = result {
             warn!(
                 message_id = job.message_id,
                 elapsed_ms = started_at.elapsed().as_millis() as u64,
@@ -349,6 +358,10 @@ async fn process_message(state: AppState, message_id: i64) -> Result<(), AppErro
             use crate::schema::attachments::dsl as a_dsl;
             use crate::schema::messages::dsl as m_dsl;
 
+            // First publication participates in the same ordering as an append.
+            if !was_published {
+                crate::services::speaking::lock_chat(conn, message.chat_id, false)?;
+            }
             if let AudioPublishOutcome::Done {
                 swap_attachment: Some(new_attachment),
             } = &outcome

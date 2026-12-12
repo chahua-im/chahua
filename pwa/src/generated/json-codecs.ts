@@ -11,6 +11,14 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   AcknowledgeReactionsBody: {
     threadId: 1,
   },
+  AdvanceReadRequest: {
+    chatId: 1,
+    messageId: 1,
+    threadId: 1,
+  },
+  AdvanceReadResponse: {
+    lastReadMessageId: 1,
+  },
   AttachmentResponse: {
     id: 1,
   },
@@ -46,6 +54,9 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   },
   ChatSearchItem: {
     chatId: 1,
+  },
+  ConversationReadStateChangedPayload: {
+    change: 'ReadChange',
   },
   ConversationRef: {
     chatId: 1,
@@ -319,8 +330,15 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     messageId: 1,
   },
+  ReadChange: {
+    chatId: 1,
+    threadId: 1,
+    lastReadMessageId: 1,
+    state: 'UnreadState',
+  },
   ReadReceiptChangedPayload: {
     chatId: 1,
+    peerLastReadMessageId: 1,
     threadRootId: 1,
   },
   ReadReceiptResponse: {
@@ -517,6 +535,12 @@ export const jsonOperations: JsonOperationCodec[] = [
       chatId: 1,
       after: 1,
     },
+  },
+  {
+    method: 'POST',
+    path: '/chats/advance-read',
+    body: 'AdvanceReadRequest',
+    response: 'AdvanceReadResponse',
   },
   {
     method: 'GET',
@@ -1187,12 +1211,14 @@ export const wsPayloadCodecs: Record<string, JsonCodec> = {
   messageSyncRevoked: 'MessageSyncRevoked',
   messageSyncPageResult: 'MessageSyncPageResult',
   messageSyncResumed: 'MessageSyncResumed',
+  unreadSyncHello: 'UnreadSyncHello',
   presenceUpdate: 'PresenceUpdatePayload',
   presenceSnapshot: 'PresenceSnapshotPayload',
   conversationUnread: 'ConversationUnreadPayload',
   conversationStates: 'ConversationStatesPayload',
   conversationStatesError: 'ConversationUnreadErrorPayload',
   conversationUnreadError: 'ConversationUnreadErrorPayload',
+  conversationReadStateChanged: 'ConversationReadStateChangedPayload',
   threadUpdate: 'ThreadUpdatePayload',
   threadMembershipChanged: 'ThreadMembershipChangedPayload',
   chatArchiveStateChanged: 'ChatArchiveStateChangedPayload',

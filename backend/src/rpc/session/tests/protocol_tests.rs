@@ -8,7 +8,7 @@ async fn exchange(input: &RpcSessionInput, output: &mut RpcSessionOutput, reques
 }
 
 #[tokio::test]
-async fn anonymous_sync_opt_in_is_not_enabled() {
+async fn anonymous_sync_opt_ins_are_not_enabled() {
     let Some(services) = crate::rpc::test_support::services().await else {
         return;
     };
@@ -20,12 +20,13 @@ async fn anonymous_sync_opt_in_is_not_enabled() {
         &mut output,
         json!({
             "jsonrpc":"2.0", "id":1, "method":"session.open",
-            "params":{"protocolVersion":1, "messageSync":1}
+            "params":{"protocolVersion":1, "messageSync":1, "unreadSync":1}
         }),
     )
     .await;
     assert_eq!(opened["result"]["authenticated"], false);
     assert!(opened["result"].get("messageSync").is_none());
+    assert!(opened["result"].get("unreadSync").is_none());
     for (id, method) in [(2, "messageSync.resume"), (3, "messageSync.page")] {
         let response = exchange(
             &input,
@@ -163,7 +164,7 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
     let (input_rx, output_tx, dependencies, transport) = rpc_session_channels(services.clone());
     let task = tokio::spawn(serve_rpc_session(input_rx, output_tx, dependencies));
     let RpcSessionTransport { input, mut output } = transport;
-    let opened = exchange(&input, &mut output, json!({"jsonrpc":"2.0","id":"anonymous","method":"session.open","params":{"protocolVersion":1}})).await;
+    let opened = exchange(&input, &mut output, json!({"jsonrpc":"2.0","id":"anonymous","method":"session.open","params":{"protocolVersion":1,"unreadSync":1}})).await;
     assert_eq!(
         opened["result"],
         json!({"protocolVersion":1,"authenticated":false})
@@ -202,9 +203,11 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
     assert_eq!(missing_client["error"]["code"], 1000);
     let created = exchange(&input, &mut output, json!({"jsonrpc":"2.0","id":"bootstrap","method":"auth.createDevSession","params":{"uid":1,"clientId":"invalid/client id"}})).await;
     assert!(created["result"]["token"].is_string());
+    assert_eq!(created["result"].as_object().unwrap().len(), 1);
     let connections = services.ws_registry.online_connections(1);
     assert_eq!(connections.len(), 1);
     assert!(uuid::Uuid::parse_str(&connections[0].client_id).is_ok());
+    assert!(!services.ws_registry.has_unread_sync(1));
     let profile = exchange(
         &input,
         &mut output,
@@ -239,6 +242,45 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
         0,
         "known development identity must not be signed then reverified"
     );
+    close_session(input, output, task).await;
+}
+
+#[tokio::test]
+async fn development_session_binds_and_confirms_sync_for_that_connection() {
+    let Some(services) = crate::rpc::test_support::services().await else {
+        return;
+    };
+    let (input_rx, output_tx, dependencies, transport) = rpc_session_channels(services.clone());
+    let task = tokio::spawn(serve_rpc_session(input_rx, output_tx, dependencies));
+    let RpcSessionTransport { input, mut output } = transport;
+    let opened = exchange(
+        &input,
+        &mut output,
+        json!({"jsonrpc":"2.0","id":"open","method":"session.open","params":{"protocolVersion":1}}),
+    )
+    .await;
+    assert_eq!(
+        opened["result"],
+        json!({"protocolVersion":1,"authenticated":false})
+    );
+    let created = exchange(&input, &mut output, json!({"jsonrpc":"2.0","id":"dev","method":"auth.createDevSession","params":{"uid":1,"clientId":"dev-sync","messageSync":1,"unreadSync":1}})).await;
+    assert!(created["result"]["token"].is_string());
+    assert_eq!(created["result"]["messageSync"], 1);
+    assert_eq!(created["result"]["unreadSync"], 1);
+    assert!(services.ws_registry.has_unread_sync(1));
+    input
+        .send(json!({"jsonrpc":"2.0","id":"resume","method":"messageSync.resume","params":{"chats":[],"last":true}}).to_string())
+        .await
+        .unwrap();
+    loop {
+        let frame = receive_json(&mut output).await;
+        if frame["id"] == "resume" {
+            assert_eq!(frame["result"], json!({}));
+            break;
+        }
+        // Every existing membership not in the empty resume set gets a reset first.
+        assert_eq!(frame["method"], "events.messageSyncReset");
+    }
     close_session(input, output, task).await;
 }
 

@@ -1,13 +1,14 @@
-use axum::Json;
+use axum::{extract::State, Json};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
     dto::conversations::{
-        UnreadSnapshotRequest, UnreadSnapshotResponse, UnreadStatesRequest, UnreadStatesResponse,
+        AdvanceReadRequest, AdvanceReadResponse, UnreadSnapshotRequest, UnreadSnapshotResponse,
+        UnreadStatesRequest, UnreadStatesResponse,
     },
     errors::AppError,
     extractors::DbConn,
-    services::unread::retrieval,
+    services::unread::{advance, retrieval},
     utils::auth::CurrentUid,
     AppState,
 };
@@ -16,6 +17,34 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_unread_snapshot))
         .routes(routes!(get_unread_states))
+        .routes(routes!(advance_read))
+}
+
+/// Advance a chat or thread read cursor without counting remaining unread items.
+#[utoipa::path(
+    post,
+    path = "/advance-read",
+    tag = "chats",
+    request_body = AdvanceReadRequest,
+    responses(
+        (status = 200, body = AdvanceReadResponse),
+        (status = 400, description = "Invalid read target"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Not a chat member"),
+        (status = 404, description = "Read target not found"),
+    ),
+    security(("bearer_jwt" = [])),
+)]
+async fn advance_read(
+    CurrentUid(uid): CurrentUid,
+    State(state): State<AppState>,
+    conn: DbConn,
+    Json(request): Json<AdvanceReadRequest>,
+) -> Result<Json<AdvanceReadResponse>, AppError> {
+    conn.run(move |mut conn| async move {
+        advance::advance_read(uid, request, &mut conn, &state.ws_registry).map(Json)
+    })
+    .await
 }
 
 /// Page through the current user's unread contributions at a consistent revision.

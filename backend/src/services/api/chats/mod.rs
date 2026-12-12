@@ -18,7 +18,7 @@ use crate::dto::chats::{
     UnreadMentionsQuery, UnreadReactionIdsResponse, UnreadReactionsAckResponse,
     UnreadReactionsQuery,
 };
-use crate::dto::conversations::ReadStateResponse;
+use crate::dto::conversations::{ConversationRef, ReadStateResponse};
 use crate::dto::read_receipts::ReadReceiptResponse;
 use crate::errors::AppError;
 use crate::models::GroupKind;
@@ -33,7 +33,10 @@ use crate::services::notification_preferences::{
     load_chat_notification_setting, load_notification_defaults, publish_chat_notification_setting,
     set_chat_archived,
 };
-use crate::services::unread::UnreadService;
+use crate::services::unread::{
+    advance::{self, ReadScope},
+    UnreadService,
+};
 use crate::services::ws_registry::ConnectionRegistry;
 use crate::utils::pagination::validate_limit;
 use crate::MAX_CHATS_LIMIT;
@@ -251,46 +254,17 @@ pub fn mark_as_read(
     unread_service: &UnreadService,
     ws_registry: &Arc<ConnectionRegistry>,
 ) -> Result<ReadStateResponse, AppError> {
-    check_membership(conn, chat_id, uid)?;
-    crate::services::read_receipts::validate_chat_read_target(conn, chat_id, body.message_id)?;
-
-    let read_state = crate::services::chat::mark_chat_as_read_state(
+    advance::advance_legacy(
+        uid,
+        ReadScope::Conversation(ConversationRef {
+            chat_id,
+            thread_id: None,
+        }),
+        body.message_id,
         conn,
         unread_service,
-        chat_id,
-        uid,
-        body.message_id,
-    )?;
-
-    let unread_mentions = unread_service.count_chat_unread_mentions(
-        conn,
-        uid,
-        chat_id,
-        read_state.last_read_message_id,
-        None,
-    )?;
-    // Ordinary message reads no longer advance the reaction cursor; this is
-    // the live unread-reaction count for the unchanged cursor.
-    let unread_reactions = unread_service.count_chat_unread_reactions(conn, uid, chat_id, None)?;
-
-    if read_state.receipt_advanced {
-        crate::services::read_receipts::broadcast_read_receipt_changed_if_dm(
-            conn,
-            ws_registry,
-            chat_id,
-            false,
-            Some(uid),
-            None,
-        )?;
-    }
-
-    ws_registry.invalidate_unread(&[uid]);
-    Ok(ReadStateResponse {
-        last_read_message_id: read_state.last_read_message_id,
-        unread_count: read_state.unread_count,
-        unread_mentions,
-        unread_reactions,
-    })
+        ws_registry,
+    )
 }
 
 pub fn get_chat_read_receipt(
@@ -331,79 +305,14 @@ pub fn mark_as_unread(
     unread_service: &UnreadService,
     ws_registry: &ConnectionRegistry,
 ) -> Result<ReadStateResponse, AppError> {
-    check_membership(conn, chat_id, uid)?;
-
-    let explicit_id = body.and_then(|body| body.message_id);
-
-    let (new_read_id, unread_count) = if let Some(message_id) = explicit_id {
-        use crate::schema::group_membership::dsl as gm_dsl;
-        diesel::update(
-            group_membership::table.filter(gm_dsl::chat_id.eq(chat_id).and(gm_dsl::uid.eq(uid))),
-        )
-        .set(gm_dsl::last_read_message_id.eq(Some(message_id)))
-        .execute(conn)?;
-
-        let unread_count =
-            unread_service.count_chat_unread(conn, uid, chat_id, Some(message_id))?;
-        (Some(message_id), unread_count)
-    } else {
-        use crate::schema::messages::dsl;
-        let hide =
-            crate::services::system_messages::load_membership_message_filter(conn, uid, chat_id)?;
-        let predicate = if hide {
-            crate::services::system_messages::NON_MEMBERSHIP_PREDICATE
-        } else {
-            "TRUE"
-        };
-        let last_two: Vec<i64> = messages_schema::table
-            .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(predicate))
-            .filter(
-                dsl::chat_id
-                    .eq(chat_id)
-                    .and(dsl::reply_root_id.is_null())
-                    .and(dsl::deleted_at.is_null())
-                    .and(dsl::is_published.eq(true)),
-            )
-            .order(dsl::id.desc())
-            .limit(2)
-            .select(dsl::id)
-            .load(conn)?;
-
-        // If < 2 public messages, set to NULL (entire chat unread); otherwise second-to-last.
-        let new_read_id = if last_two.len() >= 2 {
-            Some(last_two[1])
-        } else {
-            None
-        };
-
-        use crate::schema::group_membership::dsl as gm_dsl;
-        diesel::update(
-            group_membership::table.filter(gm_dsl::chat_id.eq(chat_id).and(gm_dsl::uid.eq(uid))),
-        )
-        .set(gm_dsl::last_read_message_id.eq(new_read_id))
-        .execute(conn)?;
-
-        let unread_count = if new_read_id.is_some() {
-            1
-        } else {
-            last_two.len() as i64
-        };
-        (new_read_id, unread_count)
-    };
-
-    let unread_mentions =
-        unread_service.count_chat_unread_mentions(conn, uid, chat_id, new_read_id, None)?;
-    // Marking unread rewinds the message pointer only; the reaction cursor
-    // never moves backwards, so this reports the live (unchanged) count.
-    let unread_reactions = unread_service.count_chat_unread_reactions(conn, uid, chat_id, None)?;
-
-    ws_registry.invalidate_unread(&[uid]);
-    Ok(ReadStateResponse {
-        last_read_message_id: new_read_id,
-        unread_count,
-        unread_mentions,
-        unread_reactions,
-    })
+    advance::mark_unread(
+        uid,
+        chat_id,
+        body.and_then(|body| body.message_id),
+        conn,
+        unread_service,
+        ws_registry,
+    )
 }
 
 pub fn get_chat_unread_count(
@@ -506,21 +415,8 @@ pub fn acknowledge_chat_reactions(
     unread_service: &UnreadService,
     ws_registry: &ConnectionRegistry,
 ) -> Result<UnreadReactionsAckResponse, AppError> {
-    if let Some(thread_id) = body.thread_id {
-        crate::services::api::threads::authorize_thread_in_chat(conn, chat_id, thread_id, uid)?;
-    } else {
-        check_membership(conn, chat_id, uid)?;
-    }
-
-    let unread_reactions = unread_service.acknowledge_chat_unread_reactions(
-        conn,
-        uid,
-        chat_id,
-        body.thread_id,
-        body.read_through,
-    )?;
-
-    ws_registry.invalidate_unread(&[uid]);
+    let unread_reactions =
+        advance::acknowledge_reactions(uid, chat_id, body, conn, unread_service, ws_registry)?;
     Ok(UnreadReactionsAckResponse { unread_reactions })
 }
 

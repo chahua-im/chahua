@@ -15,6 +15,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::dto::ws::{
     ClientWsMessage, OnlineClientConnectionResponse, ServerWsMessage, TicketResponse,
+    UnreadSyncHello,
 };
 use crate::services::authentication::verify_session;
 use crate::services::client_tracking::{
@@ -27,7 +28,7 @@ use crate::services::presence::{
 use crate::services::ws_registry;
 use crate::utils::auth::BearerSession;
 use crate::AppState;
-use ws_registry::AppPresenceState;
+use ws_registry::{AppPresenceState, ConnectionCapabilities};
 
 #[utoipa::path(
     get,
@@ -178,6 +179,7 @@ async fn handle_auth_and_socket(mut socket: WebSocket, state: AppState, headers:
     let Ok(ClientWsMessage::Auth {
         ticket,
         message_sync,
+        unread_sync,
     }) = serde_json::from_str::<ClientWsMessage>(&first_text)
     else {
         return;
@@ -204,16 +206,24 @@ async fn handle_auth_and_socket(mut socket: WebSocket, state: AppState, headers:
     let uid = session.uid;
     let client_id = session.client_id;
     let registry = state.ws_registry.clone();
-    let sync_enabled = message_sync.as_ref().and_then(serde_json::Value::as_u64) == Some(1);
-    let (entry, rx) = if sync_enabled {
-        registry.register_sync(uid, client_id)
-    } else {
-        registry.register(uid, client_id)
+    let capabilities = ConnectionCapabilities {
+        message_sync: message_sync.as_ref().and_then(serde_json::Value::as_u64) == Some(1),
+        unread_sync: unread_sync.as_ref().and_then(serde_json::Value::as_u64) == Some(1),
     };
-    if sync_enabled {
-        let hello = ServerWsMessage::MessageSyncHello(crate::dto::message_sync::MessageSyncHello {
-            version: 1,
-        });
+    let (entry, rx) = registry.register_with_capabilities(uid, client_id, capabilities);
+    let hellos = [
+        capabilities
+            .message_sync
+            .then_some(ServerWsMessage::MessageSyncHello(
+                crate::dto::message_sync::MessageSyncHello { version: 1 },
+            )),
+        capabilities
+            .unread_sync
+            .then_some(ServerWsMessage::UnreadSyncHello(UnreadSyncHello {
+                version: 1,
+            })),
+    ];
+    for hello in hellos.into_iter().flatten() {
         if TicketSyncSink(&mut socket).send(&hello).await.is_err() {
             registry.remove_connection(uid, entry.conn_id);
             return;

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use diesel::prelude::*;
 
-use crate::dto::conversations::ReadStateResponse;
+use crate::dto::conversations::{ConversationRef, ReadStateResponse};
 use crate::dto::threads::{
     ListChatThreadsQuery, ListChatThreadsResponse, ListThreadParticipantsQuery,
     ListThreadParticipantsResponse, ListThreadsQuery, ListThreadsResponse, MarkThreadReadBody,
@@ -15,7 +15,10 @@ use crate::services::api::members::check_membership;
 use crate::services::avatars::AvatarService;
 use crate::services::media::MediaStore;
 use crate::services::threads as thread_svc;
-use crate::services::unread::UnreadService;
+use crate::services::unread::{
+    advance::{advance_legacy, ReadScope},
+    UnreadService,
+};
 use crate::services::ws_registry::ConnectionRegistry;
 use crate::utils::pagination::validate_limit;
 
@@ -137,7 +140,7 @@ pub fn get_thread_participants(
 /// This only locates the thread's chat; it performs no authorization. Callers
 /// MUST pass the resolved `chat_id` to `check_membership` before reading or
 /// writing any thread state.
-fn resolve_chat_id_for_thread(
+pub(crate) fn resolve_chat_id_for_thread(
     conn: &mut PgConnection,
     thread_root_id: i64,
 ) -> Result<i64, AppError> {
@@ -164,7 +167,15 @@ pub(crate) fn authorize_thread_in_chat(
     uid: i32,
 ) -> Result<(), AppError> {
     check_membership(conn, chat_id, uid)?;
+    validate_thread_in_chat(conn, chat_id, thread_root_id)
+}
 
+/// The caller must already have authorized membership, including any write lock.
+pub(crate) fn validate_thread_in_chat(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    thread_root_id: i64,
+) -> Result<(), AppError> {
     let belongs_to_chat: bool = diesel::select(diesel::dsl::exists(
         messages::table.filter(
             messages::id
@@ -180,11 +191,6 @@ pub(crate) fn authorize_thread_in_chat(
     }
 
     Ok(())
-}
-
-struct AppliedThreadRead {
-    response: ReadStateResponse,
-    receipt_advanced: bool,
 }
 
 fn load_thread_read_state(
@@ -220,84 +226,6 @@ fn load_thread_read_state(
     })
 }
 
-fn apply_thread_read(
-    conn: &mut PgConnection,
-    unread_service: &UnreadService,
-    chat_id: i64,
-    thread_root_id: i64,
-    uid: i32,
-    message_id: i64,
-) -> Result<AppliedThreadRead, AppError> {
-    if message_id == thread_root_id {
-        crate::services::read_receipts::validate_thread_root_read_target(
-            conn,
-            chat_id,
-            thread_root_id,
-        )?;
-        let unread_reactions =
-            unread_service.count_chat_unread_reactions(conn, uid, chat_id, Some(thread_root_id))?;
-        return Ok(AppliedThreadRead {
-            response: ReadStateResponse {
-                last_read_message_id: None,
-                unread_count: 0,
-                unread_mentions: 0,
-                unread_reactions,
-            },
-            receipt_advanced: false,
-        });
-    }
-
-    crate::services::read_receipts::validate_thread_read_target(
-        conn,
-        chat_id,
-        thread_root_id,
-        message_id,
-    )?;
-    let _ = thread_svc::ensure_thread_user_state(conn, chat_id, thread_root_id, uid, false)?;
-    let read_state = thread_svc::mark_thread_read(conn, chat_id, thread_root_id, uid, message_id)?;
-    let unread_mentions = unread_service.count_chat_unread_mentions(
-        conn,
-        uid,
-        chat_id,
-        read_state.last_read_message_id,
-        Some(thread_root_id),
-    )?;
-    let unread_reactions =
-        unread_service.count_chat_unread_reactions(conn, uid, chat_id, Some(thread_root_id))?;
-
-    Ok(AppliedThreadRead {
-        response: ReadStateResponse {
-            last_read_message_id: read_state.last_read_message_id,
-            unread_count: read_state.unread_count,
-            unread_mentions,
-            unread_reactions,
-        },
-        receipt_advanced: read_state.receipt_advanced,
-    })
-}
-
-fn publish_thread_read(
-    conn: &mut PgConnection,
-    ws_registry: &Arc<ConnectionRegistry>,
-    uid: i32,
-    chat_id: i64,
-    thread_root_id: i64,
-    applied: AppliedThreadRead,
-) -> Result<ReadStateResponse, AppError> {
-    if applied.receipt_advanced {
-        crate::services::read_receipts::broadcast_read_receipt_changed_if_dm(
-            conn,
-            ws_registry,
-            chat_id,
-            false,
-            Some(uid),
-            Some(thread_root_id),
-        )?;
-    }
-    ws_registry.invalidate_unread(&[uid]);
-    Ok(applied.response)
-}
-
 /// Legacy top-level operation. It deliberately resolves the chat before its
 /// membership check rather than applying chat-scoped root authorization.
 pub fn mark_thread_read(
@@ -308,17 +236,14 @@ pub fn mark_thread_read(
     unread_service: &UnreadService,
     ws_registry: &Arc<ConnectionRegistry>,
 ) -> Result<ReadStateResponse, AppError> {
-    let chat_id = resolve_chat_id_for_thread(conn, thread_root_id)?;
-    check_membership(conn, chat_id, uid)?;
-    let applied = apply_thread_read(
+    advance_legacy(
+        uid,
+        ReadScope::UnscopedThread(thread_root_id),
+        body.message_id,
         conn,
         unread_service,
-        chat_id,
-        thread_root_id,
-        uid,
-        body.message_id,
-    )?;
-    publish_thread_read(conn, ws_registry, uid, chat_id, thread_root_id, applied)
+        ws_registry,
+    )
 }
 
 /// Legacy top-level operation. It deliberately resolves the chat before its
@@ -356,16 +281,17 @@ pub fn mark_thread_read_in_chat(
     unread_service: &UnreadService,
     ws_registry: &Arc<ConnectionRegistry>,
 ) -> Result<ReadStateResponse, AppError> {
-    authorize_thread_in_chat(conn, chat_id, thread_root_id, uid)?;
-    let applied = apply_thread_read(
+    advance_legacy(
+        uid,
+        ReadScope::Conversation(ConversationRef {
+            chat_id,
+            thread_id: Some(thread_root_id),
+        }),
+        body.message_id,
         conn,
         unread_service,
-        chat_id,
-        thread_root_id,
-        uid,
-        body.message_id,
-    )?;
-    publish_thread_read(conn, ws_registry, uid, chat_id, thread_root_id, applied)
+        ws_registry,
+    )
 }
 
 pub fn get_thread_read_state_in_chat(

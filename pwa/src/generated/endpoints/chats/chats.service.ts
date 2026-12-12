@@ -12,6 +12,8 @@ import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
 import type {
   AcknowledgeReactionsBody,
+  AdvanceReadRequest,
+  AdvanceReadResponse,
   BulkDeleteMessagesBody,
   BulkDeletedPayload,
   CreateMessageBody,
@@ -195,6 +197,42 @@ export class ChatsService {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
       params: filteredParams,
+    });
+  }
+  /**
+   * @summary Advance a chat or thread read cursor without counting remaining unread items.
+   */
+  advanceRead<TData = AdvanceReadResponse>(
+    advanceReadRequest: AdvanceReadRequest,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  advanceRead<TData = AdvanceReadResponse>(
+    advanceReadRequest: AdvanceReadRequest,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  advanceRead<TData = AdvanceReadResponse>(
+    advanceReadRequest: AdvanceReadRequest,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  advanceRead<TData = AdvanceReadResponse>(
+    advanceReadRequest: AdvanceReadRequest,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.post<TData>(`${this.baseUrl}/chats/advance-read`, advanceReadRequest, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.post<TData>(`${this.baseUrl}/chats/advance-read`, advanceReadRequest, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+      });
+    }
+    return this.http.post<TData>(`${this.baseUrl}/chats/advance-read`, advanceReadRequest, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
     });
   }
   /**
@@ -1293,6 +1331,9 @@ export class ChatsService {
     });
   }
   /**
+   * Deprecated: use `POST /chats/advance-read` to avoid recounting unread items.
+   * See the legacy read retirement criteria in backend/docs/message-sync.md.
+   * @deprecated
    * @summary POST /chats/:chat_id/read — Mark messages as read up to a specific message ID.
    */
   markAsRead<TData = ReadStateResponse>(

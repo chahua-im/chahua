@@ -12,6 +12,8 @@ pub struct SessionOpenParams {
     pub app_version: Option<String>,
     #[serde(default)]
     pub message_sync: Option<u8>,
+    #[serde(default)]
+    pub unread_sync: Option<u8>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -37,6 +39,8 @@ pub enum SessionOpenResult {
         client_id: String,
         #[serde(rename = "messageSync", skip_serializing_if = "Option::is_none")]
         message_sync: Option<u8>,
+        #[serde(rename = "unreadSync", skip_serializing_if = "Option::is_none")]
+        unread_sync: Option<u8>,
     },
     Anonymous {
         #[serde(rename = "protocolVersion")]
@@ -47,13 +51,18 @@ pub enum SessionOpenResult {
 }
 
 impl SessionOpenResult {
-    pub fn authenticated(session: &VerifiedSession, message_sync: Option<u8>) -> Self {
+    pub fn authenticated(
+        session: &VerifiedSession,
+        message_sync: Option<u8>,
+        unread_sync: Option<u8>,
+    ) -> Self {
         Self::Authenticated {
             protocol_version: 1,
             authenticated: true,
             uid: session.uid,
             client_id: session.client_id.clone(),
             message_sync,
+            unread_sync,
         }
     }
 
@@ -90,11 +99,12 @@ mod tests {
             version: TokenVersion::V2,
         };
         let authenticated =
-            serde_json::to_value(SessionOpenResult::authenticated(&session, None)).unwrap();
+            serde_json::to_value(SessionOpenResult::authenticated(&session, None, None)).unwrap();
         let anonymous = serde_json::to_value(SessionOpenResult::anonymous()).unwrap();
         assert_eq!(
-            serde_json::to_value(SessionOpenResult::authenticated(&session, Some(1))).unwrap(),
-            json!({"protocolVersion": 1, "authenticated": true, "uid": 7, "clientId": "client-7", "messageSync": 1})
+            serde_json::to_value(SessionOpenResult::authenticated(&session, Some(1), Some(1)))
+                .unwrap(),
+            json!({"protocolVersion": 1, "authenticated": true, "uid": 7, "clientId": "client-7", "messageSync": 1, "unreadSync": 1})
         );
         assert_eq!(
             authenticated,
@@ -114,7 +124,10 @@ mod tests {
             }
             let required = variant["required"].as_array().unwrap();
             assert_eq!(required.len(), wire.as_object().unwrap().len());
-            assert!(!required.iter().any(|key| key == "messageSync"));
+            assert!(!required
+                .iter()
+                .any(|key| key == "messageSync" || key == "unreadSync"));
+            assert_eq!(declared.contains_key("unreadSync"), index == 0);
             assert_eq!(
                 declared["authenticated"]["enum"],
                 Value::Array(vec![wire["authenticated"].clone()])

@@ -6,6 +6,8 @@ export { RpcErrorCode } from './rpc-error-code';
 export type {
   AcknowledgeReactionsBody,
   AddMemberBody,
+  AdvanceReadRequest,
+  AdvanceReadResponse,
   ApiPushProvider,
   AttachmentConfigResponse,
   AttachmentResponse,
@@ -27,6 +29,7 @@ export type {
   ChatSearchItem,
   ChatSettings,
   ConversationCategory,
+  ConversationReadStateChangedPayload,
   ConversationRef,
   ConversationSelector,
   ConversationState,
@@ -167,11 +170,13 @@ export type {
   PrivacyExceptionKind,
   PrivacyExceptionsResponse,
   PushEnvironment,
+  ReactionChange,
   ReactionDetailGroup,
   ReactionDetailResponse,
   ReactionReactor,
   ReactionSummary,
   ReactionUpdatePayload,
+  ReadChange,
   ReadReceiptChangedPayload,
   ReadReceiptResponse,
   ReadReceiptSettingsResponse,
@@ -235,6 +240,7 @@ export type {
   UnreadState,
   UnreadStatesRequest,
   UnreadStatesResponse,
+  UnreadSyncHello,
   UnreadThreadCountResponse,
   UnsubscribeBody,
   UpdateChatBody,
@@ -277,7 +283,8 @@ export type AttachmentsListForChatParams = {
   kind: Shared.ChatAttachmentKindFilter;
   limit?: number;
 };
-export type AuthCreateDevSessionParams = { clientId?: string; uid: number };
+export type AuthCreateDevSessionParams = { clientId?: string; messageSync?: number; uid: number; unreadSync?: number };
+export type AuthCreateDevSessionResult = { messageSync?: number; token: string; unreadSync?: number };
 export type AuthRefreshParams = {};
 export type BlocksCreateParams = { uid: number };
 export type BlocksDeleteParams = { uid: number };
@@ -613,9 +620,22 @@ export type ServiceTokensListParams = {};
 export type ServiceTokensRotateParams = { id: Shared.SnowflakeID };
 export type SessionInvalidatedNotification = { reason: SessionInvalidatedReason };
 export type SessionInvalidatedReason = 'revoked';
-export type SessionOpenParams = { appVersion?: string; messageSync?: number; protocolVersion: number; token?: string };
+export type SessionOpenParams = {
+  appVersion?: string;
+  messageSync?: number;
+  protocolVersion: number;
+  token?: string;
+  unreadSync?: number;
+};
 export type SessionOpenResult =
-  | { authenticated: true; clientId: string; messageSync?: number; protocolVersion: 1; uid: number }
+  | {
+      authenticated: true;
+      clientId: string;
+      messageSync?: number;
+      protocolVersion: 1;
+      uid: number;
+      unreadSync?: number;
+    }
   | { authenticated: false; protocolVersion: 1 };
 export type SessionPingParams = { state?: Shared.OnlineClientStatus };
 export type SessionSetAppStateParams = { state?: Shared.OnlineClientStatus };

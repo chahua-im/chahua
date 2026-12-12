@@ -10,6 +10,7 @@ import type {
   AttachmentsGetConfigParams,
   AttachmentsListForChatParams,
   AuthCreateDevSessionParams,
+  AuthCreateDevSessionResult,
   AuthRefreshParams,
   BlocksCreateParams,
   BlocksDeleteParams,
@@ -204,7 +205,7 @@ export class RpcApi {
 
   readonly auth = {
     createDevSession: (params: AuthCreateDevSessionParams) =>
-      this.#call<Shared.AuthTokenResponse>('auth.createDevSession', params),
+      this.#call<AuthCreateDevSessionResult>('auth.createDevSession', params),
     refresh: (params: AuthRefreshParams = {}) => this.#call<Shared.AuthTokenResponse>('auth.refresh', params),
   } as const;
 
@@ -222,12 +223,15 @@ export class RpcApi {
       this.#call<Shared.UnreadSnapshotResponse>('chats.getUnreadSnapshot', params),
     getUnreadStates: (params: Shared.UnreadStatesRequest) =>
       this.#call<Shared.UnreadStatesResponse>('chats.getUnreadStates', params),
+    advanceRead: (params: Shared.AdvanceReadRequest) =>
+      this.#call<Shared.AdvanceReadResponse>('chats.advanceRead', params),
     list: (params: ChatsListParams = {}) => this.#call<Shared.ListChatsResponse>('chats.list', params),
     search: (params: SearchChatsQuery = {}) => this.#call<Shared.SearchChatsResponse>('chats.search', params),
     getTotalUnreadCount: (params: ChatsGetTotalUnreadCountParams = {}) =>
       this.#call<Shared.UnreadCountResponse>('chats.getTotalUnreadCount', params),
     archive: (params: ChatsArchiveParams) => this.#call<null>('chats.archive', params),
     unarchive: (params: ChatsUnarchiveParams) => this.#call<null>('chats.unarchive', params),
+    /** @deprecated Use chats.advanceRead to avoid recounting unread items. See the legacy read retirement criteria in backend/docs/message-sync.md. */
     markAsRead: (params: ChatsMarkAsReadParams) => this.#call<Shared.ReadStateResponse>('chats.markAsRead', params),
     markAsUnread: (params: ChatsMarkAsUnreadParams) =>
       this.#call<Shared.ReadStateResponse>('chats.markAsUnread', params),
@@ -322,6 +326,7 @@ export class RpcApi {
       this.#call<Shared.ListChatThreadsResponse>('threads.listForChat', params),
     listParticipants: (params: ThreadsListParticipantsParams) =>
       this.#call<Shared.ListThreadParticipantsResponse>('threads.listParticipants', params),
+    /** @deprecated Use chats.advanceRead to avoid recounting unread items. See the legacy read retirement criteria in backend/docs/message-sync.md. */
     markAsRead: (params: ThreadsMarkAsReadParams) => this.#call<Shared.ReadStateResponse>('threads.markAsRead', params),
     getReadState: (params: ThreadsGetReadStateParams) =>
       this.#call<Shared.ReadStateResponse>('threads.getReadState', params),

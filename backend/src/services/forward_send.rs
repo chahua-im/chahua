@@ -10,7 +10,8 @@ use crate::{
     services::{
         api::{
             chats::messages::{
-                broadcast_thread_send_updates, ForwardMessageDeps, ThreadSendUpdateDeps,
+                broadcast_thread_send_updates, record_forward_send, ForwardMessageDeps,
+                ThreadSendUpdateDeps,
             },
             members::check_membership,
         },
@@ -20,7 +21,7 @@ use crate::{
         },
         messages::{
             write_prepared_message, MessageSendAuthorizationError, MessageSendMembership,
-            SendMessageOutcome, SendMessageResult,
+            SendMessageOutcome, SendMessageResult, SenderReadPolicy, SenderReadPublication,
         },
         single_forwarding::{capture_single_forward, SingleForwardDeps},
     },
@@ -93,6 +94,7 @@ pub(crate) fn load_topic_sources(
 struct CommittedForward {
     sent: Box<SendMessageResult>,
     chat_kind: GroupKind,
+    read: Option<SenderReadPublication>,
     subscription_changes: Vec<i32>,
 }
 
@@ -109,6 +111,9 @@ pub async fn send(
     let mut transaction = AsyncTransaction::begin(conn)?;
     let tx_conn = transaction.connection();
     let result = async {
+        // Legacy forward paths acquire these same locks in this order. The
+        // replay check still precedes all authorization and source reads.
+        SenderReadPolicy::IfCaughtUp.lock_chat(tx_conn, target.chat_id)?;
         acquire_forward_retry_lock(tx_conn, &target.client_generated_id)?;
         if let Some(sent) = find_sent_forward(tx_conn, &target.client_generated_id)? {
             if !sent.matches_target(uid, target) {
@@ -123,8 +128,6 @@ pub async fn send(
             ));
         }
 
-        // Member removal locks the chat before the membership row.
-        super::speaking::lock_chat(tx_conn, target.chat_id, false)?;
         let target_membership = if params.source_chat_id == target.chat_id {
             Some(
                 MessageSendMembership::load(tx_conn, target.chat_id, uid)?
@@ -190,32 +193,18 @@ pub async fn send(
         else {
             return Err(AppError::Conflict("Forward operation already sent"));
         };
-        let subscription_changes = if let Some(root) = &destination.thread_root {
-            crate::services::threads::record_thread_send(
-                tx_conn,
-                &sent.response,
-                &sent.member_uids,
-                root,
-                crate::services::threads::ThreadSendOptions {
-                    publish_immediately: true,
-                    subscribe_mentioned_users: false,
-                    mark_read: false,
-                },
-            )?
-            .subscription_changes
-        } else {
-            Vec::new()
-        };
-
         let response = SendForwardResponse {
             message: Some(sent.response.clone()),
             message_id: sent.response.id,
         };
+        let (read, subscription_changes) =
+            record_forward_send(tx_conn, &sent, destination.thread_root.as_ref())?;
         Ok((
             response,
             Some(CommittedForward {
                 sent,
                 chat_kind: destination.kind,
+                read,
                 subscription_changes,
             }),
         ))
@@ -238,12 +227,24 @@ async fn notify_forward(
     let CommittedForward {
         sent,
         chat_kind,
+        read,
         subscription_changes,
     } = committed;
     deps.metrics.chat.record_message(params.chat_id, chat_kind);
     sent.side_effects.fire(deps.ws_registry, deps.push_service);
-    if let Some(search) = deps.message_search {
+    if let Some(search) = &deps.message_search {
         search.index_messages(vec![sent.response.id]);
+    }
+    if let Some(read) = read {
+        if let Err(error) = read.publish(conn, deps.ws_registry, uid) {
+            tracing::warn!(
+                ?error,
+                chat_id = params.chat_id,
+                thread_id = params.thread_id,
+                uid,
+                "Failed to publish sender read state after forward"
+            );
+        }
     }
     if let Some(thread_id) = params.thread_id {
         for changed_uid in subscription_changes {
@@ -285,6 +286,22 @@ async fn notify_forward(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        dto::{
+            conversations::{ConversationRef, ReadChange},
+            messages::{CreateMessageBody, ForwardMessageBody},
+            ws::ServerWsMessage,
+        },
+        schema::{group_membership, list_sync_account, thread_user_states},
+        services::{
+            api::chats::messages::{
+                forward_message, post_message, post_thread_message, PostMessageDeps,
+                PostThreadMessageDeps,
+            },
+            authentication::Principal,
+            ws_registry::ConnectionCapabilities,
+        },
+    };
     use diesel::connection::SimpleConnection;
 
     fn deps(services: &crate::rpc::RpcServices) -> ForwardMessageDeps<'_> {
@@ -297,6 +314,32 @@ mod tests {
             ws_registry: &services.ws_registry,
             push_service: &services.push_service,
             message_search: &services.message_search,
+        }
+    }
+
+    fn reply_deps(services: &crate::rpc::RpcServices) -> PostThreadMessageDeps<'_> {
+        PostThreadMessageDeps {
+            restricted_user_group_ids: &services.config.restricted_user_group_ids,
+            id_gen: &services.id_gen,
+            media: &services.media,
+            avatars: &services.avatars,
+            metrics: &services.metrics,
+            ws_registry: &services.ws_registry,
+            push_service: &services.push_service,
+            message_search: &services.message_search,
+            link_previews: &services.link_previews,
+        }
+    }
+
+    fn reply(text: &str) -> CreateMessageBody {
+        CreateMessageBody {
+            message: Some(text.into()),
+            message_type: MessageType::Text,
+            sticker_id: None,
+            client_generated_id: Uuid::new_v4().to_string(),
+            reply_to_id: None,
+            attachment_ids: Vec::new(),
+            metadata: None,
         }
     }
 
@@ -325,6 +368,218 @@ mod tests {
             message_ids: ids.to_vec(),
             confirmed_placeholders: Default::default(),
         }
+    }
+
+    #[tokio::test]
+    async fn database_forward_comments_stop_at_an_intervening_unread_reply() {
+        let Some(services) = crate::rpc::test_support::services().await else {
+            return;
+        };
+        let mut conn = services.db.get().unwrap();
+        seed(&mut conn);
+        conn.batch_execute("INSERT INTO group_membership(chat_id,uid) VALUES (-91500,2)")
+            .unwrap();
+
+        let (connection, mut events) = services.ws_registry.register_with_capabilities(
+            1,
+            "forward-read-observer".into(),
+            ConnectionCapabilities {
+                message_sync: false,
+                unread_sync: true,
+            },
+        );
+        let cursor_and_receipt = |conn: &mut PgConnection| {
+            thread_user_states::table
+                .find((-91500, -91501, 1))
+                .select((
+                    thread_user_states::last_read_message_id,
+                    thread_user_states::last_read_receipt_message_id,
+                ))
+                .first::<(Option<i64>, Option<i64>)>(conn)
+                .unwrap()
+        };
+        let personal_head = |conn: &mut PgConnection| {
+            list_sync_account::table
+                .find(1)
+                .select(list_sync_account::head)
+                .first::<i64>(conn)
+                .unwrap()
+        };
+        let operation = Uuid::new_v4().to_string();
+        let forward = || request(&[-91402], &operation);
+        let sent = send(&mut conn, 1, forward(), deps(&services))
+            .await
+            .unwrap();
+        assert_eq!(
+            cursor_and_receipt(&mut conn),
+            (Some(sent.message_id), Some(sent.message_id))
+        );
+        let mut saw_message = false;
+        let mut read_events = 0;
+        while let Ok(event) = events.try_recv() {
+            match event.as_ref() {
+                ServerWsMessage::Message(message) if message.id == sent.message_id => {
+                    saw_message = true;
+                }
+                ServerWsMessage::ConversationReadStateChanged(payload) => {
+                    let ReadChange::Advanced {
+                        conversation,
+                        progress,
+                    } = &payload.change
+                    else {
+                        panic!("expected sender read advancement");
+                    };
+                    assert!(saw_message, "publish the message before its read progress");
+                    assert_eq!(
+                        *conversation,
+                        ConversationRef {
+                            chat_id: -91500,
+                            thread_id: Some(-91501),
+                        }
+                    );
+                    assert_eq!(progress.last_read_message_id, Some(sent.message_id));
+                    assert!(progress.caught_up);
+                    assert_eq!(progress.personal_revision, personal_head(&mut conn));
+                    read_events += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(read_events, 1);
+
+        let comment = post_thread_message(
+            1,
+            -91500,
+            -91501,
+            reply("Caught-up comment"),
+            false,
+            &mut conn,
+            reply_deps(&services),
+        )
+        .await
+        .unwrap();
+        let last_read = (Some(comment.id), Some(comment.id));
+        assert_eq!(cursor_and_receipt(&mut conn), last_read);
+        let head_before_unread = personal_head(&mut conn);
+        while events.try_recv().is_ok() {}
+
+        post_thread_message(
+            2,
+            -91500,
+            -91501,
+            reply("Intervening unread reply"),
+            true,
+            &mut conn,
+            reply_deps(&services),
+        )
+        .await
+        .unwrap();
+        post_thread_message(
+            1,
+            -91500,
+            -91501,
+            reply("Separate comment"),
+            false,
+            &mut conn,
+            reply_deps(&services),
+        )
+        .await
+        .unwrap();
+        let bundle = request(&[-91402, -91401], &Uuid::new_v4().to_string());
+        send(&mut conn, 1, bundle, deps(&services)).await.unwrap();
+        let replayed = send(&mut conn, 1, forward(), deps(&services))
+            .await
+            .unwrap();
+        assert_eq!(replayed.message_id, sent.message_id);
+        assert!(replayed.message.is_none());
+        assert_eq!(cursor_and_receipt(&mut conn), last_read);
+        assert_eq!(personal_head(&mut conn), head_before_unread);
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(
+                event.as_ref(),
+                ServerWsMessage::ConversationReadStateChanged(_)
+            ));
+        }
+        services
+            .ws_registry
+            .remove_connection(1, connection.conn_id);
+    }
+
+    #[tokio::test]
+    async fn database_legacy_forward_preserves_main_unread_but_an_ordinary_sticker_advances() {
+        let Some(services) = crate::rpc::test_support::services().await else {
+            return;
+        };
+        let mut conn = services.db.get().unwrap();
+        seed(&mut conn);
+        conn.batch_execute(
+            "UPDATE group_membership SET last_read_message_id=-91501,
+                 last_read_receipt_message_id=-91501 WHERE chat_id=-91500 AND uid=1;
+             INSERT INTO messages(id,chat_id,sender_uid,message_type,message,client_generated_id,created_at,is_published)
+                 VALUES (91502,-91500,2,'text','Unseen message','forward-main-unseen',NOW(),true);
+             INSERT INTO media(id,content_type,storage_key,size,created_at,file_name,purpose)
+                 VALUES (-91503,'image/webp','stickers/forward-read-test.webp',10,NOW(),'sticker.webp','sticker');
+             INSERT INTO stickers(id,media_id,emoji,created_at) VALUES (-91504,-91503,'😀',NOW())",
+        )
+        .unwrap();
+
+        let cursor_and_receipt = |conn: &mut PgConnection| {
+            group_membership::table
+                .find((-91500, 1))
+                .select((
+                    group_membership::last_read_message_id,
+                    group_membership::last_read_receipt_message_id,
+                ))
+                .first::<(Option<i64>, Option<i64>)>(conn)
+                .unwrap()
+        };
+        forward_message(
+            1,
+            -91500,
+            -91402,
+            ForwardMessageBody {
+                source_chat_id: -91400,
+                client_generated_id: Uuid::new_v4().to_string(),
+                thread_id: None,
+                allow_placeholders: false,
+            },
+            &mut conn,
+            deps(&services),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cursor_and_receipt(&mut conn), (Some(-91501), Some(-91501)));
+
+        let sticker = post_message(
+            Principal::User { uid: 1 },
+            -91500,
+            CreateMessageBody {
+                message: None,
+                message_type: MessageType::Sticker,
+                sticker_id: Some(-91504),
+                ..reply("")
+            },
+            true,
+            &mut conn,
+            PostMessageDeps {
+                restricted_user_group_ids: &services.config.restricted_user_group_ids,
+                id_gen: &services.id_gen,
+                media: &services.media,
+                avatars: &services.avatars,
+                metrics: &services.metrics,
+                authz_service: &services.authz_service,
+                ws_registry: &services.ws_registry,
+                push_service: &services.push_service,
+                message_search: &services.message_search,
+                link_previews: &services.link_previews,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            cursor_and_receipt(&mut conn),
+            (Some(sticker.id), Some(sticker.id))
+        );
     }
 
     #[tokio::test]
