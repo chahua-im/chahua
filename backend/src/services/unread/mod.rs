@@ -4,6 +4,7 @@ mod service;
 
 pub use service::{ChatUnreadMembership, UnreadService};
 
+pub mod snapshot;
 pub mod watch;
 
 pub mod states;
