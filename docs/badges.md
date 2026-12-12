@@ -43,6 +43,18 @@ Clients must not subtract independently delivered row/read-state counts from an 
 
 Backend APNs badge values and foreground app-icon values honor the same persisted account preference and eligibility policy. A local-only display toggle is insufficient: background notifications must not switch the icon back to another counting unit.
 
+## When to advance the read position
+
+Apple, Android and web clients should track pending read progress separately for each account and conversation. A chat and each of its threads have independent read positions. While the conversation is active and focused, keep the newest confirmed message the user has seen through its end. Loading a message does not make it read.
+
+| Trigger | Client action |
+| --- | --- |
+| Reach the live bottom | Send immediately when the latest eligible message is visible through its end. This includes opening at the bottom, scrolling there, and following new arrivals. The end of a history page with newer messages still to load is not the live bottom. |
+| Pause in history | Send after one full second without scrolling or a change in which messages are visible. Restart the timer on either event. Do not send once per second during continuous scrolling. |
+| Leave the conversation | Cancel the timer and send pending progress immediately for the conversation being left, even if less than one second has elapsed. This includes switching chats or threads and returning to the list. Do not mark unseen messages as read. |
+
+Send the pending message ID, not a request to mark everything read. A newer message can arrive before the server processes the request. Reaching the bottom or leaving cancels any pending delay. Skip positions already acknowledged or in flight. Scrolling back does not rewind the read position, and reading messages does not acknowledge reactions.
+
 ## Update behavior
 
 Message arrival/deletion/publication, read-state changes on any device, archive/mute changes, timed-mute expiry, membership/access changes, membership-message visibility, and the count-mode preference can change the authoritative result. Clients consume server snapshots instead of incrementing local estimates or summing loaded list pages. Hidden membership messages follow the existing unread visibility policy.

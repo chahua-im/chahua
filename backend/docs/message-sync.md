@@ -87,6 +87,7 @@ This wake path requires a single backend process.
 A cursor is an opaque checkpoint for one account and chat, not a message ID,
 send acknowledgement or read receipt. Keep it only after applying the frame.
 Do not parse or modify it.
+For when to report messages as read, see the [client read-position rules](../../docs/badges.md#when-to-advance-the-read-position).
 
 Apple clients persist checkpoints with their local message cache. The Progressive
 Web App (PWA) keeps checkpoints and recent windows in tab memory; a reload or new
