@@ -212,15 +212,28 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
     assert_eq!(connections.len(), 1);
     assert!(uuid::Uuid::parse_str(&connections[0].client_id).is_ok());
     assert!(!services.ws_registry.has_unread_sync(1));
+    use diesel::connection::SimpleConnection;
+    services.db.get().unwrap().batch_execute(
+        "BEGIN;
+         INSERT INTO groups(id,name) VALUES (9111111111111111101, 'entries');
+         INSERT INTO group_membership(chat_id,uid) VALUES (9111111111111111101,1);
+         INSERT INTO messages(id,chat_id,sender_uid,message_type,message,client_generated_id,created_at)
+         VALUES (9111111111111111102,9111111111111111101,1,'text','visible','entries-rpc',now());
+         UPDATE groups SET last_message_id=9111111111111111102 WHERE id=9111111111111111101;
+         COMMIT;",
+    ).unwrap();
     let missing = json!({"chatId":"9223372036854775807", "threadId":"9007199254740993"});
     let selection = exchange(
         &input,
         &mut output,
         json!({"jsonrpc":"2.0","id":"entries","method":"chats.getEntries",
-            "params":{"conversations":[missing]}}),
+            "params":{"conversations":[missing,{"chatId":"9111111111111111101"}]}}),
     )
     .await;
     assert_eq!(selection["result"]["removed"], json!([missing]));
+    let visible = &selection["result"]["chats"][0]["lastMessage"];
+    assert_eq!(visible["id"], "9111111111111111102");
+    assert_eq!(visible["message"], "visible");
     assert!(selection["result"].get("cursor").is_none());
     let profile = exchange(
         &input,

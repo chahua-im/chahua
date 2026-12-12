@@ -275,6 +275,10 @@ the ordinary unread conversation count. `badgeConversationCount` counts
 non-archived conversations with unmuted unread messages or any unread mention
 or reaction, once per conversation. See [app badge policy](../../docs/badges.md).
 Message counts saturate at 1,000.
+`muted` is the effective state at the snapshot. Main chat states also supply
+`mutedUntil` and `muteOverride` when set so an offscreen mute can expire
+without another fetch. A replacement state without those fields has no timer
+or override. A thread uses its own archive flag, not its parent's settings.
 
 Each response reports `sharedRevision` and `personalRevision` as decimal
 strings from that page's database snapshot. Pages are ordered by chat ID,
@@ -324,7 +328,9 @@ Its `change` object has one of these `kind` values:
   if the destination had no earlier unread messages. A separately sent legacy
   forward comment (`markRead: false`) uses the same check.
 - `markedUnread`: replace the contribution with `state` at `personalRevision`.
-  The peer's receipt does not rewind.
+  An explicit `chats.markAsUnread` target must be an undeleted, published
+  message on the chat's main timeline. Neither an explicit nor an automatic
+  target advances read progress. The peer's receipt does not rewind.
 - `reactionsRead`: `chatId`, optional `threadId`, `reactionsReadAt`,
   `hasUnreadReaction` and `personalRevision`. Directed reaction notifications
   include `reaction.added` and the original `reaction.createdAt`. Ignore
@@ -343,13 +349,24 @@ the list checkpoint nor queue for offline delivery. Reconcile on reconnect.
 
 ### Legacy read retirement
 
-`chats.markAsRead`, `threads.markAsRead` and their HTTP routes (including the
-unscoped thread route) still return counts for deployed clients. Prefer
-`chats.advanceRead` to avoid those recounts. Retire the legacy reads and client
-fallbacks only after Apple, Android and web support the replacement, at least
+Keep the following operations and their HTTP equivalents available to clients
+without negotiated unread sync. This includes the unscoped thread routes.
+
+| Deprecated operation | Replacement |
+| --- | --- |
+| `chats.markAsRead`, `threads.markAsRead` | `chats.advanceRead` avoids a recount on each acknowledgement. |
+| `chats.getUnreadCount`, `threads.getReadState` | Batch up to 100 keys with `chats.getUnreadStates`. Use the mention/reaction ID APIs for jump targets, not the presence flags. |
+| `threads.getUnreadCount` | Select the thread collections from `chats.getUnreadSnapshot`. |
+| `conversations.watchUnread`, `conversations.watchStates` | Negotiate `unreadSync: 1` and combine snapshots with personal and message events. |
+
+`GET /chats/unread` still supports service tokens acting on behalf of a user.
+The account snapshot does not replace that authorization contract.
+
+Retire the deprecated routes, watches, associated invalidation work and client
+fallbacks only after Apple, Android and web support the replacements, at least
 30 days have passed since the last of those releases, legacy usage in
 [`api_requests_total`](metrics.md) is negligible, and removal is explicitly
-approved. Legacy unread watches remain available during client adoption.
+approved.
 
 ## Database restore
 

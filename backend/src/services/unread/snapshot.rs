@@ -86,6 +86,8 @@ impl ScopeRow {
             category,
             archived: self.archived,
             muted,
+            muted_until: self.muted_until.filter(|_| self.thread_id.is_none()),
+            mute_override: self.mute_override.filter(|_| self.thread_id.is_none()),
             subscribed: self.subscribed,
             last_read_message_id: self.last_read_message_id,
             reactions_read_at: self.reactions_read_at,

@@ -108,10 +108,21 @@ fn method_document(
         "errors": error_descriptors(),
         "x-execution-class": execution_class_name(execution_class),
     });
-    if matches!(name, "chats.markAsRead" | "threads.markAsRead") {
-        method["deprecated"] = json!(true);
-        method["description"] = json!("Use chats.advanceRead to avoid recounting unread items. See the legacy read retirement criteria in backend/docs/message-sync.md.");
-    }
+    let replacement = match name {
+        "chats.markAsRead" | "threads.markAsRead" =>
+            "Use chats.advanceRead to avoid recounting unread items.",
+        "conversations.watchStates" | "conversations.watchUnread" =>
+            "Negotiate unreadSync: 1 and use chats.getUnreadSnapshot, chats.getUnreadStates and live events instead of repeated server recounts.",
+        "chats.getUnreadCount" | "threads.getReadState" =>
+            "Use chats.getUnreadStates to batch chat and thread reads with revision information.",
+        "threads.getUnreadCount" =>
+            "Use the thread collections in chats.getUnreadSnapshot to avoid a separate account recount.",
+        _ => return Ok(method),
+    };
+    method["deprecated"] = json!(true);
+    method["description"] = json!(format!(
+        "{replacement} See the legacy read retirement criteria in backend/docs/message-sync.md."
+    ));
     Ok(method)
 }
 

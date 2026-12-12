@@ -291,6 +291,10 @@ async fn mark_as_unread(
 }
 
 /// GET /chats/:chat_id/unread — Get capped unread count for a single chat.
+///
+/// Deprecated: use `POST /chats/unread-states` for batched, revisioned reads.
+/// See the legacy read retirement criteria in backend/docs/message-sync.md.
+#[deprecated]
 #[utoipa::path(
     get,
     path = "/unread",
@@ -679,6 +683,7 @@ mod tests {
         assert_eq!(value["chats"][0]["lastMessage"]["message"], "tail");
 
         // Model the pre-feature route tree, including the dynamic chat subtree.
+        #[expect(deprecated, reason = "Exercise the old single-chat route")]
         let old_chats = OpenApiRouter::new()
             .routes(utoipa_axum::routes!(get_chats))
             .routes(utoipa_axum::routes!(get_unread_count))

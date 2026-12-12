@@ -209,6 +209,11 @@ async fn assert_legacy_parity(
                 let fields = item.as_object_mut().unwrap();
                 let id = fields.remove("id").unwrap();
                 let muted = fields.remove("isMuted").unwrap();
+                for setting in ["mutedUntil", "muteOverride"] {
+                    if fields.get(setting).is_some_and(Value::is_null) {
+                        fields.remove(setting);
+                    }
+                }
                 fields.insert("chatId".into(), id);
                 fields.insert("threadId".into(), Value::Null);
                 fields.insert("muted".into(), muted);

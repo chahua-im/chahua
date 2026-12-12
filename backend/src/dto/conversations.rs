@@ -259,6 +259,12 @@ pub struct UnreadState {
     pub category: UnreadCategory,
     pub archived: bool,
     pub muted: bool,
+    /// Chat-only expiry. Threads use their own archive state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muted_until: Option<DateTime<Utc>>,
+    /// Chat-only override. Absence means inherit the account default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mute_override: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subscribed: Option<bool>,
     #[serde(serialize_with = "crate::serde_i64_string::opt::serialize")]
@@ -325,6 +331,8 @@ mod tests {
                 category: UnreadCategory::Thread,
                 archived: false,
                 muted: false,
+                muted_until: None,
+                mute_override: None,
                 subscribed: Some(false),
                 last_read_message_id: Some(9_007_199_254_740_997),
                 reactions_read_at: None,

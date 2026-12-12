@@ -157,6 +157,11 @@ fn messages_cap_and_order_positive_scopes_without_losing_visibility_or_mute() {
     );
     assert_eq!(result.entries[0].last_read_message_id, Some(100));
     assert_eq!(result.entries[2].last_read_message_id, None);
+    let dm = &result.entries[3];
+    assert_eq!(dm.mute_override, Some(false));
+    assert!(dm.muted_until.is_some_and(|until| until > Utc::now()));
+    let thread = &result.entries[4];
+    assert_eq!((thread.muted_until, thread.mute_override), (None, None));
     let group = collection(&result, Group, false, true);
     assert_eq!(
         (group.unread_message_count, group.unread_conversation_count),

@@ -61,8 +61,6 @@ pub struct ChatEntry {
     pub name: String,
     pub avatar: Option<String>,
     pub peer: Option<MemberSummary>,
-    pub muted_until: Option<DateTime<Utc>>,
-    pub mute_override: Option<bool>,
     pub last_message_at: Option<DateTime<Utc>>,
     pub last_message: Option<MessageResponse>,
 }
