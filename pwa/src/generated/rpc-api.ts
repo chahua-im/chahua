@@ -217,6 +217,32 @@ export class RpcApi {
     watchStates: (params: ConversationsWatchStatesParams) => this.#call<null>('conversations.watchStates', params),
   } as const;
 
+  readonly chats = {
+    getUnreadSnapshot: (params: Shared.UnreadSnapshotRequest = {}) =>
+      this.#call<Shared.UnreadSnapshotResponse>('chats.getUnreadSnapshot', params),
+    getUnreadStates: (params: Shared.UnreadStatesRequest) =>
+      this.#call<Shared.UnreadStatesResponse>('chats.getUnreadStates', params),
+    list: (params: ChatsListParams = {}) => this.#call<Shared.ListChatsResponse>('chats.list', params),
+    search: (params: SearchChatsQuery = {}) => this.#call<Shared.SearchChatsResponse>('chats.search', params),
+    getTotalUnreadCount: (params: ChatsGetTotalUnreadCountParams = {}) =>
+      this.#call<Shared.UnreadCountResponse>('chats.getTotalUnreadCount', params),
+    archive: (params: ChatsArchiveParams) => this.#call<null>('chats.archive', params),
+    unarchive: (params: ChatsUnarchiveParams) => this.#call<null>('chats.unarchive', params),
+    markAsRead: (params: ChatsMarkAsReadParams) => this.#call<Shared.ReadStateResponse>('chats.markAsRead', params),
+    markAsUnread: (params: ChatsMarkAsUnreadParams) =>
+      this.#call<Shared.ReadStateResponse>('chats.markAsUnread', params),
+    getUnreadCount: (params: ChatsGetUnreadCountParams) =>
+      this.#call<Shared.ReadStateResponse>('chats.getUnreadCount', params),
+    getReadReceipt: (params: ChatsGetReadReceiptParams) =>
+      this.#call<Shared.ReadReceiptResponse>('chats.getReadReceipt', params),
+    listMentions: (params: ChatsListMentionsParams) =>
+      this.#call<Shared.UnreadMentionIdsResponse>('chats.listMentions', params),
+    listUnreadReactions: (params: ChatsListUnreadReactionsParams) =>
+      this.#call<Shared.UnreadReactionIdsResponse>('chats.listUnreadReactions', params),
+    acknowledgeReactions: (params: ChatsAcknowledgeReactionsParams) =>
+      this.#call<Shared.UnreadReactionsAckResponse>('chats.acknowledgeReactions', params),
+  } as const;
+
   readonly messageSync = {
     resume: (params: MessageSyncResumeParams) => this.#call<EmptyResult>('messageSync.resume', params),
     page: (params: MessageSyncPageParams) => this.#call<EmptyResult>('messageSync.page', params),
@@ -284,28 +310,6 @@ export class RpcApi {
       this.#call<Shared.ForwardedMessagesResponse>('savedMessages.listForwardedMessages', params),
     listForwardedBundleMessages: (params: SavedMessagesListForwardedBundleMessagesParams) =>
       this.#call<Shared.ForwardedMessagesResponse>('savedMessages.listForwardedBundleMessages', params),
-  } as const;
-
-  readonly chats = {
-    list: (params: ChatsListParams = {}) => this.#call<Shared.ListChatsResponse>('chats.list', params),
-    search: (params: SearchChatsQuery = {}) => this.#call<Shared.SearchChatsResponse>('chats.search', params),
-    getTotalUnreadCount: (params: ChatsGetTotalUnreadCountParams = {}) =>
-      this.#call<Shared.UnreadCountResponse>('chats.getTotalUnreadCount', params),
-    archive: (params: ChatsArchiveParams) => this.#call<null>('chats.archive', params),
-    unarchive: (params: ChatsUnarchiveParams) => this.#call<null>('chats.unarchive', params),
-    markAsRead: (params: ChatsMarkAsReadParams) => this.#call<Shared.ReadStateResponse>('chats.markAsRead', params),
-    markAsUnread: (params: ChatsMarkAsUnreadParams) =>
-      this.#call<Shared.ReadStateResponse>('chats.markAsUnread', params),
-    getUnreadCount: (params: ChatsGetUnreadCountParams) =>
-      this.#call<Shared.ReadStateResponse>('chats.getUnreadCount', params),
-    getReadReceipt: (params: ChatsGetReadReceiptParams) =>
-      this.#call<Shared.ReadReceiptResponse>('chats.getReadReceipt', params),
-    listMentions: (params: ChatsListMentionsParams) =>
-      this.#call<Shared.UnreadMentionIdsResponse>('chats.listMentions', params),
-    listUnreadReactions: (params: ChatsListUnreadReactionsParams) =>
-      this.#call<Shared.UnreadReactionIdsResponse>('chats.listUnreadReactions', params),
-    acknowledgeReactions: (params: ChatsAcknowledgeReactionsParams) =>
-      this.#call<Shared.UnreadReactionsAckResponse>('chats.acknowledgeReactions', params),
   } as const;
 
   readonly threads = {

@@ -236,6 +236,34 @@ alone does not cause expiry; a token at the retention floor is still valid.
   the four legacy scans as best effort in that case. Authentication, server,
   and transport errors do not mean unsupported and must not install a cursor.
 
+## Unread snapshots
+
+`chats.getUnreadSnapshot` (`POST /chats/unread-snapshot`)
+takes an optional `limit` (1–100, default 100) and an exclusive conversation key
+`after: {chatId, threadId?}`. Display the first page's account-wide `collections`
+immediately. Follow `nextAfter` until `complete` is true. Later pages omit the summaries.
+Contributions include archived and muted chats and subscribed threads with
+unread messages, mentions or reactions. A reaction alone does not increment
+the ordinary unread conversation count. `badgeConversationCount` counts
+non-archived conversations with unmuted unread messages or any unread mention
+or reaction, once per conversation. See [app badge policy](../../docs/badges.md).
+Message counts saturate at 1,000.
+
+Each response reports `sharedRevision` and `personalRevision` as decimal
+strings from that page's database snapshot. Pages are ordered by chat ID,
+then main conversation before threads in thread ID order. Record live changes
+during pagination and reconcile affected keys before deriving summaries from
+the complete map. Neither these revisions nor the page key replaces the
+native list checkpoint. The key is an ordering boundary, not a signed checkpoint.
+
+`chats.getUnreadStates` (`POST /chats/unread-states`) takes
+up to 100 distinct `conversations`. An empty selection returns no states.
+Replace requested entries even when all counts are zero; remove inaccessible
+keys omitted from the result. Unsubscribed threads remain accessible but do
+not contribute to account summaries. Without saved thread state, message
+count is zero, both read cursors are absent, and mention and reaction flags
+are evaluated independently. Reading state never subscribes the viewer.
+
 ## Database restore
 
 After restoring a database backup, run the following **before accepting clients**:

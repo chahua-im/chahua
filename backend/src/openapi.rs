@@ -103,6 +103,7 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
     ("MainUnreadChat", &["chatId"]),
     ("GroupPresenceResponse", &["chatId"]),
     ("ConversationState", &["lastReadMessageId"]),
+    ("UnreadState", &["lastReadMessageId"]),
     ("AcknowledgeReactionsBody", &["threadId"]),
     ("FriendRelationshipResponse", &["dmChatId"]),
     ("FriendRequestResponse", &["id"]),
@@ -598,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn unread_collections_are_ws_only_and_legacy_unread_routes_remain() {
+    fn legacy_unread_routes_remain() {
         let document = api_document();
         assert!(document["paths"]
             .get("/conversations/unread-summary")
@@ -611,6 +612,59 @@ mod tests {
         assert!(schemas["ConversationUnreadPayload"].is_object());
         assert!(schemas.get("ConversationUnreadRequest").is_none());
         assert!(schemas.get("ConversationUnreadResponse").is_none());
+    }
+
+    #[test]
+    fn unread_retrieval_is_authenticated_and_uses_decimal_revision_strings() {
+        let document = api_document();
+        let schemas = &document["components"]["schemas"];
+        for (path, request, response) in [
+            (
+                "/chats/unread-snapshot",
+                "UnreadSnapshotRequest",
+                "UnreadSnapshotResponse",
+            ),
+            (
+                "/chats/unread-states",
+                "UnreadStatesRequest",
+                "UnreadStatesResponse",
+            ),
+        ] {
+            let operation = &document["paths"][path]["post"];
+            assert_eq!(
+                operation["security"],
+                serde_json::json!([{"bearer_jwt": []}])
+            );
+            assert_eq!(
+                operation["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+                format!("#/components/schemas/{request}")
+            );
+            assert_eq!(
+                operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+                format!("#/components/schemas/{response}")
+            );
+            for revision in ["sharedRevision", "personalRevision"] {
+                assert_eq!(schemas[response]["properties"][revision]["type"], "string");
+            }
+        }
+        let limit = &schemas["UnreadSnapshotRequest"]["properties"]["limit"];
+        assert_eq!(limit["minimum"], 1);
+        assert_eq!(limit["maximum"], 100);
+        assert_eq!(limit["default"], 100);
+        for (name, field) in [
+            ("UnreadSnapshotRequest", "after"),
+            ("UnreadSnapshotResponse", "nextAfter"),
+        ] {
+            let schema = &schemas[name];
+            assert!(schema["properties"].get(field).is_some());
+            assert!(!schema["required"]
+                .as_array()
+                .is_some_and(|required| required.contains(&serde_json::json!(field))));
+        }
+        assert!(schemas["UnreadCollection"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("badgeConversationCount")));
     }
 
     #[test]

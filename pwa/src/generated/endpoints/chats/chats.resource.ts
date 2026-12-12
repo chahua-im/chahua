@@ -34,6 +34,10 @@ import type {
   UnreadCountResponse,
   UnreadMentionIdsResponse,
   UnreadReactionIdsResponse,
+  UnreadSnapshotRequest,
+  UnreadSnapshotResponse,
+  UnreadStatesRequest,
+  UnreadStatesResponse,
 } from '../../models';
 import { HttpHeaders, httpResource } from '@angular/common/http';
 import type { HttpContext, HttpResourceOptions, HttpResourceRef, HttpResourceRequest } from '@angular/common/http';
@@ -268,6 +272,60 @@ export function getUnreadCountResource(
     () => applyOrvalRequestExtension(`${baseUrl}/chats/unread`, options),
     options,
   );
+}
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function getUnreadSnapshotResource(
+  unreadSnapshotRequest: Signal<UnreadSnapshotRequest>,
+  options: OrvalHttpResourceOptions<UnreadSnapshotResponse, unknown> & {
+    defaultValue: NoInfer<UnreadSnapshotResponse>;
+  },
+): HttpResourceRef<UnreadSnapshotResponse>;
+export function getUnreadSnapshotResource(
+  unreadSnapshotRequest: Signal<UnreadSnapshotRequest>,
+  options?: OrvalHttpResourceOptions<UnreadSnapshotResponse, unknown>,
+): HttpResourceRef<UnreadSnapshotResponse | undefined>;
+export function getUnreadSnapshotResource(
+  unreadSnapshotRequest: Signal<UnreadSnapshotRequest>,
+  options?: OrvalHttpResourceOptions<UnreadSnapshotResponse, unknown>,
+): HttpResourceRef<UnreadSnapshotResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<UnreadSnapshotResponse>(() => {
+    const request = {
+      url: `${baseUrl}/chats/unread-snapshot`,
+      method: 'POST',
+      body: unreadSnapshotRequest(),
+    };
+    return applyOrvalRequestExtension(request, options);
+  }, options);
+}
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function getUnreadStatesResource(
+  unreadStatesRequest: Signal<UnreadStatesRequest>,
+  options: OrvalHttpResourceOptions<UnreadStatesResponse, unknown> & {
+    defaultValue: NoInfer<UnreadStatesResponse>;
+  },
+): HttpResourceRef<UnreadStatesResponse>;
+export function getUnreadStatesResource(
+  unreadStatesRequest: Signal<UnreadStatesRequest>,
+  options?: OrvalHttpResourceOptions<UnreadStatesResponse, unknown>,
+): HttpResourceRef<UnreadStatesResponse | undefined>;
+export function getUnreadStatesResource(
+  unreadStatesRequest: Signal<UnreadStatesRequest>,
+  options?: OrvalHttpResourceOptions<UnreadStatesResponse, unknown>,
+): HttpResourceRef<UnreadStatesResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<UnreadStatesResponse>(() => {
+    const request = {
+      url: `${baseUrl}/chats/unread-states`,
+      method: 'POST',
+      body: unreadStatesRequest(),
+    };
+    return applyOrvalRequestExtension(request, options);
+  }, options);
 }
 /**
  * @remarks httpResource is available in Angular 19.2 and later.
@@ -645,6 +703,8 @@ export type GetChatsResourceResult = NonNullable<ListChatsResponse>;
 export type GetDifferenceResourceResult = NonNullable<ListSyncResponse>;
 export type SearchChatsResourceResult = NonNullable<SearchChatsResponse>;
 export type GetUnreadCountResourceResult = NonNullable<UnreadCountResponse>;
+export type GetUnreadSnapshotResourceResult = NonNullable<UnreadSnapshotResponse>;
+export type GetUnreadStatesResourceResult = NonNullable<UnreadStatesResponse>;
 export type GetChatAttachmentsResourceResult = NonNullable<ListChatAttachmentsResponse>;
 export type GetChatMentionsResourceResult = NonNullable<UnreadMentionIdsResponse>;
 export type GetMessagesResourceResult = NonNullable<ListMessagesResponse>;

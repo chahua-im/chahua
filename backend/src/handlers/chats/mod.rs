@@ -3,6 +3,7 @@ mod messages;
 mod metrics;
 mod reactions;
 mod saved_messages;
+mod unread;
 
 use axum::{
     extract::{Path, Query, State},
@@ -551,6 +552,7 @@ pub fn router() -> OpenApiRouter<crate::AppState> {
         .routes(utoipa_axum::routes!(search_chats))
         .routes(utoipa_axum::routes!(get_unread_count))
         .routes(utoipa_axum::routes!(get_difference))
+        .merge(unread::router())
         .nest(
             "/{chat_id}",
             OpenApiRouter::new()

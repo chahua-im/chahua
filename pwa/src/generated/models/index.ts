@@ -33,7 +33,6 @@ export * from './chatMembershipChangedPayload';
 export * from './chatNotificationSettingResponse';
 export * from './chatSettings';
 export * from './conversationCategory';
-export * from './conversationRef';
 export * from './conversationSelector';
 export * from './conversationState';
 export * from './conversationStatesPayload';

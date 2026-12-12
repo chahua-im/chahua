@@ -49,12 +49,34 @@ fn database() -> Option<PgConnection> {
     Some(conn)
 }
 
-fn snapshot(conn: &mut PgConnection) -> UnreadSnapshot {
-    UnreadService::load_unread_snapshot(conn, 1).unwrap()
+#[derive(Debug, PartialEq, Eq)]
+struct Snapshot {
+    entries: Vec<UnreadState>,
+    collections: Vec<UnreadCollection>,
+}
+
+fn page(
+    conn: &mut PgConnection,
+    after: Option<ConversationRef>,
+    limit: usize,
+) -> (Vec<UnreadState>, Option<Vec<UnreadCollection>>) {
+    conn.build_transaction()
+        .read_only()
+        .repeatable_read()
+        .run(|conn| load_page(conn, 1, after, limit))
+        .unwrap()
+}
+
+fn snapshot(conn: &mut PgConnection) -> Snapshot {
+    let (entries, collections) = page(conn, None, 100);
+    Snapshot {
+        entries,
+        collections: collections.unwrap(),
+    }
 }
 
 fn collection(
-    snapshot: &UnreadSnapshot,
+    snapshot: &Snapshot,
     category: UnreadCategory,
     archived: bool,
     muted: bool,
@@ -242,7 +264,7 @@ fn merges_attention_and_applies_recipient_scope_and_cursor_boundaries() {
     assert_eq!(reaction_only_thread.last_read_message_id, Some(12));
     assert_eq!(
         reaction_only_thread.reactions_read_at,
-        timestamp("2020-01-01T00:00:00Z")
+        Some(timestamp("2020-01-01T00:00:00Z"))
     );
     let active_groups = collection(&result, Group, false, false);
     assert_eq!(active_groups.unread_message_count, 1);
@@ -296,6 +318,7 @@ fn empty_snapshot_returns_every_zero_collection_even_with_read_history() {
     let result = snapshot(&mut conn);
     assert_eq!(result, empty);
     assert!(result.entries.is_empty());
+    assert_eq!(result.collections.len(), 12);
     for category in [Group, Dm, Thread] {
         for (archived, muted) in [(false, false), (false, true), (true, false), (true, true)] {
             let c = collection(&result, category, archived, muted);
@@ -307,4 +330,180 @@ fn empty_snapshot_returns_every_zero_collection_even_with_read_history() {
             assert!(!c.has_unread_mention && !c.has_unread_reaction);
         }
     }
+}
+
+fn scope(chat_id: i64, thread_id: Option<i64>) -> ConversationRef {
+    ConversationRef { chat_id, thread_id }
+}
+
+#[test]
+fn page_cursor_walks_messages_and_attention_in_scope_order() {
+    let Some(mut conn) = database() else {
+        return;
+    };
+    conn.batch_execute(
+        "INSERT INTO groups (id, membership_message_visibility) VALUES
+             (1,'members'), (2,'nobody'), (3,'members'), (4,'members');
+         INSERT INTO group_membership (chat_id, last_read_message_id)
+             VALUES (1,NULL), (2,200), (3,NULL), (4,NULL);
+         INSERT INTO messages (id, chat_id, reply_root_id, has_thread, system_kind) VALUES
+             (10,1,NULL,TRUE,NULL), (11,1,NULL,TRUE,NULL), (12,1,NULL,TRUE,NULL),
+             (101,1,10,FALSE,NULL), (102,1,11,FALSE,NULL), (103,1,12,FALSE,NULL),
+             (201,2,NULL,FALSE,'member_joined'), (301,3,NULL,FALSE,NULL), (401,4,NULL,FALSE,NULL);
+         UPDATE messages SET sender_uid = 1 WHERE id = 102;
+         INSERT INTO thread_user_states (chat_id, thread_root_id, last_read_message_id, last_reactions_read_at)
+             VALUES (1,10,NULL,'2020-01-05'), (1,11,102,'2020-01-01'), (1,12,NULL,'2020-01-05');
+         INSERT INTO message_mentions VALUES (1,12,103,1), (2,NULL,201,1);
+         INSERT INTO message_reactions VALUES (102,1,2,'2020-01-02');",
+    )
+    .unwrap();
+
+    let full = snapshot(&mut conn);
+    assert_eq!(
+        full.entries
+            .iter()
+            .map(|state| (
+                state.conversation,
+                state.unread_message_count,
+                state.has_unread_mention,
+                state.has_unread_reaction
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (scope(1, None), 3, false, false),
+            (scope(1, Some(10)), 1, false, false),
+            (scope(1, Some(11)), 0, false, true),
+            (scope(1, Some(12)), 1, true, false),
+            (scope(2, None), 0, true, false),
+            (scope(3, None), 1, false, false),
+            (scope(4, None), 1, false, false),
+        ]
+    );
+
+    let (first, collections) = page(&mut conn, None, 1);
+    assert_eq!(first.as_slice(), &full.entries[..2]);
+    assert_eq!(collections.as_deref(), Some(full.collections.as_slice()));
+    let groups = collection(&full, Group, false, false);
+    assert_eq!(
+        (
+            groups.unread_message_count,
+            groups.unread_conversation_count
+        ),
+        (5, 3)
+    );
+    assert!(groups.has_unread_mention);
+
+    for (index, previous) in full.entries.iter().enumerate() {
+        let (later, collections) = page(&mut conn, Some(previous.conversation), 1);
+        assert!(collections.is_none());
+        assert_eq!(
+            later.as_slice(),
+            &full.entries[index + 1..(index + 3).min(full.entries.len())]
+        );
+    }
+}
+
+#[test]
+fn selected_scopes_keep_zeroes_and_use_actual_thread_state_and_eligibility() {
+    let Some(mut conn) = database() else {
+        return;
+    };
+    conn.batch_execute(
+        "INSERT INTO groups (id, kind, membership_message_visibility) VALUES
+             (1,'group','members'), (2,'dm','members'), (3,'group','members'), (4,'group','nobody');
+         INSERT INTO group_membership (chat_id, last_read_message_id)
+             VALUES (1,170), (2,212), (4,400);
+         INSERT INTO messages (id, chat_id, reply_root_id, has_thread, is_published, deleted_at, system_kind) VALUES
+             (10,1,NULL,TRUE,TRUE,'2020-01-06',NULL), (20,1,NULL,TRUE,TRUE,NULL,NULL),
+             (30,1,NULL,TRUE,FALSE,NULL,NULL), (40,1,NULL,FALSE,TRUE,NULL,NULL),
+             (50,1,20,TRUE,TRUE,NULL,NULL), (60,1,NULL,TRUE,TRUE,NULL,NULL),
+             (70,1,NULL,TRUE,TRUE,NULL,NULL), (110,1,10,FALSE,TRUE,NULL,NULL),
+             (120,1,20,FALSE,TRUE,NULL,NULL), (121,1,20,FALSE,TRUE,NULL,NULL),
+             (160,1,60,FALSE,TRUE,NULL,NULL), (170,1,70,FALSE,TRUE,'2020-01-06',NULL),
+             (210,2,NULL,TRUE,TRUE,NULL,NULL), (211,2,210,FALSE,TRUE,NULL,NULL),
+             (212,2,NULL,FALSE,TRUE,NULL,NULL), (310,3,NULL,TRUE,TRUE,NULL,NULL),
+             (401,4,NULL,FALSE,TRUE,NULL,'member_joined');
+         UPDATE messages SET sender_uid = 1 WHERE id IN (110,120,160,170,211);
+         INSERT INTO thread_user_states
+             (chat_id, thread_root_id, subscribed, archived, last_read_message_id, last_reactions_read_at) VALUES
+             (1,20,FALSE,TRUE,120,'2020-01-03'), (1,60,TRUE,FALSE,160,'2020-01-05');
+         INSERT INTO message_mentions VALUES
+             (1,10,110,1), (1,20,120,1), (2,210,211,1), (2,NULL,212,1);
+         INSERT INTO message_reactions VALUES
+             (110,1,2,'2020-01-01'), (120,1,2,'2020-01-03'), (160,1,1,'2020-01-06'),
+             (170,1,2,'2020-01-09'), (211,1,2,'2020-01-01');",
+    )
+    .unwrap();
+
+    let accessible = [
+        scope(1, Some(20)),
+        scope(1, Some(10)),
+        scope(1, Some(70)),
+        scope(2, Some(210)),
+        scope(2, None),
+        scope(4, None),
+        scope(1, Some(60)),
+    ];
+    let inaccessible = [
+        scope(3, None),
+        scope(3, Some(310)),
+        scope(1, Some(310)),
+        scope(1, Some(30)),
+        scope(1, Some(40)),
+        scope(1, Some(50)),
+        scope(1, Some(999)),
+    ];
+    let requested: Vec<_> = inaccessible.into_iter().chain(accessible).collect();
+    let selected = conn
+        .build_transaction()
+        .read_only()
+        .repeatable_read()
+        .run(|conn| load_selected(conn, 1, &requested))
+        .unwrap();
+    assert_eq!(
+        selected
+            .iter()
+            .map(|state| state.conversation)
+            .collect::<Vec<_>>(),
+        accessible
+    );
+
+    let unsubscribed = &selected[0];
+    assert_eq!(unsubscribed.subscribed, Some(false));
+    assert!(unsubscribed.archived && unsubscribed.muted);
+    assert_eq!(unsubscribed.last_read_message_id, Some(120));
+    assert_eq!(
+        unsubscribed.reactions_read_at,
+        Some(timestamp("2020-01-03T00:00:00Z"))
+    );
+    assert_eq!(unsubscribed.unread_message_count, 1);
+    assert!(!unsubscribed.has_unread_mention && !unsubscribed.has_unread_reaction);
+
+    let no_state = &selected[1];
+    assert_eq!(no_state.subscribed, Some(false));
+    assert!(!no_state.archived && !no_state.muted);
+    assert_eq!(no_state.last_read_message_id, None);
+    assert_eq!(no_state.reactions_read_at, None);
+    assert_eq!(no_state.unread_message_count, 0);
+    assert!(no_state.has_unread_mention && no_state.has_unread_reaction);
+
+    let dm_thread = &selected[3];
+    assert_eq!(dm_thread.category, Thread);
+    assert_eq!(dm_thread.unread_message_count, 0);
+    assert!(!dm_thread.has_unread_mention && dm_thread.has_unread_reaction);
+    assert_eq!(selected[4].category, Dm);
+    assert_eq!(selected[4].subscribed, None);
+    assert_eq!(selected[6].subscribed, Some(true));
+    for index in [2, 4, 5, 6] {
+        let zero = &selected[index];
+        assert_eq!(zero.unread_message_count, 0);
+        assert!(!zero.has_unread_mention && !zero.has_unread_reaction);
+    }
+    assert_eq!(
+        crate::schema::thread_user_states::table
+            .count()
+            .get_result::<i64>(&mut conn)
+            .unwrap(),
+        2
+    );
 }

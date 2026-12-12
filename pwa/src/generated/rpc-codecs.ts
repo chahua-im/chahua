@@ -1320,6 +1320,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     threadRootId: 1,
   },
+  UnreadCollection: {
+    category: 'UnreadCategory',
+  },
   UnreadCountResponse: {
     archivedMentionBadges: 'MentionBadges',
     mentionBadges: 'MentionBadges',
@@ -1335,6 +1338,26 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   UnreadReactionsQuery: {
     threadId: 1,
+  },
+  UnreadSnapshotRequest: {
+    after: 'ConversationRef',
+  },
+  UnreadSnapshotResponse: {
+    collections: ['UnreadCollection'],
+    contributions: ['UnreadState'],
+    nextAfter: 'ConversationRef',
+  },
+  UnreadState: {
+    category: 'UnreadCategory',
+    chatId: 1,
+    lastReadMessageId: 1,
+    threadId: 1,
+  },
+  UnreadStatesRequest: {
+    conversations: ['ConversationRef'],
+  },
+  UnreadStatesResponse: {
+    states: ['UnreadState'],
   },
   UnsubscribeBody: {
     environment: 'PushEnvironment',
@@ -1435,6 +1458,14 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   },
   'conversations.watchStates': {
     params: 'ConversationsWatchStatesParams',
+  },
+  'chats.getUnreadSnapshot': {
+    params: 'UnreadSnapshotRequest',
+    result: 'UnreadSnapshotResponse',
+  },
+  'chats.getUnreadStates': {
+    params: 'UnreadStatesRequest',
+    result: 'UnreadStatesResponse',
   },
   'messageSync.resume': {
     params: 'MessageSyncResumeParams',
@@ -1983,6 +2014,8 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'presence.watch': 'control',
   'conversations.watchUnread': 'control',
   'conversations.watchStates': 'control',
+  'chats.getUnreadSnapshot': 'read',
+  'chats.getUnreadStates': 'read',
   'messageSync.resume': 'control',
   'messageSync.page': 'control',
   'messages.list': 'read',

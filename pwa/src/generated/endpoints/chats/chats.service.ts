@@ -47,6 +47,10 @@ import type {
   UnreadMentionIdsResponse,
   UnreadReactionIdsResponse,
   UnreadReactionsAckResponse,
+  UnreadSnapshotRequest,
+  UnreadSnapshotResponse,
+  UnreadStatesRequest,
+  UnreadStatesResponse,
   UpdateMessageBody,
 } from '../../models';
 import type { HttpHeaders, HttpResponse as AngularHttpResponse } from '@angular/common/http';
@@ -297,6 +301,78 @@ export class ChatsService {
       });
     }
     return this.http.get<TData>(`${this.baseUrl}/chats/unread`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+    });
+  }
+  /**
+   * @summary Page through the current user's unread contributions at a consistent revision.
+   */
+  getUnreadSnapshot<TData = UnreadSnapshotResponse>(
+    unreadSnapshotRequest: UnreadSnapshotRequest,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  getUnreadSnapshot<TData = UnreadSnapshotResponse>(
+    unreadSnapshotRequest: UnreadSnapshotRequest,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  getUnreadSnapshot<TData = UnreadSnapshotResponse>(
+    unreadSnapshotRequest: UnreadSnapshotRequest,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  getUnreadSnapshot<TData = UnreadSnapshotResponse>(
+    unreadSnapshotRequest: UnreadSnapshotRequest,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.post<TData>(`${this.baseUrl}/chats/unread-snapshot`, unreadSnapshotRequest, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.post<TData>(`${this.baseUrl}/chats/unread-snapshot`, unreadSnapshotRequest, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+      });
+    }
+    return this.http.post<TData>(`${this.baseUrl}/chats/unread-snapshot`, unreadSnapshotRequest, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+    });
+  }
+  /**
+   * @summary Retrieve unread state for a batch of explicitly selected conversations.
+   */
+  getUnreadStates<TData = UnreadStatesResponse>(
+    unreadStatesRequest: UnreadStatesRequest,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  getUnreadStates<TData = UnreadStatesResponse>(
+    unreadStatesRequest: UnreadStatesRequest,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  getUnreadStates<TData = UnreadStatesResponse>(
+    unreadStatesRequest: UnreadStatesRequest,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  getUnreadStates<TData = UnreadStatesResponse>(
+    unreadStatesRequest: UnreadStatesRequest,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.post<TData>(`${this.baseUrl}/chats/unread-states`, unreadStatesRequest, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.post<TData>(`${this.baseUrl}/chats/unread-states`, unreadStatesRequest, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+      });
+    }
+    return this.http.post<TData>(`${this.baseUrl}/chats/unread-states`, unreadStatesRequest, {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
     });

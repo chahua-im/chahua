@@ -5,10 +5,10 @@
  * Real-time chat application backend API supporting groups, messaging, threads, stickers, invites, and push notifications.
  * OpenAPI spec version: 0.1.0
  */
-import type { SnowflakeID } from './snowflakeID';
+import type { UnreadState } from './unreadState';
 
-export interface ConversationRef {
-  chatId: SnowflakeID;
-  /** Absent for the main chat; selecting it does not implicitly select its threads. */
-  threadId?: SnowflakeID;
+export interface UnreadStatesResponse {
+  personalRevision: string;
+  sharedRevision: string;
+  states: UnreadState[];
 }

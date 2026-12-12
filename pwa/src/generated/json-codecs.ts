@@ -445,6 +445,24 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   UnreadReactionIdsResponse: {
     messageIds: [1],
   },
+  UnreadSnapshotRequest: {
+    after: 'ConversationRef',
+  },
+  UnreadSnapshotResponse: {
+    contributions: ['UnreadState'],
+    nextAfter: 'ConversationRef',
+  },
+  UnreadState: {
+    chatId: 1,
+    threadId: 1,
+    lastReadMessageId: 1,
+  },
+  UnreadStatesRequest: {
+    conversations: ['ConversationRef'],
+  },
+  UnreadStatesResponse: {
+    states: ['UnreadState'],
+  },
   UpdateMessageBody: {
     attachmentIds: [1],
   },
@@ -514,6 +532,18 @@ export const jsonOperations: JsonOperationCodec[] = [
     method: 'GET',
     path: '/chats/unread',
     response: 'UnreadCountResponse',
+  },
+  {
+    method: 'POST',
+    path: '/chats/unread-snapshot',
+    body: 'UnreadSnapshotRequest',
+    response: 'UnreadSnapshotResponse',
+  },
+  {
+    method: 'POST',
+    path: '/chats/unread-states',
+    body: 'UnreadStatesRequest',
+    response: 'UnreadStatesResponse',
   },
   {
     method: 'GET',

@@ -4,7 +4,8 @@ mod service;
 
 pub use service::{ChatUnreadMembership, UnreadService};
 
-pub mod snapshot;
+pub(crate) mod retrieval;
+mod snapshot;
 pub mod watch;
 
 pub mod states;

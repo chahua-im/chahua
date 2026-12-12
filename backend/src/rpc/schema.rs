@@ -584,6 +584,51 @@ mod tests {
     }
 
     #[test]
+    fn unread_retrieval_publishes_flat_state_and_by_name_params() {
+        let document = try_openrpc_document().unwrap();
+        let methods = document["methods"].as_array().unwrap();
+        for (name, response, params) in [
+            (
+                "chats.getUnreadSnapshot",
+                "UnreadSnapshotResponse",
+                &[("after", false), ("limit", false)][..],
+            ),
+            (
+                "chats.getUnreadStates",
+                "UnreadStatesResponse",
+                &[("conversations", true)][..],
+            ),
+        ] {
+            let method = methods
+                .iter()
+                .find(|method| method["name"] == name)
+                .unwrap();
+            assert_eq!(method["x-execution-class"], "read");
+            assert_eq!(
+                method["result"]["schema"]["$ref"],
+                format!("#/components/schemas/{response}")
+            );
+            let descriptors = method["params"].as_array().unwrap();
+            assert_eq!(descriptors.len(), params.len());
+            for &(name, required) in params {
+                let descriptor = descriptors
+                    .iter()
+                    .find(|param| param["name"] == name)
+                    .unwrap();
+                assert_eq!(descriptor["required"], required);
+            }
+        }
+
+        let properties = &document["components"]["schemas"]["UnreadState"]["properties"];
+        assert_eq!(properties["chatId"]["x-snowflake-id"], true);
+        assert_eq!(
+            properties["lastReadMessageId"]["type"],
+            json!(["string", "null"])
+        );
+        assert_eq!(properties["unreadMessageCount"]["type"], "integer");
+    }
+
+    #[test]
     fn events_publish_flat_payload_descriptors_and_session_lifecycle() {
         let document = try_openrpc_document().unwrap();
         let events = document["x-events"].as_array().unwrap();

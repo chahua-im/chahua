@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use super::snapshot::{counts_for_badge, load_main_badge_attention};
 use chrono::{DateTime, Utc};
 use diesel::connection::{AnsiTransactionManager, TransactionManager};
 use diesel::prelude::*;
@@ -283,7 +284,7 @@ impl UnreadService {
         self.count_membership_unread_summary(conn, &memberships)
     }
 
-    /// Preference-selected Main badge for APNs; excludes archived/muted chats and all replies.
+    /// Preference-selected Main badge for APNs; excludes archived chats and thread activity.
     pub fn count_users_app_badges(
         &self,
         conn: &mut PgConnection,
@@ -718,16 +719,12 @@ impl UnreadService {
             totals.entry(*uid).or_insert(0);
         }
 
-        let counting_memberships = memberships
-            .iter()
-            .filter(|membership| totals.contains_key(&membership.uid))
-            .filter(|membership| !membership.archived)
-            .filter(|membership| !membership.is_muted)
-            .collect::<Vec<_>>();
+        let counting_memberships = memberships.iter().filter(|membership| !membership.archived);
         let counts = self.count_chat_unread_cursors(
             conn,
             counting_memberships
-                .iter()
+                .clone()
+                .filter(|membership| !membership.is_muted)
                 .map(|membership| ChatUnreadCursor {
                     hide_membership_messages: membership.hide_membership_messages,
                     chat_id: membership.chat_id,
@@ -735,20 +732,35 @@ impl UnreadService {
                 }),
         )?;
 
+        let mut attention_uids = Vec::new();
+        let mut attention_chats = Vec::new();
         for membership in counting_memberships {
-            let count = counts
-                .get(&ChatUnreadCursor {
-                    hide_membership_messages: membership.hide_membership_messages,
-                    chat_id: membership.chat_id,
-                    last_read_message_id: unread_cursor(membership.last_read_message_id),
-                })
-                .copied()
-                .unwrap_or(0);
+            let count = if membership.is_muted {
+                0
+            } else {
+                counts
+                    .get(&ChatUnreadCursor {
+                        hide_membership_messages: membership.hide_membership_messages,
+                        chat_id: membership.chat_id,
+                        last_read_message_id: unread_cursor(membership.last_read_message_id),
+                    })
+                    .copied()
+                    .unwrap_or(0)
+            };
             let current = totals.entry(membership.uid).or_insert(0);
             if membership.show_unread_message_count {
                 *current = capped_add(*current, count);
-            } else if count > 0 {
+            } else if counts_for_badge(membership.archived, membership.is_muted, count, false) {
                 *current += 1;
+            } else {
+                attention_uids.push(membership.uid);
+                attention_chats.push(membership.chat_id);
+            }
+        }
+
+        if !attention_uids.is_empty() {
+            for uid in load_main_badge_attention(conn, attention_uids, attention_chats)? {
+                *totals.entry(uid).or_insert(0) += 1;
             }
         }
 

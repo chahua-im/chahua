@@ -2,11 +2,35 @@ use crate::dto::chats::{
     ListChatsResponse, SearchChatsQuery, SearchChatsResponse, UnreadCountResponse,
     UnreadMentionIdsResponse, UnreadReactionIdsResponse, UnreadReactionsAckResponse,
 };
-use crate::dto::conversations::ReadStateResponse;
+use crate::dto::conversations::{
+    ReadStateResponse, UnreadSnapshotRequest, UnreadSnapshotResponse, UnreadStatesRequest,
+    UnreadStatesResponse,
+};
 use crate::dto::read_receipts::ReadReceiptResponse;
 use crate::dto::rpc::chats::*;
 use crate::errors::AppError;
 use crate::rpc::{RpcCallContext, RpcServices};
+use crate::services::unread::retrieval;
+
+pub(super) async fn get_unread_snapshot(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    request: UnreadSnapshotRequest,
+) -> Result<UnreadSnapshotResponse, AppError> {
+    let uid = context.uid()?;
+    let mut conn = services.db.get()?;
+    retrieval::snapshot(&mut conn, uid, request)
+}
+
+pub(super) async fn get_unread_states(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    request: UnreadStatesRequest,
+) -> Result<UnreadStatesResponse, AppError> {
+    let uid = context.uid()?;
+    let mut conn = services.db.get()?;
+    retrieval::states(&mut conn, uid, request)
+}
 
 pub async fn list(
     context: &RpcCallContext,
