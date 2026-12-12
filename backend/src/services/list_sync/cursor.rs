@@ -26,10 +26,23 @@ pub(super) struct Key {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Revisions {
+    pub shared: i64,
+    pub personal: i64,
+}
+
+impl Revisions {
+    fn contains(self, at: Self) -> bool {
+        at.shared <= self.shared && at.personal <= self.personal
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Mode {
     Baseline { last: Option<Key> },
-    Delta,
+    Delta { upper: Option<Revisions> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +50,7 @@ pub(super) enum Mode {
 pub(super) struct Position {
     pub e: Uuid,
     pub u: i32,
-    pub s: i64,
+    pub at: Revisions,
     pub mode: Mode,
 }
 
@@ -45,14 +58,15 @@ pub(super) fn validate(
     key: &CursorKey,
     now: Position,
     retained_after: i64,
-    account_seq: i64,
+    reset_after: i64,
     token: Option<&str>,
 ) -> Result<Position, ResetReason> {
     let from: Position = key
         .decode(token.ok_or(ResetReason::NoBaseline)?)
         .ok_or(ResetReason::InvalidCursor)?;
     if from.u != now.u
-        || from.s < 0
+        || from.at.shared < 0
+        || from.at.personal < 0
         || matches!(from.mode,
         Mode::Baseline { last: Some(last) } if last.chat_id <= 0 || last.thread_root_id < 0)
     {
@@ -63,13 +77,16 @@ pub(super) fn validate(
     if from.e != now.e {
         return Err(ResetReason::EpochChanged);
     }
-    if from.s > now.s {
+    if !now.at.contains(from.at)
+        || matches!(from.mode, Mode::Delta { upper: Some(upper) }
+            if !upper.contains(from.at) || !now.at.contains(upper))
+    {
         return Err(ResetReason::InvalidCursor);
     }
-    if from.s < retained_after {
+    if from.at.personal < retained_after {
         return Err(ResetReason::Expired);
     }
-    if from.s < account_seq {
+    if from.at.personal < reset_after {
         return Err(ResetReason::AccountChanged);
     }
     Ok(from)

@@ -1,5 +1,56 @@
 use diesel::{connection::SimpleConnection, Connection, PgConnection};
 
+use super::sync_test_support::SyncFixture;
+
+#[test]
+fn list_sync_finalization_coalesces_personal_writes_and_respects_receipt_privacy() {
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let mut conn = fixture.connect();
+    conn.batch_execute(
+        "BEGIN;
+         INSERT INTO groups(id,name,kind,dm_uid1,dm_uid2) VALUES (10,'dm','dm',1,2);
+         INSERT INTO groups(id,name) VALUES (20,'group');
+         INSERT INTO group_membership(chat_id,uid) VALUES (10,1),(10,2),(20,1);
+         INSERT INTO friendships(uid1,uid2,initiated_by) VALUES (1,2,1);
+         COMMIT;
+         BEGIN;
+         UPDATE group_membership SET last_read_message_id=101 WHERE uid=1;
+         UPDATE group_membership SET last_read_receipt_message_id=101 WHERE uid=1 AND chat_id=10;
+         DO $$ BEGIN
+             IF (SELECT array_agg(account_uid ORDER BY account_uid)
+                 FROM finalize_sync_pending() WHERE personal_revision=2)
+                 IS DISTINCT FROM ARRAY[1,2]
+             THEN RAISE EXCEPTION 'missing exact personal revisions'; END IF;
+             IF EXISTS (SELECT FROM finalize_sync_pending())
+             THEN RAISE EXCEPTION 'explicit finalization allocated twice'; END IF;
+         END $$;
+         COMMIT;
+         DO $$ BEGIN
+             IF (SELECT head FROM list_sync_meta) <> 1 OR
+                (SELECT count(*) FROM list_sync_personal WHERE seq=2 AND full_seq=1) <> 3 OR
+                EXISTS (SELECT FROM list_sync_account WHERE head<>2)
+             THEN RAISE EXCEPTION 'cursor writes advanced shared, full, or duplicate revisions'; END IF;
+         END $$;
+         BEGIN;
+         UPDATE friendships SET uid2_shares_read_receipts=false;
+         UPDATE group_membership SET archived=true WHERE uid=1 AND chat_id=10;
+         UPDATE group_membership SET last_read_receipt_message_id=102 WHERE uid=1 AND chat_id=10;
+         COMMIT;
+         BEGIN;
+         UPDATE group_membership SET last_reactions_read_at='2026-01-01' WHERE uid=1 AND chat_id=10;
+         COMMIT;
+         DO $$ BEGIN
+             IF NOT EXISTS (SELECT FROM list_sync_personal
+                            WHERE uid=1 AND chat_id=10 AND seq=4 AND full_seq=3)
+                OR (SELECT head FROM list_sync_account WHERE uid=2) <> 2
+             THEN RAISE EXCEPTION 'lost full change or notified a hidden receipt'; END IF;
+         END $$;",
+    )
+    .unwrap();
+}
+
 #[test]
 fn list_sync_capture_tracks_final_state_and_old_root_eligibility() {
     let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
@@ -28,7 +79,7 @@ fn list_sync_capture_tracks_final_state_and_old_root_eligibility() {
          DO $$ BEGIN
              IF NOT EXISTS (SELECT 1 FROM list_sync_shared s JOIN list_sync_meta m ON m.singleton
                             WHERE s.chat_id=9876861000 AND s.thread_root_id=9876861001 AND s.seq=m.head)
-                OR NOT EXISTS (SELECT 1 FROM list_sync_personal p JOIN list_sync_meta m ON m.singleton
+                OR NOT EXISTS (SELECT 1 FROM list_sync_personal p JOIN list_sync_account m USING(uid)
                             WHERE p.uid=4305 AND p.chat_id=9876861000 AND p.thread_root_id=9876861001 AND NOT p.removed AND p.seq=m.head)
              THEN RAISE EXCEPTION 'old root or rejoined thread was not stamped'; END IF;
          END $$;
@@ -79,8 +130,8 @@ fn list_sync_capture_tracks_projection_dependencies_and_effective_defaults() {
          UPDATE thread_user_states SET last_read_receipt_message_id=9876862001
              WHERE chat_id=9876862000 AND thread_root_id=9876862001 AND uid=2147000001;
          DO $$ BEGIN
-             IF NOT EXISTS (SELECT 1 FROM list_sync_pending WHERE txid=txid_current() AND uid IS NULL AND chat_id=9876862000 AND thread_root_id=9876862001)
-             THEN RAISE EXCEPTION 'thread receipt did not stamp shared root'; END IF;
+             IF EXISTS (SELECT 1 FROM list_sync_pending WHERE txid=txid_current() AND uid IS NULL AND chat_id=9876862000)
+             THEN RAISE EXCEPTION 'thread receipt invalidated shared state'; END IF;
          END $$;
          SET CONSTRAINTS message_sync_flush, list_sync_flush IMMEDIATE;
          SET CONSTRAINTS message_sync_flush, list_sync_flush DEFERRED;

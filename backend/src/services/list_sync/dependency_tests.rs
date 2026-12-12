@@ -107,6 +107,7 @@ async fn list_sync_dependency_dm_receipts_and_privacy_reproject_both_participant
     conn.batch_execute("BEGIN;
         INSERT INTO groups(id,name,kind,dm_uid1,dm_uid2) VALUES (10,'dm','dm',4305,4306);
         INSERT INTO group_membership(chat_id,uid) VALUES (10,4305),(10,4306);
+        INSERT INTO friendships(uid1,uid2,initiated_by) VALUES (4305,4306,4305);
         INSERT INTO messages(id,chat_id,sender_uid,message_type,message,client_generated_id,created_at,has_thread)
         VALUES (101,10,4305,'text','root','dm-root',now(),true), (102,10,4305,'text','tail','dm-tail',now(),false);
         UPDATE groups SET last_message_id=102 WHERE id=10;
@@ -120,40 +121,53 @@ async fn list_sync_dependency_dm_receipts_and_privacy_reproject_both_participant
         legacy_for(&deps, &mut conn, UID, &[10], &[(101, false)]).await
     );
     assert_eq!(mb, legacy_for(&deps, &mut conn, 4306, &[10], &[]).await);
-    // The second participant is deliberately not subscribed; its receipt still affects the first.
-    for sql in [
-        "INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,last_read_receipt_message_id) VALUES (10,101,4306,false,101)",
-        "UPDATE thread_user_states SET last_read_receipt_message_id=NULL WHERE chat_id=10 AND thread_root_id=101 AND uid=4306",
-        "UPDATE thread_user_states SET last_read_receipt_message_id=101 WHERE chat_id=10 AND thread_root_id=101 AND uid=4306",
-        "DELETE FROM thread_user_states WHERE chat_id=10 AND thread_root_id=101 AND uid=4306",
+    // The second participant is not subscribed, but can still share its receipt.
+    for (sql, expected) in [
+        ("INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,last_read_receipt_message_id) VALUES (10,101,4306,false,101)", Some("101")),
+        ("UPDATE thread_user_states SET last_read_receipt_message_id=NULL WHERE chat_id=10 AND thread_root_id=101 AND uid=4306", None),
+        ("UPDATE thread_user_states SET last_read_receipt_message_id=101 WHERE chat_id=10 AND thread_root_id=101 AND uid=4306", Some("101")),
+        ("DELETE FROM thread_user_states WHERE chat_id=10 AND thread_root_id=101 AND uid=4306", None),
+        ("INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,last_read_receipt_message_id) VALUES (10,101,4306,false,101)", Some("101")),
     ] {
         conn.batch_execute(sql).unwrap();
-        let page = delta(&deps, &mut conn, UID, &mut a, &mut ma, &[10], &[(101,false)]).await;
+        let page = delta(&deps, &mut conn, UID, &mut a, &mut ma, &[10], &[(101, false)]).await;
         assert_eq!(array(&page, "threads").len(), 1, "{sql}");
+        assert_eq!(page["threads"][0]["peerLastReadMessageId"], json!(expected), "{sql}");
         delta(&deps, &mut conn, 4306, &mut b, &mut mb, &[10], &[]).await;
     }
-    for sql in [
-        "UPDATE group_membership SET last_read_receipt_message_id=101 WHERE chat_id=10 AND uid=4306",
-        "UPDATE group_membership SET last_read_receipt_message_id=102 WHERE chat_id=10 AND uid=4306",
-        "UPDATE group_membership SET last_read_receipt_message_id=NULL WHERE chat_id=10 AND uid=4306",
-        "INSERT INTO friendships(uid1,uid2,initiated_by) VALUES (4305,4306,4305)",
-        "UPDATE friendships SET uid1_shares_read_receipts=false,uid2_shares_read_receipts=false WHERE uid1=4305 AND uid2=4306",
-        "UPDATE friendships SET uid1_shares_read_receipts=true,uid2_shares_read_receipts=true WHERE uid1=4305 AND uid2=4306",
-        "DELETE FROM friendships WHERE uid1=4305 AND uid2=4306",
-        "INSERT INTO blocks(blocker_uid,blocked_uid) VALUES (4305,4306)",
-        "DELETE FROM blocks WHERE blocker_uid=4305 AND blocked_uid=4306",
-        "INSERT INTO user_extra(uid,first_seen_at,last_seen_at) VALUES (4306,now(),now())",
-        "UPDATE user_extra SET read_receipt_visibility='nobody' WHERE uid=4306",
-        "DELETE FROM user_extra WHERE uid=4306",
+    for (sql, expected) in [
+        ("UPDATE group_membership SET last_read_receipt_message_id=101 WHERE chat_id=10 AND uid=4306", Some("101")),
+        ("UPDATE group_membership SET last_read_receipt_message_id=NULL WHERE chat_id=10 AND uid=4306", None),
+        ("UPDATE group_membership SET last_read_receipt_message_id=102 WHERE chat_id=10 AND uid=4306", Some("102")),
     ] {
         conn.batch_execute(sql).unwrap();
-        let pa = delta(&deps, &mut conn, UID, &mut a, &mut ma, &[10], &[(101,false)]).await;
-        let pb = delta(&deps, &mut conn, 4306, &mut b, &mut mb, &[10], &[]).await;
-        if sql.contains("friendships") || sql.contains("blocks") || sql.contains("read_receipt_visibility") || sql.starts_with("DELETE FROM user_extra") {
-            assert_eq!(array(&pa, "chats").len(), 1, "{sql}");
-            assert_eq!(array(&pa, "threads").len(), 1, "{sql}");
-            assert_eq!(array(&pb, "chats").len(), 1, "{sql}");
+        let page = delta(&deps, &mut conn, UID, &mut a, &mut ma, &[10], &[(101, false)]).await;
+        assert_eq!(array(&page, "chats").len(), 1, "{sql}");
+        assert_eq!(page["chats"][0]["peerLastReadMessageId"], json!(expected), "{sql}");
+        delta(&deps, &mut conn, 4306, &mut b, &mut mb, &[10], &[]).await;
+    }
+    let chat = ("10".to_owned(), "0".to_owned());
+    let thread = ("10".to_owned(), "101".to_owned());
+    for (sql, expected_chat, expected_thread) in [
+        ("UPDATE friendships SET uid1_shares_read_receipts=false,uid2_shares_read_receipts=false WHERE uid1=4305 AND uid2=4306", None, None),
+        ("UPDATE friendships SET uid1_shares_read_receipts=true,uid2_shares_read_receipts=true WHERE uid1=4305 AND uid2=4306", Some("102"), Some("101")),
+        ("DELETE FROM friendships WHERE uid1=4305 AND uid2=4306", None, None),
+        ("UPDATE group_membership SET last_read_receipt_message_id=101 WHERE chat_id=10 AND uid=4306", None, None),
+        ("INSERT INTO friendships(uid1,uid2,initiated_by) VALUES (4305,4306,4305)", Some("101"), Some("101")),
+        ("INSERT INTO blocks(blocker_uid,blocked_uid) VALUES (4305,4306)", None, None),
+        ("DELETE FROM blocks WHERE blocker_uid=4305 AND blocked_uid=4306", Some("101"), Some("101")),
+        ("INSERT INTO user_extra(uid,first_seen_at,last_seen_at) VALUES (4306,now(),now())", Some("101"), Some("101")),
+        ("UPDATE user_extra SET read_receipt_visibility='nobody' WHERE uid=4306", None, None),
+        ("DELETE FROM user_extra WHERE uid=4306", Some("101"), Some("101")),
+    ] {
+        conn.batch_execute(sql).unwrap();
+        let page = delta(&deps, &mut conn, UID, &mut a, &mut ma, &[10], &[(101, false)]).await;
+        if sql.starts_with("UPDATE group_membership") {
+            assert!(array(&page, "chats").is_empty(), "{sql}");
         }
+        assert_eq!(ma[&chat]["peerLastReadMessageId"], json!(expected_chat), "{sql}");
+        assert_eq!(ma[&thread]["peerLastReadMessageId"], json!(expected_thread), "{sql}");
+        delta(&deps, &mut conn, 4306, &mut b, &mut mb, &[10], &[]).await;
     }
 }
 

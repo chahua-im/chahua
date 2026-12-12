@@ -150,8 +150,10 @@ all events for the call have been enqueued.
 Authenticated native clients use `GET /chats/difference?cursor=…` for one
 account-level checkpoint over active and archived chats and subscribed threads.
 The existing chat/thread lists, JSON-RPC calls, PWA behavior, and per-chat message
-checkpoints are unchanged. Deploy the list-sync migration before clients use
-the route.
+checkpoints are unchanged. The revision split is a forward-only cutover:
+stop old backend writers and readers before migrating, then start the matching
+backend. Existing list cursors require a new baseline; per-chat message
+checkpoints remain valid.
 
 Every response contains `cursor`, `complete`, `reset`, `chatSettings`,
 `notificationSettings`, `chats`, `threads`, `latestMessages`, and `removed`.
@@ -164,17 +166,21 @@ With no cursor, the server returns `reset: "noBaseline"`, empty arrays, and a
 baseline start token. **Follow that token**, rather than making another
 cursorless request. Baseline pages traverse immutable `(chatId, threadRootId)`
 keys, with root `0` for the main chat, regardless of archive state. Each page
-contains at most 100 keys. The original starting head remains in every baseline
-token. The last baseline page still has `complete: false`: follow its delta
+contains at most 100 keys. Each baseline token retains the starting revisions
+for shared changes and this account's personal changes. The last baseline page
+still has `complete: false`: follow its delta
 token to repair changes made during enumeration. Only `complete: true` proves
 that enumeration and catch-up have finished.
 
-Delta pages coalesce changed keys and preserve whole commit positions. They
-normally contain at most 100 keys. A first position with 101–1,000 keys is
-returned intact; a first position above 1,000 keys returns `tooLarge` before
-projection. A large backlog spread across small positions does not itself
-require a reset. SQL key discovery transfers at most 1,001 candidates; this
-does not bound every database index probe. An unchanged account can still
+Delta pages process shared changes first, then this account's personal changes.
+The two counters advance independently. Pages coalesce changed keys and
+preserve whole positions within each counter. Each pass pins both upper
+bounds so it can finish even during continuous activity. A completed cursor
+covers that pass, not changes made after it started. Request the next pass
+for those changes. Pages normally contain at most 100 keys. A first position
+with 101–1,000 keys is returned intact; a first position above 1,000 keys
+returns `tooLarge` before projection. A large backlog spread across small
+positions does not itself require a reset. An unchanged account can still
 require probes when another account advances the shared head.
 
 Each response uses one read-only, repeatable-read PostgreSQL snapshot. No
@@ -204,8 +210,8 @@ the client requests a manual baseline.
 Personal removal stamps are retained for 30 days by default. Set
 `[list_sync].retention_days` or override it with `LIST_SYNC_RETENTION_DAYS`
 (integer 1–365). The hourly worker prunes expired removals and atomically raises
-a global retention floor. A removal pruned for another account can therefore
-require an old client to rebuild. Live stamps and account invalidations remain;
+the affected account's retention floor. Pruning another account's removals
+does not expire this account's cursor. Live stamps and account invalidations remain;
 shared stamps are removed by chat ID at group deletion. Historical thread
 stamps in existing chats remain available to report disappearance. Cursor age
 alone does not cause expiry; a token at the retention floor is still valid.

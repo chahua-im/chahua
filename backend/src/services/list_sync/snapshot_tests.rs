@@ -59,10 +59,18 @@ async fn list_sync_snapshot_keeps_removal_when_pruning_commits_after_floor_read(
          UPDATE list_sync_personal SET recorded_at=now()-interval '31 days' WHERE uid=4305;",
     )
     .unwrap();
-    let job = after_read(&mut conn, fixture.connect(), "list_sync_meta", |writer| {
-        super::super::prune::prune_before(writer, chrono::Utc::now() - chrono::TimeDelta::days(30))
+    let job = after_read(
+        &mut conn,
+        fixture.connect(),
+        "list_sync_account",
+        |writer| {
+            super::super::prune::prune_before(
+                writer,
+                chrono::Utc::now() - chrono::TimeDelta::days(30),
+            )
             .unwrap();
-    });
+        },
+    );
     let page = deps.page(&mut conn, UID, Some(&token), 100);
     job.join().unwrap();
     assert!(page["reset"].is_null());
@@ -107,25 +115,33 @@ async fn list_sync_snapshot_excludes_writer_commit_between_discovery_and_hydrati
     );
     conn.batch_execute("UPDATE messages SET message='at snapshot' WHERE id=101")
         .unwrap();
-    let job = after_read(
-        &mut conn,
-        fixture.connect(),
-        "list_sync_personal",
-        |writer| {
-            writer
-                .batch_execute("UPDATE messages SET message='later commit' WHERE id=101")
-                .unwrap();
-        },
-    );
+    let job = after_read(&mut conn, fixture.connect(), "list_sync_shared", |writer| {
+        writer
+            .batch_execute("UPDATE messages SET message='later commit' WHERE id=101")
+            .unwrap();
+    });
     let page = deps.page(&mut conn, UID, Some(&token), 100);
     job.join().unwrap();
     assert_eq!(page["chats"][0]["lastMessage"]["message"], "at snapshot");
     assert_eq!(page["latestMessages"][0]["message"], "at snapshot");
-    assert_eq!(position(&deps, &page).s, 2);
+    let before: Position = deps.key.decode(&token).unwrap();
+    assert_eq!(
+        position(&deps, &page).at,
+        Revisions {
+            shared: before.at.shared + 1,
+            personal: before.at.personal,
+        }
+    );
     let later = deps.page(&mut conn, UID, Some(cursor(&page)), 100);
     assert_eq!(later["chats"][0]["lastMessage"]["message"], "later commit");
     assert_eq!(later["latestMessages"][0]["message"], "later commit");
-    assert_eq!(position(&deps, &later).s, 3);
+    assert_eq!(
+        position(&deps, &later).at,
+        Revisions {
+            shared: before.at.shared + 2,
+            personal: before.at.personal,
+        }
+    );
     let current = deps.page(&mut conn, UID, Some(cursor(&later)), 100);
     assert_eq!(current["chats"], json!([]));
     assert_eq!(current["complete"], true);

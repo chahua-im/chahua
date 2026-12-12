@@ -30,7 +30,7 @@ use crate::{
     },
 };
 
-use super::cursor::{self, Key, Mode, Position};
+use super::cursor::{self, Key, Mode, Position, Revisions};
 
 const PAGE_SIZE: usize = 100;
 const MAX_POSITION_KEYS: usize = 1000;
@@ -65,12 +65,8 @@ const BASELINE_KEYS_SQL: &str = "SELECT chat_id, thread_root_id FROM (
 // one primary-key row. The lateral bounds prevent a global shared-table scan
 // when PostgreSQL estimates that an almost-empty position range is selective.
 // The result cap still does not bound every account index entry inspected.
-const DELTA_KEYS_SQL: &str = "SELECT chat_id, thread_root_id, max(position) AS position FROM (
-    SELECT p.chat_id, p.thread_root_id, p.seq AS position
-    FROM list_sync_personal p
-    WHERE p.uid = $1 AND p.seq > $2 AND p.seq <= $3
-    UNION ALL
-    SELECT s.chat_id, s.thread_root_id, s.seq
+const SHARED_KEYS_SQL: &str = "SELECT chat_id, thread_root_id, max(position) AS position FROM (
+    SELECT s.chat_id, s.thread_root_id, s.seq AS position
     FROM group_membership gm
     JOIN LATERAL (
         SELECT s.chat_id, s.thread_root_id, s.seq FROM list_sync_shared s
@@ -99,7 +95,12 @@ const DELTA_KEYS_SQL: &str = "SELECT chat_id, thread_root_id, max(position) AS p
     ) s ON true
     WHERE ts.uid = $1 AND ts.subscribed
 ) changed GROUP BY chat_id, thread_root_id
-ORDER BY position, chat_id, thread_root_id LIMIT 1001";
+ORDER BY position, chat_id, thread_root_id LIMIT $4";
+
+// The legacy projection includes receipt-only updates as well as full changes.
+const PERSONAL_KEYS_SQL: &str = "SELECT chat_id, thread_root_id, seq AS position
+FROM list_sync_personal WHERE uid = $1 AND seq > $2 AND seq <= $3
+ORDER BY seq, chat_id, thread_root_id LIMIT $4";
 
 #[derive(QueryableByName)]
 struct Candidate {
@@ -158,25 +159,25 @@ impl Reader<'_> {
         let phase = self.stages.start("settings");
         let settings = load_chat_settings(conn, uid)?;
         let defaults = load_notification_defaults(conn, uid)?;
-        let (epoch, head, retained_after): (Uuid, i64, i64) = meta::table
+        let (epoch, shared): (Uuid, i64) = meta::table
             .filter(meta::singleton.eq(true))
-            .select((meta::epoch, meta::head, meta::retained_after))
+            .select((meta::epoch, meta::head))
             .first(conn)?;
-        let account_seq = account::table
+        let (personal, reset_after, retained_after) = account::table
             .find(uid)
-            .select(account::seq)
-            .first::<i64>(conn)
+            .select((account::head, account::reset_after, account::retained_after))
+            .first::<(i64, i64, i64)>(conn)
             .optional()?
-            .unwrap_or(0);
+            .unwrap_or_default();
         drop(phase);
         let current = Position {
             e: epoch,
             u: uid,
-            s: head,
-            mode: Mode::Delta,
+            at: Revisions { shared, personal },
+            mode: Mode::Delta { upper: None },
         };
         let mut response = Self::empty(settings, defaults);
-        let from = match cursor::validate(self.key, current, retained_after, account_seq, token) {
+        let from = match cursor::validate(self.key, current, retained_after, reset_after, token) {
             Ok(from) => from,
             Err(reason) => return Ok(self.reset(current, settings, defaults, reason)),
         };
@@ -200,43 +201,49 @@ impl Reader<'_> {
                         last: keys.last().copied(),
                     }
                 } else {
-                    Mode::Delta
+                    Mode::Delta { upper: None }
                 };
                 response.cursor = self.key.encode(&Position { mode: next, ..from });
                 // Finishing enumeration is not catch-up. Always replay from its
-                // original head, including an empty final baseline page.
+                // original heads, including an empty final baseline page.
                 response.complete = false;
                 keys
             }
-            Mode::Delta => {
-                if from.s == head {
-                    response.cursor = self.key.encode(&current);
-                    return Ok(response);
+            Mode::Delta { upper } => {
+                // A busy shared stream must not starve personal replay. Retain
+                // this snapshot's two bounds until both tracks have drained.
+                let upper = upper.unwrap_or(current.at);
+                let mut next = from;
+                let mut keys = Vec::new();
+                for (sql, after, through) in [
+                    (SHARED_KEYS_SQL, &mut next.at.shared, upper.shared),
+                    (PERSONAL_KEYS_SQL, &mut next.at.personal, upper.personal),
+                ] {
+                    if *after == through {
+                        continue;
+                    }
+                    let candidates = diesel::sql_query(sql)
+                        .bind::<Integer, _>(uid)
+                        .bind::<BigInt, _>(*after)
+                        .bind::<BigInt, _>(through)
+                        .bind::<BigInt, _>((MAX_POSITION_KEYS + 1) as i64)
+                        .load::<Candidate>(conn)?;
+                    if let Err(reason) = append_domain(&mut keys, candidates, after, through, limit)
+                    {
+                        return Ok(self.reset(current, settings, defaults, reason));
+                    }
+                    if *after < through || keys.len() >= limit {
+                        break;
+                    }
                 }
-                let mut candidates = diesel::sql_query(DELTA_KEYS_SQL)
-                    .bind::<Integer, _>(uid)
-                    .bind::<BigInt, _>(from.s)
-                    .bind::<BigInt, _>(head)
-                    .load::<Candidate>(conn)?;
-                let count = match position_prefix(&candidates, limit) {
-                    Ok(count) => count,
-                    Err(reason) => return Ok(self.reset(current, settings, defaults, reason)),
+                next.mode = Mode::Delta {
+                    upper: (next.at != upper).then_some(upper),
                 };
-                response.complete = count == candidates.len();
-                let through = if response.complete {
-                    head
-                } else {
-                    candidates[count - 1].position
-                };
-                response.cursor = self.key.encode(&Position {
-                    s: through,
-                    ..current
-                });
-                candidates.truncate(count);
-                candidates
-                    .into_iter()
-                    .map(|candidate| candidate.key)
-                    .collect()
+                // Stamps moved beyond the run's bounds remain eligible in the
+                // next run, even when this run reports completion.
+                response.complete = next.at == upper;
+                response.cursor = self.key.encode(&next);
+                keys
             }
         };
         drop(phase);
@@ -362,23 +369,49 @@ impl Reader<'_> {
     }
 }
 
-fn position_prefix(candidates: &[Candidate], limit: usize) -> Result<usize, ResetReason> {
-    let mut end = 0;
-    while end < candidates.len() {
-        let start = end;
-        let position = candidates[start].position;
-        while end < candidates.len() && candidates[end].position == position {
-            end += 1;
-        }
-        if start == 0 && end > MAX_POSITION_KEYS {
+fn append_domain(
+    keys: &mut Vec<Key>,
+    candidates: Vec<Candidate>,
+    after: &mut i64,
+    through: i64,
+    limit: usize,
+) -> Result<(), ResetReason> {
+    let seen = (!keys.is_empty() && !candidates.is_empty())
+        .then(|| keys.iter().copied().collect::<HashSet<_>>());
+    let is_new = |candidate: &Candidate| {
+        !seen
+            .as_ref()
+            .is_some_and(|seen| seen.contains(&candidate.key))
+    };
+    let mut count = 0;
+    let mut len = keys.len();
+    for group in candidates.chunk_by(|a, b| a.position == b.position) {
+        let added = seen.as_ref().map_or(group.len(), |_| {
+            group.iter().filter(|row| is_new(row)).count()
+        });
+        if len == 0 && group.len() > MAX_POSITION_KEYS {
             return Err(ResetReason::TooLarge);
         }
-        if start > 0 && end > limit {
-            return Ok(start);
+        if len > 0 && len + added > limit {
+            break;
         }
-        if end >= limit {
-            return Ok(end);
+        count += group.len();
+        len += added;
+        if len >= limit {
+            break;
         }
     }
-    Ok(end)
+    if count == candidates.len() {
+        *after = through;
+    } else if count > 0 {
+        *after = candidates[count - 1].position;
+    }
+    keys.extend(
+        candidates
+            .into_iter()
+            .take(count)
+            .filter(is_new)
+            .map(|candidate| candidate.key),
+    );
+    Ok(())
 }

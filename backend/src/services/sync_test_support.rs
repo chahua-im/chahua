@@ -68,6 +68,10 @@ impl SyncFixture {
             "../../migrations/2026-11-29-052717-0000_create_message_attachments/up.sql"
         ))
         .unwrap();
+        conn.batch_execute(include_str!(
+            "../../migrations/2026-12-12-172431-0000_split_list_sync_revisions/up.sql"
+        ))
+        .unwrap();
         Some(fixture)
     }
 
@@ -94,28 +98,86 @@ impl Drop for SyncFixture {
     }
 }
 
-#[test]
-fn list_sync_private_writers_serialize_at_commit_and_rollback_does_not_advance() {
-    use diesel::sql_types::{BigInt, Bool, Integer};
-    use std::{
-        sync::mpsc,
-        time::{Duration, Instant},
-    };
+fn wait_for_blocked_writer(conn: &mut PgConnection, pid: i32) {
+    use diesel::sql_types::{Bool, Integer};
+    use std::time::{Duration, Instant};
 
-    #[derive(QueryableByName)]
-    struct Head {
-        #[diesel(sql_type = BigInt)]
-        value: i64,
-    }
     #[derive(QueryableByName)]
     struct Blocked {
         #[diesel(sql_type = Bool)]
         value: bool,
     }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let blocked =
+            diesel::sql_query("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS value")
+                .bind::<Integer, _>(pid)
+                .get_result::<Blocked>(conn)
+                .unwrap()
+                .value;
+        if blocked {
+            return;
+        }
+        assert!(Instant::now() < deadline, "writer did not wait for commit");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn backend_pid(conn: &mut PgConnection) -> i32 {
+    diesel::select(diesel::dsl::sql::<diesel::sql_types::Integer>(
+        "pg_backend_pid()",
+    ))
+    .get_result(conn)
+    .unwrap()
+}
+
+#[test]
+fn list_sync_receipt_waits_for_pending_visibility_grant_and_notifies_peer() {
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let mut grant = fixture.connect();
+    grant
+        .batch_execute(
+            "BEGIN;
+         INSERT INTO groups(id,name,kind,dm_uid1,dm_uid2) VALUES (1,'dm','dm',1,2);
+         INSERT INTO group_membership(chat_id,uid) VALUES (1,1),(1,2);
+         COMMIT;
+         BEGIN;
+         INSERT INTO friendships(uid1,uid2,initiated_by) VALUES (1,2,1);
+         SELECT * FROM finalize_sync_pending();",
+        )
+        .unwrap();
+
+    let mut receipt = fixture.connect();
+    let pid = backend_pid(&mut receipt);
+    let writer = std::thread::spawn(move || {
+        receipt.batch_execute(
+            "UPDATE group_membership SET last_read_receipt_message_id=42 WHERE chat_id=1 AND uid=1;"
+        ).unwrap();
+    });
+    wait_for_blocked_writer(&mut grant, pid);
+    grant.batch_execute("COMMIT").unwrap();
+    writer.join().unwrap();
+    grant
+        .batch_execute(
+            "DO $$ BEGIN
+             IF NOT EXISTS (SELECT FROM list_sync_personal WHERE uid=2 AND chat_id=1
+                            AND seq=2 AND full_seq=1)
+             THEN RAISE EXCEPTION 'newly authorized peer missed a receipt'; END IF;
+         END $$;",
+        )
+        .unwrap();
+}
+
+#[test]
+fn list_sync_writers_lock_only_their_accounts_and_rollback_releases_the_revision() {
+    use diesel::sql_types::BigInt;
+
     #[derive(QueryableByName)]
-    struct Pid {
-        #[diesel(sql_type = Integer)]
-        value: i32,
+    struct Head {
+        #[diesel(sql_type = BigInt)]
+        value: i64,
     }
     let Some(fixture) = SyncFixture::new() else {
         return;
@@ -124,8 +186,8 @@ fn list_sync_private_writers_serialize_at_commit_and_rollback_does_not_advance()
     first
         .batch_execute(
             "BEGIN;
-         INSERT INTO groups(id,name) VALUES (1,'private');
-         INSERT INTO group_membership(chat_id,uid) VALUES (1,1),(1,2);
+         INSERT INTO groups(id,name) VALUES (1,'private'),(2,'other');
+         INSERT INTO group_membership(chat_id,uid) VALUES (1,1),(1,2),(2,1);
          COMMIT;
          BEGIN;
          UPDATE group_membership SET archived=true WHERE chat_id=1 AND uid=1;
@@ -133,54 +195,42 @@ fn list_sync_private_writers_serialize_at_commit_and_rollback_does_not_advance()
         )
         .unwrap();
     let mut second = fixture.connect();
-    let pid = diesel::sql_query("SELECT pg_backend_pid() AS value")
-        .get_result::<Pid>(&mut second)
-        .unwrap()
-        .value;
-    let (started, waiting) = mpsc::channel();
+    // User 1 holds its revision lock. User 2 must still be able to commit
+    // a change to the same chat, without waiting for that lock.
+    second
+        .batch_execute(
+            "UPDATE group_membership SET last_read_message_id=42 WHERE chat_id=1 AND uid=2;",
+        )
+        .unwrap();
+    let pid = backend_pid(&mut second);
     let writer = std::thread::spawn(move || {
         second.batch_execute(
-            "BEGIN; UPDATE group_membership SET last_read_message_id=42 WHERE chat_id=1 AND uid=2;"
+            "BEGIN; UPDATE group_membership SET last_read_message_id=42 WHERE chat_id=2 AND uid=1;"
         ).unwrap();
-        started.send(()).unwrap();
-        let began = Instant::now();
         second.batch_execute("COMMIT").unwrap();
-        began.elapsed()
     });
-    waiting.recv().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let blocked = diesel::sql_query("SELECT cardinality(pg_blocking_pids($1)) > 0 AS value")
-            .bind::<Integer, _>(pid)
-            .get_result::<Blocked>(&mut first)
-            .unwrap()
-            .value;
-        if blocked {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "second commit did not wait on the singleton"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_for_blocked_writer(&mut first, pid);
     first.batch_execute("ROLLBACK").unwrap();
-    eprintln!(
-        "list-only read cursor commit lock wait: {:?}",
-        writer.join().unwrap()
-    );
+    writer.join().unwrap();
     let head = diesel::sql_query("SELECT head AS value FROM list_sync_meta")
         .get_result::<Head>(&mut first)
         .unwrap()
         .value;
-    assert_eq!(head, 2);
-    let first_stamp = diesel::sql_query("SELECT seq AS value FROM list_sync_personal WHERE uid=1")
-        .get_result::<Head>(&mut first)
-        .unwrap()
-        .value;
+    assert_eq!(head, 1);
+    let first_stamp =
+        diesel::sql_query("SELECT seq AS value FROM list_sync_personal WHERE uid=1 AND chat_id=1")
+            .get_result::<Head>(&mut first)
+            .unwrap()
+            .value;
     let second_stamp = diesel::sql_query("SELECT seq AS value FROM list_sync_personal WHERE uid=2")
         .get_result::<Head>(&mut first)
         .unwrap()
         .value;
     assert_eq!((first_stamp, second_stamp), (1, 2));
+    let after_rollback =
+        diesel::sql_query("SELECT seq AS value FROM list_sync_personal WHERE uid=1 AND chat_id=2")
+            .get_result::<Head>(&mut first)
+            .unwrap()
+            .value;
+    assert_eq!(after_rollback, 2);
 }

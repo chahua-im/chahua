@@ -255,7 +255,9 @@ diesel::table! {
 diesel::table! {
     list_sync_account (uid) {
         uid -> Int4,
-        seq -> Int8,
+        head -> Int8,
+        reset_after -> Int8,
+        retained_after -> Int8,
     }
 }
 
@@ -264,7 +266,6 @@ diesel::table! {
         singleton -> Bool,
         epoch -> Uuid,
         head -> Int8,
-        retained_after -> Int8,
     }
 }
 
@@ -276,6 +277,7 @@ diesel::table! {
         seq -> Int8,
         removed -> Bool,
         recorded_at -> Timestamptz,
+        full_seq -> Int8,
     }
 }
 

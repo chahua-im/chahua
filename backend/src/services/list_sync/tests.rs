@@ -4,7 +4,7 @@ use diesel::{connection::SimpleConnection, PgConnection};
 use serde_json::{json, Value};
 
 use super::{
-    cursor::{Mode, Position},
+    cursor::{Mode, Position, Revisions},
     Reader,
 };
 use crate::{
@@ -225,7 +225,10 @@ async fn list_sync_baseline_keyset_retry_and_catchup_match_exact_legacy_rows() {
         INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,subscribed_at,archived)
           VALUES (5,51,4305,true,'2020-01-01',false);
         COMMIT;").unwrap();
-    let done = catch_up(&deps, &mut conn, cursor(&page).into(), 2, &mut staged);
+    let next = deps.page(&mut conn, UID, Some(cursor(&page)), 2);
+    assert_eq!(position(&deps, &next).at, position(&deps, &reset).at);
+    apply(&mut staged, &next);
+    let done = catch_up(&deps, &mut conn, cursor(&next).into(), 2, &mut staged);
     let expected = legacy_map(&deps, &mut conn, &[5, 20, 30], &[(51, false), (201, true)]).await;
     assert_eq!(staged, expected);
     let empty = deps.page(&mut conn, UID, Some(&done), 2);
@@ -248,7 +251,7 @@ async fn list_sync_empty_account_and_cursor_fences() {
     assert_eq!(reset["reset"], "noBaseline");
     let baseline = deps.page(&mut conn, UID, Some(cursor(&reset)), 2);
     assert_eq!(baseline["complete"], false);
-    assert!(matches!(position(&deps, &baseline).mode, Mode::Delta));
+    assert_eq!(position(&deps, &baseline).mode, Mode::Delta { upper: None });
     let delta = deps.page(&mut conn, UID, Some(cursor(&baseline)), 2);
     assert_eq!(delta["complete"], true);
     for bad in [
@@ -257,6 +260,10 @@ async fn list_sync_empty_account_and_cursor_fences() {
         CursorKey::new(b"list-test-secret", b"chahua.message-sync.cursor.v1")
             .encode(&position(&deps, &delta)),
         deps.key.encode(&json!({"bad":true})),
+        deps.key.encode(&json!({
+            "e": position(&deps, &delta).e, "u": UID, "s": 0,
+            "mode": {"kind": "delta"}
+        })),
     ] {
         let page = deps.page(&mut conn, UID, Some(&bad), 2);
         assert_eq!(page["reset"], "invalidCursor");
@@ -295,30 +302,88 @@ async fn list_sync_empty_account_and_cursor_fences() {
         deps.page(&mut conn, UID, Some(&deps.key.encode(&altered)), 2)["reset"],
         "epochChanged"
     );
-    altered = current;
-    altered.s += 1;
-    assert_eq!(
-        deps.page(&mut conn, UID, Some(&deps.key.encode(&altered)), 2)["reset"],
-        "invalidCursor"
-    );
-    conn.batch_execute("UPDATE list_sync_meta SET head=2, retained_after=1;")
-        .unwrap();
-    altered = current;
-    altered.s = 1;
+    for at in [
+        Revisions {
+            shared: 1,
+            personal: 0,
+        },
+        Revisions {
+            shared: 0,
+            personal: 1,
+        },
+        Revisions {
+            shared: -1,
+            personal: 0,
+        },
+        Revisions {
+            shared: 0,
+            personal: -1,
+        },
+    ] {
+        altered = Position { at, ..current };
+        assert_eq!(
+            deps.page(&mut conn, UID, Some(&deps.key.encode(&altered)), 2)["reset"],
+            "invalidCursor"
+        );
+    }
+    conn.batch_execute(
+        "UPDATE list_sync_meta SET head=9;
+         INSERT INTO list_sync_account(uid,head,retained_after) VALUES (4305,2,1);",
+    )
+    .unwrap();
+    altered = Position {
+        at: Revisions {
+            shared: 0,
+            personal: 1,
+        },
+        ..current
+    };
     assert!(deps.page(&mut conn, UID, Some(&deps.key.encode(&altered)), 2)["reset"].is_null());
-    altered.s = 0;
+    for upper in [
+        Revisions {
+            shared: 10,
+            personal: 2,
+        },
+        Revisions {
+            shared: 9,
+            personal: 3,
+        },
+        Revisions {
+            shared: 9,
+            personal: 0,
+        },
+    ] {
+        altered.mode = Mode::Delta { upper: Some(upper) };
+        assert_eq!(
+            deps.page(&mut conn, UID, Some(&deps.key.encode(&altered)), 2)["reset"],
+            "invalidCursor"
+        );
+    }
+    altered = Position {
+        at: Revisions {
+            shared: 9,
+            personal: 0,
+        },
+        ..current
+    };
     assert_eq!(
         deps.page(&mut conn, UID, Some(&deps.key.encode(&altered)), 2)["reset"],
         "expired"
     );
-    conn.batch_execute("INSERT INTO list_sync_account(uid,seq) VALUES (4305,2)")
+    conn.batch_execute("UPDATE list_sync_account SET reset_after=2 WHERE uid=4305")
         .unwrap();
-    for mode in [Mode::Delta, Mode::Baseline { last: None }] {
-        altered.s = 1;
+    for mode in [Mode::Delta { upper: None }, Mode::Baseline { last: None }] {
+        altered.at.personal = 1;
         altered.mode = mode;
         let page = deps.page(&mut conn, UID, Some(&deps.key.encode(&altered)), 2);
         assert_eq!(page["reset"], "accountChanged");
-        assert_eq!(position(&deps, &page).s, 2);
+        assert_eq!(
+            position(&deps, &page).at,
+            Revisions {
+                shared: 9,
+                personal: 2
+            }
+        );
     }
 }
 
@@ -332,9 +397,10 @@ async fn list_sync_whole_positions_bound_hydration_not_backlog() {
     let reset = deps.page(&mut conn, UID, None, 100);
     let baseline = deps.page(&mut conn, UID, Some(cursor(&reset)), 100);
     let start = cursor(&baseline).to_owned();
-    conn.batch_execute("UPDATE list_sync_meta SET head=2;
-        INSERT INTO list_sync_personal(uid,chat_id,thread_root_id,seq,removed,recorded_at)
-        SELECT 4305,id,0,CASE WHEN id<=99 THEN 1 ELSE 2 END,true,now() FROM generate_series(1,199) id;").unwrap();
+    conn.batch_execute("INSERT INTO list_sync_account(uid,head) VALUES (4305,2);
+        INSERT INTO list_sync_personal(uid,chat_id,thread_root_id,seq,full_seq,removed,recorded_at)
+        SELECT 4305,id,0,seq,seq,true,now()
+        FROM (SELECT id,CASE WHEN id<=99 THEN 1 ELSE 2 END AS seq FROM generate_series(1,199) id) stamps;").unwrap();
     let first = deps.page(&mut conn, UID, Some(&start), 100);
     assert_eq!(array(&first, "removed").len(), 99);
     assert_eq!(first["complete"], false);
@@ -344,26 +410,27 @@ async fn list_sync_whole_positions_bound_hydration_not_backlog() {
     assert_eq!(second["complete"], true);
     assert_eq!(deps.page(&mut conn, UID, Some(&start), 100), first);
     conn.batch_execute(
-        "TRUNCATE list_sync_personal; UPDATE list_sync_meta SET head=3;
-        INSERT INTO list_sync_personal(uid,chat_id,thread_root_id,seq,removed,recorded_at)
-        SELECT 4305,id,0,3,true,now() FROM generate_series(1,1000) id;",
+        "TRUNCATE list_sync_personal; UPDATE list_sync_account SET head=3 WHERE uid=4305;
+        INSERT INTO list_sync_personal(uid,chat_id,thread_root_id,seq,full_seq,removed,recorded_at)
+        SELECT 4305,id,0,3,3,true,now() FROM generate_series(1,1000) id;",
     )
     .unwrap();
     let thousand = deps.page(&mut conn, UID, Some(cursor(&second)), 100);
     assert!(thousand["reset"].is_null());
     assert_eq!(array(&thousand, "removed").len(), 1000);
-    conn.batch_execute("UPDATE list_sync_meta SET head=4;
-        UPDATE list_sync_personal SET seq=4;
-        INSERT INTO list_sync_personal(uid,chat_id,thread_root_id,seq,removed,recorded_at) VALUES (4305,1001,0,4,true,now());").unwrap();
+    conn.batch_execute("UPDATE list_sync_account SET head=4 WHERE uid=4305;
+        UPDATE list_sync_personal SET seq=4,full_seq=4;
+        INSERT INTO list_sync_personal(uid,chat_id,thread_root_id,seq,full_seq,removed,recorded_at) VALUES (4305,1001,0,4,4,true,now());").unwrap();
     let too_large = deps.page(&mut conn, UID, Some(cursor(&thousand)), 100);
     assert_eq!(too_large["reset"], "tooLarge");
     for name in ["chats", "threads", "latestMessages", "removed"] {
         assert!(array(&too_large, name).is_empty());
     }
     conn.batch_execute(
-        "TRUNCATE list_sync_personal; UPDATE list_sync_meta SET head=24;
-        INSERT INTO list_sync_personal(uid,chat_id,thread_root_id,seq,removed,recorded_at)
-        SELECT 4305,id,0,5+(id-1)/100,true,now() FROM generate_series(1,2000) id;",
+        "TRUNCATE list_sync_personal; UPDATE list_sync_account SET head=24 WHERE uid=4305;
+        INSERT INTO list_sync_personal(uid,chat_id,thread_root_id,seq,full_seq,removed,recorded_at)
+        SELECT 4305,id,0,seq,seq,true,now()
+        FROM (SELECT id,5+(id-1)/100 AS seq FROM generate_series(1,2000) id) stamps;",
     )
     .unwrap();
     let mut token = cursor(&thousand).to_owned();
@@ -380,6 +447,77 @@ async fn list_sync_whole_positions_bound_hydration_not_backlog() {
         assert!(count <= 2000);
     }
     assert_eq!(count, 2000);
+}
+
+#[tokio::test]
+async fn list_sync_bounded_shared_replay_does_not_starve_personal_or_skip_newer_stamps() {
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let mut conn = fixture.connect();
+    let deps = Dependencies::new();
+    conn.batch_execute(
+        "BEGIN; INSERT INTO groups(id,name) VALUES (10,'one'),(20,'two'),(30,'three'),(40,'four');
+         INSERT INTO group_membership(chat_id,uid) VALUES (10,4305),(20,4305),(30,4305),(40,4305),(10,4306);
+         COMMIT;",
+    )
+    .unwrap();
+    let reset = deps.page(&mut conn, UID, None, 100);
+    let mut map = BTreeMap::new();
+    let start = catch_up(&deps, &mut conn, cursor(&reset).into(), 100, &mut map);
+    conn.batch_execute("UPDATE group_membership SET archived=true WHERE uid=4306")
+        .unwrap();
+    let quiet = deps.page(&mut conn, UID, Some(&start), 1);
+    assert_eq!(cursor(&quiet), start);
+    assert_eq!(quiet["complete"], true);
+
+    // Separate autocommit transactions give each domain multiple positions.
+    for sql in [
+        "UPDATE groups SET name='first shared' WHERE id=10",
+        "UPDATE groups SET name='second shared' WHERE id=20",
+        "UPDATE groups SET name='third shared' WHERE id=30",
+        "UPDATE group_membership SET archived=true WHERE uid=4305 AND chat_id=10",
+        "UPDATE group_membership SET archived=true WHERE uid=4305 AND chat_id=40",
+    ] {
+        conn.batch_execute(sql).unwrap();
+    }
+    let first = deps.page(&mut conn, UID, Some(&start), 1);
+    assert_eq!(first["chats"][0]["id"], "10");
+    let start_position: Position = deps.key.decode(&start).unwrap();
+    let first_position = position(&deps, &first);
+    assert_eq!(first_position.at.personal, start_position.at.personal);
+    let Mode::Delta { upper: Some(upper) } = first_position.mode else {
+        panic!("incomplete replay must pin its two bounds");
+    };
+    apply(&mut map, &first);
+
+    // Move an unserved stamp in each domain outside the run. Neither domain
+    // may advance past its original bound to the replacement stamp.
+    conn.batch_execute(
+        "BEGIN; UPDATE groups SET name='after bound' WHERE id=20;
+         UPDATE group_membership SET muted_until='2100-01-01' WHERE uid=4305 AND chat_id=40;
+         COMMIT;",
+    )
+    .unwrap();
+    let second = deps.page(&mut conn, UID, Some(cursor(&first)), 1);
+    assert_eq!(second["chats"][0]["id"], "30");
+    assert_eq!(second["complete"], false);
+    apply(&mut map, &second);
+    let third = deps.page(&mut conn, UID, Some(cursor(&second)), 1);
+    assert_eq!(third["chats"][0]["id"], "10");
+    assert_eq!(third["chats"][0]["archived"], true);
+    assert_eq!(third["complete"], true);
+    assert_eq!(position(&deps, &third).at, upper);
+    apply(&mut map, &third);
+
+    let last = deps.page(&mut conn, UID, Some(cursor(&third)), 2);
+    assert_eq!(array(&last, "chats").len(), 2);
+    assert_eq!(last["complete"], true);
+    apply(&mut map, &last);
+    assert_eq!(
+        map,
+        legacy_map(&deps, &mut conn, &[10, 20, 30, 40], &[]).await
+    );
 }
 
 #[tokio::test]
@@ -500,10 +638,18 @@ async fn list_sync_visibility_transitions_and_settings_are_replayed() {
     let mut map = BTreeMap::new();
     apply(&mut map, &baseline);
     let mut token = catch_up(&deps, &mut conn, cursor(&baseline).into(), 100, &mut map);
-    conn.batch_execute("UPDATE messages SET has_thread=false WHERE id=101")
-        .unwrap();
+    conn.batch_execute(
+        "BEGIN; UPDATE messages SET has_thread=false WHERE id=101;
+         UPDATE thread_user_states SET archived=true WHERE thread_root_id=101 AND uid=4305;
+         COMMIT;",
+    )
+    .unwrap();
     let vanished = deps.page(&mut conn, UID, Some(&token), 100);
-    assert!(array(&vanished, "removed").contains(&json!({"chatId":"10","threadId":"101"})));
+    // The shared eligibility change and personal edit name the same removed thread.
+    assert_eq!(
+        vanished["removed"],
+        json!([{"chatId":"10","threadId":"101"}])
+    );
     apply(&mut map, &vanished);
     token = cursor(&vanished).into();
     conn.batch_execute("UPDATE messages SET has_thread=true WHERE id=101")
