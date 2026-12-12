@@ -108,6 +108,7 @@ register_methods! {
     ("conversations.watchStates", crate::dto::rpc::conversations::ConversationsWatchStatesParams, (), Control, control::watch_states),
     ("chats.getUnreadSnapshot", crate::dto::conversations::UnreadSnapshotRequest, crate::dto::conversations::UnreadSnapshotResponse, Read, chats::get_unread_snapshot),
     ("chats.getUnreadStates", crate::dto::conversations::UnreadStatesRequest, crate::dto::conversations::UnreadStatesResponse, Read, chats::get_unread_states),
+    ("chats.getEntries", crate::dto::conversations::UnreadStatesRequest, crate::dto::list_sync::EntriesResponse, Read, chats::get_entries),
     ("chats.advanceRead", crate::dto::conversations::AdvanceReadRequest, crate::dto::conversations::AdvanceReadResponse, Mutation, chats::advance_read),
     ("messageSync.resume", crate::dto::message_sync::MessageSyncResumeParams, crate::dto::rpc::session::EmptyResult, Control, control::message_sync_resume),
     ("messageSync.page", crate::dto::message_sync::MessageSyncPageParams, crate::dto::rpc::session::EmptyResult, Control, control::message_sync_page),

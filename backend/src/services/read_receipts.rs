@@ -497,6 +497,109 @@ pub fn visible_thread_receipts(
         .collect())
 }
 
+/// Peer receipts for exact, already-authorized list scopes. Resolve privacy
+/// once across chats and threads, then seek only the matching peer state rows.
+pub(crate) fn visible_list_receipts(
+    conn: &mut PgConnection,
+    viewer_uid: i32,
+    scopes: &[ConversationRef],
+) -> QueryResult<HashMap<ConversationRef, i64>> {
+    use diesel::sql_types::{Array, BigInt, Integer, Nullable};
+
+    #[derive(QueryableByName)]
+    struct Receipt {
+        #[diesel(sql_type = BigInt)]
+        chat_id: i64,
+        #[diesel(sql_type = Nullable<BigInt>)]
+        thread_id: Option<i64>,
+        #[diesel(sql_type = BigInt)]
+        receipt: i64,
+    }
+
+    let mut chat_ids: Vec<_> = scopes.iter().map(|scope| scope.chat_id).collect();
+    chat_ids.sort_unstable();
+    chat_ids.dedup();
+    let peers = visible_dm_peers(conn, viewer_uid, &chat_ids)?;
+    let mut receipts = HashMap::new();
+    if peers.is_empty() {
+        return Ok(receipts);
+    }
+
+    chat_ids.clear();
+    let mut chat_peers = Vec::new();
+    let mut thread_chat_ids = Vec::new();
+    let mut thread_ids = Vec::new();
+    let mut thread_peers = Vec::new();
+    for scope in scopes {
+        let Some(&peer) = peers.get(&scope.chat_id) else {
+            continue;
+        };
+        if let Some(thread_id) = scope.thread_id {
+            thread_chat_ids.push(scope.chat_id);
+            thread_ids.push(thread_id);
+            thread_peers.push(peer);
+        } else {
+            chat_ids.push(scope.chat_id);
+            chat_peers.push(peer);
+        }
+    }
+
+    let mut add_receipts = |rows: Vec<Receipt>| {
+        receipts.extend(rows.into_iter().map(|row| {
+            (
+                ConversationRef {
+                    chat_id: row.chat_id,
+                    thread_id: row.thread_id,
+                },
+                row.receipt,
+            )
+        }));
+    };
+    if !chat_ids.is_empty() {
+        add_receipts(measure_receipt_query(
+            conn,
+            ReceiptQuery::ChatReceipts,
+            |conn| {
+                diesel::sql_query(
+                    "SELECT scope.chat_id, NULL::bigint AS thread_id, peer.receipt
+                 FROM unnest($1::bigint[], $2::integer[]) AS scope(chat_id, uid)
+                 CROSS JOIN LATERAL (
+                     SELECT last_read_receipt_message_id AS receipt FROM group_membership
+                     WHERE chat_id = scope.chat_id AND uid = scope.uid
+                       AND last_read_receipt_message_id IS NOT NULL LIMIT 1
+                 ) peer",
+                )
+                .bind::<Array<BigInt>, _>(chat_ids)
+                .bind::<Array<Integer>, _>(chat_peers)
+                .load(conn)
+            },
+        )?);
+    }
+    if !thread_ids.is_empty() {
+        add_receipts(measure_receipt_query(
+            conn,
+            ReceiptQuery::ThreadReceipts,
+            |conn| {
+                diesel::sql_query(
+                "SELECT scope.chat_id, scope.thread_id, peer.receipt
+                 FROM unnest($1::bigint[], $2::bigint[], $3::integer[])
+                      AS scope(chat_id, thread_id, uid)
+                 CROSS JOIN LATERAL (
+                     SELECT last_read_receipt_message_id AS receipt FROM thread_user_states
+                     WHERE chat_id = scope.chat_id AND thread_root_id = scope.thread_id AND uid = scope.uid
+                       AND last_read_receipt_message_id IS NOT NULL LIMIT 1
+                 ) peer",
+            )
+            .bind::<Array<BigInt>, _>(thread_chat_ids)
+            .bind::<Array<BigInt>, _>(thread_ids)
+            .bind::<Array<Integer>, _>(thread_peers)
+            .load(conn)
+            },
+        )?);
+    }
+    Ok(receipts)
+}
+
 /// Find the persisted DM for a participant pair, including former friendships.
 pub fn dm_chat_id_for_pair(
     conn: &mut PgConnection,

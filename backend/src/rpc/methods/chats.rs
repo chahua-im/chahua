@@ -6,11 +6,15 @@ use crate::dto::conversations::{
     AdvanceReadRequest, AdvanceReadResponse, ReadStateResponse, UnreadSnapshotRequest,
     UnreadSnapshotResponse, UnreadStatesRequest, UnreadStatesResponse,
 };
+use crate::dto::list_sync::EntriesResponse;
 use crate::dto::read_receipts::ReadReceiptResponse;
 use crate::dto::rpc::chats::*;
 use crate::errors::AppError;
 use crate::rpc::{RpcCallContext, RpcServices};
-use crate::services::unread::{advance, retrieval};
+use crate::services::{
+    list_sync,
+    unread::{advance, retrieval},
+};
 
 pub(super) async fn advance_read(
     context: &RpcCallContext,
@@ -40,6 +44,16 @@ pub(super) async fn get_unread_states(
     let uid = context.uid()?;
     let mut conn = services.db.get()?;
     retrieval::states(&mut conn, uid, request)
+}
+
+pub(super) async fn get_entries(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    request: UnreadStatesRequest,
+) -> Result<EntriesResponse, AppError> {
+    let uid = context.uid()?;
+    let mut conn = services.db.get()?;
+    list_sync::entries(&mut conn, uid, request, &services.media, &services.avatars)
 }
 
 pub async fn list(

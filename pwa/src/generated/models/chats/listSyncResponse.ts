@@ -6,21 +6,27 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { ChatSettings } from '../chatSettings';
-import type { MessageResponse } from '../messageResponse';
 import type { NotificationSettingsResponse } from '../notificationSettingsResponse';
-import type { ThreadListItem } from '../threadListItem';
-import type { ChatListItem } from './chatListItem';
+import type { ChatEntry } from './chatEntry';
+import type { ListReadState } from './listReadState';
 import type { ListSyncRemoval } from './listSyncRemoval';
 import type { ListSyncResetReason } from './listSyncResetReason';
+import type { ThreadEntry } from './threadEntry';
 
 export interface ListSyncResponse {
   chatSettings: ChatSettings;
-  chats: ChatListItem[];
+  chats: ChatEntry[];
   complete: boolean;
   cursor: string;
-  latestMessages: MessageResponse[];
   notificationSettings: NotificationSettingsResponse;
+  personalRevision: string;
   removed: ListSyncRemoval[];
   reset?: ListSyncResetReason;
-  threads: ThreadListItem[];
+  sharedRevision: string;
+  threads: ThreadEntry[];
+  /**
+   * Replace only these fields on an already cached entry. A null peer
+   * receipt is authoritative, including after a privacy change.
+   */
+  unreadStates: ListReadState[];
 }

@@ -239,6 +239,17 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     messageId: 1,
     sender: 'User',
   },
+  ChatEntry: {
+    category: 'UnreadCategory',
+    chatId: 1,
+    kind: 'GroupKind',
+    lastMessage: 'MessageResponse',
+    lastReadMessageId: 1,
+    membershipMessagePolicy: 'MembershipMessagePolicy',
+    peer: 'MemberSummary',
+    peerLastReadMessageId: 1,
+    threadId: 1,
+  },
   ChatListItem: {
     id: 1,
     kind: 'GroupKind',
@@ -356,6 +367,11 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   CreateStickerFromMessageBody: {
     chatId: 1,
     messageId: 1,
+  },
+  EntriesResponse: {
+    chats: ['ChatEntry'],
+    removed: ['ListSyncRemoval'],
+    threads: ['ThreadEntry'],
   },
   ExceptionsQuery: {
     after: 1,
@@ -680,6 +696,13 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   ListPinsResponse: {
     pins: ['PinResponse'],
   },
+  ListReadState: {
+    category: 'UnreadCategory',
+    chatId: 1,
+    lastReadMessageId: 1,
+    peerLastReadMessageId: 1,
+    threadId: 1,
+  },
   ListSavedMessagesQuery: {
     before: 1,
   },
@@ -696,12 +719,12 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   ListSyncResponse: {
     chatSettings: 'ChatSettings',
-    chats: ['ChatListItem'],
-    latestMessages: ['MessageResponse'],
+    chats: ['ChatEntry'],
     notificationSettings: 'NotificationSettingsResponse',
     removed: ['ListSyncRemoval'],
     reset: 'ListSyncResetReason',
-    threads: ['ThreadListItem'],
+    threads: ['ThreadEntry'],
+    unreadStates: ['ListReadState'],
   },
   ListThreadParticipantsResponse: {
     participants: ['User'],
@@ -1274,6 +1297,17 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   SystemMessageLinks: {
     messageId: 1,
   },
+  ThreadEntry: {
+    category: 'UnreadCategory',
+    chatId: 1,
+    chatKind: 'GroupKind',
+    lastReadMessageId: 1,
+    lastReply: 'MessageResponse',
+    peer: 'MemberSummary',
+    peerLastReadMessageId: 1,
+    threadId: 1,
+    threadRootMessage: 'MessagePreview',
+  },
   ThreadListItem: {
     chatId: 1,
     chatKind: 'GroupKind',
@@ -1486,6 +1520,10 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   'chats.getUnreadStates': {
     params: 'UnreadStatesRequest',
     result: 'UnreadStatesResponse',
+  },
+  'chats.getEntries': {
+    params: 'UnreadStatesRequest',
+    result: 'EntriesResponse',
   },
   'chats.advanceRead': {
     params: 'AdvanceReadRequest',
@@ -2040,6 +2078,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'conversations.watchStates': 'control',
   'chats.getUnreadSnapshot': 'read',
   'chats.getUnreadStates': 'read',
+  'chats.getEntries': 'read',
   'chats.advanceRead': 'mutation',
   'messageSync.resume': 'control',
   'messageSync.page': 'control',

@@ -203,7 +203,8 @@ histogram_quantile(0.95,
   operation. Other equivalent HTTP and RPC operations use the same API label.
   Compare `chats.advanceRead` with `chats.markAsRead` and `threads.markAsRead`
   across both transports to measure legacy read usage. Snapshot and selective
-  reads use `chats.getUnreadSnapshot` and `chats.getUnreadStates`.
+  reads use `chats.getUnreadSnapshot` and `chats.getUnreadStates`. Selective
+  list hydration uses `chats.getEntries`.
 - `status` is the numeric HTTP status for HTTP, or the HTTP-equivalent status
   below for RPC. HTTP 2xx and 3xx and RPC successes use `error_code="none"`;
   failures use the native numeric HTTP status or RPC error code as a string.
@@ -278,9 +279,8 @@ and lock waits, not just database CPU time.
 
 HTTP `chats.difference` records `blocking_queue`, `pool_acquire`, `settings`
 (preferences and checkpoint-state lookup), `keys` (bounded key discovery and
-whole-position selection), and `projection` (list rows and latest-message
-sidecars). When chats are returned, it also records the shared chat enrichment
-stages above. The route has no RPC equivalent.
+whole-position selection), and `projection` (full entries with inline latest
+messages, read-state-only updates, and removals). The route has no RPC equivalent.
 
 Timers record on scope exit, including errors and unwinding. A cancelled queued
 task can record elapsed queue time without executing; stages not reached have no

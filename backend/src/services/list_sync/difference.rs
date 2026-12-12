@@ -1,36 +1,34 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
 use diesel::{
     prelude::*,
-    sql_types::{BigInt, Integer},
+    sql_types::{BigInt, Bool, Integer},
 };
 use uuid::Uuid;
 
 use crate::{
     dto::{
-        list_sync::{ListSyncRemoval, ListSyncResetReason as ResetReason, ListSyncResponse},
+        conversations::ConversationRef,
+        list_sync::{ListSyncResetReason as ResetReason, ListSyncResponse},
         users::ChatSettings,
     },
     errors::AppError,
     metrics::ApiStages,
     schema::{list_sync_account as account, list_sync_meta as meta},
     services::{
-        api::{chats::build_chat_list_items, threads::build_thread_list_items},
         avatars::AvatarService,
-        chat_list::load_chat_rows_by_ids,
         media::MediaStore,
-        messages::attach_metadata,
         notification_preferences::{load_notification_defaults, NotificationDefaults},
         sync_cursor::CursorKey,
         sync_projection::check_projection,
-        threads::load_thread_rows_by_roots,
-        unread::UnreadService,
         user::load_chat_settings,
     },
 };
 
-use super::cursor::{self, Key, Mode, Position, Revisions};
+use super::{
+    cursor::{self, Key, Mode, Position, Revisions},
+    projection::project,
+};
 
 const PAGE_SIZE: usize = 100;
 const MAX_POSITION_KEYS: usize = 1000;
@@ -65,7 +63,8 @@ const BASELINE_KEYS_SQL: &str = "SELECT chat_id, thread_root_id FROM (
 // one primary-key row. The lateral bounds prevent a global shared-table scan
 // when PostgreSQL estimates that an almost-empty position range is selective.
 // The result cap still does not bound every account index entry inspected.
-const SHARED_KEYS_SQL: &str = "SELECT chat_id, thread_root_id, max(position) AS position FROM (
+const SHARED_KEYS_SQL: &str =
+    "SELECT chat_id, thread_root_id, max(position) AS position, true AS full_projection FROM (
     SELECT s.chat_id, s.thread_root_id, s.seq AS position
     FROM group_membership gm
     JOIN LATERAL (
@@ -97,10 +96,15 @@ const SHARED_KEYS_SQL: &str = "SELECT chat_id, thread_root_id, max(position) AS 
 ) changed GROUP BY chat_id, thread_root_id
 ORDER BY position, chat_id, thread_root_id LIMIT $4";
 
-// The legacy projection includes receipt-only updates as well as full changes.
-const PERSONAL_KEYS_SQL: &str = "SELECT chat_id, thread_root_id, seq AS position
-FROM list_sync_personal WHERE uid = $1 AND seq > $2 AND seq <= $3
-ORDER BY seq, chat_id, thread_root_id LIMIT $4";
+// Replay an unserved full change at its own position, even if a later read
+// or receipt moved the latest stamp. Waiting for seq could let a page advance
+// past full_seq before seq moves beyond the pinned upper bound.
+const PERSONAL_KEYS_SQL: &str = "SELECT chat_id, thread_root_id,
+    CASE WHEN full_seq > $2 THEN full_seq ELSE seq END AS position,
+    full_seq > $2 AS full_projection
+FROM list_sync_personal
+WHERE uid = $1 AND seq > $2 AND (seq <= $3 OR (full_seq > $2 AND full_seq <= $3))
+ORDER BY position, chat_id, thread_root_id LIMIT $4";
 
 #[derive(QueryableByName)]
 struct Candidate {
@@ -108,11 +112,18 @@ struct Candidate {
     key: Key,
     #[diesel(sql_type = BigInt)]
     position: i64,
+    #[diesel(sql_type = Bool)]
+    full_projection: bool,
+}
+
+#[derive(Default)]
+struct PageKeys {
+    scopes: Vec<ConversationRef>,
+    lightweight: HashSet<ConversationRef>,
 }
 
 pub(crate) struct Reader<'a> {
     pub key: &'a CursorKey,
-    pub unread: &'a UnreadService,
     pub media: &'a MediaStore,
     pub avatars: &'a AvatarService,
     pub stages: ApiStages<'a>,
@@ -135,14 +146,11 @@ impl Reader<'_> {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<ListSyncResponse, AppError> {
-        let now = Utc::now();
         conn.build_transaction()
             .read_only()
             .repeatable_read()
             .run(|conn| {
-                let response = self.read_page(conn, uid, cursor, limit, now)?;
-                // All exit paths, including resets and empty pages, must reject a
-                // transaction poisoned by a legacy projection's swallowed SQL error.
+                let response = self.read_page(conn, uid, cursor, limit)?;
                 check_projection(conn)?;
                 Ok(response)
             })
@@ -154,7 +162,6 @@ impl Reader<'_> {
         uid: i32,
         token: Option<&str>,
         limit: usize,
-        now: DateTime<Utc>,
     ) -> Result<ListSyncResponse, AppError> {
         let phase = self.stages.start("settings");
         let settings = load_chat_settings(conn, uid)?;
@@ -176,10 +183,10 @@ impl Reader<'_> {
             at: Revisions { shared, personal },
             mode: Mode::Delta { upper: None },
         };
-        let mut response = Self::empty(settings, defaults);
+        let mut response = Self::empty(settings, defaults, current.at);
         let from = match cursor::validate(self.key, current, retained_after, reset_after, token) {
             Ok(from) => from,
-            Err(reason) => return Ok(self.reset(current, settings, defaults, reason)),
+            Err(reason) => return Ok(self.reset(current, response, reason)),
         };
         let phase = self.stages.start("keys");
         let keys = match from.mode {
@@ -207,14 +214,17 @@ impl Reader<'_> {
                 // Finishing enumeration is not catch-up. Always replay from its
                 // original heads, including an empty final baseline page.
                 response.complete = false;
-                keys
+                PageKeys {
+                    scopes: keys.into_iter().map(ConversationRef::from).collect(),
+                    lightweight: HashSet::new(),
+                }
             }
             Mode::Delta { upper } => {
                 // A busy shared stream must not starve personal replay. Retain
                 // this snapshot's two bounds until both tracks have drained.
                 let upper = upper.unwrap_or(current.at);
                 let mut next = from;
-                let mut keys = Vec::new();
+                let mut keys = PageKeys::default();
                 for (sql, after, through) in [
                     (SHARED_KEYS_SQL, &mut next.at.shared, upper.shared),
                     (PERSONAL_KEYS_SQL, &mut next.at.personal, upper.personal),
@@ -230,9 +240,9 @@ impl Reader<'_> {
                         .load::<Candidate>(conn)?;
                     if let Err(reason) = append_domain(&mut keys, candidates, after, through, limit)
                     {
-                        return Ok(self.reset(current, settings, defaults, reason));
+                        return Ok(self.reset(current, response, reason));
                     }
-                    if *after < through || keys.len() >= limit {
+                    if *after < through || keys.scopes.len() >= limit {
                         break;
                     }
                 }
@@ -247,20 +257,41 @@ impl Reader<'_> {
             }
         };
         drop(phase);
-        self.project(conn, uid, &keys, settings, defaults, now, &mut response)?;
+        if !keys.scopes.is_empty() {
+            let _phase = self.stages.start("projection");
+            let projection = project(
+                conn,
+                uid,
+                &keys.scopes,
+                &keys.lightweight,
+                settings,
+                self.media,
+                self.avatars,
+            )?;
+            response.chats = projection.chats;
+            response.threads = projection.threads;
+            response.unread_states = projection.unread_states;
+            response.removed = projection.removed;
+        }
         Ok(response)
     }
 
-    fn empty(settings: ChatSettings, defaults: NotificationDefaults) -> ListSyncResponse {
+    fn empty(
+        settings: ChatSettings,
+        defaults: NotificationDefaults,
+        revisions: Revisions,
+    ) -> ListSyncResponse {
         ListSyncResponse {
             cursor: String::new(),
             complete: true,
             reset: None,
             chat_settings: settings,
             notification_settings: defaults.into(),
+            shared_revision: revisions.shared,
+            personal_revision: revisions.personal,
             chats: Vec::new(),
             threads: Vec::new(),
-            latest_messages: Vec::new(),
+            unread_states: Vec::new(),
             removed: Vec::new(),
         }
     }
@@ -268,11 +299,9 @@ impl Reader<'_> {
     fn reset(
         &self,
         current: Position,
-        settings: ChatSettings,
-        defaults: NotificationDefaults,
+        mut response: ListSyncResponse,
         reason: ResetReason,
     ) -> ListSyncResponse {
-        let mut response = Self::empty(settings, defaults);
         response.cursor = self.key.encode(&Position {
             mode: Mode::Baseline { last: None },
             ..current
@@ -281,113 +310,26 @@ impl Reader<'_> {
         response.reset = Some(reason);
         response
     }
-
-    #[allow(clippy::too_many_arguments)]
-    fn project(
-        &self,
-        conn: &mut PgConnection,
-        uid: i32,
-        keys: &[Key],
-        settings: ChatSettings,
-        defaults: NotificationDefaults,
-        now: DateTime<Utc>,
-        response: &mut ListSyncResponse,
-    ) -> Result<(), AppError> {
-        if keys.is_empty() {
-            return Ok(());
-        }
-        let phase = self.stages.start("projection");
-        let mut chat_ids = Vec::new();
-        let mut root_ids = Vec::new();
-        for key in keys {
-            if key.thread_root_id == 0 {
-                chat_ids.push(key.chat_id);
-            } else {
-                root_ids.push(key.thread_root_id);
-            }
-        }
-        let rows = load_chat_rows_by_ids(conn, uid, &chat_ids, !settings.show_membership_messages)?;
-        // Both representations use the same visible tail from this snapshot.
-        let latest = rows
-            .iter()
-            .filter_map(|row| row.last_message.clone())
-            .collect::<Vec<_>>();
-        if !latest.is_empty() {
-            response.latest_messages = futures::executor::block_on(attach_metadata(
-                conn,
-                latest,
-                self.media,
-                self.avatars,
-                uid,
-            ))?;
-        }
-        let pin_targets = response
-            .latest_messages
-            .iter()
-            .filter_map(|message| {
-                Some((message.id, message.pin_target_preview.as_deref()?.clone()))
-            })
-            .collect();
-        response.chats = build_chat_list_items(
-            rows,
-            pin_targets,
-            uid,
-            settings,
-            defaults,
-            now,
-            conn,
-            self.unread,
-            self.media,
-            self.avatars,
-            self.stages,
-        )?;
-        let rows = load_thread_rows_by_roots(conn, uid, &root_ids)?;
-        response.threads =
-            build_thread_list_items(conn, rows, false, uid, self.media, self.avatars)?.threads;
-        let visible: HashSet<Key> = response
-            .chats
-            .iter()
-            .map(|chat| Key {
-                chat_id: chat.id,
-                thread_root_id: 0,
-            })
-            .chain(response.threads.iter().map(|thread| Key {
-                chat_id: thread.chat_id,
-                thread_root_id: thread.thread_root_message.id,
-            }))
-            .collect();
-        response.removed = keys
-            .iter()
-            .filter(|key| !visible.contains(key))
-            .map(|key| ListSyncRemoval {
-                chat_id: key.chat_id,
-                thread_id: (key.thread_root_id != 0).then_some(key.thread_root_id),
-            })
-            .collect();
-        drop(phase);
-        Ok(())
-    }
 }
 
 fn append_domain(
-    keys: &mut Vec<Key>,
+    keys: &mut PageKeys,
     candidates: Vec<Candidate>,
     after: &mut i64,
     through: i64,
     limit: usize,
 ) -> Result<(), ResetReason> {
-    let seen = (!keys.is_empty() && !candidates.is_empty())
-        .then(|| keys.iter().copied().collect::<HashSet<_>>());
-    let is_new = |candidate: &Candidate| {
-        !seen
-            .as_ref()
-            .is_some_and(|seen| seen.contains(&candidate.key))
-    };
+    // Shared changes are assembled first and always project in full.
+    let seen = (!keys.scopes.is_empty() && !candidates.is_empty())
+        .then(|| keys.scopes.iter().copied().collect::<HashSet<_>>());
     let mut count = 0;
-    let mut len = keys.len();
+    let mut len = keys.scopes.len();
     for group in candidates.chunk_by(|a, b| a.position == b.position) {
-        let added = seen.as_ref().map_or(group.len(), |_| {
-            group.iter().filter(|row| is_new(row)).count()
+        let added = seen.as_ref().map_or(group.len(), |seen| {
+            group
+                .iter()
+                .filter(|row| !seen.contains(&ConversationRef::from(row.key)))
+                .count()
         });
         if len == 0 && group.len() > MAX_POSITION_KEYS {
             return Err(ResetReason::TooLarge);
@@ -406,12 +348,15 @@ fn append_domain(
     } else if count > 0 {
         *after = candidates[count - 1].position;
     }
-    keys.extend(
-        candidates
-            .into_iter()
-            .take(count)
-            .filter(is_new)
-            .map(|candidate| candidate.key),
-    );
+    for candidate in candidates.into_iter().take(count) {
+        let scope = candidate.key.into();
+        if seen.as_ref().is_some_and(|seen| seen.contains(&scope)) {
+            continue;
+        }
+        keys.scopes.push(scope);
+        if !candidate.full_projection {
+            keys.lightweight.insert(scope);
+        }
+    }
     Ok(())
 }

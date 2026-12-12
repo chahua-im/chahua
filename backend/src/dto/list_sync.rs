@@ -1,12 +1,14 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::dto::{
-    chats::ChatListItem,
-    messages::MessageResponse,
-    threads::ThreadListItem,
-    users::{ChatSettings, NotificationSettingsResponse},
+    conversations::UnreadState,
+    groups::MembershipMessagePolicy,
+    messages::{MessagePreview, MessageResponse},
+    users::{ChatSettings, MemberSummary, NotificationSettingsResponse},
 };
+use crate::models::GroupKind;
 
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -41,15 +43,79 @@ pub struct ListSyncRemoval {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct ListReadState {
+    #[serde(flatten)]
+    pub state: UnreadState,
+    #[serde(with = "crate::serde_i64_string::opt")]
+    #[schema(value_type = Option<String>, required = true)]
+    pub peer_last_read_message_id: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatEntry {
+    #[serde(flatten)]
+    pub read: ListReadState,
+    pub kind: GroupKind,
+    pub membership_message_policy: MembershipMessagePolicy,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub peer: Option<MemberSummary>,
+    pub muted_until: Option<DateTime<Utc>>,
+    pub mute_override: Option<bool>,
+    pub last_message_at: Option<DateTime<Utc>>,
+    pub last_message: Option<MessageResponse>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadEntry {
+    #[serde(flatten)]
+    pub read: ListReadState,
+    pub chat_kind: GroupKind,
+    pub chat_name: String,
+    pub chat_avatar: Option<String>,
+    pub peer: Option<MemberSummary>,
+    pub thread_root_message: MessagePreview,
+    pub subscribed_at: DateTime<Utc>,
+    pub reply_count: i64,
+    pub last_reply_at: DateTime<Utc>,
+    pub last_reply: Option<MessageResponse>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EntriesResponse {
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(value_type = String)]
+    pub shared_revision: i64,
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(value_type = String)]
+    pub personal_revision: i64,
+    pub chats: Vec<ChatEntry>,
+    pub threads: Vec<ThreadEntry>,
+    pub removed: Vec<ListSyncRemoval>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct ListSyncResponse {
     pub cursor: String,
     pub complete: bool,
     pub reset: Option<ListSyncResetReason>,
     pub chat_settings: ChatSettings,
     pub notification_settings: NotificationSettingsResponse,
-    pub chats: Vec<ChatListItem>,
-    pub threads: Vec<ThreadListItem>,
-    pub latest_messages: Vec<MessageResponse>,
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(value_type = String)]
+    pub shared_revision: i64,
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(value_type = String)]
+    pub personal_revision: i64,
+    pub chats: Vec<ChatEntry>,
+    pub threads: Vec<ThreadEntry>,
+    /// Replace only these fields on an already cached entry. A null peer
+    /// receipt is authoritative, including after a privacy change.
+    pub unread_states: Vec<ListReadState>,
     pub removed: Vec<ListSyncRemoval>,
 }
 
@@ -74,7 +140,9 @@ mod tests {
             },
             chats: vec![],
             threads: vec![],
-            latest_messages: vec![],
+            shared_revision: 42,
+            personal_revision: i64::MAX,
+            unread_states: vec![],
             removed: vec![
                 ListSyncRemoval {
                     chat_id: i64::MAX,
@@ -88,7 +156,9 @@ mod tests {
         };
         let value = serde_json::to_value(response).unwrap();
         assert_eq!(value["reset"], json!(null));
-        for field in ["chats", "threads", "latestMessages"] {
+        assert_eq!(value["sharedRevision"], "42");
+        assert_eq!(value["personalRevision"], "9223372036854775807");
+        for field in ["chats", "threads", "unreadStates"] {
             assert_eq!(value[field], json!([]));
         }
         assert_eq!(

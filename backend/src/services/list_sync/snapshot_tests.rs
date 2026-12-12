@@ -100,7 +100,8 @@ async fn list_sync_snapshot_excludes_writer_commit_between_discovery_and_hydrati
     let mut conn = fixture.connect();
     conn.batch_execute(
         "BEGIN; INSERT INTO groups(id,name,last_message_id) VALUES (1,'snapshot hydration',NULL);
-         INSERT INTO group_membership(chat_id,uid) VALUES (1,4305);
+         INSERT INTO group_membership(chat_id,uid,last_reactions_read_at)
+             VALUES (1,4305,'2020-01-01T00:00:00Z');
          INSERT INTO messages(id,chat_id,sender_uid,message_type,client_generated_id,message,created_at)
              VALUES (101,1,4305,'text','snapshot-hydration','baseline',now());
          UPDATE groups SET last_message_id=101 WHERE id=1; COMMIT;"
@@ -117,14 +118,31 @@ async fn list_sync_snapshot_excludes_writer_commit_between_discovery_and_hydrati
         .unwrap();
     let job = after_read(&mut conn, fixture.connect(), "list_sync_shared", |writer| {
         writer
-            .batch_execute("UPDATE messages SET message='later commit' WHERE id=101")
+            .batch_execute(
+                "BEGIN;
+                 UPDATE messages SET message='later commit' WHERE id=101;
+                 UPDATE group_membership
+                 SET last_read_message_id=101,last_reactions_read_at='2020-01-02T00:00:00Z'
+                 WHERE chat_id=1 AND uid=4305;
+                 COMMIT;",
+            )
             .unwrap();
     });
     let page = deps.page(&mut conn, UID, Some(&token), 100);
     job.join().unwrap();
     assert_eq!(page["chats"][0]["lastMessage"]["message"], "at snapshot");
-    assert_eq!(page["latestMessages"][0]["message"], "at snapshot");
+    assert!(page["chats"][0]["lastReadMessageId"].is_null());
+    assert_eq!(page["chats"][0]["reactionsReadAt"], "2020-01-01T00:00:00Z");
+    assert_eq!(page["chats"][0]["unreadMessageCount"], 1);
     let before: Position = deps.key.decode(&token).unwrap();
+    assert_eq!(
+        page["sharedRevision"],
+        json!((before.at.shared + 1).to_string())
+    );
+    assert_eq!(
+        page["personalRevision"],
+        json!(before.at.personal.to_string())
+    );
     assert_eq!(
         position(&deps, &page).at,
         Revisions {
@@ -134,15 +152,79 @@ async fn list_sync_snapshot_excludes_writer_commit_between_discovery_and_hydrati
     );
     let later = deps.page(&mut conn, UID, Some(cursor(&page)), 100);
     assert_eq!(later["chats"][0]["lastMessage"]["message"], "later commit");
-    assert_eq!(later["latestMessages"][0]["message"], "later commit");
+    assert_eq!(later["chats"][0]["lastReadMessageId"], "101");
+    assert_eq!(later["chats"][0]["reactionsReadAt"], "2020-01-02T00:00:00Z");
+    assert_eq!(later["chats"][0]["unreadMessageCount"], 0);
+    assert!(array(&later, "unreadStates").is_empty());
+    assert_eq!(
+        later["sharedRevision"],
+        json!((before.at.shared + 2).to_string())
+    );
+    assert_eq!(
+        later["personalRevision"],
+        json!((before.at.personal + 1).to_string())
+    );
     assert_eq!(
         position(&deps, &later).at,
         Revisions {
             shared: before.at.shared + 2,
-            personal: before.at.personal,
+            personal: before.at.personal + 1,
         }
     );
     let current = deps.page(&mut conn, UID, Some(cursor(&later)), 100);
     assert_eq!(current["chats"], json!([]));
+    assert!(array(&current, "unreadStates").is_empty());
     assert_eq!(current["complete"], true);
+}
+
+#[test]
+fn list_sync_entries_keeps_membership_and_revisions_in_one_snapshot() {
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let deps = Dependencies::new();
+    let mut conn = fixture.connect();
+    conn.batch_execute(
+        "BEGIN; INSERT INTO groups(id,name) VALUES (1,'snapshot entry');
+         INSERT INTO group_membership(chat_id,uid) VALUES (1,4305); COMMIT;",
+    )
+    .unwrap();
+    let select = |conn: &mut PgConnection| {
+        entries(
+            conn,
+            UID,
+            UnreadStatesRequest {
+                conversations: vec![scope(1, None)],
+            },
+            &deps.media,
+            &deps.avatars,
+        )
+        .unwrap()
+    };
+    let before = select(&mut conn);
+    let job = after_read(&mut conn, fixture.connect(), "list_sync_meta", |writer| {
+        writer
+            .batch_execute(
+                "BEGIN;
+                 UPDATE groups SET name='former entry' WHERE id=1;
+                 DELETE FROM group_membership WHERE chat_id=1 AND uid=4305;
+                 COMMIT;",
+            )
+            .unwrap();
+    });
+    let snapshot = select(&mut conn);
+    job.join().unwrap();
+    assert_eq!(snapshot.shared_revision, before.shared_revision);
+    assert_eq!(snapshot.personal_revision, before.personal_revision);
+    assert_eq!(snapshot.chats[0].name, "snapshot entry");
+    assert!(snapshot.removed.is_empty());
+
+    let later = select(&mut conn);
+    assert_eq!(later.shared_revision, before.shared_revision + 1);
+    assert_eq!(later.personal_revision, before.personal_revision + 1);
+    assert!(later.chats.is_empty());
+    assert_eq!(
+        serde_json::to_value(later.removed).unwrap(),
+        json!([{ "chatId": "1" }])
+    );
 }

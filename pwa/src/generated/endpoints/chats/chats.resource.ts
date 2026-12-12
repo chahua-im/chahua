@@ -7,6 +7,7 @@ import { decodeId } from '../../../app/api/snowflake-id';
  * OpenAPI spec version: 0.1.0
  */
 import type {
+  EntriesResponse,
   ForwardedMessagesResponse,
   GetChatAttachmentsParams,
   GetChatMentionsParams,
@@ -223,6 +224,33 @@ export function getDifferenceResource(
     const request = {
       url: `${baseUrl}/chats/difference`,
       params: filterParams(params?.() ?? {}, new Set<string>([])),
+    };
+    return applyOrvalRequestExtension(request, options);
+  }, options);
+}
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function getEntriesResource(
+  unreadStatesRequest: Signal<UnreadStatesRequest>,
+  options: OrvalHttpResourceOptions<EntriesResponse, unknown> & {
+    defaultValue: NoInfer<EntriesResponse>;
+  },
+): HttpResourceRef<EntriesResponse>;
+export function getEntriesResource(
+  unreadStatesRequest: Signal<UnreadStatesRequest>,
+  options?: OrvalHttpResourceOptions<EntriesResponse, unknown>,
+): HttpResourceRef<EntriesResponse | undefined>;
+export function getEntriesResource(
+  unreadStatesRequest: Signal<UnreadStatesRequest>,
+  options?: OrvalHttpResourceOptions<EntriesResponse, unknown>,
+): HttpResourceRef<EntriesResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<EntriesResponse>(() => {
+    const request = {
+      url: `${baseUrl}/chats/entries`,
+      method: 'POST',
+      body: unreadStatesRequest(),
     };
     return applyOrvalRequestExtension(request, options);
   }, options);
@@ -701,6 +729,7 @@ export function searchFilteredMessagesResource(
 }
 export type GetChatsResourceResult = NonNullable<ListChatsResponse>;
 export type GetDifferenceResourceResult = NonNullable<ListSyncResponse>;
+export type GetEntriesResourceResult = NonNullable<EntriesResponse>;
 export type SearchChatsResourceResult = NonNullable<SearchChatsResponse>;
 export type GetUnreadCountResourceResult = NonNullable<UnreadCountResponse>;
 export type GetUnreadSnapshotResourceResult = NonNullable<UnreadSnapshotResponse>;

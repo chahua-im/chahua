@@ -223,6 +223,7 @@ export class RpcApi {
       this.#call<Shared.UnreadSnapshotResponse>('chats.getUnreadSnapshot', params),
     getUnreadStates: (params: Shared.UnreadStatesRequest) =>
       this.#call<Shared.UnreadStatesResponse>('chats.getUnreadStates', params),
+    getEntries: (params: Shared.UnreadStatesRequest) => this.#call<Shared.EntriesResponse>('chats.getEntries', params),
     advanceRead: (params: Shared.AdvanceReadRequest) =>
       this.#call<Shared.AdvanceReadResponse>('chats.advanceRead', params),
     list: (params: ChatsListParams = {}) => this.#call<Shared.ListChatsResponse>('chats.list', params),

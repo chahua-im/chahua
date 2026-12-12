@@ -13,6 +13,7 @@ export * from './listChatThreadsResponse';
 export * from './listThreadParticipantsResponse';
 export * from './listThreadsResponse';
 export * from './markThreadReadBody';
+export * from './threadListItem';
 export * from './threadOrder';
 export * from './threadSubscriptionStatusResponse';
 export * from './unreadThreadCountResponse';

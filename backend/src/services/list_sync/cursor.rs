@@ -2,7 +2,10 @@ use diesel::{sql_types::BigInt, QueryableByName};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{dto::list_sync::ListSyncResetReason as ResetReason, services::sync_cursor::CursorKey};
+use crate::{
+    dto::{conversations::ConversationRef, list_sync::ListSyncResetReason as ResetReason},
+    services::sync_cursor::CursorKey,
+};
 
 #[derive(
     Debug,
@@ -23,6 +26,15 @@ pub(super) struct Key {
     pub chat_id: i64,
     #[diesel(sql_type = BigInt)]
     pub thread_root_id: i64,
+}
+
+impl From<Key> for ConversationRef {
+    fn from(key: Key) -> Self {
+        Self {
+            chat_id: key.chat_id,
+            thread_id: (key.thread_root_id != 0).then_some(key.thread_root_id),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

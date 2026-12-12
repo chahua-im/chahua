@@ -603,6 +603,11 @@ mod tests {
                 "UnreadStatesResponse",
                 &[("conversations", true)][..],
             ),
+            (
+                "chats.getEntries",
+                "EntriesResponse",
+                &[("conversations", true)][..],
+            ),
         ] {
             let method = methods
                 .iter()

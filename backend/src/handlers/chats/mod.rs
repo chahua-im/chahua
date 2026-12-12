@@ -163,7 +163,6 @@ async fn get_difference(
         );
         crate::services::list_sync::Reader {
             key: &key,
-            unread: state.unread_service.as_ref(),
             media: &state.media,
             avatars: state.avatars.as_ref(),
             stages,
@@ -641,13 +640,43 @@ mod tests {
                 .body(Body::empty())
                 .unwrap()
         };
-        let response = app.oneshot(authenticated()).await.unwrap();
+        let response = app.clone().oneshot(authenticated()).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(value["reset"], "noBaseline");
+
+        // A nonempty tail exercises message hydration on the HTTP database worker.
+        use diesel::connection::SimpleConnection;
+        services.db.get().unwrap().batch_execute(
+            "BEGIN;
+             INSERT INTO groups(id,name) VALUES (9111111111111111101, 'entries');
+             INSERT INTO group_membership(chat_id,uid) VALUES (9111111111111111101,1);
+             INSERT INTO messages(id,chat_id,sender_uid,message_type,message,client_generated_id,created_at)
+             VALUES (9111111111111111102,9111111111111111101,1,'text','tail','entries-http',now());
+             UPDATE groups SET last_message_id=9111111111111111102 WHERE id=9111111111111111101;
+             COMMIT;",
+        ).unwrap();
+        let request = Request::post("/chats/entries")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"conversations":[{"chatId":"9111111111111111101"}]}"#,
+            ))
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            value["chats"][0]["lastMessage"]["id"],
+            "9111111111111111102"
+        );
+        assert_eq!(value["chats"][0]["lastMessage"]["message"], "tail");
 
         // Model the pre-feature route tree, including the dynamic chat subtree.
         let old_chats = OpenApiRouter::new()

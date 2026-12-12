@@ -190,6 +190,10 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
             "chats.getUnreadStates",
             json!({"conversations": [{"chatId": "1"}]}),
         ),
+        (
+            "chats.getEntries",
+            json!({"conversations": [{"chatId": "1"}]}),
+        ),
     ] {
         let reply = exchange(
             &input,
@@ -208,6 +212,16 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
     assert_eq!(connections.len(), 1);
     assert!(uuid::Uuid::parse_str(&connections[0].client_id).is_ok());
     assert!(!services.ws_registry.has_unread_sync(1));
+    let missing = json!({"chatId":"9223372036854775807", "threadId":"9007199254740993"});
+    let selection = exchange(
+        &input,
+        &mut output,
+        json!({"jsonrpc":"2.0","id":"entries","method":"chats.getEntries",
+            "params":{"conversations":[missing]}}),
+    )
+    .await;
+    assert_eq!(selection["result"]["removed"], json!([missing]));
+    assert!(selection["result"].get("cursor").is_none());
     let profile = exchange(
         &input,
         &mut output,

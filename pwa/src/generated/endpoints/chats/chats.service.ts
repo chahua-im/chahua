@@ -17,6 +17,7 @@ import type {
   BulkDeleteMessagesBody,
   BulkDeletedPayload,
   CreateMessageBody,
+  EntriesResponse,
   ForwardMessageBody,
   ForwardMessagesBody,
   ForwardedMessagesResponse,
@@ -273,6 +274,42 @@ export class ChatsService {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
       params: filteredParams,
+    });
+  }
+  /**
+   * @summary Load up to 100 chat and subscribed thread entries, including archived entries.
+   */
+  getEntries<TData = EntriesResponse>(
+    unreadStatesRequest: UnreadStatesRequest,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  getEntries<TData = EntriesResponse>(
+    unreadStatesRequest: UnreadStatesRequest,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  getEntries<TData = EntriesResponse>(
+    unreadStatesRequest: UnreadStatesRequest,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  getEntries<TData = EntriesResponse>(
+    unreadStatesRequest: UnreadStatesRequest,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.post<TData>(`${this.baseUrl}/chats/entries`, unreadStatesRequest, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.post<TData>(`${this.baseUrl}/chats/entries`, unreadStatesRequest, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+      });
+    }
+    return this.http.post<TData>(`${this.baseUrl}/chats/entries`, unreadStatesRequest, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
     });
   }
   /**

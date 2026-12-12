@@ -96,6 +96,7 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
     ),
     ("ListChatsResponse", &["nextCursor"]),
     ("ListSyncRemoval", &["chatId", "threadId"]),
+    ("ListReadState", &["peerLastReadMessageId"]),
     ("ReadStateResponse", &["lastReadMessageId"]),
     ("AdvanceReadRequest", &["chatId", "threadId", "messageId"]),
     ("AdvanceReadResponse", &["lastReadMessageId"]),
@@ -634,6 +635,7 @@ mod tests {
                 "UnreadStatesRequest",
                 "UnreadStatesResponse",
             ),
+            ("/chats/entries", "UnreadStatesRequest", "EntriesResponse"),
         ] {
             let operation = &document["paths"][path]["post"];
             assert_eq!(

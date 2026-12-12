@@ -152,7 +152,7 @@ pub(super) fn load_page(
 }
 
 /// Scopes have already been validated and deduplicated by the caller.
-pub(super) fn load_selected(
+pub(crate) fn load_selected(
     conn: &mut PgConnection,
     uid: i32,
     scopes: &[ConversationRef],

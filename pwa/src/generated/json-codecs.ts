@@ -40,6 +40,13 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     id: 1,
     messageId: 1,
   },
+  ChatEntry: {
+    chatId: 1,
+    threadId: 1,
+    lastReadMessageId: 1,
+    peerLastReadMessageId: 1,
+    lastMessage: 'MessageResponse',
+  },
   ChatListItem: {
     id: 1,
     lastMessage: 'MessagePreview',
@@ -96,6 +103,11 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   },
   CreateServiceTokenResponse: {
     serviceToken: 'ServiceTokenResponse',
+  },
+  EntriesResponse: {
+    chats: ['ChatEntry'],
+    removed: ['ListSyncRemoval'],
+    threads: ['ThreadEntry'],
   },
   ExternalCreateInviteRequest: {
     chatId: 1,
@@ -211,6 +223,12 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   ListPinsResponse: {
     pins: ['PinResponse'],
   },
+  ListReadState: {
+    chatId: 1,
+    threadId: 1,
+    lastReadMessageId: 1,
+    peerLastReadMessageId: 1,
+  },
   ListSavedMessagesResponse: {
     nextCursor: 1,
     savedMessages: ['SavedMessageResponse'],
@@ -223,10 +241,10 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     threadId: 1,
   },
   ListSyncResponse: {
-    chats: ['ChatListItem'],
-    latestMessages: ['MessageResponse'],
+    chats: ['ChatEntry'],
     removed: ['ListSyncRemoval'],
-    threads: ['ThreadListItem'],
+    threads: ['ThreadEntry'],
+    unreadStates: ['ListReadState'],
   },
   ListThreadsResponse: {
     threads: ['ThreadListItem'],
@@ -442,6 +460,14 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   SystemMessageLinks: {
     messageId: 1,
   },
+  ThreadEntry: {
+    chatId: 1,
+    threadId: 1,
+    lastReadMessageId: 1,
+    peerLastReadMessageId: 1,
+    lastReply: 'MessageResponse',
+    threadRootMessage: 'MessagePreview',
+  },
   ThreadListItem: {
     chatId: 1,
     lastReadMessageId: 1,
@@ -546,6 +572,12 @@ export const jsonOperations: JsonOperationCodec[] = [
     method: 'GET',
     path: '/chats/difference',
     response: 'ListSyncResponse',
+  },
+  {
+    method: 'POST',
+    path: '/chats/entries',
+    body: 'UnreadStatesRequest',
+    response: 'EntriesResponse',
   },
   {
     method: 'GET',

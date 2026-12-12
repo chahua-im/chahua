@@ -1,71 +1,6 @@
 use super::*;
 
-async fn legacy_for(
-    deps: &Dependencies,
-    conn: &mut PgConnection,
-    uid: i32,
-    chats: &[i64],
-    roots: &[(i64, bool)],
-) -> BTreeMap<(String, String), Value> {
-    if uid == UID {
-        return legacy_map(deps, conn, chats, roots).await;
-    }
-    let mut result = BTreeMap::new();
-    for &id in chats {
-        for archived in [false, true] {
-            let response = get_chats(
-                uid,
-                ListChatsQuery {
-                    chat_id: Some(id),
-                    limit: Some(10),
-                    after: None,
-                    archived: Some(archived),
-                },
-                conn,
-                &deps.unread,
-                &deps.media,
-                &deps.avatars,
-                deps.metrics.api.stages("test", "chats.list"),
-            )
-            .await
-            .unwrap();
-            for chat in response.chats {
-                result.insert(
-                    (id.to_string(), "0".into()),
-                    serde_json::to_value(chat).unwrap(),
-                );
-            }
-        }
-    }
-    for &(root, archived) in roots {
-        let response = get_threads(
-            uid,
-            ListThreadsQuery {
-                root_id: Some(root),
-                limit: Some(10),
-                before: None,
-                archived: Some(archived),
-            },
-            conn,
-            &deps.media,
-            &deps.avatars,
-        )
-        .unwrap();
-        for thread in response.threads {
-            result.insert(
-                (thread.chat_id.to_string(), root.to_string()),
-                serde_json::to_value(thread).unwrap(),
-            );
-        }
-    }
-    result
-}
-
-fn start(
-    deps: &Dependencies,
-    conn: &mut PgConnection,
-    uid: i32,
-) -> (String, BTreeMap<(String, String), Value>) {
+fn start(deps: &Dependencies, conn: &mut PgConnection, uid: i32) -> (String, ListMap) {
     let reset = deps.page(conn, uid, None, 100);
     let mut token = cursor(&reset).to_owned();
     let mut map = BTreeMap::new();
@@ -85,7 +20,7 @@ async fn delta(
     conn: &mut PgConnection,
     uid: i32,
     token: &mut String,
-    map: &mut BTreeMap<(String, String), Value>,
+    map: &mut ListMap,
     chats: &[i64],
     roots: &[(i64, bool)],
 ) -> Value {
@@ -94,12 +29,12 @@ async fn delta(
     assert_eq!(page["complete"], true, "{page}");
     apply(map, &page);
     *token = cursor(&page).to_owned();
-    assert_eq!(*map, legacy_for(deps, conn, uid, chats, roots).await);
+    assert_legacy_parity(deps, conn, uid, map, chats, roots).await;
     page
 }
 
 #[tokio::test]
-async fn list_sync_dependency_dm_receipts_and_privacy_reproject_both_participants() {
+async fn list_sync_dependency_dm_receipt_patches_respect_privacy_for_both_participants() {
     let Some(fixture) = SyncFixture::new() else {
         return;
     };
@@ -116,11 +51,8 @@ async fn list_sync_dependency_dm_receipts_and_privacy_reproject_both_participant
     let deps = Dependencies::new();
     let (mut a, mut ma) = start(&deps, &mut conn, UID);
     let (mut b, mut mb) = start(&deps, &mut conn, 4306);
-    assert_eq!(
-        ma,
-        legacy_for(&deps, &mut conn, UID, &[10], &[(101, false)]).await
-    );
-    assert_eq!(mb, legacy_for(&deps, &mut conn, 4306, &[10], &[]).await);
+    assert_legacy_parity(&deps, &mut conn, UID, &ma, &[10], &[(101, false)]).await;
+    assert_legacy_parity(&deps, &mut conn, 4306, &mb, &[10], &[]).await;
     // The second participant is not subscribed, but can still share its receipt.
     for (sql, expected) in [
         ("INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,last_read_receipt_message_id) VALUES (10,101,4306,false,101)", Some("101")),
@@ -131,10 +63,39 @@ async fn list_sync_dependency_dm_receipts_and_privacy_reproject_both_participant
     ] {
         conn.batch_execute(sql).unwrap();
         let page = delta(&deps, &mut conn, UID, &mut a, &mut ma, &[10], &[(101, false)]).await;
-        assert_eq!(array(&page, "threads").len(), 1, "{sql}");
-        assert_eq!(page["threads"][0]["peerLastReadMessageId"], json!(expected), "{sql}");
-        delta(&deps, &mut conn, 4306, &mut b, &mut mb, &[10], &[]).await;
+        for field in ["chats", "threads", "removed"] {
+            assert!(array(&page, field).is_empty(), "{sql}: {page}");
+        }
+        let patches = array(&page, "unreadStates");
+        assert_eq!(patches.len(), 1, "{sql}: {page}");
+        assert_eq!(patches[0]["chatId"], "10");
+        assert_eq!(patches[0]["threadId"], "101");
+        assert_eq!(patches[0]["peerLastReadMessageId"], json!(expected), "{sql}");
+        let own = delta(&deps, &mut conn, 4306, &mut b, &mut mb, &[10], &[]).await;
+        assert!(array(&own, "threads").is_empty(), "{sql}: {own}");
+        assert!(array(&own, "unreadStates").is_empty(), "{sql}: {own}");
     }
+    // The converse does not stamp the unsubscribed participant's list.
+    conn.batch_execute(
+        "UPDATE thread_user_states SET last_read_receipt_message_id=101
+         WHERE chat_id=10 AND thread_root_id=101 AND uid=4305",
+    )
+    .unwrap();
+    delta(
+        &deps,
+        &mut conn,
+        UID,
+        &mut a,
+        &mut ma,
+        &[10],
+        &[(101, false)],
+    )
+    .await;
+    let unsubscribed_at = b.clone();
+    let unsubscribed = delta(&deps, &mut conn, 4306, &mut b, &mut mb, &[10], &[]).await;
+    assert!(array(&unsubscribed, "unreadStates").is_empty());
+    assert_eq!(cursor(&unsubscribed), unsubscribed_at);
+
     for (sql, expected) in [
         ("UPDATE group_membership SET last_read_receipt_message_id=101 WHERE chat_id=10 AND uid=4306", Some("101")),
         ("UPDATE group_membership SET last_read_receipt_message_id=NULL WHERE chat_id=10 AND uid=4306", None),
@@ -142,8 +103,14 @@ async fn list_sync_dependency_dm_receipts_and_privacy_reproject_both_participant
     ] {
         conn.batch_execute(sql).unwrap();
         let page = delta(&deps, &mut conn, UID, &mut a, &mut ma, &[10], &[(101, false)]).await;
-        assert_eq!(array(&page, "chats").len(), 1, "{sql}");
-        assert_eq!(page["chats"][0]["peerLastReadMessageId"], json!(expected), "{sql}");
+        for field in ["chats", "threads", "removed"] {
+            assert!(array(&page, field).is_empty(), "{sql}: {page}");
+        }
+        let patches = array(&page, "unreadStates");
+        assert_eq!(patches.len(), 1, "{sql}: {page}");
+        assert_eq!(patches[0]["chatId"], "10");
+        assert!(patches[0]["threadId"].is_null());
+        assert_eq!(patches[0]["peerLastReadMessageId"], json!(expected), "{sql}");
         delta(&deps, &mut conn, 4306, &mut b, &mut mb, &[10], &[]).await;
     }
     let chat = ("10".to_owned(), "0".to_owned());
@@ -161,9 +128,13 @@ async fn list_sync_dependency_dm_receipts_and_privacy_reproject_both_participant
         ("DELETE FROM user_extra WHERE uid=4306", Some("101"), Some("101")),
     ] {
         conn.batch_execute(sql).unwrap();
+        let previous_cursor = a.clone();
         let page = delta(&deps, &mut conn, UID, &mut a, &mut ma, &[10], &[(101, false)]).await;
         if sql.starts_with("UPDATE group_membership") {
-            assert!(array(&page, "chats").is_empty(), "{sql}");
+            for field in ["chats", "threads", "unreadStates", "removed"] {
+                assert!(array(&page, field).is_empty(), "{sql}: {page}");
+            }
+            assert_eq!(cursor(&page), previous_cursor);
         }
         assert_eq!(ma[&chat]["peerLastReadMessageId"], json!(expected_chat), "{sql}");
         assert_eq!(ma[&thread]["peerLastReadMessageId"], json!(expected_thread), "{sql}");
@@ -221,7 +192,7 @@ async fn list_sync_dependency_shared_avatar_scope_and_identity() {
         .await;
         let mut ids: Vec<_> = array(&page, "chats")
             .iter()
-            .map(|v| v["id"].as_str().unwrap())
+            .map(|v| v["chatId"].as_str().unwrap())
             .collect();
         ids.sort_unstable();
         assert_eq!(ids, expected_chats, "{sql}");
@@ -252,7 +223,6 @@ async fn list_sync_dependency_projection_and_thread_lifecycle() {
         "INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid) VALUES (110,4305,'👍',4306)",
         "INSERT INTO message_mentions(message_id,mentioned_uid,chat_id) VALUES (110,4305,10)",
         "DELETE FROM message_mentions WHERE message_id=110 AND mentioned_uid=4305",
-        "UPDATE group_membership SET last_read_message_id=110 WHERE chat_id=10 AND uid=4305",
         "UPDATE group_membership SET archived=true WHERE chat_id=10 AND uid=4305",
         "UPDATE group_membership SET role='admin' WHERE chat_id=10 AND uid=4305",
         "UPDATE groups SET membership_message_visibility='nobody' WHERE id=10",
@@ -262,7 +232,7 @@ async fn list_sync_dependency_projection_and_thread_lifecycle() {
         assert_eq!(array(&page, "chats").len(), 1, "{sql}");
         let history = get_messages(UID, 10, ListMessagesQuery { before: None, around: None, after: None, max: None, thread_id: None }, &mut conn, &deps.media, &deps.avatars).await.unwrap();
         let selected = history.messages.iter().find(|m| m.id == 110).unwrap();
-        assert_eq!(array(&page, "latestMessages")[0], serde_json::to_value(selected).unwrap(), "{sql}");
+        assert_eq!(page["chats"][0]["lastMessage"], serde_json::to_value(selected).unwrap(), "{sql}");
     }
     // Maintenance changes are tested separately from message writes, including loss of the last reply.
     for sql in [

@@ -151,18 +151,32 @@ all events for the call have been enqueued.
 
 Authenticated native clients use `GET /chats/difference?cursor=…` for one
 account-level checkpoint over active and archived chats and subscribed threads.
-The existing chat/thread lists, JSON-RPC calls, PWA behavior, and per-chat message
-checkpoints are unchanged. The revision split is a forward-only cutover:
+The standalone chat and thread lists and per-chat message checkpoints are
+independent. Deploy the matching Apple client with the new difference format
+and discard its old list baseline; clients requiring a `latestMessages` array
+cannot consume this response. The revision split is a forward-only cutover:
 stop old backend writers and readers before migrating, then start the matching
 backend. Existing list cursors require a new baseline; per-chat message
 checkpoints remain valid.
 
 Every response contains `cursor`, `complete`, `reset`, `chatSettings`,
-`notificationSettings`, `chats`, `threads`, `latestMessages`, and `removed`.
-Arrays are always present. A removal has a decimal-string `chatId` and, for a
-thread only, a decimal-string `threadId`. Removing a chat also removes its cached
+`notificationSettings`, `sharedRevision`, `personalRevision`, `chats`, `threads`,
+`unreadStates` and `removed`. Arrays are always present. The revisions are
+decimal strings from this page's database snapshot, not a replacement for the
+opaque cursor. Each item identifies the main chat with `chatId`, or a thread
+with both `chatId` and `threadId`. Removing a chat also removes its cached
 threads. Returned rows are current, viewer-specific projections, not a history
 of intermediate changes.
+
+- `chats` and `threads` are complete entries. They include the fields of an
+  [unread state](#unread-snapshots), plus `peerLastReadMessageId` when
+  authorized. A null receipt clears any cached receipt.
+- `unreadStates` carries the same read fields without list metadata for a
+  change only to a message cursor, reaction cursor or visible peer receipt.
+  Merge these fields into the existing entry; never discard its message,
+  title or avatar. A full change takes priority on the same page.
+- `removed` contains only conversation keys. This includes unsubscribed
+  threads, even when their messages are still accessible.
 
 With no cursor, the server returns `reset: "noBaseline"`, empty arrays, and a
 baseline start token. **Follow that token**, rather than making another
@@ -202,9 +216,10 @@ For a chat of the corresponding kind, compute mute state as:
 A timed mute expiring is not a database write. Do not infer the inherited mute
 state from `mutedUntil` alone.
 
-`latestMessages` contains history-quality data for each returned chat's selected
-visible latest-message ID, if any. It neither advances a message checkpoint nor
-forms another message history protocol. Nested message-only changes, sticker
+`lastMessage` on a chat and `lastReply` on a thread contain the full visible
+message, or null when none is visible. `threadRootMessage` is a preview.
+A list response neither advances a message checkpoint nor forms another
+message history protocol. Nested message-only changes, sticker
 favorite status, provider display names, group tags, and user-avatar lookups do
 not alone invalidate list rows. They refresh when a row is next projected or
 the client requests a manual baseline.
@@ -218,6 +233,16 @@ shared stamps are removed by chat ID at group deletion. Historical thread
 stamps in existing chats remain available to report disappearance. Cursor age
 alone does not cause expiry; a token at the retention floor is still valid.
 
+### Selective entries
+
+`chats.getEntries` (`POST /chats/entries`) accepts the same `conversations`
+selection as `chats.getUnreadStates`: at most 100 distinct keys. It returns
+`sharedRevision`, `personalRevision`, `chats`, `threads` and `removed` across
+both archive buckets. Use it to load a newly active conversation outside the
+cached list, or recover an unknown key from `unreadStates`. Unlike an unread
+state lookup, a thread must be subscribed to appear in the list. This request
+does not change subscriptions or advance a checkpoint.
+
 ### Native client storage
 
 - Run one in-flight pass per account. Apply a response only if its request
@@ -229,8 +254,8 @@ alone does not cause expiry; a token at the retention floor is still valid.
   or start again. Never pair an old list with a new cursor.
 - For ordinary delta pages, atomically upsert rows by key, move archive buckets
   in place, clear absent latest pointers, apply removals, and save the cursor.
-  A sidecar must not overwrite newer history just because its response arrives
-  later.
+  An inline message must not overwrite newer history just because its
+  response arrives later.
 - Coalesce connect, network restoration, and invalidation signals for 250 ms.
   Remember invalidations during a pass and run once more. Pull-to-refresh starts
   a new native baseline.

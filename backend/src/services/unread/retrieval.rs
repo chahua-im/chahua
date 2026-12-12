@@ -15,7 +15,7 @@ use crate::{
 
 const MAX_CONVERSATIONS: usize = 100;
 
-fn revisions(conn: &mut PgConnection, uid: i32) -> QueryResult<(i64, i64)> {
+pub(crate) fn revisions(conn: &mut PgConnection, uid: i32) -> QueryResult<(i64, i64)> {
     meta::table
         .left_join(account::table.on(account::uid.eq(uid)))
         .select((meta::head, account::head.nullable()))
@@ -59,17 +59,22 @@ pub(crate) fn snapshot(
         })
 }
 
+pub(crate) fn validate_selection(scopes: &[ConversationRef]) -> Result<(), AppError> {
+    if scopes.len() > MAX_CONVERSATIONS || !valid_scopes(scopes) {
+        return Err(AppError::BadRequest(
+            "expected at most 100 distinct conversations with positive IDs",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn states(
     conn: &mut PgConnection,
     uid: i32,
     request: UnreadStatesRequest,
 ) -> Result<UnreadStatesResponse, AppError> {
     let scopes = &request.conversations;
-    if scopes.len() > MAX_CONVERSATIONS || !valid_scopes(scopes) {
-        return Err(AppError::BadRequest(
-            "expected at most 100 distinct conversations with positive IDs",
-        ));
-    }
+    validate_selection(scopes)?;
     conn.build_transaction()
         .read_only()
         .repeatable_read()

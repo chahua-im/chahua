@@ -76,6 +76,7 @@ fn canonical_api(method: &Method, path: Option<&str>) -> &'static str {
         ("GET", "/chats/unread") => "chats.getTotalUnreadCount",
         ("POST", "/chats/unread-snapshot") => "chats.getUnreadSnapshot",
         ("POST", "/chats/unread-states") => "chats.getUnreadStates",
+        ("POST", "/chats/entries") => "chats.getEntries",
         ("POST", "/chats/advance-read") => "chats.advanceRead",
         ("PUT", "/chats/{chat_id}/archive") => "chats.archive",
         ("DELETE", "/chats/{chat_id}/archive") => "chats.unarchive",
