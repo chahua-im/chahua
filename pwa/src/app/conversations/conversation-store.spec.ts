@@ -85,6 +85,26 @@ describe('ConversationStore', () => {
     expect(deleted?.forwardedThreadReplyCount).toBeUndefined();
   });
 
+  it('replaces the overlap and keeps both uncovered edges while recentering', async () => {
+    const opening = timeline.open(encodeId('30'));
+    messages({ around: '30' }).flush({
+      chatSettings: { showMembershipMessages: true },
+      messages: ['20', '35', '40'].map(wire),
+      olderCursor: '20',
+      newerCursor: '40',
+    });
+    await opening;
+    const rendered = {
+      ...timeline.page()!,
+      messages: ['10', '20', '30', '40', '50'].map(message),
+      olderCursor: encodeId('10'),
+      newerCursor: encodeId('50'),
+    };
+    expect(timeline.retainUncoveredViewport(rendered, { messageId: encodeId('50') })).toBe(true);
+    expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10', '20', '35', '40', '50']);
+    expect(timeline.provisional()).toBe(true);
+  });
+
   it('disables a cached forwarded reply jump when its original is recalled', () => {
     TestBed.inject(SessionStore).user.set(testUser);
     TestBed.inject(ChatStore).remember([testChat]);
@@ -1857,7 +1877,7 @@ describe('ConversationStore with message sync', () => {
       page(await peer.expectAsync('messageSync.page'), [wire('10')]);
       if (state !== 'opening') await opened;
       if (state === 'inactive') {
-        timeline.retainRecent(undefined, true);
+        timeline.retainRecent(undefined, { atBottom: true });
         timeline.reset(encodeId('321'));
       }
 
@@ -1887,7 +1907,7 @@ describe('ConversationStore with message sync', () => {
       page(await peer.expectAsync('messageSync.page'), [wire('10'), root, wire('30')]);
       if (state !== 'opening') await opened;
       if (state === 'inactive') {
-        timeline.retainRecent(undefined, true);
+        timeline.retainRecent(undefined, { atBottom: true });
         timeline.reset(encodeId('321'));
       }
       batch('last-reply-deleted', [
@@ -2076,7 +2096,7 @@ describe('ConversationStore with message sync', () => {
     });
     await opened;
     const { list, release } = await loadChatList('20', chatSettings);
-    timeline.retainRecent(undefined, true);
+    timeline.retainRecent(undefined, { atBottom: true });
     timeline.reset(testChat.id);
     expect(timeline.takeRecent(true)).toBeDefined();
     reset('expired', 'expired');
@@ -2293,7 +2313,7 @@ describe('ConversationStore with message sync', () => {
     const opened = timeline.open();
     page(await peer.expectAsync('messageSync.page'), empty ? [] : [wire('10'), wire('20')]);
     await opened;
-    timeline.retainRecent(undefined, true);
+    timeline.retainRecent(undefined, { atBottom: true });
     timeline.reset(encodeId('321'));
     if (!empty) {
       batch('hidden', [
@@ -2453,7 +2473,7 @@ describe('ConversationStore with message sync', () => {
     const opened = timeline.open();
     page(await peer.expectAsync('messageSync.page'), [wire('10')]);
     await opened;
-    timeline.retainRecent(undefined, true);
+    timeline.retainRecent(undefined, { atBottom: true });
     timeline.reset(encodeId('321'));
     const resume = authenticate();
     for (const request of peer.match('users.getNotificationSettings')) request.flush({});
@@ -2480,7 +2500,7 @@ describe('ConversationStore with message sync', () => {
     page(await peer.expectAsync('messageSync.page'), [wire('10')]);
     await opened;
     const range = timeline.page()!;
-    timeline.retainRecent(undefined, true);
+    timeline.retainRecent(undefined, { atBottom: true });
     timeline.reset();
     const recent = TestBed.inject(RecentConversationWindows);
     for (let i = 1; i <= 9; i++) {
