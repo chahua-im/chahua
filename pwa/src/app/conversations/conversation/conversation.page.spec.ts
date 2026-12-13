@@ -78,7 +78,7 @@ import {
   MessageNavigation,
   redirectLegacyMessage,
 } from '../conversation-navigation';
-import { ConversationError, PageDirection } from '../conversation-store';
+import { ConversationError, LoadResult, PageDirection } from '../conversation-store';
 import { DraftStore } from '../draft-store';
 import { type ReadingPosition, ReadingPositions } from '../reading-positions';
 import { ConversationPage, ThreadError } from './conversation.page';
@@ -307,16 +307,9 @@ describe('ConversationPage', () => {
       mockUnreadStartAt(900);
       const opening = component['goTo']({ type: ConversationTargetKind.Resume });
       const around = mode === ChatOpenPosition.LastReading ? '100' : '120';
-      (await peer.expectAsync('messages.list', { chatId: wireChat.id, around, max: 50 })).flush({
-        chatSettings: { showMembershipMessages: true },
-        messages: ['99', '101', '120', '121'].map((id) => ({
-          ...wireMessage,
-          id,
-          clientGeneratedId: id,
-          sender: otherSender,
-        })),
-      });
-      expect(await opening).toBe(true);
+      const messages = unreadRows(99, 121).filter((row) => row.id !== '100');
+      (await historyAround(around)).flush(historyPage(messages));
+      expect(await opening).toBe(LoadResult.Success);
       if (mode === ChatOpenPosition.LastReading) {
         expect(stored).toHaveBeenCalledOnce();
         await fixture.whenStable();
@@ -345,7 +338,7 @@ describe('ConversationPage', () => {
           sender: otherSender,
         })),
       });
-      expect(await opening).toBe(true);
+      expect(await opening).toBe(LoadResult.Success);
       await fixture.whenStable();
       expect(component['firstUnreadId']()).toBe(encodeId('101'));
       expect(fixture.nativeElement.querySelector('.unread-separator')).not.toBeNull();
@@ -361,7 +354,7 @@ describe('ConversationPage', () => {
       chatSettings: { showMembershipMessages: true },
       messages: [{ ...wireMessage, id: '120' }],
     });
-    expect(await jump).toBe(true);
+    expect(await jump).toBe(LoadResult.Success);
     saved.resolve({ messageId: encodeId('100') });
     expect(await resume).toBeUndefined();
     peer.expectNone('messages.list');
@@ -370,8 +363,9 @@ describe('ConversationPage', () => {
     expect(retain).not.toHaveBeenCalled();
   });
 
-  it('shows saved history while the entry read state is still pending', async () => {
+  async function showHistoryBeforeEntryRead() {
     const data = TestBed.inject(ChatStore);
+    vi.mocked(data.markRead).mockClear();
     const read = deferred<{ lastReadMessageId: SnowflakeID; unreadCount: number }>();
     vi.mocked(data.cachedReadState).mockReturnValue(undefined);
     vi.mocked(data.getReadState).mockReturnValue(read.promise);
@@ -380,23 +374,59 @@ describe('ConversationPage', () => {
     const opening = component['goTo']({ type: ConversationTargetKind.Resume });
     (await peer.expectAsync('messages.list', { chatId: wireChat.id, around: '110', max: 50 })).flush({
       chatSettings: { showMembershipMessages: true },
-      messages: ['110', '111'].map((id) => ({ ...wireMessage, id, clientGeneratedId: id, sender: otherSender })),
+      messages: unreadRows(110, 130),
     });
-    expect(await opening).toBe(true);
+    expect(await opening).toBe(LoadResult.Success);
     component.ionViewDidEnter();
     await settleMetadata();
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('[data-message-id="110"]')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('.unread-separator')).toBeNull();
     expect(data.markRead).not.toHaveBeenCalled();
+    return { data, read };
+  }
 
-    const position = vi.spyOn(component['position'], 'set');
-    read.resolve({ lastReadMessageId: encodeId('110'), unreadCount: 1 });
-    await vi.waitFor(() => expect(component['firstUnreadId']()).toBe(encodeId('111')));
-    await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.unread-separator')).not.toBeNull();
-    expect(position.mock.calls.every(([value]) => value == null)).toBe(true);
-  });
+  it.each(['sync', 'jump', 'scroll', 'leave'])(
+    'keeps the entry read boundary scoped to the visit during %s',
+    async (mode) => {
+      await openHistoryForResume(8, { rows: unreadRows(100, 149) });
+      component['resetReadProgress']();
+      const { data, read } = await showHistoryBeforeEntryRead();
+      if (mode === 'sync') {
+        const response = resetSyncWindow();
+        const fresh = await peer.expectAsync('messageSync.page');
+        response(1, 100, 130, otherSender);
+        fresh.flush({});
+      } else if (mode === 'jump') {
+        await component['goTo']({ type: ConversationTargetKind.Latest });
+      } else if (mode === 'scroll') {
+        component['noteReadingScroll'](new WheelEvent('wheel'), scroll);
+        component['onScrollStart']();
+        scroll.scrollTop = 200;
+        await component['onScroll']();
+        await component['onScrollEnd']();
+        expect(scroll.scrollTop).toBe(200);
+      } else {
+        component.ionViewDidLeave();
+      }
+      await settleMetadata();
+      await fixture.whenStable();
+      expect(component['canObserveReadProgress']()).toBe(false);
+      expect(data.markRead).not.toHaveBeenCalled();
+      const before = scroll.scrollTop;
+      read.resolve({ lastReadMessageId: encodeId('110'), unreadCount: 20 });
+      await settleMetadata();
+      await fixture.whenStable();
+      if (mode === 'leave') {
+        expect(component['entryReadId']()).toBeUndefined();
+      } else {
+        expect(component['firstUnreadId']()).toBe(encodeId('111'));
+        expect(fixture.nativeElement.querySelector('.unread-separator')).not.toBeNull();
+        expect(component['canObserveReadProgress']()).toBe(true);
+        expect(scroll.scrollTop).toBe(before);
+      }
+    },
+  );
 
   it.each(['scroll', 'button'])('keeps the latest position until the read cursor catches up (%s)', async (method) => {
     const save = vi.spyOn(TestBed.inject(ReadingPositions), 'set').mockResolvedValue();
@@ -1113,7 +1143,7 @@ describe('ConversationPage', () => {
     await fixture.whenStable();
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     component['entered'] = true;
-    component['position'].set(undefined);
+    component['clearPosition']();
     Object.defineProperties(scroll, {
       clientHeight: { value: height },
       scrollHeight: { value: 1200, configurable: true },
@@ -2071,7 +2101,9 @@ describe('ConversationPage', () => {
   it.each([false, true])(
     'uses the FAB for reply navigation and clears it afterwards (failure: %s)',
     async (failure) => {
-      vi.spyOn(component as unknown as { positionAndRead(): Promise<void> }, 'positionAndRead').mockResolvedValue();
+      const rendering = vi
+        .spyOn(component as unknown as { positionAndRead(): Promise<void> }, 'positionAndRead')
+        .mockResolvedValue();
       const target = { ...testMessage, id: encodeId('100') };
       component['replyTo'].set(target);
       component['atBottom'].set(true);
@@ -2082,6 +2114,7 @@ describe('ConversationPage', () => {
       expect(fab.hidden).toBe(true);
       const pending = component['navigateReply'](target.id, testMessage.id);
       fixture.detectChanges();
+      expect(component['viewportConfirmed']()).toBe(true);
       expect(fab.hidden).toBe(false);
       expect(fab.querySelector('ion-spinner.action-icon')).not.toBeNull();
       expect(preview.querySelector('ion-spinner')).toBeNull();
@@ -2100,13 +2133,25 @@ describe('ConversationPage', () => {
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('.down-navigation')).toBe(fab);
       expect(fab.querySelector('ion-spinner')).toBeNull();
-      expect(preview.disabled).toBe(false);
+      expect(preview.disabled).toBe(!failure);
+      expect(component['viewportConfirmed']()).toBe(failure);
       expect(component['navigatingReply']()).toBe(false);
       if (failure) {
         expect(fab.hidden).toBe(true);
         expect(component['conversation'].items()).toEqual([testMessage]);
       } else {
         expect(component['returnMessageIds']()).toEqual([testMessage.id]);
+        await component['navigateDown']();
+        peer.expectNone('messages.list');
+        Object.defineProperty(component['messageElement'](target.id)!, 'animate', {
+          value: vi.fn(),
+          configurable: true,
+        });
+        rendering.mockRestore();
+        await component['positionAndRead']();
+        fixture.detectChanges();
+        expect(preview.disabled).toBe(false);
+        expect(component['viewportConfirmed']()).toBe(true);
         const returning = component['navigateDown']();
         await vi.waitFor(() => expect(component['navigatingDown']()).toBe(true));
         fixture.detectChanges();
@@ -2150,7 +2195,9 @@ describe('ConversationPage', () => {
     { control: 'reaction', failure: true },
     { control: 'mention', failure: false },
   ] as const)('keeps $control jump feedback on its FAB until the request settles', async ({ control, failure }) => {
-    vi.spyOn(component as unknown as { positionAndRead(): Promise<void> }, 'positionAndRead').mockResolvedValue();
+    const rendering = vi
+      .spyOn(component as unknown as { positionAndRead(): Promise<void> }, 'positionAndRead')
+      .mockResolvedValue();
     const target = { ...testMessage, id: encodeId('100') };
     pinMessage('201', target);
     component['reactionJumpIds'].set([target.id]);
@@ -2184,15 +2231,27 @@ describe('ConversationPage', () => {
       fixture.detectChanges();
       expect(fab.querySelector('ion-spinner')).toBeNull();
       expect(fab.querySelector('ion-icon')).not.toBeNull();
-      expect(buttons.every((button) => !button.disabled)).toBe(true);
       if (failure) expect(component['conversation'].error()).toBe(ConversationError.Open);
+      else {
+        expect(buttons.every((button) => button.disabled)).toBe(true);
+        Object.defineProperty(component['messageElement'](target.id)!, 'animate', {
+          value: vi.fn(),
+          configurable: true,
+        });
+        rendering.mockRestore();
+        await component['positionAndRead']();
+        fixture.detectChanges();
+      }
+      expect(buttons.every((button) => !button.disabled)).toBe(true);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it('stays on the mention icon for a cached jump and only waits 150 ms across skipped targets', async () => {
-    vi.spyOn(component as unknown as { positionAndRead(): Promise<void> }, 'positionAndRead').mockResolvedValue();
+    const rendering = vi
+      .spyOn(component as unknown as { positionAndRead(): Promise<void> }, 'positionAndRead')
+      .mockResolvedValue();
     const root: HTMLElement = fixture.nativeElement;
     component['mentionJumpIds'].set([testMessage.id, encodeId('99'), encodeId('98')]);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
@@ -2211,9 +2270,17 @@ describe('ConversationPage', () => {
       expect(root.querySelector('.mention-navigation ion-spinner')).not.toBeNull();
       next.flush({ chatSettings: { showMembershipMessages: true }, messages: [{ ...wireMessage, id: '99' }] });
       await jumping;
+      fixture.detectChanges();
+      Object.defineProperty(component['messageElement'](encodeId('99'))!, 'animate', {
+        value: vi.fn(),
+        configurable: true,
+      });
+      rendering.mockRestore();
+      await component['positionAndRead']();
 
       component['mentionJumpIds'].set([encodeId('99')]);
       await component['jumpToNextMention']();
+      expect(component['mentionJumpIds']()).toEqual([]);
       vi.advanceTimersByTime(150);
       fixture.detectChanges();
       expect(root.querySelector('.mention-navigation ion-spinner')).toBeNull();
@@ -2234,7 +2301,9 @@ describe('ConversationPage', () => {
     const bar: HTMLElement = fixture.nativeElement.querySelector('.pinned-bar');
     expect(bar.previousElementSibling?.tagName).toBe('ION-TOOLBAR');
     expect(bar.textContent).toContain('较新的置顶');
-    const jump = vi.spyOn(component as unknown as { goTo: (typeof component)['goTo'] }, 'goTo').mockResolvedValue(true);
+    const jump = vi
+      .spyOn(component as unknown as { goTo: (typeof component)['goTo'] }, 'goTo')
+      .mockResolvedValue(LoadResult.Success);
     await component['locatePin']();
     expect(jump).toHaveBeenCalledWith(
       expect.objectContaining({ type: ConversationTargetKind.Message, messageId: newer.id }),
@@ -2645,8 +2714,10 @@ describe('ConversationPage', () => {
       await fixture.whenStable();
       expect(component['returnMessageIds']()).toEqual([encodeId('300'), encodeId('200')]);
       await component['navigateDown']();
+      await fixture.whenStable();
       expect(component['returnMessageIds']()).toEqual([encodeId('300')]);
       await component['navigateDown']();
+      await fixture.whenStable();
       expect(component['returnMessageIds']()).toEqual([]);
       await component['navigateDown']();
       expect(component['navigatingDown']()).toBe(false);
@@ -2670,7 +2741,7 @@ describe('ConversationPage', () => {
     component['returnMessageIds'].set([encodeId('300')]);
     const returning = component['navigateDown']();
     expect(component['navigatingDown']()).toBe(true);
-    expect(component['pendingNavigation']()).toEqual({
+    expect(component['pendingNavigation']()).toMatchObject({
       type: ConversationTargetKind.Message,
       messageId: encodeId('300'),
     });
@@ -2723,42 +2794,75 @@ describe('ConversationPage', () => {
     await fixture.whenStable();
   }
 
-  /** Places message 101 at offsetTop inside a viewport spanning 0..500. */
-  function mockUnreadStartAt(offsetTop: number) {
+  /** Places a message at offsetTop inside a viewport spanning 0..500. */
+  function mockUnreadStartAt(offsetTop: number, messageId = '101') {
     Object.defineProperties(scroll, { scrollHeight: { value: 2000 }, clientHeight: { value: 500 } });
     scroll.scrollTop = 0;
     vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 500));
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return this.getAttribute('data-message-id') === '101'
+      return this.getAttribute('data-message-id') === messageId
         ? new DOMRect(0, offsetTop, 300, 60)
         : new DOMRect(0, 0, 300, 0);
     });
   }
+
+  it('pages past recalled unread rows even after a previous jump missed its target', async () => {
+    setRead(20, encodeId('100'));
+    await openUnreadHistory();
+    mockUnreadStartAt(900);
+    const missing = component['navigateReply'](encodeId('50'));
+    peer
+      .expect('messages.list', { chatId: wireChat.id, max: 50, around: '50' })
+      .flush({ chatSettings: { showMembershipMessages: true }, messages: [] });
+    await missing;
+    await fixture.whenStable();
+    expect(component['conversation'].error()).toBe(ConversationError.Missing);
+    await component['navigateDown']();
+    for (const row of component['conversation'].items().slice(1))
+      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...row, isDeleted: true } });
+    fixture.detectChanges();
+    const newer = await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, after: '102' });
+    mockUnreadStartAt(760, '103');
+    newer.flush({ chatSettings: { showMembershipMessages: true }, messages: unreadRows(103, 120) });
+    await settleMetadata();
+    await fixture.whenStable();
+    expect(component['conversation'].error()).toBeUndefined();
+    expect(component['explicitNavigation']()).toBeUndefined();
+    expect(scroll.scrollTop).toBe(760);
+  });
+
+  it('takes ownership of a local unread jump before an older viewport request returns', async () => {
+    setRead(2, encodeId('100'));
+    await openUnreadHistory();
+    mockUnreadStartAt(900);
+    const restoring = component['reloadViewport'](false);
+    const previous = await peer.expectAsync('messages.list');
+    await component['navigateDown']();
+    await component['positionAndRead']();
+    expect(scroll.scrollTop).toBe(900);
+    previous.flush({ chatSettings: { showMembershipMessages: true }, messages: unreadRows(200, 249) });
+    await restoring;
+    await fixture.whenStable();
+    peer.expectNone('messages.list');
+    expect(component['conversation'].items()[0].id).toBe(encodeId('100'));
+    expect(scroll.scrollTop).toBe(900);
+  });
 
   it('stops at the live unread start before reaching the latest messages', async () => {
     setRead(2, encodeId('100'));
     await openUnreadHistory();
     mockUnreadStartAt(900);
     expect(component['unreadStartId']()).toBe(encodeId('101'));
-    await component['navigateDown']();
+    const jumping = component['navigateDown']();
+    expect(component['navigatingDown']()).toBe(false);
+    await jumping;
+    expect(component['explicitNavigation']()?.type).toBe(ConversationTargetKind.Unread);
+    await component['navigateReply'](encodeId('300'));
     await component['positionAndRead']();
+    expect(component['pendingNavigation']()).toBeUndefined();
     expect(scroll.scrollTop).toBe(900);
     expect(component['navigatingDown']()).toBe(false);
     peer.verify();
-  });
-
-  it('keeps going to the latest messages when the unread start is already on screen', async () => {
-    setRead(2, encodeId('100'));
-    await openUnreadHistory();
-    mockUnreadStartAt(100);
-    const navigating = component['navigateDown']();
-    await vi.waitFor(() =>
-      peer
-        .expect('messages.list', { chatId: wireChat.id, max: 50 })
-        .flush({ chatSettings: { showMembershipMessages: true }, messages: [{ ...wireMessage }] }),
-    );
-    await navigating;
-    expect(component['conversation'].page()?.messages).toEqual([testMessage]);
   });
 
   it.each([false, true])('loads the unread start beyond a saved history window (retry: %s)', async (retry) => {
@@ -2769,45 +2873,28 @@ describe('ConversationPage', () => {
     const positions = TestBed.inject(ReadingPositions);
     vi.spyOn(positions, 'get').mockResolvedValue({ messageId: encodeId('100') });
     const setSaved = vi.spyOn(positions, 'set').mockResolvedValue();
-    const history = (first: number, last: number) =>
-      Array.from({ length: last - first + 1 }, (_, index) => ({
-        ...wireMessage,
-        id: String(first + index),
-        clientGeneratedId: `unloaded-unread-${first + index}`,
-        sender: otherSender,
-      }));
     const opening = component['goTo']({ type: ConversationTargetKind.Resume });
-    (await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, around: '100' })).flush({
-      chatSettings: { showMembershipMessages: true },
-      messages: history(75, 125),
-      olderCursor: '75',
-      newerCursor: '125',
-    });
-    expect(await opening).toBe(true);
+    (await historyAround('100')).flush(historyPage(unreadRows(75, 125), { olderCursor: '75', newerCursor: '125' }));
+    expect(await opening).toBe(LoadResult.Success);
     expect(component['unreadStartId']()).toBeUndefined();
 
-    const params = { chatId: wireChat.id, max: 50, around: '220' };
-    const position = vi.spyOn(component['position'], 'set');
+    mockUnreadStartAt(900, '221');
     const navigating = component['navigateDown']();
-    let request = await peer.expectAsync('messages.list', params);
+    let request = await historyAround('220');
     if (retry) {
       request.error(RpcErrorCode.Unavailable);
       await navigating;
       expect(component['conversation'].items().at(-1)?.id).toBe(encodeId('125'));
       expect(component['conversation'].error()).toBe(ConversationError.Open);
       component['retry']();
-      request = await peer.expectAsync('messages.list', params);
+      request = await historyAround('220');
     }
-    request.flush({
-      chatSettings: { showMembershipMessages: true },
-      messages: history(195, 245),
-      olderCursor: '195',
-      newerCursor: '245',
-    });
+    request.flush(historyPage(unreadRows(195, 245), { olderCursor: '195', newerCursor: '245' }));
     await navigating;
     await fixture.whenStable();
     expect(component['conversation'].items().at(-1)?.id).toBe(encodeId('245'));
-    expect(position).toHaveBeenCalledWith(expect.objectContaining({ messageId: encodeId('221') }));
+    expect(scroll.scrollTop).toBe(900);
+    expect(component['unreadStartId']()).toBe(encodeId('221'));
     expect(setSaved).not.toHaveBeenCalled();
   });
 
@@ -2816,15 +2903,8 @@ describe('ConversationPage', () => {
     chatOpenPosition.set(ChatOpenPosition.Unread);
     setRead(75);
     vi.mocked(data.cachedReadState).mockReturnValue({ unreadCount: 75 });
-    const rows = (first: number, last: number) =>
-      Array.from({ length: last - first + 1 }, (_, index) => ({
-        ...wireMessage,
-        id: String(first + index),
-        clientGeneratedId: `history-${first + index}`,
-        sender: otherSender,
-      }));
     const recalled = (first: number, last: number) =>
-      rows(first, last).map((row) => ({ ...row, isDeleted: true, message: null, threadInfo: { replyCount: 1 } }));
+      unreadRows(first, last).map((row) => ({ ...row, isDeleted: true, message: null, threadInfo: { replyCount: 1 } }));
     const opening = component['goTo']({ type: ConversationTargetKind.Resume });
     (await peer.expectAsync('messages.list', { chatId: wireChat.id, around: '0', max: 50 })).flush({
       chatSettings: { showMembershipMessages: true },
@@ -2835,7 +2915,7 @@ describe('ConversationPage', () => {
     await fixture.whenStable();
     expect(component['unreadStartId']()).toBeUndefined();
 
-    const position = vi.spyOn(component['position'], 'set');
+    mockUnreadStartAt(900, '177');
     const navigating = component['navigateDown']();
     (await peer.expectAsync('messages.list', { chatId: wireChat.id, after: '126', max: 50 })).flush({
       chatSettings: { showMembershipMessages: true },
@@ -2846,27 +2926,32 @@ describe('ConversationPage', () => {
     expect(component['conversation'].items().at(-1)?.id).toBe(encodeId('126'));
     next.flush({
       chatSettings: { showMembershipMessages: true },
-      messages: rows(177, 226),
+      messages: unreadRows(177, 226),
       newerCursor: '226',
     });
     await navigating;
     await fixture.whenStable();
-    expect(position).toHaveBeenCalledWith(expect.objectContaining({ messageId: encodeId('177') }));
+    expect(scroll.scrollTop).toBe(900);
+    expect(component['unreadStartId']()).toBe(encodeId('177'));
     expect(component['conversation'].page()?.olderCursor).toBe(encodeId('177'));
   });
 
-  it('ignores the frozen divider once the unread messages have been read', async () => {
+  it.each(['visible', 'already read'])('goes to latest when the unread start is %s', async (mode) => {
     await openUnreadHistory();
-    component['entryReadId'].set(encodeId('100'));
-    setRead(0, encodeId('102'));
-    expect(component['firstUnreadId']()).toBe(encodeId('101'));
-    expect(component['unreadStartId']()).toBeUndefined();
+    if (mode === 'visible') {
+      setRead(2, encodeId('100'));
+      mockUnreadStartAt(100);
+    } else {
+      component['entryBoundary'].set(encodeId('100'));
+      setRead(0, encodeId('102'));
+      expect(component['firstUnreadId']()).toBe(encodeId('101'));
+      expect(component['unreadStartId']()).toBeUndefined();
+    }
     const navigating = component['navigateDown']();
-    await vi.waitFor(() =>
-      peer
-        .expect('messages.list', { chatId: wireChat.id, max: 50 })
-        .flush({ chatSettings: { showMembershipMessages: true }, messages: [{ ...wireMessage }] }),
-    );
+    (await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50 })).flush({
+      chatSettings: { showMembershipMessages: true },
+      messages: [wireMessage],
+    });
     await navigating;
     expect(component['conversation'].page()?.messages).toEqual([testMessage]);
   });
@@ -2913,6 +2998,7 @@ describe('ConversationPage', () => {
       await component['positionAndRead']();
       await fixture.whenStable();
       const message: HTMLElement = fixture.nativeElement.querySelector('app-message');
+      expect(component['viewportConfirmed']()).toBe(true);
       const offset = prependedHeight - (hasOlder ? 0 : 44);
       scroll.scrollTop = 80;
       vi.spyOn(message, 'getBoundingClientRect').mockImplementation(() => {
@@ -2938,6 +3024,7 @@ describe('ConversationPage', () => {
       expect(message.getBoundingClientRect().height).toBe(44);
       expect(message.getBoundingClientRect().bottom).toBe(bottom);
       expect(scroll.scrollTop).toBe(80 + offset - 20);
+      expect(component['viewportConfirmed']()).toBe(true);
       expect(fixture.nativeElement.querySelector('.pagination-control') != null).toBe(hasOlder);
     },
   );
@@ -4199,7 +4286,7 @@ describe('ConversationPage', () => {
     const olderRequest = peer.expect('messages.list', { chatId: wireChat.id, max: 50, before: wireMessage.id });
     const live = { ...testMessage, id: encodeId('9007199254741007'), message: '实时消息' };
     component['atBottom'].set(false);
-    component['position'].set(undefined);
+    component['clearPosition']();
     incoming.next(live);
     incoming.next(live);
     olderRequest.flush({
@@ -4383,7 +4470,7 @@ describe('ConversationPage', () => {
       const id = this.dataset['messageId'];
       return id == null ? geometry.call(this) : new DOMRect(0, (Number(id) - firstId) * 50 - top, 300, 50);
     });
-    component['position'].set(undefined);
+    component['clearPosition']();
     return {
       hidden,
       resize: (value: number) => (viewportHeight = value),
@@ -5140,7 +5227,7 @@ describe('ConversationPage', () => {
     await settleMetadata();
     component.ionViewDidEnter();
     await settleMetadata();
-    component['position'].set(undefined);
+    component['clearPosition']();
     const markRead = vi.mocked(TestBed.inject(ChatStore).markRead);
     markRead.mockClear();
     scroll.scrollTop = 0;
@@ -5234,7 +5321,9 @@ describe('ConversationPage', () => {
         ],
       });
       await navigating;
-      expect(component['position']()).toMatchObject({ messageId: encodeId(following ? '102' : '100') });
+      const target = component['position']()!;
+      expect(target).toMatchObject({ messageId: encodeId('101') });
+      expect(component['renderedPosition'](target)).toMatchObject({ messageId: encodeId(following ? '102' : '100') });
       expect(component['rows']().some(({ message }) => message.id === encodeId('101'))).toBe(false);
     },
   );
@@ -5294,7 +5383,7 @@ describe('ConversationPage', () => {
         component.ionViewDidEnter();
         await component['positionAndRead']();
         await settleMetadata();
-        component['retryAction']();
+        component['retry']();
         request = peer.expect('messages.list', { chatId: wireChat.id, max: 50, around: '101' });
       }
       const resolve = vi.fn(component['renderedPosition'].bind(component));
@@ -5846,12 +5935,10 @@ describe('ConversationPage', () => {
     vi.mocked(data.cachedReadState).mockReturnValue({ lastReadMessageId: encodeId('100'), unreadCount: 100 });
     vi.spyOn(data, 'pendingReadThrough').mockReturnValue(encodeId('150'));
     const opening = component['goTo']({ type: ConversationTargetKind.Resume });
-    peer.expect('messages.list', { chatId: wireChat.id, around: '150', max: 50 }).flush({
-      chatSettings: { showMembershipMessages: true },
-      messages: resumeRows(140, 170).map((message) => ({ ...message, sender: otherSender })),
-      newerCursor: '170',
-    });
-    expect(await opening).toBe(true);
+    peer
+      .expect('messages.list', { chatId: wireChat.id, around: '150', max: 50 })
+      .flush(historyPage(unreadRows(140, 170), { newerCursor: '170' }));
+    expect(await opening).toBe(LoadResult.Success);
     expect(component['firstUnreadId']()).toBe(encodeId('151'));
   });
 
@@ -5904,6 +5991,185 @@ describe('ConversationPage', () => {
       again.flush(historyPage(resumeRows(125, 174), { olderCursor: '125', newerCursor: '174' }));
       await renderHistory();
       expect(component['visibleScrollAnchor']?.messageId).toBe(encodeId('150'));
+    },
+  );
+
+  async function browseDuringCalibration(through: number, top: number) {
+    await openHistoryForResume(8, { rows: unreadRows(100, 149) });
+    component.ionViewDidLeave();
+    await settleMetadata();
+    const data = TestBed.inject(ChatStore);
+    const lastReadMessageId = encodeId(String(through));
+    vi.mocked(data.cachedReadState).mockReturnValue({ unreadCount: 249 - through, lastReadMessageId });
+    enterHistory();
+    const calibration = await historyAround('100');
+    await component['positionAndRead']();
+    await settleMetadata();
+    setRead(249 - through, lastReadMessageId);
+    await scrollHistoryTo(top);
+    expect(component['showDownButton']()).toBe(true);
+    expect(component['conversation'].provisional()).toBe(true);
+    vi.mocked(data.markRead).mockClear();
+    return { data, calibration };
+  }
+
+  async function jumpToTail() {
+    const latest = component['navigateDown']();
+    const request = await peer.expectAsync('messages.list');
+    request.flush(historyPage(unreadRows(200, 249), { olderCursor: '200' }));
+    await latest;
+    await fixture.whenStable();
+    expect(request.params?.['around']).toBeUndefined();
+    expect(component['followingLatest']()).toBe(true);
+    expect(TestBed.inject(ChatStore).markRead).toHaveBeenCalledWith(testChat.id, encodeId('249'));
+  }
+
+  it.each([440, 1600])('continues to latest after reaching the cached unread start at scrollTop %i', async (top) => {
+    const { calibration } = await browseDuringCalibration(110, top);
+    expect(component['unreadStartId']()).toBe(encodeId('111'));
+    await jumpToTail();
+    calibration.flush(historyPage(unreadRows(75, 125), { newerCursor: '125' }));
+    await fixture.whenStable();
+    expect(component['visibleScrollAnchor']?.visibleThrough).toBe(encodeId('249'));
+  });
+
+  it.each([0, 3])('resolves the unread start during calibration after %i recalls before render', async (count) => {
+    const { data, calibration } = await browseDuringCalibration(149, 1600);
+    const jumping = component['navigateDown']();
+    const request = await historyAround('149');
+    request.flush(historyPage(unreadRows(124, 174), { olderCursor: '124', newerCursor: '174' }));
+    await jumping;
+    for (const row of component['conversation']
+      .items()
+      .filter((m) => m.id >= encodeId('150'))
+      .slice(0, count))
+      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...row, isDeleted: true } });
+    calibration.flush(historyPage(unreadRows(75, 125), { newerCursor: '125' }));
+    await renderHistory();
+    expect(component['visibleScrollAnchor']?.messageId).toBe(encodeId(String(150 + count)));
+    expect(component['followingLatest']()).toBe(false);
+    expect(data.markRead).not.toHaveBeenCalledWith(testChat.id, encodeId('174'));
+    if (!count) await jumpToTail();
+    else {
+      component.ionViewWillLeave();
+      await settleMetadata();
+      expect(data.markRead).toHaveBeenCalledExactlyOnceWith(testChat.id, encodeId(String(151 + count)));
+    }
+  });
+
+  async function recallOnlyUnreadBeforeRender(shortPage = false) {
+    const { data, calibration } = await browseDuringCalibration(149, shortPage ? 0 : 1600);
+    const jumping = component['navigateDown']();
+    const request = await historyAround('149');
+    request.flush({
+      chatSettings: { showMembershipMessages: true },
+      messages: shortPage
+        ? [...unreadRows(149, 150), ...resumeRows(174, 174)]
+        : [...unreadRows(124, 150), ...resumeRows(151, 174)],
+      olderCursor: shortPage ? '149' : '124',
+      newerCursor: '174',
+    });
+    await jumping;
+    const row = component['conversation'].items().find((m) => m.id === encodeId('150'))!;
+    events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...row, isDeleted: true } });
+    calibration.flush(historyPage(unreadRows(75, 125), { newerCursor: '125' }));
+    fixture.detectChanges();
+    return data;
+  }
+
+  const nextUnreadPage = { chatId: wireChat.id, max: 50, after: '174' };
+  async function failUnreadPage(shortPage = false) {
+    const data = await recallOnlyUnreadBeforeRender(shortPage);
+    const next = await peer.expectAsync('messages.list', nextUnreadPage);
+    next.error(RpcErrorCode.Unavailable);
+    await vi.waitFor(() => expect(component['pendingNavigation']()).toBeUndefined());
+    expect(component['conversation'].errorDirection()).toBe(PageDirection.Newer);
+    await fixture.whenStable();
+    await component['positionAndRead']();
+    expect(component['position']()).toBeUndefined();
+    expect(component['canObserveReadProgress']()).toBe(false);
+    expect(data.markRead).not.toHaveBeenCalled();
+    return data;
+  }
+
+  it('does not confirm a failed unread jump through prepend compensation', async () => {
+    const data = await failUnreadPage(true);
+    const anchor = component['visibleScrollAnchor'];
+    expect(scroll.scrollTop).toBe(0);
+    const older = component['loadPage'](PageDirection.Older);
+    const page = await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, before: '149' });
+    page.flush(historyPage(unreadRows(99, 148)));
+    await older;
+    await fixture.whenStable();
+    expect(scroll.scrollTop).toBe(1980);
+    expect(component['canObserveReadProgress']()).toBe(false);
+    expect(component['visibleScrollAnchor']).toEqual(anchor);
+    const newer = component['loadPage'](PageDirection.Newer);
+    const next = await peer.expectAsync('messages.list', nextUnreadPage);
+    expect(component['pendingNavigation']()).toBeUndefined();
+    next.flush(historyPage(unreadRows(175, 224)));
+    await newer;
+    await fixture.whenStable();
+    expect(component['canObserveReadProgress']()).toBe(false);
+    expect(component['visibleScrollAnchor']).toEqual(anchor);
+    expect(scroll.scrollTop).toBe(1980);
+    component.ionViewWillLeave();
+    await settleMetadata();
+    expect(data.markRead).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('lets a sync replacement take over unread paging (failed: %s)', async (failed) => {
+    if (failed) await failUnreadPage();
+    else await recallOnlyUnreadBeforeRender();
+    const pending = failed ? undefined : await peer.expectAsync('messages.list', nextUnreadPage);
+    const response = resetSyncWindow();
+    const fresh = await peer.expectAsync('messageSync.page');
+    response(1, 125, 190);
+    fresh.flush({});
+    pending?.flush(historyPage(unreadRows(175, 224)));
+    await renderHistory();
+    expect(component['conversation'].items().at(-1)?.id).toEqual(encodeId('190'));
+    expect(component['conversation'].error()).toBeUndefined();
+    expect(component['position']()).toBeUndefined();
+    expect(component['canObserveReadProgress']()).toBe(true);
+    expect(component['pendingNavigation']()).toBeUndefined();
+  });
+
+  it('drops the failed target when manual scrolling confirms the new viewport', async () => {
+    await failUnreadPage();
+    await scrollHistoryTo(400);
+    expect(component['canObserveReadProgress']()).toBe(true);
+    void component['retryNewer']();
+    const next = await peer.expectAsync('messages.list', nextUnreadPage);
+    expect(component['pendingNavigation']()).toBeUndefined();
+    next.flush(historyPage(unreadRows(175, 224)));
+    await renderHistory();
+    expect(component['visibleScrollAnchor']?.messageId).toBe(encodeId('134'));
+  });
+
+  it.each(['repeat', 'scroll', 'retry'])(
+    'continues paging if the only unread target is recalled before render (%s)',
+    async (mode) => {
+      const data = mode === 'retry' ? await failUnreadPage() : await recallOnlyUnreadBeforeRender();
+      if (mode === 'retry') void component['retryNewer']();
+      const next = await peer.expectAsync('messages.list', nextUnreadPage);
+      if (mode === 'repeat') {
+        expect(component['explicitNavigation']()?.type).toBe(ConversationTargetKind.Unread);
+        await component['navigateDown']();
+        await component['navigateReply'](encodeId('300'));
+      } else if (mode === 'scroll') {
+        await scrollHistoryTo(400);
+        expect(component['pendingNavigation']()).toBeUndefined();
+      } else if (mode === 'retry') {
+        expect(component['explicitNavigation']()?.type).toBe(ConversationTargetKind.Unread);
+      }
+      await component['positionAndRead']();
+      peer.expectNone('messages.list');
+      expect(data.markRead).not.toHaveBeenCalled();
+      next.flush(historyPage(unreadRows(175, 224), { newerCursor: '224' }));
+      await renderHistory();
+      expect(component['visibleScrollAnchor']?.messageId).toBe(encodeId(mode === 'scroll' ? '134' : '175'));
+      expect(component['pendingNavigation']()).toBeUndefined();
     },
   );
 
@@ -6267,11 +6533,8 @@ describe('ConversationPage', () => {
     await openHistoryForResume(300);
     vi.spyOn(TestBed.inject(ReadingPositions), 'get').mockResolvedValue({ messageId: encodeId('110'), offset });
     const opening = component['goTo']({ type: ConversationTargetKind.Resume });
-    (await peer.expectAsync('messages.list', { chatId: wireChat.id, around: '110', max: 50 })).flush({
-      chatSettings: { showMembershipMessages: true },
-      messages: resumeRows(100, 149),
-    });
-    expect(await opening).toBe(true);
+    (await historyAround('110')).flush(historyPage(resumeRows(100, 149)));
+    expect(await opening).toBe(LoadResult.Success);
     await fixture.whenStable();
     expect(scroll.scrollTop).toBe(offset === 25 ? 11 * 40 - 25 : 10 * 40);
   });
@@ -6288,7 +6551,7 @@ describe('ConversationPage', () => {
           when === 'before response' ? resumeRows(125, 174) : when === 'before render' ? resumeRows(100, 149) : [],
         newerCursor: when === 'before response' ? '174' : undefined,
       });
-      expect(await opening).toBe(true);
+      expect(await opening).toBe(LoadResult.Success);
       if (when !== 'before response') {
         for (let id = 150; id <= 160; id++)
           incoming.next({
@@ -6424,7 +6687,7 @@ describe('ConversationPage', () => {
         messages: resumeRows(100, 149).map((row) => ({ ...row, message: 'short' })),
         newerCursor: '149',
       });
-      expect(await replacement).toBe(true);
+      expect(await replacement).toBe(LoadResult.Success);
       await component['positionAndRead']();
       const newer = await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, after: '149' });
       expect(component['position']()).toEqual({ ...anchor, lastRequestedCursor: encodeId('149') });
@@ -6451,70 +6714,93 @@ describe('ConversationPage', () => {
     },
   );
 
-  it('keeps the paused viewport when a sync replacement no longer contains it', async () => {
-    pauseFollowingOnBlur.set(true);
-    await openHistoryForResume(1900);
-    const anchor = component['visibleScrollAnchor'];
-    expect(anchor?.messageId).toBe(encodeId('147'));
-    const sync = TestBed.inject(MessageSync);
-    const connection = TestBed.inject(Connection);
-    vi.spyOn(sync, 'active').mockReturnValue(true);
-    sync.receive(
-      {
-        type: ServerWsMessageType.messageSyncReset,
-        payload: { chatId: testChat.id, reason: MessageSyncResetReason.expired, cursor: 'replacement' },
-      },
-      connection,
-    );
-    const response = (requestId: number, first: number, last: number) =>
-      sync.receive(
-        {
-          type: ServerWsMessageType.messageSyncPageResult,
-          payload: {
-            chatId: testChat.id,
-            requestId,
-            at: 'replacement',
-            page: {
-              chatSettings: { showMembershipMessages: true, showUnreadMessageCount: false },
-              membershipMessagePolicy: testChat.membershipMessagePolicy,
-              messages: resumeRows(first, last).map((row) => ({
-                ...testMessage,
-                id: encodeId(row.id),
-                clientGeneratedId: row.clientGeneratedId,
-              })),
-              olderCursor: encodeId(String(first)),
-            },
-          },
-        },
-        connection,
+  function resetSyncWindow() {
+    const { reset, receivePage } = mockWindowSync();
+    reset();
+    return (requestId: number, first: number, last: number, sender = testMessage.sender) =>
+      receivePage(
+        requestId,
+        resumeRows(first, last).map((row) => ({
+          ...testMessage,
+          sender,
+          id: encodeId(row.id),
+          clientGeneratedId: row.clientGeneratedId,
+        })),
+        { olderCursor: encodeId(String(first)) },
       );
-    const tail = await peer.expectAsync('messageSync.page', { chatId: wireChat.id, requestId: 1, max: 50 });
-    expect(tail.params?.['around']).toBeUndefined();
-    vi.mocked(document.hasFocus).mockReturnValue(false);
-    window.dispatchEvent(new Event('blur'));
-    response(1, 180, 229);
-    tail.flush({});
-    const recentered = await peer.expectAsync('messageSync.page', {
-      chatId: wireChat.id,
-      requestId: 2,
-      max: 50,
-      around: '147',
-    });
-    expect(component['conversation'].items()[0].id).toBe(encodeId('100'));
-    response(2, 136, 160);
-    recentered.flush({});
-    await settleMetadata();
-    await fixture.whenStable();
+  }
 
-    vi.mocked(document.hasFocus).mockReturnValue(true);
-    window.dispatchEvent(new Event('focus'));
-    await component['positionAndRead']();
-    expect(component['visibleScrollAnchor']).toEqual(anchor);
-    expect(scroll.scrollTop).toBe(460);
-    expect(component['showDownButton']()).toBe(true);
+  it.each([
+    { last: 149, top: 1900, blurBeforeResponse: false },
+    { last: 159, top: 1500, blurBeforeResponse: false },
+    { last: 229, top: 460, blurBeforeResponse: false },
+    { last: 229, top: 460, blurBeforeResponse: true },
+  ])(
+    'preserves the viewport on blur during sync (last: $last, before response: $blurBeforeResponse)',
+    async ({ last, top, blurBeforeResponse }) => {
+      pauseFollowingOnBlur.set(true);
+      await openHistoryForResume(1900);
+      await component['goTo']({ type: ConversationTargetKind.Latest });
+      await fixture.whenStable();
+      expect(component['followingLatest']()).toBe(true);
+      const anchor = component['visibleScrollAnchor'];
+      expect(anchor?.messageId).toBe(encodeId('147'));
+      const opened = vi.spyOn(component['conversation'], 'open');
+      const response = resetSyncWindow();
+      const fresh = await peer.expectAsync('messageSync.page', { chatId: wireChat.id, requestId: 1, max: 50 });
+      expect(fresh.params?.['around']).toBeUndefined();
+      if (blurBeforeResponse) setWindowFocus(false);
+      response(1, last - 49, last, otherSender);
+      fresh.flush({});
+      if (!blurBeforeResponse) {
+        await opened.mock.results.at(-1)!.value;
+        expect(component['viewportConfirmed']()).toBe(false);
+        setWindowFocus(false);
+        fixture.detectChanges();
+      }
+      if (last === 229) {
+        const around = await peer.expectAsync('messageSync.page', {
+          chatId: wireChat.id,
+          requestId: 2,
+          max: 50,
+          around: '147',
+        });
+        if (blurBeforeResponse) expect(component['conversation'].items()[0].id).toBe(encodeId('100'));
+        response(2, 136, 160, otherSender);
+        around.flush({});
+      }
+      await renderHistory();
+      await component['positionAndRead']();
+      setWindowFocus(true);
+      await fixture.whenStable();
+      await component['positionAndRead']();
+      expect(component['viewportConfirmed']()).toBe(true);
+      expect(component['canObserveReadProgress']()).toBe(true);
+      expect(component['followingLatest']()).toBe(last === 149);
+      expect(component['showDownButton']()).toBe(last !== 149);
+      expect(component['visibleScrollAnchor']).toEqual(anchor);
+      expect(scroll.scrollTop).toBe(top);
+    },
+  );
+
+  it('pages past a recalled continuation before confirming the viewport', async () => {
+    await openHistoryForResume(300);
+    vi.spyOn(TestBed.inject(ReadingPositions), 'get').mockResolvedValue({ after: encodeId('149') });
+    const opening = component['goTo']({ type: ConversationTargetKind.Resume });
+    (await historyAround('149')).flush(historyPage(unreadRows(125, 174), { newerCursor: '174' }));
+    expect(await opening).toBe(LoadResult.Success);
+    for (const row of component['conversation'].items().slice(25))
+      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...row, isDeleted: true } });
+    fixture.detectChanges();
+    const page = await peer.expectAsync('messages.list', nextUnreadPage);
+    expect(component['viewportConfirmed']()).toBe(false);
+    page.flush(historyPage(unreadRows(175, 224)));
+    await renderHistory();
+    expect(component['visibleScrollAnchor']?.messageId).toBe(encodeId('175'));
+    expect(component['viewportConfirmed']()).toBe(true);
   });
 
-  it.each(['anchor', 'near bottom', 'near bottom before scroll event', 'bottom', 'back from bottom'])(
+  it.each(['near bottom before scroll event', 'bottom', 'back from bottom'])(
     'keeps the scrolled position during resume (%s)',
     async (destination) => {
       const atLatest = destination === 'bottom';
@@ -6563,29 +6849,7 @@ describe('ConversationPage', () => {
     'keeps a cached window visible during unread-mode reentry (historical: %s)',
     async (historical) => {
       chatOpenPosition.set(ChatOpenPosition.Unread);
-      const initial = component['conversation'].open(encodeId('125'));
-      const saved = Array.from({ length: 50 }, (_, index) => ({
-        ...wireMessage,
-        id: String(100 + index),
-        clientGeneratedId: `unread-cache-${index}`,
-      }));
-      peer.expect('messages.list', { chatId: wireChat.id, max: 50, around: '125' }).flush({
-        chatSettings: { showMembershipMessages: true },
-        messages: saved,
-        olderCursor: '100',
-        ...(historical ? { newerCursor: '149' } : {}),
-      });
-      await initial;
-      Object.defineProperties(scroll, {
-        clientHeight: { value: 100 },
-        scrollHeight: { value: 2000 },
-        scrollTop: { value: 200, writable: true },
-      });
-      fixture.detectChanges();
-      component.ionViewDidEnter();
-      await settleMetadata();
-      await fixture.whenStable();
-      await component['trackScroll']();
+      await openHistoryForResume(200, { newerCursor: historical ? '149' : undefined });
       expect(component['atBottom']()).toBe(false);
       component.ionViewDidLeave();
       component.ionViewWillEnter();
@@ -7398,9 +7662,9 @@ describe('ConversationPage', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    let finish!: (reached: boolean) => void;
+    let finish!: (reached: LoadResult) => void;
     component['goTo'] = vi.fn().mockReturnValue(
-      new Promise<boolean>((resolve) => {
+      new Promise<LoadResult>((resolve) => {
         finish = resolve;
       }),
     );
@@ -7411,7 +7675,7 @@ describe('ConversationPage', () => {
       readThrough: '2026-10-20T00:00:01Z',
     });
     await notificationSettled();
-    finish(true);
+    finish(LoadResult.Success);
     await jumping;
     expect(component['reactionJumpIds']()).toEqual([encodeId('101')]);
     peer.expectNone('chats.acknowledgeReactions');
@@ -7467,15 +7731,12 @@ describe('ConversationPage', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    const jump = vi.fn().mockResolvedValue(false);
+    const jump = vi.fn().mockResolvedValue(LoadResult.Failed);
     component['goTo'] = jump;
     await component['jumpToNextReaction']();
     expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
     peer.expectNone('chats.acknowledgeReactions');
-    vi.spyOn(component['conversation'], 'error')
-      .mockReturnValueOnce(ConversationError.Missing)
-      .mockReturnValue(undefined);
-    jump.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    jump.mockResolvedValueOnce(LoadResult.Missing).mockResolvedValueOnce(LoadResult.Success);
     await component['jumpToNextReaction']();
     expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
     peer.expectNone('chats.acknowledgeReactions');
@@ -7601,7 +7862,7 @@ describe('ConversationPage', () => {
     request.flush({ messageIds: ['203', '202', '201'] });
     await reading;
     expect(component['mentionJumpIds']()).toEqual([encodeId('203')]);
-    const jump = vi.fn().mockResolvedValue(true);
+    const jump = vi.fn().mockResolvedValue(LoadResult.Success);
     component['goTo'] = jump;
     await component['jumpToNextMention']();
     expect(jump).toHaveBeenCalledOnce();
@@ -8002,7 +8263,6 @@ describe('ConversationPage', () => {
       peer.expect('messages.list', params).error(RpcErrorCode.Unavailable);
       await opening;
       expect(component['conversation'].error()).toBe(ConversationError.Open);
-      const positioning = vi.spyOn(component['position'], 'set');
       resync.next(reason);
       const retry = peer.expect('messages.list', params);
       peer.expectNone('messages.list');
@@ -8023,7 +8283,8 @@ describe('ConversationPage', () => {
       await renderHistory();
       expect(component['conversation'].error()).toBeUndefined();
       expect(component['conversation'].items().map(({ id }) => id)).toEqual([targetId]);
-      expect(positioning).toHaveBeenCalledWith(expect.objectContaining({ messageId: targetId }));
+      expect(animate).toHaveBeenCalledOnce();
+      expect(component['viewportConfirmed']()).toBe(true);
     } finally {
       Reflect.deleteProperty(Element.prototype, 'animate');
     }
@@ -9218,7 +9479,7 @@ describe('ConversationPage', () => {
   });
 
   it('skips own messages when finding the unread divider, including after a recall', async () => {
-    component['entryReadId'].set(encodeId('9007199254741000'));
+    component['entryBoundary'].set(encodeId('9007199254741000'));
     expect(component['firstUnreadId']()).toBeUndefined();
     const first = {
       ...testMessage,
@@ -9254,7 +9515,7 @@ describe('ConversationPage', () => {
     incoming.next(root);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('app-message')).toHaveLength(2);
-    component['entryReadId'].set(encodeId('9007199254741003'));
+    component['entryBoundary'].set(encodeId('9007199254741003'));
     expect(component['firstUnreadId']()).toBe(root.id);
     events.next({
       type: ServerWsMessageType.messageDeleted,
@@ -9364,7 +9625,7 @@ describe('ConversationPage', () => {
     await opening;
     await fixture.whenStable();
     await settleMetadata();
-    component['entryReadId'].set(encodeId('100'));
+    component['entryBoundary'].set(encodeId('100'));
     fixture.detectChanges();
     expect(component['firstUnreadId']()).toBe(encodeId('101'));
     expect(component['rows']().map(({ first, last }) => [first, last])).toEqual([
@@ -9376,7 +9637,7 @@ describe('ConversationPage', () => {
     expect(elements[0].querySelector('.avatar')).not.toBeNull();
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     component['entered'] = true;
-    component['position'].set(undefined);
+    component['clearPosition']();
     component['contentGeometry'] = undefined;
     vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 200));
     let offset = 0;
@@ -9412,7 +9673,7 @@ describe('ConversationPage', () => {
       expect(image.classList.contains('loaded')).toBe(true);
       expect(button.hidden).toBe(row == null);
     }
-    component['entryReadId'].set(undefined);
+    component['entryBoundary'].set(undefined);
     fixture.detectChanges();
     expect(component['rows']().map(({ first, last }) => [first, last])).toEqual([
       [true, false],

@@ -46,6 +46,12 @@ export enum PageDirection {
   Older,
   Newer,
 }
+export enum LoadResult {
+  Success,
+  Missing,
+  Failed,
+  Cancelled,
+}
 export enum ConversationError {
   Missing = 1,
   Open,
@@ -105,7 +111,7 @@ export class ConversationStore {
   /** Latest previews of messages updated in this context; quoting messages' snapshots refresh from here. */
   private readonly editedPreviews = new Map<SnowflakeID, MessagePreview>();
   private readonly currentPage = signal<MessageRange | undefined>(undefined);
-  private readonly replacedWindows = new Subject<MessageRange>();
+  private readonly replacedWindows = new Subject<{ page: MessageRange; recovery: boolean }>();
   readonly replacedWindows$ = this.replacedWindows.asObservable();
   private readonly isLoading = signal(false);
   private readonly pageDirection = signal<PageDirection | undefined>(undefined);
@@ -301,19 +307,21 @@ export class ConversationStore {
     this.currentError.set(undefined);
   }
 
-  /** A native scroll can leave the accepted range before Angular renders it. */
-  retainUncoveredViewport(rendered: MessageRange, anchor: MessageAnchor) {
+  viewportOutsidePage(anchor: MessageAnchor) {
     const page = this.page();
-    if (
-      !page ||
-      this.provisional() ||
-      page === rendered ||
-      !this.viewportRequest(page, undefined, {
+    return (
+      !!page &&
+      !!this.viewportRequest(page, undefined, {
         around: anchor.messageId,
         visibleThrough: anchor.visibleThrough,
       })
-    )
-      return false;
+    );
+  }
+
+  /** A native scroll can leave the accepted range before Angular renders it. */
+  retainUncoveredViewport(rendered: MessageRange, anchor: MessageAnchor) {
+    const page = this.page();
+    if (!page || this.provisional() || page === rendered || !this.viewportOutsidePage(anchor)) return false;
 
     // History omits recalled messages. Replace the entire overlap, keeping the
     // rendered window's bounds so the retry cannot introduce a gap or a new tail.
@@ -359,17 +367,17 @@ export class ConversationStore {
     exact = false,
     hideMembershipMessages = this.hideMembershipMessages,
     viewport?: SyncWindow,
-  ): Promise<boolean> {
+  ): Promise<LoadResult> {
     const unreadAfter = viewport?.unreadAfter;
     const uid = this.session.user()?.uid;
-    const needsUnreadPage = (page: MessageRange) =>
+    const hasUnread = (page: MessageRange) =>
       unreadAfter != null &&
-      page.newerCursor != null &&
-      !page.messages.some(
+      page.messages.some(
         (message) =>
           isUnreadMessage(this.applyPendingUpdate(message), unreadAfter, uid) &&
           (!hideMembershipMessages || !isMembershipMessage(message)),
       );
+    const needsUnreadPage = (page: MessageRange) => unreadAfter != null && page.newerCursor != null && !hasUnread(page);
     this.retryReplacement = undefined;
     this.retryNewer = false;
     // Returning to the retained page's filter still needs a fresh read: arrivals
@@ -395,13 +403,13 @@ export class ConversationStore {
         this.restoredRange.set(false);
         this.alignedGeneration = undefined;
       } else {
-        if (!this.realtime.connected()) return false;
+        if (!this.realtime.connected()) return LoadResult.Cancelled;
         try {
           await this.sync.waitForResume();
         } catch {
-          return false;
+          return LoadResult.Cancelled;
         }
-        if (version !== this.version) return false;
+        if (version !== this.version) return LoadResult.Cancelled;
         const page = this.page();
         const lastId = page?.messages.at(-1)?.id;
         if (
@@ -419,39 +427,34 @@ export class ConversationStore {
                 (!viewport?.needsMessagesAfterAnchor || around < lastId || page.newerCursor == null))
         ) {
           const request = this.viewportRequest(page, around, viewport?.scrolledTarget?.());
-          if (version !== this.version) return false;
+          if (version !== this.version) return LoadResult.Cancelled;
           if (!request) {
             this.alignedGeneration = this.sync.connectionGeneration;
             this.needsResync = false;
             this.recoveringWindow.set(false);
             this.restoredRange.set(false);
             viewport?.restore?.();
-            return true;
+            return LoadResult.Success;
           }
           retained = page;
         }
       }
       this.needsWindow = true;
     }
-    if (
-      !this.needsResync &&
-      !this.needsWindow &&
-      !filterChanged &&
-      exact &&
-      this.items().some((message) => message.id === around && isVisibleMessage(message))
-    )
-      return true;
-    if (!this.needsResync && !this.needsWindow && !filterChanged && !around && this.atLatest()) return true;
     const current = this.page();
+    const reusable = !this.needsResync && !this.needsWindow && !filterChanged;
+    // Even a local hit must supersede the previous read before returning.
+    if (reusable && current) {
+      if (exact && current.messages.some((message) => message.id === around && isVisibleMessage(message)))
+        return LoadResult.Success;
+      if (hasUnread(current) || (!around && this.atLatest())) return LoadResult.Success;
+    }
     const nextUnreadCursor =
+      reusable &&
       unreadAfter != null &&
-      !this.needsWindow &&
-      !this.needsResync &&
-      !filterChanged &&
       current?.newerCursor != null &&
       unreadAfter <= current.newerCursor &&
-      (current.olderCursor == null || current.olderCursor <= unreadAfter) &&
-      needsUnreadPage(current)
+      (current.olderCursor == null || current.olderCursor <= unreadAfter)
         ? current.newerCursor
         : undefined;
     this.isLoading.set(true);
@@ -484,7 +487,7 @@ export class ConversationStore {
         (nextUnreadCursor != null
           ? await readAfter(nextUnreadCursor)
           : await firstValueFrom(this.getMessages(around ? { around } : {}, user, windowRead)));
-      if (version !== this.version) return false;
+      if (version !== this.version) return LoadResult.Cancelled;
       // A reconnect can happen while the first response is in flight. Reconcile once before committing it.
       if (
         !provisional &&
@@ -494,7 +497,7 @@ export class ConversationStore {
         this.needsResync = false;
         const lastId = page.messages.at(-1)?.id;
         const newer = await firstValueFrom(this.getMessages(lastId ? { after: lastId } : {}, user));
-        if (version !== this.version) return false;
+        if (version !== this.version) return LoadResult.Cancelled;
         page = lastId
           ? {
               ...page,
@@ -505,7 +508,7 @@ export class ConversationStore {
       }
       while (page.newerCursor != null && needsUnreadPage(page)) {
         page = await readAfter(page.newerCursor);
-        if (version !== this.version) return false;
+        if (version !== this.version) return LoadResult.Cancelled;
       }
       for (;;) {
         const request = this.viewportRequest(
@@ -515,7 +518,7 @@ export class ConversationStore {
           (sync ? page : this.withLiveCursor(page)).newerCursor,
         );
         // The viewport callback can cancel a jump after observing native scroll.
-        if (version !== this.version) return false;
+        if (version !== this.version) return LoadResult.Cancelled;
         if (!request) break;
         if (request.after == null) return this.open(request.around, false, hideMembershipMessages, windowRead.viewport);
 
@@ -523,7 +526,7 @@ export class ConversationStore {
         windowRead.received = false;
         windowRead.staged = page;
         const newer = await firstValueFrom(this.getMessages(request, user, windowRead));
-        if (version !== this.version) return false;
+        if (version !== this.version) return LoadResult.Cancelled;
         const staged = windowRead.staged;
         if (!staged) return this.open(around, exact, hideMembershipMessages, windowRead.viewport);
         windowRead.staged = undefined;
@@ -560,7 +563,7 @@ export class ConversationStore {
       const missing = exact && !page.messages.some((message) => message.id === around && isVisibleMessage(message));
       if (missing && !this.needsWindow) {
         this.currentError.set(ConversationError.Missing);
-        return false;
+        return LoadResult.Missing;
       }
       const replaced = this.needsWindow;
       this.pageHidesMembershipMessages = this.hideMembershipMessages;
@@ -568,10 +571,11 @@ export class ConversationStore {
       this.alignedGeneration = sync ? this.sync.connectionGeneration : undefined;
       this.currentPage.set(nextPage);
       this.restoredRange.set(false);
-      if (replaced) this.replacedWindows.next(nextPage);
+      // An actual viewport replacement invalidates its geometry. Local hits and merges keep it.
+      if (replaced || windowRead.viewport) this.replacedWindows.next({ page: nextPage, recovery: replaced });
       windowRead.viewport?.restore?.();
       if (missing) this.currentError.set(ConversationError.Missing);
-      return !missing;
+      return missing ? LoadResult.Missing : LoadResult.Success;
     } catch (error) {
       if (version === this.version && error instanceof ChatSettingsChanged) {
         return this.open(
@@ -585,7 +589,7 @@ export class ConversationStore {
       }
       if (version === this.version && error instanceof InaccessibleMessagePage) {
         this.clearInaccessiblePage();
-        return false;
+        return LoadResult.Failed;
       }
       if (version === this.version) {
         this.diagnostics.recordError('conversation.open.failed', error, {
@@ -600,8 +604,9 @@ export class ConversationStore {
           this.retryReplacement = () =>
             void this.open(around, exact, this.hideMembershipMessages, { ...windowRead.viewport, unreadAfter });
         this.currentError.set(ConversationError.Open);
+        return LoadResult.Failed;
       }
-      return false;
+      return LoadResult.Cancelled;
     } finally {
       if (version === this.version) {
         this.isLoading.set(false);
@@ -619,8 +624,8 @@ export class ConversationStore {
     return true;
   }
 
-  async load(direction: PageDirection, beforeMerge?: () => void | Promise<void>) {
-    if (!this.canLoad(direction)) return;
+  async load(direction: PageDirection, beforeMerge?: () => void | Promise<void>): Promise<LoadResult> {
+    if (!this.canLoad(direction)) return LoadResult.Cancelled;
     const current = this.page()!;
     const user = this.session.user();
     const policyGeneration = this.chatInfo.membershipPolicyRequestGeneration();
@@ -637,11 +642,11 @@ export class ConversationStore {
       const page = await firstValueFrom(
         this.getMessages(direction === PageDirection.Older ? { before: cursor! } : { after: cursor! }, user),
       );
-      if (version !== this.version) return;
+      if (version !== this.version) return LoadResult.Cancelled;
       if (this.hidesMembershipMessages(page) !== this.hidesMembershipMessages(current)) throw new ChatSettingsChanged();
       this.chatInfo.rememberMentions(page.messages, mentionVersion);
       await beforeMerge?.();
-      if (version !== this.version) return;
+      if (version !== this.version) return LoadResult.Cancelled;
       this.session.requireChatSettings(
         page.chatSettings,
         user,
@@ -674,10 +679,11 @@ export class ConversationStore {
             : this.withLiveCursor({ ...updated, newerCursor: page.newerCursor });
       });
       if (direction === PageDirection.Newer) this.retryNewer = false;
+      return LoadResult.Success;
     } catch (error) {
       if (version === this.version && error instanceof InaccessibleMessagePage) {
         this.clearInaccessiblePage();
-        return;
+        return LoadResult.Failed;
       }
       if (version === this.version && !(error instanceof ChatSettingsChanged)) {
         this.diagnostics.recordError('conversation.page.failed', error, {
@@ -690,7 +696,9 @@ export class ConversationStore {
         void this.diagnostics.captureWorker();
         this.failedPageDirection.set(direction);
         this.currentError.set(ConversationError.Page);
+        return LoadResult.Failed;
       }
+      return LoadResult.Cancelled;
     } finally {
       if (version === this.version) {
         this.pageDirection.set(undefined);
@@ -968,7 +976,7 @@ export class ConversationStore {
     if (this.needsWindow) {
       if (this.loading()) return;
       const window = this.syncWindow(true);
-      if (!(await this.open(window?.around, false, this.hideMembershipMessages, window))) return;
+      if ((await this.open(window?.around, false, this.hideMembershipMessages, window)) !== LoadResult.Success) return;
       // A fresh tail covers the disconnect. An arrival during the read can leave a newer edge.
       if (window?.around == null && this.page()?.newerCursor) {
         this.retryNewer = true;

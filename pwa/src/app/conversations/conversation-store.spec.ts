@@ -20,7 +20,7 @@ import { decodeId, encodeId, type SnowflakeID } from '../api/snowflake-id';
 import { mockRealtime, testUser, testChat, testMessage, wireChat, wireMessage, wireUnreadState } from '../api/testing';
 import { MessageActions } from '../messages/message-actions';
 import { isVisibleMessage } from '../messages/message-visibility';
-import { ConversationError, ConversationStore, PageDirection } from './conversation-store';
+import { ConversationError, ConversationStore, LoadResult, PageDirection } from './conversation-store';
 import { RecentConversationWindows } from './recent-conversation-windows';
 
 const message = (id: string) => ({ ...testMessage, id: encodeId(id) });
@@ -178,7 +178,7 @@ describe('ConversationStore', () => {
       chats['acceptReadStates']([{ ...state, accessible: true }]);
       const retry = timeline.open();
       messages(params).flush({ chatSettings: { showMembershipMessages: true }, messages: [wire('110')] });
-      expect(await retry).toBe(true);
+      expect(await retry).toBe(LoadResult.Success);
       expect(timeline.items().map(({ id }) => id)).toEqual([encodeId('110')]);
     }
   });
@@ -196,20 +196,20 @@ describe('ConversationStore', () => {
     };
     chats['acceptReadStates']([state]);
     held.flush({ chatSettings: { showMembershipMessages: true }, messages: [wire('100')] });
-    expect(await opening).toBe(false);
+    expect(await opening).toBe(LoadResult.Cancelled);
     expect(timeline.items()).toEqual([]);
     expect(timeline.error()).toBe(ConversationError.Open);
 
     const blockedRetry = timeline.open();
     messages().flush({ chatSettings: { showMembershipMessages: true }, messages: [wire('101')] });
-    expect(await blockedRetry).toBe(false);
+    expect(await blockedRetry).toBe(LoadResult.Failed);
     expect(timeline.items()).toEqual([]);
     expect(timeline.error()).toBe(ConversationError.Open);
 
     chats['acceptReadStates']([{ ...state, accessible: true }]);
     const retry = timeline.open();
     messages().flush({ chatSettings: { showMembershipMessages: true }, messages: [wire('102')] });
-    expect(await retry).toBe(true);
+    expect(await retry).toBe(LoadResult.Success);
     expect(timeline.items().map(({ id }) => id)).toEqual([encodeId('102')]);
   });
 
@@ -300,7 +300,7 @@ describe('ConversationStore', () => {
       membershipMessagePolicy: policy,
       messages: [wire('90')],
     });
-    expect(await opening).toBe(true);
+    expect(await opening).toBe(LoadResult.Success);
     expect(timeline.hideMembershipMessages).toBe(true);
     expect(timeline.items().map((message) => message.id)).toEqual([encodeId('90')]);
   });
@@ -385,7 +385,7 @@ describe('ConversationStore', () => {
       chatSettings: { showMembershipMessages: false },
       messages: [wire('100')],
     });
-    expect(await opening).toBe(true);
+    expect(await opening).toBe(LoadResult.Success);
     expect(timeline.hideMembershipMessages).toBe(true);
     expect(timeline.items().map(({ id }) => id)).toEqual([encodeId('100')]);
   });
@@ -501,7 +501,7 @@ describe('ConversationStore', () => {
     });
     obsolete.flush({ chatSettings: { showMembershipMessages: false }, messages: [wire('100')] });
     expect(timeline.items()).toEqual([message('100')]);
-    expect(await showing).toBe(false);
+    expect(await showing).toBe(LoadResult.Cancelled);
     await hiding;
     expect(timeline.items()).toEqual([message('100')]);
     const restored = timeline.open(undefined, false, false);
@@ -558,8 +558,8 @@ describe('ConversationStore', () => {
     });
     obsolete.flush({ chatSettings: { showMembershipMessages: !show }, messages: [wire('100')] });
     expect(timeline.page()).toBe(previous);
-    expect(await switching).toBe(false);
-    expect(await restoring).toBe(true);
+    expect(await switching).toBe(LoadResult.Cancelled);
+    expect(await restoring).toBe(LoadResult.Success);
     expect(timeline.items().map(({ id }) => id)).toEqual(expectedIds);
     expect(timeline.atLatest()).toBe(true);
     expect(timeline.page()?.newerCursor).toBeUndefined();
@@ -587,8 +587,8 @@ describe('ConversationStore', () => {
     obsolete.flush({ chatSettings: { showMembershipMessages: false }, messages: [wire('100'), wire('101')] });
     expect(timeline.page()).toBe(previous);
     messages().error(RpcErrorCode.Unavailable, 'Unavailable');
-    expect(await hiding).toBe(false);
-    expect(await restoring).toBe(false);
+    expect(await hiding).toBe(LoadResult.Cancelled);
+    expect(await restoring).toBe(LoadResult.Failed);
     expect(timeline.error()).toBe(ConversationError.Open);
     expect(timeline.page()).toBe(previous);
     const retrying = timeline.open();
@@ -597,7 +597,7 @@ describe('ConversationStore', () => {
       chatSettings: { showMembershipMessages: true },
       messages: [wire('100'), wire('101')],
     });
-    expect(await retrying).toBe(true);
+    expect(await retrying).toBe(LoadResult.Success);
     expect(timeline.error()).toBeUndefined();
     expect(timeline.items().map(({ id }) => id)).toEqual([encodeId('100'), encodeId('101')]);
     expect(timeline.atLatest()).toBe(true);
@@ -617,7 +617,7 @@ describe('ConversationStore', () => {
         },
       ],
     });
-    expect(await opening).toBe(true);
+    expect(await opening).toBe(LoadResult.Success);
     expect(timeline.error()).toBeUndefined();
   });
 
@@ -855,7 +855,7 @@ describe('ConversationStore', () => {
     await Promise.resolve();
     timeline.reset();
     release();
-    await older;
+    expect(await older).toBe(LoadResult.Cancelled);
     expect(timeline.items()).toEqual([]);
   });
 
@@ -865,7 +865,7 @@ describe('ConversationStore', () => {
     TestBed.resetTestingModule();
     request.flush({ chatSettings: { showMembershipMessages: true }, messages: [wire('100')] });
     expect(timeline.items()).toEqual([]);
-    expect(await opening).toBe(false);
+    expect(await opening).toBe(LoadResult.Cancelled);
     expect(timeline.items()).toEqual([]);
     expect(timeline.error()).toBeUndefined();
   });
@@ -926,7 +926,7 @@ describe('ConversationStore', () => {
       newerCursor: null,
       olderCursor: '1',
     });
-    await newer;
+    expect(await newer).toBe(LoadResult.Success);
     expect(timeline.items().map((item) => item.id)).toEqual([
       encodeId('99'),
       encodeId('100'),
@@ -953,7 +953,7 @@ describe('ConversationStore', () => {
       chatSettings: { showMembershipMessages: true },
       messages: [wire('99'), wire('101')],
     });
-    expect(await jump).toBe(false);
+    expect(await jump).toBe(LoadResult.Missing);
     expect(timeline.items()).toEqual([testMessage]);
     expect(timeline.error()).toBe(ConversationError.Missing);
   });
@@ -1080,7 +1080,7 @@ describe('ConversationStore', () => {
       const params = direction === PageDirection.Older ? { before: '100' } : { after: '100' };
       const loading = timeline.load(direction);
       messages(params).error(RpcErrorCode.Unavailable);
-      await loading;
+      expect(await loading).toBe(LoadResult.Failed);
       expect(timeline.errorDirection()).toBe(direction);
       expect(timeline.items()).toEqual([message('100')]);
       const retrying = timeline.load(direction);
@@ -1448,7 +1448,7 @@ describe('ConversationStore', () => {
       payload: { ...message('100'), isDeleted: true },
     });
     messages({ around: '100' }).flush({ chatSettings: { showMembershipMessages: true }, messages: [wire('100')] });
-    expect(await opening).toBe(false);
+    expect(await opening).toBe(LoadResult.Missing);
     expect(timeline.error()).toBe(ConversationError.Missing);
     expect(timeline.items()).toEqual([]);
   });
@@ -1459,10 +1459,10 @@ describe('ConversationStore', () => {
       chatSettings: { showMembershipMessages: true },
       messages: [{ ...wire('100'), isDeleted: true, message: null, threadInfo: { replyCount: 2 } }],
     });
-    expect(await opening).toBe(true);
+    expect(await opening).toBe(LoadResult.Success);
     expect(timeline.error()).toBeUndefined();
     expect(timeline.items()).toHaveLength(1);
-    expect(await timeline.open(encodeId('100'), true)).toBe(true);
+    expect(await timeline.open(encodeId('100'), true)).toBe(LoadResult.Success);
   });
 
   it('redacts the recalled body and the quote snapshots that reference it', async () => {
@@ -1859,7 +1859,7 @@ describe('ConversationStore with message sync', () => {
       upsert('40', 'later create', true),
       { kind: 'delete', messageId: '30' },
     ]);
-    expect(await opened).toBe(true);
+    expect(await opened).toBe(LoadResult.Success);
     expect(timeline.items().map((message) => [decodeId(message.id), message.message, message.isDeleted])).toEqual([
       ['10', 'page at snapshot', false],
       ['20', 'later edit', false],
@@ -1886,7 +1886,7 @@ describe('ConversationStore with message sync', () => {
         { kind: 'upsert', appeared: true, message: { ...wire('20'), isDeleted: true, message: null, threadInfo } },
       ]);
 
-      expect(await opened).toBe(true);
+      expect(await opened).toBe(LoadResult.Success);
       if (state === 'inactive') {
         timeline.reset(testChat.id);
         expect(timeline.takeRecent(false)).toBeDefined();
@@ -1914,7 +1914,7 @@ describe('ConversationStore with message sync', () => {
         { kind: 'delete', messageId: '20', threadRootId: null },
         { kind: 'delete', messageId: '25', threadRootId: '20' },
       ]);
-      expect(await opened).toBe(true);
+      expect(await opened).toBe(LoadResult.Success);
       if (state === 'inactive') {
         timeline.reset(testChat.id);
         expect(timeline.takeRecent(false)).toBeDefined();
@@ -2279,7 +2279,7 @@ describe('ConversationStore with message sync', () => {
     page(await peer.expectAsync('messageSync.page'), [wire('10'), wire('20')], { newerCursor: '20' });
     if (!buffered) await opened;
     batch('published', [upsert('15', 'inside the window', true), upsert('25', 'beyond the window', true)]);
-    expect(await opened).toBe(true);
+    expect(await opened).toBe(LoadResult.Success);
     expect(timeline.atLatest()).toBe(false);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10', '15', '20']);
   });
@@ -2334,7 +2334,7 @@ describe('ConversationStore with message sync', () => {
 
     peer.notify('events.messageSyncReady', { chatId, cursor });
     resume.flush({});
-    expect(await warm).toBe(true);
+    expect(await warm).toBe(LoadResult.Success);
     expect(timeline.items().filter((message) => !message.isDeleted)).toEqual(visible);
     peer.expectNone('messageSync.page');
   });
@@ -2372,7 +2372,7 @@ describe('ConversationStore with message sync', () => {
         expect(restore).not.toHaveBeenCalled();
         page(newer, rows(189, 199));
       }
-      expect(await reentry).toBe(true);
+      expect(await reentry).toBe(LoadResult.Success);
       expect(timeline.provisional()).toBe(false);
       expect(timeline.items().some(({ id }) => id === anchor.visibleThrough)).toBe(true);
       if (!large) expect(timeline.items()).toBe(retained);
@@ -2394,7 +2394,7 @@ describe('ConversationStore with message sync', () => {
     expect(timeline.provisional()).toBe(true);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10', '20']);
     page(replacement, [wire('10'), wire('20'), wire('30')]);
-    expect(await unread).toBe(true);
+    expect(await unread).toBe(LoadResult.Success);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10', '20', '30']);
     expect(timeline.provisional()).toBe(false);
   });
@@ -2415,7 +2415,7 @@ describe('ConversationStore with message sync', () => {
 
       if (outcome === 'switch') {
         timeline.reset(encodeId('321'));
-        expect(await unread).toBe(false);
+        expect(await unread).toBe(LoadResult.Cancelled);
         expect(timeline.page()).toBeUndefined();
         peer.expectNone('messageSync.page');
         return;
@@ -2425,7 +2425,7 @@ describe('ConversationStore with message sync', () => {
       expect(timeline.items()[0]?.message).toBe(editedText);
       if (outcome === 'failure') {
         replacement.error(RpcErrorCode.Unavailable);
-        expect(await unread).toBe(false);
+        expect(await unread).toBe(LoadResult.Failed);
         expect(timeline.error()).toBe(ConversationError.Open);
         expect(timeline.items()[0]?.message).toBe(editedText);
         return;
@@ -2434,7 +2434,7 @@ describe('ConversationStore with message sync', () => {
       page(replacement, [{ ...wire('10'), message: editedText, isEdited: true }, wire('20')]);
       const finalText = '补读回包后的编辑';
       batch('edited-after-replacement', [upsert('10', finalText)]);
-      expect(await unread).toBe(true);
+      expect(await unread).toBe(LoadResult.Success);
       expect(timeline.items()[0]?.message).toBe(finalText);
       expect(timeline.atLatest()).toBe(true);
     },
@@ -2453,7 +2453,7 @@ describe('ConversationStore with message sync', () => {
     const newer = await peer.expectAsync('messageSync.page', (params) => params['after'] === '21');
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10']);
     newer.error(RpcErrorCode.Unavailable);
-    expect(await unread).toBe(false);
+    expect(await unread).toBe(LoadResult.Failed);
     expect(timeline.error()).toBe(ConversationError.Open);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10']);
 
@@ -2464,7 +2464,7 @@ describe('ConversationStore with message sync', () => {
     page(await peer.expectAsync('messageSync.page', (params) => params['after'] === '21'), [
       { ...wire('22'), sender: { ...wireMessage.sender, uid: testUser.uid + 1 } },
     ]);
-    expect(await retry).toBe(true);
+    expect(await retry).toBe(LoadResult.Success);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['22']);
     expect(timeline.page()?.olderCursor).toBe(encodeId('22'));
   });
@@ -2489,7 +2489,7 @@ describe('ConversationStore with message sync', () => {
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10']);
     if (revoked) peer.notify('events.messageSyncRevoked', { chatId });
     page(fresh, [wire('20')], {}, 'expired-head');
-    expect(await warm).toBe(!revoked);
+    expect(await warm).toBe(revoked ? LoadResult.Cancelled : LoadResult.Success);
     expect(timeline.recovering()).toBe(false);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(revoked ? [] : ['20']);
     peer.expectNone('messageSync.page');
@@ -2513,7 +2513,7 @@ describe('ConversationStore with message sync', () => {
     const reopened = timeline.open();
     expect(timeline.page()).toBeUndefined();
     page(await peer.expectAsync('messageSync.page'), [wire('20')]);
-    expect(await reopened).toBe(true);
+    expect(await reopened).toBe(LoadResult.Success);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['20']);
   });
 
@@ -2534,7 +2534,7 @@ describe('ConversationStore with message sync', () => {
     expect(timeline.items()).toBe(rows);
     expect(restore).not.toHaveBeenCalled();
     page(matching, [wire('20'), wire('30')], { olderCursor: '20', newerCursor: '30' });
-    expect(await opening).toBe(true);
+    expect(await opening).toBe(LoadResult.Success);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['20', '30']);
     expect(restore).toHaveBeenCalledOnce();
     peer.expectNone('messageSync.page');
@@ -2602,7 +2602,7 @@ describe('ConversationStore with message sync', () => {
       batch('after-edit', [upsert('30', 'new text', false)]);
       page(newer, [wire('40')]);
     }
-    expect(await opening).toBe(true);
+    expect(await opening).toBe(LoadResult.Success);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10', '20', '30', '40']);
     expect(timeline.items()[2].message).toBe('new text');
     expect(timeline.page()?.olderCursor).toBe(encodeId('10'));
@@ -2649,7 +2649,7 @@ describe('ConversationStore with message sync', () => {
     page(await peer.expectAsync('messageSync.page'), [wire('15'), wire('20')]);
     reset('new-head', 'expired');
 
-    expect(await opening).toBe(false);
+    expect(await opening).toBe(LoadResult.Cancelled);
     expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['10', '20']);
     page(await peer.expectAsync('messageSync.page'), [wire('20'), wire('30')]);
     await vi.waitFor(() => expect(timeline.items().map(({ id }) => decodeId(id))).toEqual(['20', '30']));
