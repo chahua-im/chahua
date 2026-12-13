@@ -67,6 +67,8 @@ interface ViewportTarget {
 }
 
 interface SyncWindow {
+  /** Skip an unavailable optional target without replacing the window or showing a missing-message error. */
+  acceptTarget?: (message: MessageResponse) => boolean;
   around?: SnowflakeID;
   needsMessagesAfterAnchor?: boolean;
   unreadAfter?: SnowflakeID;
@@ -560,9 +562,13 @@ export class ConversationStore {
       this.chatInfo.rememberMentions(page.messages, mentionVersion);
       this.playback.reconcileFileWindow(this.context!, nextPage, { checkMissing: true });
       // `around` also returns neighbours when the target has been deleted.
-      const missing = exact && !page.messages.some((message) => message.id === around && isVisibleMessage(message));
+      const target = exact
+        ? page.messages.find((message) => message.id === around && isVisibleMessage(message))
+        : undefined;
+      const accept = windowRead.viewport?.acceptTarget;
+      const missing = exact && (!target || (accept != null && !accept(target)));
       if (missing && !this.needsWindow) {
-        this.currentError.set(ConversationError.Missing);
+        if (!accept) this.currentError.set(ConversationError.Missing);
         return LoadResult.Missing;
       }
       const replaced = this.needsWindow;
@@ -574,7 +580,7 @@ export class ConversationStore {
       // An actual viewport replacement invalidates its geometry. Local hits and merges keep it.
       if (replaced || windowRead.viewport) this.replacedWindows.next({ page: nextPage, recovery: replaced });
       windowRead.viewport?.restore?.();
-      if (missing) this.currentError.set(ConversationError.Missing);
+      if (missing && !accept) this.currentError.set(ConversationError.Missing);
       return missing ? LoadResult.Missing : LoadResult.Success;
     } catch (error) {
       if (version === this.version && error instanceof ChatSettingsChanged) {
