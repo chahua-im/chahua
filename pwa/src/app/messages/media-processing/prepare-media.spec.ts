@@ -1,11 +1,11 @@
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
 import { vi } from 'vitest';
 import { UploadErrorCode } from '../upload-error';
+import { heicTo } from './heic.testing';
 import { prepareMedia } from './prepare-media';
 
 const media = vi.hoisted(() => ({ init: vi.fn() }));
-const heic = vi.hoisted(() => ({ decode: vi.fn() }));
-vi.mock('heic-to/csp', () => ({ heicTo: heic.decode }));
+vi.mock('heic-to/csp', () => ({ heicTo }));
 vi.mock('mediabunny', () => ({
   ALL_FORMATS: [],
   BlobSource: class {},
@@ -43,7 +43,7 @@ describe('Media processing deadlines', () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:metadata');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     media.init.mockReset();
-    heic.decode.mockReset();
+    heicTo.mockReset();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -74,70 +74,70 @@ describe('Media processing deadlines', () => {
         convertToBlob = async () => new Blob(['small'], { type: 'image/webp' });
       },
     );
-    heic.decode.mockImplementation(
-      () =>
-        new Promise((resolve) => {
+    const file = new File(['heic'], 'photo.heic', { type: 'image/heic' });
+    // Wait for the lazy decoder to start before advancing the processing clock.
+    const started = new Promise<void>((notify) => {
+      heicTo.mockImplementation(() => {
+        notify();
+        return new Promise((resolve) => {
           setTimeout(() => resolve({ width: 800, height: 600, close: vi.fn() }), 20_000);
-        }),
-    );
-    return new File(['heic'], 'photo.heic', { type: 'image/heic' });
+        });
+      });
+    });
+    return { file, started };
   }
 
   it('excludes HEIC queue waiting from each file processing deadline', async () => {
-    const file = heicFiles();
+    const { file, started } = heicFiles();
     const pending = Promise.allSettled(
       Array.from({ length: 3 }, () => prepareMedia(file, new AbortController().signal)),
     );
-    await vi.waitFor(() => expect(heic.decode).toHaveBeenCalledTimes(1));
+    await started;
+    expect(heicTo).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(60_000);
     const results = await pending;
     expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
-    expect(heic.decode).toHaveBeenCalledTimes(3);
+    expect(heicTo).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it('cancels a queued HEIC without starting its decoder or blocking later files', async () => {
-    const file = heicFiles();
+    const { file, started } = heicFiles();
     const controller = new AbortController();
     const pending = Promise.allSettled([
       prepareMedia(file, new AbortController().signal),
       prepareMedia(file, controller.signal),
       prepareMedia(file, new AbortController().signal),
     ]);
-    await vi.waitFor(() => expect(heic.decode).toHaveBeenCalledTimes(1));
+    await started;
+    expect(heicTo).toHaveBeenCalledTimes(1);
     controller.abort();
     await vi.advanceTimersByTimeAsync(40_000);
     const results = await pending;
     expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
     expect(results[1]).toMatchObject({ reason: { name: 'AbortError' } });
-    expect(heic.decode).toHaveBeenCalledTimes(2);
+    expect(heicTo).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it('still times out a stalled HEIC after it leaves the queue and discards its late bitmap', async () => {
-    const file = heicFiles();
+    const { file, started } = heicFiles();
     const delayedBitmap = { width: 800, height: 600, close: vi.fn() };
     let finish!: (value: typeof delayedBitmap) => void;
-    heic.decode
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            setTimeout(() => resolve({ ...delayedBitmap, close: vi.fn() }), 20_000);
-          }),
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      );
     const pending = Promise.allSettled([
       prepareMedia(file, new AbortController().signal),
       prepareMedia(file, new AbortController().signal),
     ]);
-    await vi.waitFor(() => expect(heic.decode).toHaveBeenCalledTimes(1));
+    await started;
+    expect(heicTo).toHaveBeenCalledTimes(1);
+    heicTo.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(heic.decode).toHaveBeenCalledTimes(2);
+    expect(heicTo).toHaveBeenCalledTimes(2);
     let settled = false;
     void pending.then(() => {
       settled = true;
