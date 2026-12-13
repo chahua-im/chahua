@@ -102,7 +102,7 @@ pub struct ConversationUnreadPayload {
     pub request_id: u32,
     pub full: bool,
     pub summaries: Vec<ConversationUnreadSummary>,
-    /// Server-owned Main app badge: chat count by default, capped message total when enabled.
+    /// App badge including subscribed threads: conversation count by default, capped messages when enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_badge_count: Option<i64>,
     /// Requested by appBadge. Replaces the whole snapshot, including empty chats.

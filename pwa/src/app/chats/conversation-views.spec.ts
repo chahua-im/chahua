@@ -24,7 +24,7 @@ describe('conversation view definitions', () => {
     expect(conversationView(selection, true).selector.categories).toHaveLength(4);
   });
 
-  it('caps message totals but not conversation counts and never counts thread replies in the app badge', () => {
+  it('includes threads in the app badge and caps only the message total', () => {
     const collections: UnreadCollection[] = [
       {
         category: UnreadCategory.group,
@@ -65,7 +65,8 @@ describe('conversation view definitions', () => {
     });
     expect(summarizeBuiltinUnread(conversationView(messages, false), collections).unreadUnmutedAttentionCount).toBe(0);
     expect(appBadgeFromCollections(collections, true)).toBe(1000);
-    expect(appBadgeFromCollections(collections, false)).toBe(1551);
+    expect(appBadgeFromCollections(collections, false)).toBe(1553);
+    expect(appBadgeFromCollections([collections[2]], true)).toBe(5);
   });
 
   it('keeps explicit chats separate from threads and applies exclusions before inclusion', () => {

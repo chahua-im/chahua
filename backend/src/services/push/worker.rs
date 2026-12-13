@@ -445,7 +445,7 @@ fn prepare_push_job(
         job.message_id
     );
 
-    // 3.5 Select each subscribed user's Main app badge unit from their account preference.
+    // 3.5 Compute each recipient's account badge, including subscribed threads.
     let sub_uids: Vec<i32> = {
         let mut seen = std::collections::HashSet::with_capacity(subs.len());
         subs.iter()
