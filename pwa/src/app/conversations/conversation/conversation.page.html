@@ -279,10 +279,7 @@
       </button>
     }
     @if (conversation.errorDirection() === PageDirection.Newer) {
-      <app-load-error
-        compact
-        [message]="'conversation.newerLoadFailed' | transloco"
-        (retry)="loadPage(PageDirection.Newer)">
+      <app-load-error compact [message]="'conversation.newerLoadFailed' | transloco" (retry)="retryNewer()">
         @if (preferences.showDiagnosticsOnError()) {
           <app-diagnostics-copy />
         }
@@ -328,7 +325,7 @@
       </div>
       <div class="down-navigation" [hidden]="!showDownButton()">
         <ion-fab-button size="small" [disabled]="!!explicitNavigation()" (click)="navigateDown()">
-          @if (navigatingReply() || navigatingDown() || pendingNavigation()?.type === ConversationTargetKind.Latest) {
+          @if (navigatingReply() || navigatingDown() || loadingNavigation()?.type === ConversationTargetKind.Latest) {
             <ion-spinner class="action-icon"></ion-spinner>
           } @else {
             <ion-icon class="action-icon" [icon]="downIcon"></ion-icon>
