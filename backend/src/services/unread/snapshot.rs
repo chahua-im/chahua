@@ -153,11 +153,17 @@ pub(super) fn load_page(
     Ok((contributions, collections))
 }
 
+pub(crate) enum Selection {
+    Unread,
+    List,
+}
+
 /// Scopes have already been validated and deduplicated by the caller.
 pub(crate) fn load_selected(
     conn: &mut PgConnection,
     uid: i32,
     scopes: &[ConversationRef],
+    selection: Selection,
 ) -> QueryResult<Vec<UnreadState>> {
     if scopes.is_empty() {
         return Ok(Vec::new());
@@ -172,6 +178,7 @@ pub(crate) fn load_selected(
         .bind::<Array<Nullable<BigInt>>, _>(thread_ids)
         .bind::<BigInt, _>(MAX_UNREAD_COUNT)
         .bind::<BigInt, _>(unread_cursor(None))
+        .bind::<Bool, _>(matches!(selection, Selection::List))
         .load::<ScopeRow>(conn)
         .map(|rows| rows.into_iter().map(ScopeRow::into_state).collect())
 }
@@ -497,6 +504,8 @@ static PAGE_ATTENTION_SQL: LazyLock<String> = LazyLock::new(|| {
 
 // The same indexed count predicates apply to a bounded set of exact scopes.
 // Probe mentions per scope; scan the recipient's reactions once for the batch.
+// A live text root can be opened before its first reply or after its last
+// reply disappears. Only active, subscribed threads belong in list projections.
 static SELECTED_SQL: LazyLock<String> = LazyLock::new(|| {
     let membership_visible = membership_visible();
     let main_count = main_count();
@@ -506,6 +515,7 @@ static SELECTED_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "WITH scopes AS MATERIALIZED (
              SELECT {SCOPED_METADATA}, {CHAT_METADATA}, {membership_visible} AS membership_visible,
+                    root.has_thread IS FALSE AS empty_thread,
                     ts.thread_root_id IS NOT NULL AS has_thread_state, s.ordinality
              FROM unnest($2::bigint[], $3::bigint[]) WITH ORDINALITY AS s(chat_id, thread_id, ordinality)
              JOIN group_membership ON group_membership.chat_id = s.chat_id AND group_membership.uid = $1
@@ -513,25 +523,28 @@ static SELECTED_SQL: LazyLock<String> = LazyLock::new(|| {
              LEFT JOIN user_extra ON user_extra.uid = $1
              LEFT JOIN thread_user_states ts ON ts.chat_id = s.chat_id AND ts.thread_root_id = s.thread_id
                   AND ts.uid = $1
-             LEFT JOIN messages root ON root.id = s.thread_id AND root.chat_id = s.chat_id AND {THREAD_ROOT}
-             WHERE s.thread_id IS NULL OR root.id IS NOT NULL
+             LEFT JOIN messages root ON root.id = s.thread_id AND root.chat_id = s.chat_id
+                  AND root.reply_root_id IS NULL AND root.is_published
+                  AND (root.has_thread OR (NOT $6 AND root.deleted_at IS NULL AND root.message_type = 'text'))
+             WHERE s.thread_id IS NULL OR (root.id IS NOT NULL AND (NOT $6 OR ts.subscribed))
          ), unread_reactions AS (
              SELECT DISTINCT s.ordinality
              FROM message_reactions r {REACTION_TARGET}
              JOIN scopes s ON s.chat_id = target.chat_id
                   AND COALESCE(s.thread_id, 0) = COALESCE(target.thread_id, 0)
              WHERE r.message_author_uid = $1 AND r.user_uid <> $1
-               AND r.created_at > (SELECT MIN(reactions_read_at) FROM scopes)
+               AND r.created_at > (SELECT MIN(reactions_read_at) FROM scopes WHERE NOT empty_thread)
                AND r.created_at > s.reactions_read_at
          )
          SELECT s.*,
                 CASE WHEN s.thread_id IS NULL THEN {main_count}
-                     WHEN s.has_thread_state THEN {reply_count}
+                     WHEN NOT s.empty_thread AND s.has_thread_state THEN {reply_count}
                      ELSE 0 END AS unread_message_count,
-                CASE WHEN s.kind = 'dm' THEN FALSE
+                CASE WHEN s.kind = 'dm' OR s.empty_thread THEN FALSE
                      WHEN s.thread_id IS NULL THEN {main_mention}
                      ELSE {thread_mention} END AS has_unread_mention,
-                CASE WHEN s.reactions_read_at IS NOT NULL THEN r.ordinality IS NOT NULL
+                CASE WHEN s.empty_thread THEN FALSE
+                     WHEN s.reactions_read_at IS NOT NULL THEN r.ordinality IS NOT NULL
                      ELSE EXISTS (
                          SELECT 1 FROM messages m JOIN message_reactions mr ON mr.message_id = m.id
                          WHERE m.reply_root_id = s.thread_id AND m.sender_uid = $1

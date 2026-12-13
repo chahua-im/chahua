@@ -46,12 +46,11 @@ pub(super) fn project(
     media: &MediaStore,
     avatars: &AvatarService,
 ) -> Result<Projection, AppError> {
-    // Unlike unread-state selection, a list entry requires an active thread subscription.
-    let mut states: HashMap<_, _> = unread::load_selected(conn, uid, scopes)?
-        .into_iter()
-        .filter(|state| state.conversation.thread_id.is_none() || state.subscribed == Some(true))
-        .map(|state| (state.conversation, state))
-        .collect();
+    let mut states: HashMap<_, _> =
+        unread::load_selected(conn, uid, scopes, unread::Selection::List)?
+            .into_iter()
+            .map(|state| (state.conversation, state))
+            .collect();
 
     let mut chat_ids = Vec::new();
     let mut thread_ids = Vec::new();

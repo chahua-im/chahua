@@ -34,6 +34,7 @@ fn database() -> Option<PgConnection> {
          CREATE TEMP TABLE messages (
              id BIGINT PRIMARY KEY, chat_id BIGINT NOT NULL, sender_uid INTEGER NOT NULL DEFAULT 2,
              reply_root_id BIGINT, has_thread BOOLEAN NOT NULL DEFAULT FALSE,
+             message_type TEXT NOT NULL DEFAULT 'text',
              is_published BOOLEAN NOT NULL DEFAULT TRUE, deleted_at TIMESTAMPTZ, system_kind TEXT
          );
          CREATE TEMP TABLE message_mentions (
@@ -409,6 +410,33 @@ fn page_cursor_walks_messages_and_attention_in_scope_order() {
 }
 
 #[test]
+fn root_with_only_system_events_can_restart_without_reappearing_in_lists_or_badges() {
+    let Some(mut conn) = database() else {
+        return;
+    };
+    conn.batch_execute(
+        "INSERT INTO groups (id) VALUES (1);
+         INSERT INTO group_membership (chat_id, last_read_message_id) VALUES (1,10);
+         INSERT INTO messages (id, chat_id, reply_root_id, message_type, sender_uid)
+             VALUES (10,1,NULL,'text',2), (11,1,10,'system',1);
+         INSERT INTO thread_user_states (chat_id, thread_root_id, subscribed) VALUES (1,10,TRUE);
+         INSERT INTO message_mentions VALUES (1,10,11,1);
+         INSERT INTO message_reactions VALUES (11,1,2,'2020-01-06');",
+    )
+    .unwrap();
+    let requested = [scope(1, Some(10))];
+    let selected = load_selected(&mut conn, 1, &requested, Selection::Unread).unwrap();
+    let state = &selected[0];
+    assert_eq!(state.subscribed, Some(true));
+    assert_eq!(state.unread_message_count, 0);
+    assert!(!state.has_unread_mention && !state.has_unread_reaction);
+    assert!(load_selected(&mut conn, 1, &requested, Selection::List)
+        .unwrap()
+        .is_empty());
+    assert!(snapshot(&mut conn).entries.is_empty());
+}
+
+#[test]
 fn selected_scopes_keep_zeroes_and_use_actual_thread_state_and_eligibility() {
     let Some(mut conn) = database() else {
         return;
@@ -421,6 +449,7 @@ fn selected_scopes_keep_zeroes_and_use_actual_thread_state_and_eligibility() {
          INSERT INTO messages (id, chat_id, reply_root_id, has_thread, is_published, deleted_at, system_kind) VALUES
              (10,1,NULL,TRUE,TRUE,'2020-01-06',NULL), (20,1,NULL,TRUE,TRUE,NULL,NULL),
              (30,1,NULL,TRUE,FALSE,NULL,NULL), (40,1,NULL,FALSE,TRUE,NULL,NULL),
+             (41,1,NULL,FALSE,TRUE,'2020-01-06',NULL), (42,1,NULL,FALSE,TRUE,NULL,'member_joined'),
              (50,1,20,TRUE,TRUE,NULL,NULL), (60,1,NULL,TRUE,TRUE,NULL,NULL),
              (70,1,NULL,TRUE,TRUE,NULL,NULL), (110,1,10,FALSE,TRUE,NULL,NULL),
              (120,1,20,FALSE,TRUE,NULL,NULL), (121,1,20,FALSE,TRUE,NULL,NULL),
@@ -428,6 +457,7 @@ fn selected_scopes_keep_zeroes_and_use_actual_thread_state_and_eligibility() {
              (210,2,NULL,TRUE,TRUE,NULL,NULL), (211,2,210,FALSE,TRUE,NULL,NULL),
              (212,2,NULL,FALSE,TRUE,NULL,NULL), (310,3,NULL,TRUE,TRUE,NULL,NULL),
              (401,4,NULL,FALSE,TRUE,NULL,'member_joined');
+         UPDATE messages SET message_type = 'system' WHERE id = 42;
          UPDATE messages SET sender_uid = 1 WHERE id IN (110,120,160,170,211);
          INSERT INTO thread_user_states
              (chat_id, thread_root_id, subscribed, archived, last_read_message_id, last_reactions_read_at) VALUES
@@ -448,13 +478,15 @@ fn selected_scopes_keep_zeroes_and_use_actual_thread_state_and_eligibility() {
         scope(2, None),
         scope(4, None),
         scope(1, Some(60)),
+        scope(1, Some(40)),
     ];
     let inaccessible = [
         scope(3, None),
         scope(3, Some(310)),
         scope(1, Some(310)),
         scope(1, Some(30)),
-        scope(1, Some(40)),
+        scope(1, Some(41)),
+        scope(1, Some(42)),
         scope(1, Some(50)),
         scope(1, Some(999)),
     ];
@@ -463,7 +495,7 @@ fn selected_scopes_keep_zeroes_and_use_actual_thread_state_and_eligibility() {
         .build_transaction()
         .read_only()
         .repeatable_read()
-        .run(|conn| load_selected(conn, 1, &requested))
+        .run(|conn| load_selected(conn, 1, &requested, Selection::Unread))
         .unwrap();
     assert_eq!(
         selected
@@ -499,7 +531,12 @@ fn selected_scopes_keep_zeroes_and_use_actual_thread_state_and_eligibility() {
     assert_eq!(selected[4].category, Dm);
     assert_eq!(selected[4].subscribed, None);
     assert_eq!(selected[6].subscribed, Some(true));
-    for index in [2, 4, 5, 6] {
+    let new_thread = &selected[7];
+    assert_eq!(new_thread.category, Thread);
+    assert_eq!(new_thread.subscribed, Some(false));
+    assert_eq!(new_thread.last_read_message_id, None);
+    assert_eq!(new_thread.reactions_read_at, None);
+    for index in [2, 4, 5, 6, 7] {
         let zero = &selected[index];
         assert_eq!(zero.unread_message_count, 0);
         assert!(!zero.has_unread_mention && !zero.has_unread_reaction);
