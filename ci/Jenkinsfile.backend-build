@@ -116,7 +116,7 @@ BUILDER_REPO="${IMAGE_PREFIX}-builder-base"
 RUNTIME_IMAGE="${IMAGE_PREFIX}-runtime-base:${RUNTIME_TAG}"
 
 docker buildx build \
-  --platform linux/amd64,linux/arm64 \
+  --platform linux/amd64 \
   -f Dockerfile \
   --build-arg BUILDER_BASE_REPOSITORY="${BUILDER_REPO}" \
   --build-arg BUILDER_BASE_TAG="${BUILDER_TAG}" \
