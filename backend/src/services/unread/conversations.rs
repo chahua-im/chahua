@@ -144,6 +144,17 @@ impl UnreadService {
         let defaults =
             crate::services::notification_preferences::load_notification_defaults(conn, uid)?;
         let selections = views.iter().map(Selection::new).collect::<Vec<_>>();
+        let include_threads = selections.iter().any(|selection| {
+            selection.view.selector.categories.iter().any(|category| {
+                matches!(
+                    category,
+                    ConversationCategory::GroupThread | ConversationCategory::DmThread
+                )
+            }) || selection
+                .include
+                .iter()
+                .any(|scope| scope.thread_id.is_some())
+        });
         // This UNION reads the user's indexed memberships/subscriptions and joins roots by PK.
         // It never scans message history to discover the collection or trusts caller-supplied IDs.
         // Match list-row mute semantics: main chats use notification preferences, threads use their own archive state.
@@ -162,10 +173,11 @@ impl UnreadService {
              JOIN group_membership gm ON gm.chat_id = ts.chat_id AND gm.uid = ts.uid
              JOIN groups g ON g.id = ts.chat_id
              JOIN messages root ON root.id = ts.thread_root_id AND root.chat_id = ts.chat_id
-             WHERE ts.uid = $1 AND ts.subscribed = TRUE
+             WHERE $4 AND ts.uid = $1 AND ts.subscribed = TRUE
                AND root.reply_root_id IS NULL AND root.has_thread = TRUE AND root.is_published = TRUE"
-        ).bind::<Integer, _>(uid).bind::<Bool, _>(defaults.group_chats_muted).bind::<Bool, _>(defaults.direct_chats_muted).load::<Scope>(conn)?
-            .into_iter().filter(|scope| (app_badge && scope.thread_id.is_none()) || selections.iter().any(|selection| selection.contains(scope))).collect::<Vec<_>>();
+        ).bind::<Integer, _>(uid).bind::<Bool, _>(defaults.group_chats_muted).bind::<Bool, _>(defaults.direct_chats_muted)
+            .bind::<Bool, _>(include_threads).load::<Scope>(conn)?
+            .into_iter().filter(|scope| (app_badge && scope.thread_id.is_none() && !scope.archived && !scope.muted) || selections.iter().any(|selection| selection.contains(scope))).collect::<Vec<_>>();
 
         let settings = crate::services::user::load_chat_settings(conn, uid)?;
         let memberships = scopes

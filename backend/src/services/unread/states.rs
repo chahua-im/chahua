@@ -20,7 +20,7 @@ use crate::{
 use diesel::prelude::*;
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 use tokio::sync::{mpsc, watch, Notify};
@@ -152,23 +152,47 @@ fn load_states(
             .collect();
         // Lateral probes retain the indexed per-scope predicates and stop at
         // the cap without issuing a database round trip for each watch.
-        let rows = diesel::sql_query(
-            "SELECT s.chat_id, s.thread_id,
+        // Resolve each distinct recent reaction target once for the whole
+        // watch. Legacy clients need a count, not the snapshot's presence bit.
+        static SQL: LazyLock<String> = LazyLock::new(|| {
+            format!(
+            "WITH scopes AS MATERIALIZED (
+             SELECT s.chat_id, s.thread_id,
                     CASE WHEN s.thread_id = 0 THEN gm.last_read_message_id
                          ELSE ts.last_read_message_id END AS last_read_message_id,
-                    unread.unread_count, mentions.unread_mentions, reactions.unread_reactions
+                    ts.thread_root_id IS NOT NULL AS has_thread_state,
+                    COALESCE(CASE WHEN s.thread_id = 0 THEN gm.last_reactions_read_at
+                             ELSE ts.last_reactions_read_at END, '-infinity'::timestamptz) AS since
              FROM unnest($1::bigint[], $2::bigint[]) AS s(chat_id, thread_id)
              JOIN group_membership gm ON gm.chat_id = s.chat_id AND gm.uid = $3
              LEFT JOIN messages root ON root.id = s.thread_id AND root.chat_id = s.chat_id
                  AND root.reply_root_id IS NULL AND root.is_published = TRUE
              LEFT JOIN thread_user_states ts ON ts.chat_id = s.chat_id
                  AND ts.thread_root_id = s.thread_id AND ts.uid = $3
+             WHERE s.thread_id = 0 OR root.id IS NOT NULL
+             ), recent AS (
+                 SELECT message_id, MAX(created_at) AS latest
+                 FROM message_reactions
+                 WHERE message_author_uid = $3 AND user_uid <> $3
+                   AND created_at > (SELECT MIN(since) FROM scopes)
+                 GROUP BY message_id
+             ), targets AS MATERIALIZED (
+                 SELECT target.chat_id, COALESCE(target.thread_id, 0) AS thread_id, r.latest
+                 FROM recent r {reaction_target}
+             ), reactions AS (
+                 SELECT chat_id, thread_id, LEAST(COUNT(*), $4) AS unread_reactions
+                 FROM targets JOIN scopes USING (chat_id, thread_id)
+                 WHERE latest > since GROUP BY chat_id, thread_id
+             )
+             SELECT s.chat_id, s.thread_id, s.last_read_message_id, unread.unread_count,
+                    mentions.unread_mentions, COALESCE(reactions.unread_reactions, 0) AS unread_reactions
+             FROM scopes s LEFT JOIN reactions USING (chat_id, thread_id)
              CROSS JOIN LATERAL (
                  SELECT COUNT(*)::bigint AS unread_count FROM (
                      SELECT 1 FROM messages m
-                     WHERE s.thread_id <> 0 AND ts.thread_root_id IS NOT NULL
+                     WHERE s.thread_id <> 0 AND s.has_thread_state
                        AND m.reply_root_id = s.thread_id AND m.deleted_at IS NULL
-                       AND m.is_published = TRUE AND m.id > COALESCE(ts.last_read_message_id, 0)
+                       AND m.is_published = TRUE AND m.id > COALESCE(s.last_read_message_id, 0)
                      LIMIT $4
                  ) items
              ) unread
@@ -178,34 +202,19 @@ fn load_states(
                      WHERE mm.mentioned_uid = $3 AND mm.chat_id = s.chat_id
                        AND ((s.thread_id = 0 AND mm.thread_root_id IS NULL)
                             OR (s.thread_id <> 0 AND mm.thread_root_id = s.thread_id))
-                       AND mm.message_id > COALESCE(
-                           CASE WHEN s.thread_id = 0 THEN gm.last_read_message_id
-                                ELSE ts.last_read_message_id END, 0)
+                       AND mm.message_id > COALESCE(s.last_read_message_id, 0)
                      LIMIT $4
                  ) items
-             ) mentions
-             CROSS JOIN LATERAL (
-                 SELECT COUNT(*)::bigint AS unread_reactions FROM (
-                     SELECT DISTINCT mr.message_id
-                     FROM message_reactions mr JOIN messages m ON m.id = mr.message_id
-                     WHERE mr.message_author_uid = $3 AND mr.user_uid <> $3
-                       AND m.chat_id = s.chat_id AND m.deleted_at IS NULL
-                       AND m.is_published = TRUE
-                       AND ((s.thread_id = 0 AND m.reply_root_id IS NULL)
-                            OR (s.thread_id <> 0 AND m.reply_root_id = s.thread_id))
-                       AND mr.created_at > COALESCE(
-                           CASE WHEN s.thread_id = 0 THEN gm.last_reactions_read_at
-                                ELSE ts.last_reactions_read_at END, '-infinity'::timestamptz)
-                     LIMIT $4
-                 ) items
-             ) reactions
-             WHERE s.thread_id = 0 OR root.id IS NOT NULL",
+             ) mentions",
+            reaction_target = super::snapshot::REACTION_TARGET,
         )
-        .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(chat_ids)
-        .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(thread_ids)
-        .bind::<diesel::sql_types::Integer, _>(uid)
-        .bind::<diesel::sql_types::BigInt, _>(MAX_UNREAD_COUNT)
-        .load::<ScopeCounts>(conn)?;
+        });
+        let rows = diesel::sql_query(SQL.as_str())
+            .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(chat_ids)
+            .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(thread_ids)
+            .bind::<diesel::sql_types::Integer, _>(uid)
+            .bind::<diesel::sql_types::BigInt, _>(MAX_UNREAD_COUNT)
+            .load::<ScopeCounts>(conn)?;
         for row in rows {
             batched.insert((row.chat_id, row.thread_id), row);
         }
@@ -466,8 +475,14 @@ mod tests {
             crate::services::user::save_chat_settings(conn, uid, crate::dto::users::UpdateChatSettings {
                 show_membership_messages: Some(true), ..Default::default()
             })?;
+            conn.batch_execute(
+                "UPDATE group_membership SET last_reactions_read_at = NOW() + INTERVAL '1 second'
+                 WHERE chat_id = 9876710001 AND uid = 987671000;"
+            )?;
             queries.lock().unwrap().clear();
             let shown = load_states(conn, &service, uid, &scopes)?;
+            assert_eq!(shown[0].unread_reactions, 0);
+            assert_eq!(shown[50].unread_reactions, 1);
             assert_eq!(shown[0].unread_count, 4);
             assert_eq!(shown[1].unread_count, 3);
             assert_eq!(shown[50].unread_count, 1);
