@@ -2285,9 +2285,7 @@ describe('ConversationPage', () => {
     const bar: HTMLElement = fixture.nativeElement.querySelector('.pinned-bar');
     expect(bar.previousElementSibling?.tagName).toBe('ION-TOOLBAR');
     expect(bar.textContent).toContain('较新的置顶');
-    const jump = vi
-      .spyOn(component as unknown as { goTo: (typeof component)['goTo'] }, 'goTo')
-      .mockResolvedValue(undefined);
+    const jump = vi.spyOn(component as unknown as { goTo: (typeof component)['goTo'] }, 'goTo').mockResolvedValue(true);
     await component['locatePin']();
     expect(jump).toHaveBeenCalledWith(
       expect.objectContaining({ type: ConversationTargetKind.Message, messageId: newer.id }),
@@ -4583,6 +4581,34 @@ describe('ConversationPage', () => {
     }
   });
 
+  it('rechecks native movement without repositioning and cancels the read delay on a jump', async () => {
+    await openReadHistory('104');
+    readProgressViewport(101, 4, 100);
+    const markRead = vi.mocked(TestBed.inject(ChatStore).markRead);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      component.ionViewDidEnter();
+      await settleMetadata();
+      await component['positionAndRead']();
+      const anchor = component['visibleScrollAnchor'];
+      vi.advanceTimersByTime(900);
+      scroll.scrollTop = 50;
+      vi.advanceTimersByTime(100);
+      expect(markRead).not.toHaveBeenCalled();
+      expect(component['visibleScrollAnchor']).toBe(anchor);
+      expect(scroll.scrollTop).toBe(50);
+
+      const jump = component['navigateReply'](encodeId('200'));
+      const request = peer.expect('messages.list', { chatId: wireChat.id, max: 50, around: '200' });
+      vi.advanceTimersByTime(1000);
+      expect(markRead).not.toHaveBeenCalled();
+      request.error(RpcErrorCode.Unavailable);
+      await jump;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not treat the last loaded history page row as the live bottom', async () => {
     await openReadHistory('104');
     readProgressViewport(101, 4, 100, 100);
@@ -5648,6 +5674,81 @@ describe('ConversationPage', () => {
     await fixture.whenStable();
     await component['trackScroll']();
   }
+
+  it.each(['scroll end', 'leave'])(
+    'records the actual bottom before the last ionScroll arrives (%s)',
+    async (event) => {
+      const save = vi.spyOn(TestBed.inject(ReadingPositions), 'set').mockResolvedValue();
+      await openHistoryForResume(8);
+
+      component['noteReadingScroll'](new WheelEvent('wheel'), scroll);
+      component['onScrollStart']();
+      scroll.scrollTop = scroll.scrollHeight;
+      if (event === 'scroll end') {
+        await component['onScrollEnd']();
+      } else {
+        vi.mocked(TestBed.inject(Router).isActive).mockReturnValue(false);
+        component.ionViewWillLeave();
+        component.ionViewDidLeave();
+        await settleMetadata();
+      }
+
+      expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: testChat.id }), undefined);
+    },
+  );
+
+  it.each(['native', 'ionic'])(
+    'keeps the first explicit jump until manual scrolling cancels it (%s)',
+    async (event) => {
+      await openHistoryForResume(300);
+      const jump = component['navigateReply'](encodeId('200'));
+      const request = peer.expect('messages.list', { chatId: wireChat.id, around: '200', max: 50 });
+      TestBed.inject(ConversationNavigation).goTo(testChat.id, { type: ConversationTargetKind.Latest });
+      await component['goTo']({ type: ConversationTargetKind.Message, messageId: encodeId('250') });
+      peer.expectNone('messages.list');
+      expect(component['pendingNavigation']()).toMatchObject({ messageId: encodeId('200') });
+
+      component['noteReadingScroll'](new WheelEvent('wheel'), scroll);
+      component['onScrollStart']();
+      scroll.scrollTop = 500;
+      if (event === 'ionic') await component['onScroll']();
+      request.flush({ chatSettings: { showMembershipMessages: true }, messages: resumeRows(180, 220) });
+      expect(await jump).toBeUndefined();
+      await component['onScrollEnd']();
+      await fixture.whenStable();
+      expect(component['pendingNavigation']()).toBeUndefined();
+      expect(component['conversation'].items()[0].id).toBe(encodeId('100'));
+      expect(scroll.scrollTop).toBe(500);
+    },
+  );
+
+  it('clears the history anchor when sending from an already loaded tail', async () => {
+    const save = vi.spyOn(TestBed.inject(ReadingPositions), 'set').mockResolvedValue();
+    await openHistoryForResume(300);
+    component['draft'].set('回到最新');
+    const sending = component['sendMessage']();
+    const request = peer.expect('messages.send');
+    request.flush({ ...wireMessage, id: '150', clientGeneratedId: request.params?.['clientGeneratedId'] });
+    await sending;
+    await fixture.whenStable();
+    peer.expectNone('messages.list');
+    expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight);
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ chatId: testChat.id }), undefined);
+  });
+
+  it('uses pending read progress while keeping newly arrived unread messages reachable', async () => {
+    const data = TestBed.inject(ChatStore);
+    vi.mocked(data.cachedReadState).mockReturnValue({ lastReadMessageId: encodeId('100'), unreadCount: 100 });
+    vi.spyOn(data, 'pendingReadThrough').mockReturnValue(encodeId('150'));
+    const opening = component['goTo']({ type: ConversationTargetKind.Resume });
+    peer.expect('messages.list', { chatId: wireChat.id, around: '150', max: 50 }).flush({
+      chatSettings: { showMembershipMessages: true },
+      messages: resumeRows(140, 170).map((message) => ({ ...message, sender: otherSender })),
+      newerCursor: '170',
+    });
+    expect(await opening).toBe(true);
+    expect(component['firstUnreadId']()).toBe(encodeId('151'));
+  });
 
   it.each([
     { when: 'while unfocused', focusBeforeResponse: false, first: 110, last: 159 },
@@ -7641,7 +7742,12 @@ describe('ConversationPage', () => {
     TestBed.inject(ConversationNavigation).goTo(testChat.id, { type: ConversationTargetKind.Latest });
     expect(open).not.toHaveBeenCalled();
     TestBed.inject(ConversationNavigation).goTo(testChat.id, { type: ConversationTargetKind.Latest }, encodeId('100'));
-    expect(open).toHaveBeenCalledWith(undefined, false, false, undefined);
+    expect(open).toHaveBeenCalledWith(
+      undefined,
+      false,
+      false,
+      expect.objectContaining({ scrolledTarget: expect.any(Function) }),
+    );
   });
 
   async function loadThreadList() {
