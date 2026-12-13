@@ -24,6 +24,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink } from '@angular/router';
+import { isAppForeground } from '../../pwa/app-foreground';
 import {
   IonAlert,
   IonBadge,
@@ -125,7 +126,6 @@ import { VoiceBar } from '../../messages/voice-player/voice-bar';
 import { VoicePlayback } from '../../messages/voice-player/voice-playback';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { GroupPresenceDisplay, UserPresenceDisplay } from '../../presence/presence-display';
-import { isAppForeground } from '../../pwa/app-foreground';
 import { DiagnosticsCopy } from '../../pwa/diagnostics-copy';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { scrollActivity } from '../../scrolling/scroll-activity';
@@ -2306,12 +2306,16 @@ export class ConversationPage implements OnDestroy {
     return true;
   }
 
+  private windowPausesFollowing() {
+    return this.document.hidden || (this.preferences.pauseFollowingOnBlur() && !this.document.hasFocus());
+  }
+
   private automaticScrollPaused() {
-    return (
-      !isAppForeground(this.document) ||
-      this.forwardCovered() ||
-      this.panels.coversMessages(this.contentElement()?.nativeElement)
-    );
+    return this.windowPausesFollowing() || this.messagesCovered();
+  }
+
+  private messagesCovered() {
+    return this.forwardCovered() || this.panels.coversMessages(this.contentElement()?.nativeElement);
   }
 
   private pauseFollowing() {
@@ -2328,8 +2332,8 @@ export class ConversationPage implements OnDestroy {
   protected windowActivityChanged() {
     if (!this.active()) return;
     this.cancelReadPause();
-    if (isAppForeground(this.document)) void this.trackScroll();
-    else this.pauseFollowing();
+    if (this.windowPausesFollowing()) this.pauseFollowing();
+    else void this.trackScroll();
   }
 
   protected visibilityChanged() {
@@ -3117,7 +3121,8 @@ export class ConversationPage implements OnDestroy {
       !this.conversation.provisional() &&
       !this.conversation.loading() &&
       this.pendingEntryRead() !== this.navigationVersion &&
-      !this.automaticScrollPaused()
+      isAppForeground(this.document) &&
+      !this.messagesCovered()
     );
   }
 

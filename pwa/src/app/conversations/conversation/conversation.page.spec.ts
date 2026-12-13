@@ -123,6 +123,7 @@ describe('ConversationPage', () => {
 
   const membershipMessages = signal(true);
   const chatOpenPosition = signal(ChatOpenPosition.LastReading);
+  const pauseFollowingOnBlur = signal(false);
 
   beforeEach(async () => {
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
@@ -187,6 +188,7 @@ describe('ConversationPage', () => {
     dmDetails.set(true);
     membershipMessages.set(true);
     chatOpenPosition.set(ChatOpenPosition.LastReading);
+    pauseFollowingOnBlur.set(false);
     incoming = new Subject<MessageResponse>();
     events = new Subject<ServerWsMessage>();
     resync = new Subject<ResyncReason | void>();
@@ -216,6 +218,7 @@ describe('ConversationPage', () => {
             showDmDetails: dmDetails,
             showMembershipMessages: membershipMessages,
             chatOpenPosition,
+            pauseFollowingOnBlur,
             showDiagnosticsOnError,
           },
         },
@@ -4874,6 +4877,7 @@ describe('ConversationPage', () => {
           document.dispatchEvent(new Event('visibilitychange'));
           break;
         case 'unfocused window':
+          pauseFollowingOnBlur.set(true);
           focused.mockReturnValue(false);
           window.dispatchEvent(new Event('blur'));
           break;
@@ -4921,6 +4925,47 @@ describe('ConversationPage', () => {
       }
     },
   );
+
+  it('follows arrivals in a visible unfocused window when the setting is off', async () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const chats = TestBed.inject(ChatStore);
+    let scrollHeight = 220;
+    let top = 20;
+    Object.defineProperties(scroll, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => scrollHeight },
+      scrollTop: { get: () => top, set: (value: number) => (top = Math.min(value, scrollHeight - 200)) },
+    });
+    vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 200));
+    component.ionViewDidEnter();
+    await settleMetadata();
+    await component['trackScroll']();
+    expect(component['atBottom']()).toBe(true);
+
+    const markRead = vi.mocked(chats.markRead);
+    markRead.mockClear();
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    window.dispatchEvent(new Event('blur'));
+    scrollHeight += 25;
+    incoming.next({
+      ...testMessage,
+      id: encodeId('9007199254741007'),
+      sender: otherSender,
+      clientGeneratedId: 'visible-unfocused',
+    });
+    fixture.detectChanges();
+    const newest = fixture.nativeElement.querySelectorAll('app-message')[1] as HTMLElement;
+    vi.spyOn(newest, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 150, 300, 50));
+    await fixture.whenStable();
+    expect(top).toBe(45);
+    expect(component['atBottom']()).toBe(true);
+    expect(markRead).not.toHaveBeenCalled();
+    peer.expectNone('chats.getUnreadStates');
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    window.dispatchEvent(new Event('focus'));
+    await fixture.whenStable();
+    expect(markRead).toHaveBeenCalledWith(testChat.id, encodeId('9007199254741007'));
+  });
 
   it('follows arrivals with the docked chat information sidebar open', async () => {
     const router = TestBed.inject(Router);
@@ -5625,6 +5670,7 @@ describe('ConversationPage', () => {
   ])(
     'keeps the visible messages $when during cached reentry',
     async ({ focusBeforeResponse, first, last, initialPage }) => {
+      pauseFollowingOnBlur.set(true);
       const saved = vi.spyOn(TestBed.inject(ReadingPositions), 'set').mockResolvedValue();
       await openHistoryForResume(1900);
       const anchor = component['visibleScrollAnchor'];
@@ -5683,6 +5729,7 @@ describe('ConversationPage', () => {
   it.each([false, true])(
     'fills a tall paused viewport before replacing its rows (refocus first: %s)',
     async (early) => {
+      pauseFollowingOnBlur.set(true);
       await openHistoryForResume(720, 1280);
       const anchor = component['visibleScrollAnchor'];
       expect(anchor).toMatchObject({ messageId: encodeId('118'), visibleThrough: encodeId('149') });
@@ -5771,6 +5818,7 @@ describe('ConversationPage', () => {
   );
 
   it('keeps the paused viewport when a sync replacement no longer contains it', async () => {
+    pauseFollowingOnBlur.set(true);
     await openHistoryForResume(1900);
     const anchor = component['visibleScrollAnchor'];
     expect(anchor?.messageId).toBe(encodeId('147'));

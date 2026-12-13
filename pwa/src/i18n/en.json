@@ -152,6 +152,7 @@
       "chatOpenPosition": "When Opening a Chat",
       "chatOpenPositionLastReading": "Last Reading Position",
       "chatOpenPositionUnread": "First Unread Message",
+      "pauseFollowingOnBlur": "Pause Following When the Window Loses Focus",
       "colorMode": "Color Mode",
       "colorModeSystem": "Follow System",
       "colorModeLight": "Light",
