@@ -16,7 +16,7 @@ fn connection() -> Option<PgConnection> {
         CREATE TEMP TABLE messages (id BIGINT PRIMARY KEY, chat_id BIGINT, reply_root_id BIGINT,
             deleted_at TIMESTAMPTZ, is_published BOOLEAN DEFAULT TRUE, has_thread BOOLEAN DEFAULT FALSE);
         CREATE TEMP TABLE thread_user_states (chat_id BIGINT, uid INTEGER, thread_root_id BIGINT,
-            subscribed BOOLEAN, archived BOOLEAN, last_read_message_id BIGINT);
+            subscribed BOOLEAN, archived BOOLEAN, last_read_message_id BIGINT, last_reactions_read_at TIMESTAMPTZ);
         CREATE TEMP TABLE message_mentions (chat_id BIGINT, mentioned_uid INTEGER, message_id BIGINT, thread_root_id BIGINT);
         INSERT INTO groups (id,name,kind) VALUES (1,'one','group'),(2,'two','group'),(3,'three','group'),(4,'four','dm'),(5,'five','group');
         INSERT INTO group_membership (chat_id,uid,archived,mute_override) VALUES

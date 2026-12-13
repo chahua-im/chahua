@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use super::snapshot::{counts_for_badge, load_main_badge_attention};
+use super::snapshot::{add_badge_extras, counts_for_badge};
 use chrono::{DateTime, Utc};
 use diesel::connection::{AnsiTransactionManager, TransactionManager};
 use diesel::prelude::*;
@@ -285,7 +285,7 @@ impl UnreadService {
         self.count_membership_unread_summary(conn, &memberships)
     }
 
-    /// Preference-selected Main badge for APNs; excludes archived chats and thread activity.
+    /// Account badge for push, including eligible chats and subscribed threads.
     pub fn count_users_app_badges(
         &self,
         conn: &mut PgConnection,
@@ -719,6 +719,13 @@ impl UnreadService {
             totals.entry(*uid).or_insert(0);
         }
 
+        // Use the same preference for chats and threads even if it changes mid-job.
+        // A user with only archived parent chats can still have active threads.
+        let message_users: std::collections::HashSet<_> = memberships
+            .iter()
+            .filter(|m| m.show_unread_message_count)
+            .map(|m| m.uid)
+            .collect();
         let counting_memberships = memberships.iter().filter(|membership| !membership.archived);
         let counts = self.count_chat_unread_cursors(
             conn,
@@ -758,10 +765,15 @@ impl UnreadService {
             }
         }
 
-        if !attention_uids.is_empty() {
-            for uid in load_main_badge_attention(conn, attention_uids, attention_chats)? {
-                *totals.entry(uid).or_insert(0) += 1;
-            }
+        if !memberships.is_empty() {
+            add_badge_extras(
+                conn,
+                &mut totals,
+                attention_uids,
+                attention_chats,
+                target_uids,
+                message_users.into_iter().collect(),
+            )?;
         }
 
         Ok(totals)

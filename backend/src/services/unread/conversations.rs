@@ -73,6 +73,13 @@ impl Scope {
         }
     }
 
+    fn unread_count(&self, main: &HashMap<i64, i64>, threads: &HashMap<i64, i64>) -> i64 {
+        self.thread_id
+            .map_or_else(|| main.get(&self.chat_id), |id| threads.get(&id))
+            .copied()
+            .unwrap_or(0)
+    }
+
     fn category(&self) -> ConversationCategory {
         match (self.is_dm, self.thread_id.is_some()) {
             (false, false) => ConversationCategory::Group,
@@ -144,17 +151,18 @@ impl UnreadService {
         let defaults =
             crate::services::notification_preferences::load_notification_defaults(conn, uid)?;
         let selections = views.iter().map(Selection::new).collect::<Vec<_>>();
-        let include_threads = selections.iter().any(|selection| {
-            selection.view.selector.categories.iter().any(|category| {
-                matches!(
-                    category,
-                    ConversationCategory::GroupThread | ConversationCategory::DmThread
-                )
-            }) || selection
-                .include
-                .iter()
-                .any(|scope| scope.thread_id.is_some())
-        });
+        let include_threads = app_badge
+            || selections.iter().any(|selection| {
+                selection.view.selector.categories.iter().any(|category| {
+                    matches!(
+                        category,
+                        ConversationCategory::GroupThread | ConversationCategory::DmThread
+                    )
+                }) || selection
+                    .include
+                    .iter()
+                    .any(|scope| scope.thread_id.is_some())
+            });
         // This UNION reads the user's indexed memberships/subscriptions and joins roots by PK.
         // It never scans message history to discover the collection or trusts caller-supplied IDs.
         // Match list-row mute semantics: main chats use notification preferences, threads use their own archive state.
@@ -177,7 +185,7 @@ impl UnreadService {
                AND root.reply_root_id IS NULL AND root.has_thread = TRUE AND root.is_published = TRUE"
         ).bind::<Integer, _>(uid).bind::<Bool, _>(defaults.group_chats_muted).bind::<Bool, _>(defaults.direct_chats_muted)
             .bind::<Bool, _>(include_threads).load::<Scope>(conn)?
-            .into_iter().filter(|scope| (app_badge && scope.thread_id.is_none() && !scope.archived && !scope.muted) || selections.iter().any(|selection| selection.contains(scope))).collect::<Vec<_>>();
+            .into_iter().filter(|scope| (app_badge && !scope.archived && !scope.muted) || selections.iter().any(|selection| selection.contains(scope))).collect::<Vec<_>>();
 
         let settings = crate::services::user::load_chat_settings(conn, uid)?;
         let memberships = scopes
@@ -298,17 +306,19 @@ impl UnreadService {
                 .load::<Count>(conn)?;
             attention.extend(rows.into_iter().map(|r| ((is_thread, r.id), r.count)));
         }
-        // Reuse the same main counts for both badge forms, regardless of selected views.
+        // Only main chats belong in the route-local back badge snapshot.
         let (badge, main_unread) = if app_badge {
             let mut message_count = 0_i64;
+            let mut conversation_count = 0;
             let mut chats = Vec::new();
             for scope in scopes
                 .iter()
-                .filter(|scope| scope.thread_id.is_none() && !scope.archived && !scope.muted)
+                .filter(|scope| !scope.archived && !scope.muted)
             {
-                let count = main_counts.get(&scope.chat_id).copied().unwrap_or(0);
+                let count = scope.unread_count(&main_counts, &thread_counts);
                 message_count = message_count.saturating_add(count).min(MAX_UNREAD_COUNT);
-                if count > 0 {
+                conversation_count += i64::from(count > 0);
+                if count > 0 && scope.thread_id.is_none() {
                     chats.push(MainUnreadChat {
                         chat_id: scope.chat_id,
                         unread_count: count,
@@ -319,7 +329,7 @@ impl UnreadService {
             let badge = if settings.show_unread_message_count {
                 message_count
             } else {
-                chats.len() as i64
+                conversation_count
             };
             (
                 Some(badge),
@@ -360,11 +370,7 @@ fn aggregate(
                 ..Default::default()
             };
             for scope in scopes.iter().filter(|scope| selection.contains(scope)) {
-                let count = scope
-                    .thread_id
-                    .map_or_else(|| main.get(&scope.chat_id), |id| threads.get(&id))
-                    .copied()
-                    .unwrap_or(0);
+                let count = scope.unread_count(main, threads);
                 summary.unread_message_count =
                     (summary.unread_message_count + count).min(MAX_UNREAD_COUNT);
                 summary.unread_conversation_count += i64::from(count > 0);
@@ -659,9 +665,8 @@ mod tests {
         let (combined, badge, main_unread) = service
             .conversation_summaries_and_badge(&mut conn, 1, &views, true)
             .unwrap();
-        // The all-view also includes threads and muted conversations; neither
-        // may be summed into the main-only, unmuted application badge.
-        assert_eq!(badge, Some(1));
+        // Two active threads and one DM, regardless of the parent's mute.
+        assert_eq!(badge, Some(3));
         let expected_main = Some(MainUnread {
             show_unread_message_count: false,
             chats: vec![MainUnreadChat {
@@ -675,8 +680,16 @@ mod tests {
             .conversation_summaries_and_badge(&mut conn, 1, &[], true)
             .unwrap();
         assert!(empty_views.is_empty());
-        assert_eq!(badge, Some(1));
+        assert_eq!(badge, Some(3));
         assert_eq!(main_unread, expected_main);
+        conn.batch_execute("UPDATE user_extra SET show_unread_message_count=TRUE WHERE uid=1")
+            .unwrap();
+        let (_, badge, _) = service
+            .conversation_summaries_and_badge(&mut conn, 1, &[], true)
+            .unwrap();
+        assert_eq!(badge, Some(4));
+        conn.batch_execute("UPDATE user_extra SET show_unread_message_count=FALSE WHERE uid=1")
+            .unwrap();
         let (_, badge, main_unread) = service
             .conversation_summaries_and_badge(&mut conn, 1, &views, false)
             .unwrap();
@@ -687,7 +700,7 @@ mod tests {
         let (_, badge, main_unread) = service
             .conversation_summaries_and_badge(&mut conn, 1, &[], true)
             .unwrap();
-        assert_eq!(badge, Some(0));
+        assert_eq!(badge, Some(2));
         assert_eq!(
             main_unread,
             Some(MainUnread {
@@ -762,7 +775,7 @@ mod tests {
             let (_, badge, main_unread) = service
                 .conversation_summaries_and_badge(&mut conn, 1, &[], true)
                 .unwrap();
-            assert_eq!(badge, Some(2));
+            assert_eq!(badge, Some(4));
             assert_eq!(
                 main_unread,
                 Some(MainUnread {
@@ -899,7 +912,7 @@ mod tests {
         let (_, badge, main_unread) = service
             .conversation_summaries_and_badge(&mut conn, 1, &[], true)
             .unwrap();
-        assert_eq!(badge, Some(2));
+        assert_eq!(badge, Some(3));
         assert!(!main_unread.unwrap().show_unread_message_count);
     }
 }

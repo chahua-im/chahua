@@ -77,7 +77,7 @@ export function summarizeBuiltinUnread(
 export function appBadgeFromCollections(collections: readonly UnreadCollection[], countMessages: boolean) {
   let count = 0;
   for (const collection of collections) {
-    if (collection.archived || collection.category === UnreadCategory.thread) continue;
+    if (collection.archived) continue;
     if (!countMessages) count += collection.badgeConversationCount;
     else if (!collection.muted) count += collection.unreadMessageCount;
   }

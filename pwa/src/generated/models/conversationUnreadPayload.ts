@@ -12,7 +12,7 @@ import type { MainUnread } from './mainUnread';
  * Connection-scoped absolute counters. Partial publications replace only their listed keys.
  */
 export interface ConversationUnreadPayload {
-  /** Server-owned Main app badge: chat count by default, capped message total when enabled. */
+  /** App badge including subscribed threads: conversation count by default, capped messages when enabled. */
   appBadgeCount?: number;
   full: boolean;
   /**

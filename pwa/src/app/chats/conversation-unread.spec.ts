@@ -129,7 +129,7 @@ describe('account unread snapshots', () => {
     const archive = selection(ListTab.Messages, true);
     expect(store.summary(conversationView(archive, false))?.unreadMessageCount).toBe(8);
     expect(store.summary(conversationView(archive, true))?.unreadMessageCount).toBe(12);
-    expect(store.unread.value()?.unreadCount).toBe(3);
+    expect(store.unread.value()?.unreadCount).toBe(4);
     user.set({ ...testUser, showUnreadMessageCount: true });
     expect(store.unread.value()?.unreadCount).toBe(7);
     expect(store.tabBadges(true).messages).toEqual({ count: 2, mention: true });

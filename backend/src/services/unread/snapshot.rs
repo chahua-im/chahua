@@ -180,24 +180,40 @@ pub(super) fn counts_for_badge(archived: bool, muted: bool, unread: i64, attenti
     !archived && ((!muted && unread > 0) || attention)
 }
 
-/// Check attention only for Main conversations not already counted by their unread messages.
-pub(super) fn load_main_badge_attention(
+/// Add subscribed threads and attention on main chats not already counted.
+pub(super) fn add_badge_extras(
     conn: &mut PgConnection,
-    uids: Vec<i32>,
-    chat_ids: Vec<i64>,
-) -> QueryResult<impl Iterator<Item = i32>> {
+    totals: &mut HashMap<i32, i64>,
+    attention_uids: Vec<i32>,
+    attention_chats: Vec<i64>,
+    recipients: &[i32],
+    message_users: Vec<i32>,
+) -> QueryResult<()> {
     #[derive(QueryableByName)]
-    struct Matched {
+    struct Extra {
         #[diesel(sql_type = Integer)]
         uid: i32,
+        #[diesel(sql_type = Bool)]
+        count_messages: bool,
+        #[diesel(sql_type = BigInt)]
+        extra: i64,
     }
 
-    Ok(sql_query(MAIN_BADGE_ATTENTION_SQL.as_str())
-        .bind::<Array<Integer>, _>(uids)
-        .bind::<Array<BigInt>, _>(chat_ids)
-        .load::<Matched>(conn)?
-        .into_iter()
-        .map(|row| row.uid))
+    for row in sql_query(BADGE_EXTRAS_SQL.as_str())
+        .bind::<Array<Integer>, _>(attention_uids)
+        .bind::<Array<BigInt>, _>(attention_chats)
+        .bind::<Array<Integer>, _>(recipients)
+        .bind::<BigInt, _>(MAX_UNREAD_COUNT)
+        .bind::<Array<Integer>, _>(message_users)
+        .load::<Extra>(conn)?
+    {
+        let total = totals.get_mut(&row.uid).unwrap();
+        *total += row.extra;
+        if row.count_messages {
+            *total = (*total).min(MAX_UNREAD_COUNT);
+        }
+    }
+    Ok(())
 }
 
 fn summarize(contributions: &[UnreadState]) -> Vec<UnreadCollection> {
@@ -266,35 +282,57 @@ pub(super) const REACTION_TARGET: &str = "JOIN LATERAL (
 
 // Resolve each author's recent reaction targets once, before joining back to
 // their chats. Otherwise the planner can repeat every lookup per membership.
-static MAIN_BADGE_ATTENTION_SQL: LazyLock<String> = LazyLock::new(|| {
+static BADGE_EXTRAS_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "WITH scopes AS MATERIALIZED (
-            SELECT gm.uid, gm.chat_id, gm.last_read_message_id, gm.last_reactions_read_at
+        "WITH threads AS (
+            SELECT ts.uid, ts.chat_id, ts.thread_root_id AS thread_id,
+                   ts.last_read_message_id, ts.last_reactions_read_at,
+                   ts.uid = ANY($5) AS count_messages
+            FROM thread_user_states ts
+            JOIN group_membership gm USING (uid, chat_id)
+            JOIN messages root ON root.id = ts.thread_root_id AND root.chat_id = ts.chat_id AND {THREAD_ROOT}
+            WHERE ts.uid = ANY($3) AND ts.subscribed AND NOT ts.archived
+         ), replies AS MATERIALIZED (
+            SELECT s.*, (SELECT COUNT(*) FROM (
+                SELECT 1 FROM messages m WHERE {LIVE_REPLY}
+                ORDER BY m.id DESC LIMIT CASE WHEN s.count_messages THEN $4 ELSE 1 END
+            ) unread) AS amount
+            FROM threads s
+         ), scopes AS MATERIALIZED (
+            SELECT gm.uid, gm.chat_id, NULL::bigint AS thread_id,
+                   gm.last_read_message_id, gm.last_reactions_read_at
             FROM unnest($1::integer[], $2::bigint[]) AS requested(uid, chat_id)
             JOIN group_membership gm USING (uid, chat_id)
             WHERE NOT gm.archived
+            UNION ALL
+            SELECT uid, chat_id, thread_id, last_read_message_id, last_reactions_read_at
+            FROM replies WHERE NOT count_messages AND amount = 0
          ), reaction_bounds AS (
             SELECT uid, MIN(last_reactions_read_at) AS since FROM scopes GROUP BY uid
          ), reactions AS MATERIALIZED (
-            SELECT b.uid, recent.chat_id, recent.latest
+            SELECT b.uid, recent.*
             FROM reaction_bounds b
             CROSS JOIN LATERAL (
-                SELECT target.chat_id, MAX(r.created_at) AS latest
+                SELECT target.chat_id, target.thread_id, MAX(r.created_at) AS latest
                 FROM message_reactions r {REACTION_TARGET}
-                WHERE r.message_author_uid = b.uid AND r.created_at > b.since
-                  AND r.user_uid <> b.uid AND target.thread_id IS NULL
-                GROUP BY target.chat_id
+                WHERE r.message_author_uid = b.uid AND r.created_at > b.since AND r.user_uid <> b.uid
+                GROUP BY target.chat_id, target.thread_id
             ) recent
+         ), attention AS (
+            SELECT s.uid, s.chat_id, s.thread_id FROM scopes s JOIN groups ON groups.id = s.chat_id
+            WHERE groups.kind <> 'dm' AND CASE WHEN s.thread_id IS NULL
+                THEN {main_mention} ELSE {thread_mention} END
+            UNION
+            SELECT s.uid, s.chat_id, s.thread_id FROM scopes s JOIN reactions r USING (uid, chat_id)
+            WHERE r.thread_id IS NOT DISTINCT FROM s.thread_id AND r.latest > s.last_reactions_read_at
          )
-         SELECT s.uid, s.chat_id FROM scopes s JOIN groups ON groups.id = s.chat_id
-         WHERE groups.kind <> 'dm' AND EXISTS (
-             SELECT 1 FROM message_mentions mm
-             WHERE mm.mentioned_uid = s.uid AND mm.chat_id = s.chat_id AND mm.thread_root_id IS NULL
-               AND mm.message_id > COALESCE(s.last_read_message_id, 0)
-         )
-         UNION
-         SELECT s.uid, s.chat_id FROM scopes s JOIN reactions r USING (uid, chat_id)
-         WHERE r.latest > s.last_reactions_read_at"
+         SELECT uid, count_messages, SUM(amount)::bigint AS extra FROM (
+             SELECT uid, count_messages, amount FROM replies WHERE amount > 0
+             UNION ALL
+             SELECT uid, FALSE, 1 FROM attention
+         ) extras GROUP BY uid, count_messages",
+        main_mention = mention_exists_for("s.uid", "mm.thread_root_id IS NULL"),
+        thread_mention = mention_exists_for("s.uid", "mm.thread_root_id = s.thread_id"),
     )
 });
 
@@ -328,10 +366,14 @@ fn main_count() -> String {
 }
 
 fn mention_exists(thread_predicate: &str) -> String {
+    mention_exists_for("$1", thread_predicate)
+}
+
+fn mention_exists_for(uid: &str, thread_predicate: &str) -> String {
     format!(
         "EXISTS (
             SELECT 1 FROM message_mentions mm
-            WHERE mm.mentioned_uid = $1 AND mm.chat_id = s.chat_id
+            WHERE mm.mentioned_uid = {uid} AND mm.chat_id = s.chat_id
               AND {thread_predicate} AND mm.message_id > COALESCE(s.last_read_message_id, 0)
         )"
     )

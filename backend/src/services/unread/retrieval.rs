@@ -100,8 +100,8 @@ mod tests {
     use diesel::connection::SimpleConnection;
 
     #[test]
-    fn snapshot_and_push_badges_count_attention_once_and_only_in_main() {
-        use crate::{dto::conversations::UnreadCategory, services::unread::UnreadService};
+    fn snapshot_and_push_badges_count_subscribed_threads_and_attention_once() {
+        use crate::services::unread::UnreadService;
 
         let Some(fixture) = SyncFixture::new() else {
             return;
@@ -121,11 +121,13 @@ mod tests {
                     (200,2,1,'text','200',now(),NULL,false),
                     (300,3,1,'text','300',now(),NULL,false), (301,3,2,'text','301',now(),NULL,false),
                     (400,4,2,'text','400',now(),NULL,true), (401,4,1,'text','401',now(),400,false),
+                    (302,3,1,'text','302',now(),NULL,true), (303,3,2,'text','303',now(),302,false),
+                    (304,3,2,'text','304',now(),302,false),
                     (500,5,2,'text','500',now(),NULL,false),
                     (600,6,2,'text','600',now(),NULL,false),
                     (601,6,2,'text','601',now(),NULL,false), (602,6,2,'text','602',now(),NULL,false);
              INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,last_read_message_id,last_reactions_read_at)
-             VALUES (4,400,1,true,401,'2020-01-01');
+             VALUES (4,400,1,true,401,'2020-01-01'), (3,302,1,true,302,'2020-01-01');
              INSERT INTO message_mentions(message_id,mentioned_uid,chat_id,created_at)
              VALUES (101,1,1,now()), (301,1,3,now());
              INSERT INTO message_reactions(message_id,user_uid,emoji,created_at,message_author_uid)
@@ -135,12 +137,12 @@ mod tests {
         )
         .unwrap();
         let first = snapshot(&mut conn, 1, UnreadSnapshotRequest::default()).unwrap();
-        let main = first
+        let active = first
             .collections
             .unwrap()
             .into_iter()
-            .filter(|entry| !entry.archived && entry.category != UnreadCategory::Thread);
-        let (conversations, messages) = main.fold((0, 0), |(conversations, messages), entry| {
+            .filter(|entry| !entry.archived);
+        let (conversations, messages) = active.fold((0, 0), |(conversations, messages), entry| {
             (
                 conversations + entry.badge_conversation_count,
                 messages
@@ -151,7 +153,8 @@ mod tests {
                     },
             )
         });
-        assert_eq!((conversations, messages), (3, 2));
+        // A reaction-only thread and two replies in a thread under an archived parent.
+        assert_eq!((conversations, messages), (5, 4));
         let unread = UnreadService::new();
         assert_eq!(
             unread.count_users_app_badges(&mut conn, &[1]).unwrap()[&1],
@@ -165,6 +168,29 @@ mod tests {
         assert_eq!(
             unread.count_users_app_badges(&mut conn, &[1]).unwrap()[&1],
             messages
+        );
+        conn.batch_execute(
+            "INSERT INTO group_membership(chat_id,uid,archived,mute_override,last_read_message_id)
+             VALUES (3,2,false,true,302);
+             INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,last_read_message_id)
+             VALUES (3,302,2,true,302);"
+        ).unwrap();
+        let mixed = unread.count_users_app_badges(&mut conn, &[1, 2]).unwrap();
+        assert_eq!((mixed[&1], mixed[&2]), (4, 1));
+        conn.batch_execute("UPDATE thread_user_states SET archived=true WHERE thread_root_id=302")
+            .unwrap();
+        assert_eq!(
+            unread.count_users_app_badges(&mut conn, &[1]).unwrap()[&1],
+            2
+        );
+        conn.batch_execute(
+            "UPDATE user_extra SET show_unread_message_count=false WHERE uid=1;
+             UPDATE thread_user_states SET subscribed=false WHERE thread_root_id=400",
+        )
+        .unwrap();
+        assert_eq!(
+            unread.count_users_app_badges(&mut conn, &[1]).unwrap()[&1],
+            3
         );
     }
 

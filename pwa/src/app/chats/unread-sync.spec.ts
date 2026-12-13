@@ -468,11 +468,11 @@ describe('negotiated unread sync', () => {
         state(d, 8, { archived: true, hasUnreadMention: true }),
         state(aThread, 9, { subscribed: true, hasUnreadReaction: true }),
       ]);
-      expect([badge(), badge(true)]).toEqual([2, 0]);
+      expect([badge(), badge(true)]).toEqual([3, 9]);
 
       vi.advanceTimersByTime(500);
       await tick();
-      expect([badge(), badge(true)]).toEqual([3, 2]);
+      expect([badge(), badge(true)]).toEqual([4, 11]);
       expect(selections).toHaveLength(0);
 
       personal({
@@ -483,19 +483,24 @@ describe('negotiated unread sync', () => {
         hasUnreadReaction: false,
       });
       await tick();
-      expect(badge()).toBe(2);
+      expect(badge()).toBe(3);
       events$.next({
         type: ServerWsMessageType.notificationSettingsChanged,
         payload: { muteGroupChatsByDefault: true, muteDirectChatsByDefault: false },
       });
       await tick();
-      expect([badge(), badge(true)]).toEqual([2, 2]); // A's explicit override survives the new default.
+      expect([badge(), badge(true)]).toEqual([3, 11]); // A's explicit override survives the new default.
       sync.invalidate(c);
       await tick();
       expect(selections[0].params.conversations).toEqual([c]);
       selected(0, [state(c, 1, { muted: true, muteOverride: true })], '3');
       await tick();
-      expect(badge()).toBe(1);
+      expect(badge()).toBe(2);
+      sync.invalidate(aThread);
+      await tick();
+      selected(1, [state(aThread, 9, { subscribed: false })], '4');
+      await tick();
+      expect([badge(), badge(true)]).toEqual([1, 2]);
     } finally {
       vi.useRealTimers();
     }
