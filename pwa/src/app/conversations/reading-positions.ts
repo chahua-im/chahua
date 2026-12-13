@@ -6,10 +6,15 @@ import { SessionStore } from '../session/session-store';
 import { parseMessageId } from './conversation-navigation';
 import type { ConversationContext } from './conversation-window';
 
+export type ReadingPosition = { messageId: SnowflakeID; offset?: number } | { after: SnowflakeID };
+
 type PositionKey = [environment: string, uid: number, key: string];
 
 interface Database extends DBSchema {
-  positions: { key: PositionKey; value: { environment: string; uid: number; key: string; value: string } };
+  positions: {
+    key: PositionKey;
+    value: { environment: string; uid: number; key: string; value: string; after?: boolean; offset?: number };
+  };
 }
 
 @Service()
@@ -28,25 +33,62 @@ export class ReadingPositions {
     );
   }
 
-  get(scope: ConversationContext): Promise<SnowflakeID | undefined> | undefined {
+  get(scope: ConversationContext): Promise<ReadingPosition | undefined> | undefined {
     const key = this.key(scope);
     if (!key) return;
     return this.open()
       .then((db) => db.get('positions', key))
-      .then((record) => (this.session.user()?.uid === key[1] ? parseMessageId(record?.value) : undefined))
+      .then((record) => {
+        if (!record || this.session.user()?.uid !== key[1]) return;
+        const id = parseMessageId(record.value);
+        if (id == null) return;
+        return record.after ? { after: id } : { messageId: id, offset: record.offset };
+      })
       .catch(() => undefined);
   }
 
-  async set(scope: ConversationContext, messageId: SnowflakeID | undefined) {
+  async set(scope: ConversationContext, position: ReadingPosition | undefined) {
     const key = this.key(scope);
     if (!key) return;
     try {
       const db = await this.open();
       const [environment, uid, conversation] = key;
-      if (messageId == null) await db.delete('positions', key);
-      else await db.put('positions', { environment, uid, key: conversation, value: decodeId(messageId) });
+      if (position == null) await db.delete('positions', key);
+      else {
+        const after = 'after' in position;
+        await db.put('positions', {
+          environment,
+          uid,
+          key: conversation,
+          value: decodeId(after ? position.after : position.messageId),
+          offset: after ? undefined : position.offset,
+          after,
+        });
+      }
     } catch {
       // The current page still has its in-memory reading position.
+    }
+  }
+
+  /** Apply the same cursor rule to active pages, cached windows and restored records. */
+  acknowledge(scope: ConversationContext, after: SnowflakeID, through?: SnowflakeID) {
+    if (through == null || through < after) return after;
+    void this.clearAfter(scope, after);
+    return undefined;
+  }
+
+  /** A delayed acknowledgement must not erase a newer bookmark, including one from another tab. */
+  async clearAfter(scope: ConversationContext, after: SnowflakeID) {
+    const key = this.key(scope);
+    if (!key) return;
+    try {
+      const db = await this.open();
+      const tx = db.transaction('positions', 'readwrite');
+      const record = await tx.store.get(key);
+      if (record?.after && record.value === decodeId(after)) await tx.store.delete(key);
+      await tx.done;
+    } catch {
+      // Keeping the continuation is safe if storage is unavailable.
     }
   }
 

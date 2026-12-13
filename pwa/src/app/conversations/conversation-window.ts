@@ -2,7 +2,13 @@ import type { ListMessagesResponse, MessageResponse } from '../../generated/mode
 import type { SnowflakeID } from '../api/snowflake-id';
 
 export type ConversationContext = Readonly<{ chatId: SnowflakeID; threadId?: SnowflakeID }>;
-export type MessageAnchor = Readonly<{ messageId: SnowflakeID; offset?: number; visibleThrough?: SnowflakeID }>;
+export type MessageAnchor = Readonly<{
+  messageId: SnowflakeID;
+  offset?: number;
+  visibleThrough?: SnowflakeID;
+  /** Tail reached by scrolling before the window was calibrated. */
+  resumeAfter?: SnowflakeID;
+}>;
 export type MessageRange = Pick<
   ListMessagesResponse,
   'messages' | 'olderCursor' | 'newerCursor' | 'chatSettings' | 'membershipMessagePolicy'

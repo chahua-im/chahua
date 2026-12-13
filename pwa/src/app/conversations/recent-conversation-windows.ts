@@ -8,6 +8,7 @@ import { messageChangePatch, redactRemovedMessage } from '../messages/message-ch
 import { mergeMessageArrivals, patchItems } from '../messages/message-merge';
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { isMembershipMessage } from '../messages/system-message';
+import { ReadingPositions } from './reading-positions';
 import { SessionStore } from '../session/session-store';
 import {
   acceptsConversationMessage,
@@ -23,6 +24,7 @@ export interface RecentConversationWindow {
   range: MessageRange;
   anchor?: MessageAnchor;
   atBottom: boolean;
+  resumeAfter?: SnowflakeID;
   hideMembershipMessages: boolean;
   /** An earlier generation can still be restored by continuous replay. */
   alignedGeneration?: number;
@@ -73,6 +75,7 @@ export class RecentConversationWindows {
   private readonly chats = inject(ChatStore);
   private readonly sync = inject(MessageSync);
   private readonly session = inject(SessionStore);
+  private readonly positions = inject(ReadingPositions);
   private readonly entries = new Map<string, Entry>();
   private uid?: number;
 
@@ -97,8 +100,19 @@ export class RecentConversationWindows {
         for (const entry of this.entries.values()) entry.window.alignedGeneration = undefined;
       }
     });
-    this.chats.changes$.pipe(takeUntilDestroyed()).subscribe(({ kind, chatId, threadId }) => {
+    this.chats.changes$.pipe(takeUntilDestroyed()).subscribe(({ kind, chatId, threadId, readThrough }) => {
       switch (kind) {
+        case ChatChangeKind.Read: {
+          if (readThrough == null || !this.entries.size || !this.hasAccount()) return;
+          const cached = this.entries.get(scopeKey({ chatId, threadId }));
+          if (cached?.window.resumeAfter != null)
+            cached.window.resumeAfter = this.positions.acknowledge(
+              cached.scope,
+              cached.window.resumeAfter,
+              readThrough,
+            );
+          break;
+        }
         case ChatChangeKind.Removed:
         case ChatChangeKind.MessagePurge:
           for (const [key, { scope }] of this.entries) {

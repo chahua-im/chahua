@@ -54,11 +54,17 @@ export enum ConversationError {
 type MessageUpdate = (message: MessageResponse) => MessageResponse;
 type MessagePageParams = Omit<MessagesListParams, 'chatId' | 'max' | 'threadId'>;
 
+interface ViewportTarget {
+  around?: SnowflakeID;
+  visibleThrough?: SnowflakeID;
+  preferCentered?: boolean;
+}
+
 interface SyncWindow {
   around?: SnowflakeID;
   needsMessagesAfterAnchor?: boolean;
   unreadAfter?: SnowflakeID;
-  scrolledTarget?: () => { around?: SnowflakeID; visibleThrough?: SnowflakeID; preferCentered?: boolean } | undefined;
+  scrolledTarget?: () => ViewportTarget | undefined;
   restore?: () => void;
 }
 
@@ -185,8 +191,10 @@ export class ConversationStore {
     const page = this.page();
     const purge = requiresMessagePurge(reason);
     if (!page && !purge) return;
-    const recovery = this.syncWindow();
     const pending = this.windowRead;
+    const provisional = this.provisional();
+    const reuse = provisional && (pending ? !pending.received : !purge);
+    const recovery = reuse ? undefined : this.syncWindow();
     // An after page at a new baseline cannot validate the earlier staged rows.
     if (pending) pending.staged = undefined;
     this.recoveringWindow.set(true);
@@ -194,7 +202,6 @@ export class ConversationStore {
     this.alignedGeneration = undefined;
     this.retryNewer = false;
     this.latestSeenId = undefined;
-    const provisional = this.provisional();
     if (purge) {
       this.currentPage.set(undefined);
       this.restoredRange.set(false);
@@ -240,7 +247,10 @@ export class ConversationStore {
     this.currentPage.set(undefined);
   }
 
-  retainRecent(anchor?: MessageAnchor, atBottom = false) {
+  retainRecent(
+    anchor?: MessageAnchor,
+    { atBottom = false, resumeAfter }: { atBottom?: boolean; resumeAfter?: SnowflakeID } = {},
+  ) {
     const scope = this.context;
     const range = this.page();
     if (!scope || !range || this.contextAccount !== this.session.user()?.uid) return;
@@ -248,6 +258,7 @@ export class ConversationStore {
       range,
       anchor,
       atBottom,
+      resumeAfter,
       hideMembershipMessages: this.pageHidesMembershipMessages,
       alignedGeneration: this.needsWindow || this.needsResync ? undefined : this.alignedGeneration,
     });
@@ -261,7 +272,7 @@ export class ConversationStore {
     this.alignedGeneration = saved.alignedGeneration;
     this.restoredRange.set(true);
     this.currentPage.set(saved.range);
-    return { anchor: saved.anchor, atBottom: saved.atBottom };
+    return { anchor: saved.anchor, atBottom: saved.atBottom, resumeAfter: saved.resumeAfter };
   }
 
   private hasSyncAlignment() {
@@ -290,13 +301,44 @@ export class ConversationStore {
     this.currentError.set(undefined);
   }
 
+  /** A native scroll can leave the accepted range before Angular renders it. */
+  retainUncoveredViewport(rendered: MessageRange, anchor: MessageAnchor) {
+    const page = this.page();
+    if (
+      !page ||
+      this.provisional() ||
+      page === rendered ||
+      !this.viewportRequest(page, undefined, {
+        around: anchor.messageId,
+        visibleThrough: anchor.visibleThrough,
+      })
+    )
+      return false;
+
+    // History omits recalled messages. Replace the entire overlap, keeping the
+    // rendered window's bounds so the retry cannot introduce a gap or a new tail.
+    const first = rendered.messages[0].id;
+    const last = rendered.messages.at(-1)!.id;
+    const overlap = page.messages.filter(({ id }) => first <= id && id <= last);
+    const retained = rendered.messages
+      .filter(
+        ({ id }) =>
+          (page.olderCursor != null && id < page.olderCursor) || (page.newerCursor != null && id > page.newerCursor),
+      )
+      .map((message) => this.realtime.redactKnownRecalls(message));
+    const messages = mergeMessages(overlap, retained);
+    this.alignedGeneration = undefined;
+    this.restoredRange.set(true);
+    this.currentPage.set({ ...rendered, messages });
+    return true;
+  }
+
   private viewportRequest(
     page: MessageRange,
     around: SnowflakeID | undefined,
-    viewport: SyncWindow | undefined,
+    target: ViewportTarget | undefined,
     newerCursor = page.newerCursor,
   ): Pick<MessagePageParams, 'around' | 'after'> | undefined {
-    const target = viewport?.scrolledTarget?.();
     if (!target) return undefined;
     const anchor = target.around;
     if (
@@ -376,7 +418,7 @@ export class ConversationStore {
                 around <= lastId &&
                 (!viewport?.needsMessagesAfterAnchor || around < lastId || page.newerCursor == null))
         ) {
-          const request = this.viewportRequest(page, around, viewport);
+          const request = this.viewportRequest(page, around, viewport?.scrolledTarget?.());
           if (version !== this.version) return false;
           if (!request) {
             this.alignedGeneration = this.sync.connectionGeneration;
@@ -469,7 +511,7 @@ export class ConversationStore {
         const request = this.viewportRequest(
           page,
           around,
-          windowRead.viewport,
+          windowRead.viewport?.scrolledTarget?.(),
           (sync ? page : this.withLiveCursor(page)).newerCursor,
         );
         // The viewport callback can cancel a jump after observing native scroll.

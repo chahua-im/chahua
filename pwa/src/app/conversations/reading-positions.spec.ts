@@ -28,27 +28,40 @@ it('stores one message per scope and isolates accounts, topics and backend envir
 
   try {
     let positions = setup('/backend');
-    await positions.set(chat, first);
-    await positions.set(chat, updated);
-    await positions.set(topic, first);
+    await positions.set(chat, { messageId: first });
+    await positions.set(chat, { messageId: updated, offset: 27.5 });
+    await positions.set(topic, { messageId: first });
     const db = await openDB('chahua-reading-positions');
     expect(await db.count('positions')).toBe(2);
     expect(await db.get('positions', [new URL('/backend', location.origin).href, 1, '100'])).toMatchObject({
       value: '9007199254741004',
     });
+    const environment = new URL('/backend', location.origin).href;
+    await db.put('positions', { environment, uid: 1, key: '102', value: '103' });
     db.close();
 
     positions = setup('/backend');
-    expect(await positions.get(chat)).toBe(updated);
-    expect(await positions.get(topic)).toBe(first);
+    expect(await positions.get({ chatId: encodeId('102') })).toEqual({ messageId: encodeId('103') });
+    expect(await positions.get(chat)).toEqual({ messageId: updated, offset: 27.5 });
+    expect(await positions.get(topic)).toEqual({ messageId: first });
+    await positions.set(chat, { after: updated });
+    positions = setup('/backend');
+    expect(await positions.get(chat)).toEqual({ after: updated });
     user.set({ uid: 2 });
     expect(await positions.get(chat)).toBeUndefined();
     user.set({ uid: 1 });
     expect(await setup('/other-backend').get(chat)).toBeUndefined();
     positions = setup('/backend');
+    await positions.clearAfter(chat, first);
+    expect(await positions.get(chat)).toEqual({ after: updated });
+    await positions.clearAfter(chat, updated);
+    expect(await positions.get(chat)).toBeUndefined();
+    await positions.set(chat, { messageId: updated, offset: 5 });
+    await positions.clearAfter(chat, updated);
+    expect(await positions.get(chat)).toEqual({ messageId: updated, offset: 5 });
     await positions.set(chat, undefined);
     expect(await positions.get(chat)).toBeUndefined();
-    expect(await positions.get(topic)).toBe(first);
+    expect(await positions.get(topic)).toEqual({ messageId: first });
   } finally {
     TestBed.resetTestingModule();
     await Promise.resolve();
