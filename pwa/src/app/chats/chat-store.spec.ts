@@ -275,10 +275,13 @@ describe('ChatStore', () => {
 
       const reading = store.markRead(testChat.id, sid('150'));
       const first = peer.expect('chats.advanceRead', { chatId: wireChat.id, messageId: '150' });
+      expect(store.pendingReadThrough(testChat.id)).toBe(sid('150'));
       expect(store.markRead(testChat.id, sid('148'))).toBe(reading);
       expect(store.markRead(testChat.id, sid('190'))).toBe(reading);
+      expect(store.pendingReadThrough(testChat.id)).toBe(sid('190'));
       first.flush({ lastReadMessageId: '200', caughtUp: true, personalRevision: '2' });
       await reading;
+      expect(store.pendingReadThrough(testChat.id)).toBeUndefined();
 
       expect(store.chat(testChat.id)).toMatchObject({
         lastReadMessageId: sid('200'),

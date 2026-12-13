@@ -376,7 +376,9 @@ export class ConversationStore {
                 around <= lastId &&
                 (!viewport?.needsMessagesAfterAnchor || around < lastId || page.newerCursor == null))
         ) {
-          if (!this.viewportRequest(page, around, viewport)) {
+          const request = this.viewportRequest(page, around, viewport);
+          if (version !== this.version) return false;
+          if (!request) {
             this.alignedGeneration = this.sync.connectionGeneration;
             this.needsResync = false;
             this.recoveringWindow.set(false);
@@ -470,6 +472,8 @@ export class ConversationStore {
           windowRead.viewport,
           (sync ? page : this.withLiveCursor(page)).newerCursor,
         );
+        // The viewport callback can cancel a jump after observing native scroll.
+        if (version !== this.version) return false;
         if (!request) break;
         if (request.after == null) return this.open(request.around, false, hideMembershipMessages, windowRead.viewport);
 

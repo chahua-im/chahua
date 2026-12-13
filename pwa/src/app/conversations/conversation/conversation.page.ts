@@ -164,7 +164,6 @@ const enum PositionKind {
 const enum FollowMode {
   Following,
   Reading,
-  Paused,
 }
 
 export enum ThreadError {
@@ -187,6 +186,13 @@ enum NavigationOrigin {
 type NavigationTarget = (ConversationTarget | { type: ConversationTargetKind.Unread }) & {
   origin?: NavigationOrigin;
 };
+
+class PositioningTask {
+  readonly pending = signal(true);
+
+  constructor(readonly target: NavigationTarget) {}
+}
+
 const ATTENTION_SPINNER_DELAY_MS = 150;
 const READ_PAUSE_MS = 1000;
 const READING_SCROLL_INTENT_MS = 1000;
@@ -204,6 +210,16 @@ type ScrollPosition =
   // Unread anchors on the divider captured on entry unless a messageId names the live unread start.
   | { type: PositionKind.Unread; messageId?: SnowflakeID; followAtBottom?: boolean }
   | { type: PositionKind.Message | PositionKind.Reaction; messageId: SnowflakeID };
+
+function viewportTarget(viewport?: ViewportPosition, pausedAnchor?: ViewportAnchor) {
+  if (!viewport) return;
+  if (viewport.type === PositionKind.Bottom) return { around: undefined };
+  return {
+    around: viewport.messageId,
+    visibleThrough: viewport.visibleThrough,
+    preferCentered: viewport === pausedAnchor,
+  };
+}
 
 function isViewportRestore(position: ScrollPosition | undefined) {
   return position?.type === PositionKind.Anchor && position.offset != null && position.visibleThrough != null;
@@ -233,7 +249,7 @@ interface ReadProgress {
     '(document:visibilitychange)': 'visibilityChanged()',
     '(window:focus)': 'windowActivityChanged()',
     '(window:blur)': 'windowActivityChanged()',
-    '(window:pagehide)': 'saveDraft(); saveReadingPosition(); flushReadProgress()',
+    '(window:pagehide)': 'saveDraft(); flushReadingPosition(); flushReadProgress()',
   },
   imports: [
     ConversationViewportHeader,
@@ -670,12 +686,12 @@ export class ConversationPage implements OnDestroy {
   }
   protected async selectToHere(direction: PageDirection) {
     const version = this.selectionVersion;
-    const navigation = this.navigationVersion;
+    const navigation = this.positioningTask();
     const bounds = await this.trackScroll();
     if (
       !bounds?.measured ||
       version !== this.selectionVersion ||
-      navigation !== this.navigationVersion ||
+      navigation !== this.positioningTask() ||
       !this.isCurrent()
     )
       return;
@@ -1212,6 +1228,16 @@ export class ConversationPage implements OnDestroy {
   });
   protected readonly scrolling = scrollActivity();
   private readonly followMode = signal(FollowMode.Following);
+  private followingPaused = false;
+
+  private setReadingMode(mode: FollowMode) {
+    this.followMode.set(mode);
+    this.followingPaused = mode === FollowMode.Following && this.automaticScrollPaused();
+  }
+
+  private followingLatest() {
+    return this.followMode() === FollowMode.Following && !this.followingPaused;
+  }
   private contentGeometry?: {
     entry: ConversationEntry;
     height: number;
@@ -1231,7 +1257,6 @@ export class ConversationPage implements OnDestroy {
   protected readonly active = signal(false);
   private entered = false;
   private leaving = false;
-  private navigationVersion = 0;
   private pendingRead?: ReadProgress;
   private submittedRead?: ReadProgress;
   private readPause?: ReturnType<typeof setTimeout>;
@@ -1243,11 +1268,15 @@ export class ConversationPage implements OnDestroy {
     top: number;
     through?: SnowflakeID;
   };
+  private readonly positioningTask = linkedSignal({
+    source: this.entryKey,
+    computation: (): PositioningTask | undefined => undefined,
+  });
   private subscriptionVersion = 0;
   private retryAction = () => {};
   private readonly position = signal<ScrollPosition | undefined>(undefined);
   private viewportPage?: { position: ScrollPosition; after: SnowflakeID };
-  private syncWindowNavigation?: { version: number };
+  private syncWindowNavigation?: { task?: PositioningTask };
   private membershipScrollAnchor?: ViewportAnchor;
   private visibleScrollAnchor?: ViewportAnchor;
   private manualViewport?: ViewportPosition;
@@ -1255,7 +1284,7 @@ export class ConversationPage implements OnDestroy {
   private viewingJumpTarget = false;
   private pendingReadingPosition?: { entry: ConversationEntry; uid: number; messageId: SnowflakeID | undefined };
   private readonly entryReadId = signal<SnowflakeID | undefined>(undefined);
-  private readonly pendingEntryRead = signal<number | undefined>(undefined);
+  private readonly pendingEntryRead = signal<PositioningTask | undefined>(undefined);
   private firstUnreadAfter(boundary?: SnowflakeID) {
     if (!boundary) return undefined;
     const uid = this.session.user()?.uid;
@@ -1421,14 +1450,14 @@ export class ConversationPage implements OnDestroy {
 
   protected async locatePin() {
     const pin = this.selectedPin();
-    if (!pin || this.pendingNavigation()) return;
+    if (!pin || this.explicitNavigation()) return;
     const entry = this.entryKey();
-    await this.goTo({
+    const reached = await this.goTo({
       type: ConversationTargetKind.Message,
       messageId: pin.message.id,
       origin: NavigationOrigin.Pinned,
     });
-    if (!this.isCurrent(entry) || this.conversation.error()) return;
+    if (!reached || !this.isCurrent(entry) || this.conversation.error()) return;
     const pins = this.visiblePins();
     const index = pins.findIndex((item) => item.id === pin.id);
     this.selectedPinId.set(pins[(index + 1) % pins.length]?.id);
@@ -1554,7 +1583,7 @@ export class ConversationPage implements OnDestroy {
       if (!this.isCurrent() || !this.conversation.accepts(message)) return;
       if (this.automaticScrollPaused()) this.pauseFollowing();
       const follow =
-        this.followMode() === FollowMode.Following &&
+        this.followingLatest() &&
         this.atBottom() &&
         this.conversation.atLatest() &&
         !this.conversation.provisional() &&
@@ -1726,6 +1755,7 @@ export class ConversationPage implements OnDestroy {
       const hide = this.hideMembershipMessages();
       const active = this.active();
       const page = this.conversation.page();
+      if (this.explicitNavigation()) return;
       untracked(() => {
         if (!active || !page || this.messageSync.active() || hide === this.conversation.hideMembershipMessages) return;
         void this.reloadViewport(hide);
@@ -1791,6 +1821,7 @@ export class ConversationPage implements OnDestroy {
     this.manualViewport = undefined;
     this.contentGeometry = undefined;
     this.followMode.set(FollowMode.Following);
+    this.followingPaused = false;
     this.syncWindowNavigation = undefined;
     const previous = this.releaseOutbox;
     this.releaseOutbox = this.outbox.retainConversation(id, threadId);
@@ -1808,7 +1839,7 @@ export class ConversationPage implements OnDestroy {
     this.conversation.reset(id, threadId);
     const recent = this.conversation.takeRecent(this.hideMembershipMessages());
     if (recent) {
-      if (!recent.atBottom) this.followMode.set(FollowMode.Reading);
+      if (!recent.atBottom) this.setReadingMode(FollowMode.Reading);
       if (recent.anchor) this.visibleScrollAnchor = { type: PositionKind.Anchor, ...recent.anchor };
       this.position.set(
         this.resolveViewportPosition(
@@ -1867,6 +1898,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   ionViewDidLeave() {
+    this.measurePendingReadingScroll(true);
     // Topic and detail pages retain the conversation for browser Back.
     this.leave(this.coveredByPage() && !!this.conversation.page());
     // Ionic detaches cached pages; apply resource cleanup after the transition.
@@ -1887,8 +1919,8 @@ export class ConversationPage implements OnDestroy {
 
   private retainConversation() {
     if (this.viewingJumpTarget) return;
-    const atLatest = this.followMode() === FollowMode.Following && this.atBottom() && this.conversation.atLatest();
-    this.conversation.retainRecent(atLatest ? undefined : this.visibleScrollAnchor, atLatest);
+    const atBottom = this.atBottom() && this.followingLatest() && this.conversation.atLatest();
+    this.conversation.retainRecent(atBottom ? undefined : this.visibleScrollAnchor, atBottom);
   }
 
   private leave(retainRange = false) {
@@ -1905,8 +1937,7 @@ export class ConversationPage implements OnDestroy {
     this.messageSync.clearPriority(this);
     this.cancelEdit();
     this.entered = false;
-    this.navigationVersion++;
-    this.pendingNavigation.set(undefined);
+    this.positioningTask.set(undefined);
     this.position.set(undefined);
     this.resetReactionSession();
     this.resetMentionSession(retainRange);
@@ -1936,9 +1967,13 @@ export class ConversationPage implements OnDestroy {
     if (!retainComposer) this.composer()?.reset();
   }
 
-  protected readonly pendingNavigation = linkedSignal({
-    source: this.entryKey,
-    computation: (): NavigationTarget | undefined => undefined,
+  protected readonly pendingNavigation = computed(() => {
+    const task = this.positioningTask();
+    return task?.pending() ? task.target : undefined;
+  });
+  protected readonly explicitNavigation = computed(() => {
+    const target = this.pendingNavigation();
+    return target && target.type !== ConversationTargetKind.Resume ? target : undefined;
   });
   protected readonly NavigationOrigin = NavigationOrigin;
   protected readonly pinnedJumpId = computed(() => {
@@ -1970,11 +2005,13 @@ export class ConversationPage implements OnDestroy {
 
   private readEntryBoundary(entry: ConversationEntry, remember: boolean, isNeeded: () => boolean) {
     const { chatId, threadId } = entry;
+    const pending = this.chatInfo.pendingReadThrough(chatId, threadId);
+    const effective = (id?: SnowflakeID) => (pending && id != null && pending > id ? pending : id);
     if (threadId != null) {
       const boundary = (read: { lastReadMessageId?: SnowflakeID }) =>
         !remember && this.chatInfo.unreadCount(chatId, threadId) === 0
           ? undefined
-          : (read.lastReadMessageId ?? threadId);
+          : effective(read.lastReadMessageId ?? threadId);
       const cached = this.chatInfo.threadReadState(chatId, threadId);
       return cached
         ? boundary(cached)
@@ -1982,26 +2019,28 @@ export class ConversationPage implements OnDestroy {
     }
     const cached = this.chatInfo.cachedReadState(chatId);
     return cached
-      ? unreadHistoryBoundary(cached)
+      ? effective(unreadHistoryBoundary(cached))
       : this.chatInfo.getReadState(chatId).then(
-          (read) => unreadHistoryBoundary(read),
+          (read) => effective(unreadHistoryBoundary(read)),
           () => undefined,
         );
   }
 
   protected async goTo(target: NavigationTarget, replying = false, fromId?: SnowflakeID, startedAt?: number) {
+    const resume = target.type === ConversationTargetKind.Resume;
+    if (this.explicitNavigation() || (resume && this.pendingNavigation())) return;
+    this.measurePendingReadingScroll();
     this.cancelReadPause();
     this.saveReadingPosition();
     this.readingScroll = undefined;
-    const resume = target.type === ConversationTargetKind.Resume;
     const entry = this.entryKey();
     const uid = this.session.user()?.uid;
-    const version = ++this.navigationVersion;
+    const task = new PositioningTask(target);
+    this.positioningTask.set(task);
     const isNavigating = () =>
-      version === this.navigationVersion && this.isCurrent(entry) && uid === this.session.user()?.uid;
+      task === this.positioningTask() && this.isCurrent(entry) && uid === this.session.user()?.uid;
     this.reactionVisibility?.watch(new Map());
     this.selectionDirection.set(undefined);
-    this.pendingNavigation.set(target);
     const spinner = this.scheduleAttentionSpinner(target, startedAt);
     try {
       this.retryAction = () => void this.goTo(target, replying, fromId);
@@ -2009,8 +2048,11 @@ export class ConversationPage implements OnDestroy {
       const unread = target.type === ConversationTargetKind.Unread;
       const remember = resume && this.rememberReadingPosition();
       let resumeAnchor =
-        remember && provisional && this.followMode() !== FollowMode.Following ? this.visibleScrollAnchor : undefined;
-      const savedPosition = remember && !resumeAnchor ? this.readingPositions.get(entry) : undefined;
+        remember && provisional && !this.manualViewport && this.followMode() === FollowMode.Reading
+          ? this.visibleScrollAnchor
+          : undefined;
+      const savedPosition =
+        remember && !resumeAnchor && !this.manualViewport ? this.readingPositions.get(entry) : undefined;
       let pausedAnchor: ViewportAnchor | undefined;
       const resumeViewport = () => {
         if (!resume || !provisional) return undefined;
@@ -2032,10 +2074,10 @@ export class ConversationPage implements OnDestroy {
       if (resume) {
         let boundary = this.readEntryBoundary(entry, remember, isNavigating);
         if (boundary instanceof Promise) {
-          this.pendingEntryRead.set(version);
+          this.pendingEntryRead.set(task);
           boundary = boundary.then((id) => {
             if (isNavigating()) this.entryReadId.set(id);
-            if (this.pendingEntryRead() === version) this.pendingEntryRead.set(undefined);
+            if (this.pendingEntryRead() === task) this.pendingEntryRead.set(undefined);
             return id;
           });
         } else {
@@ -2046,8 +2088,8 @@ export class ConversationPage implements OnDestroy {
           if (!isNavigating()) return;
           if (messageId != null) resumeAnchor = { type: PositionKind.Anchor, messageId };
         }
-        // A known history anchor can be loaded while the read snapshot for the divider arrives.
-        around = resumeAnchor?.messageId ?? (boundary instanceof Promise ? await boundary : boundary);
+        if (!this.manualViewport)
+          around = resumeAnchor?.messageId ?? (boundary instanceof Promise ? await boundary : boundary);
         if (!isNavigating()) return;
         // Choose the request anchor after replay too, in case browsing started during resume.
         if (provisional && this.messageSync.active()) {
@@ -2070,24 +2112,16 @@ export class ConversationPage implements OnDestroy {
         around,
         target.type === ConversationTargetKind.Message,
         this.hideMembershipMessages(),
-        unread
-          ? { unreadAfter: around }
-          : provisional && resume
-            ? {
-                needsMessagesAfterAnchor: !resumeAnchor && !resumeViewport(),
-                scrolledTarget: () => {
-                  if (!isNavigating()) return;
-                  const viewport = resumeViewport() ?? resumeAnchor;
-                  return (
-                    viewport && {
-                      around: viewport.type === PositionKind.Anchor ? viewport.messageId : undefined,
-                      visibleThrough: viewport.type === PositionKind.Anchor ? viewport.visibleThrough : undefined,
-                      preferCentered: viewport === pausedAnchor,
-                    }
-                  );
-                },
-              }
-            : undefined,
+        {
+          unreadAfter: unread ? around : undefined,
+          needsMessagesAfterAnchor: provisional && resume && !resumeAnchor && !resumeViewport(),
+          scrolledTarget: () => {
+            if (!isNavigating()) return;
+            if (provisional && resume) return viewportTarget(resumeViewport() ?? resumeAnchor, pausedAnchor);
+            this.measurePendingReadingScroll();
+            return undefined;
+          },
+        },
       );
       if (!loaded || !isNavigating()) return;
       const latest = target.type === ConversationTargetKind.Latest || (unread && around == null);
@@ -2132,9 +2166,9 @@ export class ConversationPage implements OnDestroy {
           if (messageId != null) position = { type: PositionKind.Unread, messageId };
         }
       }
-      if (position.type === PositionKind.Bottom && !viewport) this.followMode.set(FollowMode.Following);
+      if (position.type === PositionKind.Bottom && !viewport) this.setReadingMode(FollowMode.Following);
       else if (position.type !== PositionKind.Latest && (!pausedAnchor || viewport !== pausedAnchor))
-        this.followMode.set(FollowMode.Reading);
+        this.setReadingMode(FollowMode.Reading);
       this.position.set(position);
       if (replying && target.type === ConversationTargetKind.Message) {
         const message = this.conversation.items().find(({ id }) => id === target.messageId);
@@ -2143,7 +2177,7 @@ export class ConversationPage implements OnDestroy {
       return true;
     } finally {
       spinner?.unsubscribe();
-      if (entry === this.entryKey() && version === this.navigationVersion) this.pendingNavigation.set(undefined);
+      task.pending.set(false);
     }
   }
 
@@ -2153,9 +2187,8 @@ export class ConversationPage implements OnDestroy {
     this.threadRootRead = undefined;
     this.threadRootUpdate = undefined;
     this.loadedThreadRoot.set(undefined);
-    this.navigationVersion++;
-    if (this.syncWindowNavigation) this.syncWindowNavigation.version = this.navigationVersion;
-    this.pendingNavigation.set(undefined);
+    this.positioningTask.set(undefined);
+    if (this.syncWindowNavigation) this.syncWindowNavigation.task = undefined;
     this.position.set(undefined);
     this.cancelReply();
     this.cancelEdit();
@@ -2183,7 +2216,7 @@ export class ConversationPage implements OnDestroy {
 
   private refreshViewportPosition(): ViewportPosition {
     if (
-      this.followMode() === FollowMode.Following &&
+      this.followingLatest() &&
       this.atBottom() &&
       this.conversation.page()?.newerCursor == null &&
       !this.automaticScrollPaused()
@@ -2194,10 +2227,10 @@ export class ConversationPage implements OnDestroy {
 
   private replaceViewport(position = this.refreshViewportPosition()) {
     const entry = this.entryKey();
-    const navigation = (this.syncWindowNavigation = { version: this.navigationVersion });
+    const navigation = (this.syncWindowNavigation = { task: this.positioningTask() });
     const manual = this.manualViewport;
     const scrolled = () => (this.manualViewport !== manual ? this.manualViewport : undefined);
-    const current = () => this.isCurrent(entry) && navigation.version === this.navigationVersion;
+    const current = () => this.isCurrent(entry) && navigation.task === this.positioningTask();
     let pausedAnchor: ViewportAnchor | undefined;
     return {
       around: position.type === PositionKind.Anchor ? position.messageId : undefined,
@@ -2209,13 +2242,7 @@ export class ConversationPage implements OnDestroy {
           pausedAnchor = this.pausedReadingAnchor() ?? pausedAnchor;
         const viewport =
           manualPosition ?? pausedAnchor ?? (position.type === PositionKind.Anchor ? position : undefined);
-        return (
-          viewport && {
-            around: viewport.type === PositionKind.Anchor ? viewport.messageId : undefined,
-            visibleThrough: viewport.type === PositionKind.Anchor ? viewport.visibleThrough : undefined,
-            preferCentered: viewport === pausedAnchor,
-          }
-        );
+        return viewportTarget(viewport, pausedAnchor);
       },
       restore: () => {
         if (!current()) return;
@@ -2240,31 +2267,36 @@ export class ConversationPage implements OnDestroy {
   }
 
   private async reloadViewport(hide: boolean, position = this.refreshViewportPosition()) {
-    this.navigationVersion++;
-    this.pendingNavigation.set(undefined);
+    if (this.explicitNavigation()) return;
+    const task = new PositioningTask({ type: ConversationTargetKind.Resume });
+    this.positioningTask.set(task);
     const replacement = this.replaceViewport(position);
     this.retryAction = () => void this.reloadViewport(this.hideMembershipMessages(), position);
     this.position.set(position);
-    await this.conversation.open(replacement.around, false, hide, replacement);
+    try {
+      await this.conversation.open(replacement.around, false, hide, replacement);
+    } finally {
+      task.pending.set(false);
+    }
   }
 
   protected navigateReply(messageId: SnowflakeID, fromId?: SnowflakeID) {
-    if (this.pendingNavigation()) return;
+    if (this.explicitNavigation()) return;
     const target: ConversationTarget = { type: ConversationTargetKind.Message, messageId };
     this.replyNavigationTarget.set(target);
     return this.goTo(target, false, fromId);
   }
 
   protected async navigateDown() {
-    if (this.pendingNavigation() || this.navigatingDown()) return;
+    if (this.explicitNavigation() || this.navigatingDown()) return;
     const entry = this.entryKey();
-    const version = this.navigationVersion;
+    const task = this.positioningTask();
     this.navigatingDown.set(true);
     try {
       const messageId = this.returnMessageIds().at(-1);
       // A return point takes precedence over the unread start.
-      if (!messageId && (await this.revealUnreadBoundary())) return;
-      if (!this.isCurrent(entry) || version !== this.navigationVersion) return;
+      if (!messageId && !this.conversation.provisional() && (await this.revealUnreadBoundary())) return;
+      if (!this.isCurrent(entry) || task !== this.positioningTask()) return;
       const reached = await this.goTo(
         messageId ? { type: ConversationTargetKind.Message, messageId } : { type: ConversationTargetKind.Latest },
       );
@@ -2285,9 +2317,9 @@ export class ConversationPage implements OnDestroy {
   private async revealUnreadBoundary() {
     if (this.unreadBoundary() == null) return false;
     const entry = this.entryKey();
-    const version = this.navigationVersion;
+    const task = this.positioningTask();
     const scroll = await this.content()?.getScrollElement();
-    if (!scroll || !this.isCurrent(entry) || version !== this.navigationVersion) return false;
+    if (!scroll || !this.isCurrent(entry) || task !== this.positioningTask()) return false;
     const boundary = this.unreadBoundary();
     if (boundary == null) return false;
     const hasNewer = this.conversation.page()?.newerCursor != null;
@@ -2301,7 +2333,7 @@ export class ConversationPage implements OnDestroy {
     // Unread already on screen counts as reached; the press would not move at all otherwise.
     if (element.getBoundingClientRect().top <= scroll.getBoundingClientRect().bottom) return false;
     this.selectionDirection.set(undefined);
-    this.followMode.set(FollowMode.Reading);
+    this.setReadingMode(FollowMode.Reading);
     this.position.set({ type: PositionKind.Unread, messageId: unread });
     return true;
   }
@@ -2319,14 +2351,14 @@ export class ConversationPage implements OnDestroy {
   }
 
   private pauseFollowing() {
-    if (this.followMode() === FollowMode.Following) this.followMode.set(FollowMode.Paused);
+    if (this.followMode() === FollowMode.Following) this.followingPaused = true;
     if (this.position()?.type === PositionKind.Follow) this.position.set(undefined);
   }
 
   private pausedReadingAnchor() {
     const covered = this.automaticScrollPaused();
     if (covered) this.pauseFollowing();
-    return covered || this.followMode() === FollowMode.Paused ? this.visibleScrollAnchor : undefined;
+    return covered || this.followingPaused ? this.visibleScrollAnchor : undefined;
   }
 
   protected windowActivityChanged() {
@@ -2342,7 +2374,7 @@ export class ConversationPage implements OnDestroy {
     if (this.document.hidden) {
       this.reactionVisibility?.watch(new Map());
       this.saveDraft();
-      this.saveReadingPosition();
+      this.flushReadingPosition();
       this.resetMentionSession(true);
     } else {
       void this.enterReactionSession();
@@ -2475,7 +2507,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   protected async jumpToNextReaction() {
-    if (this.pendingNavigation()) return;
+    if (this.explicitNavigation()) return;
     const startedAt = performance.now();
     while (this.reactionJumpIds().length) {
       const target = this.reactionJumpIds().at(-1)!;
@@ -2623,7 +2655,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   protected async jumpToNextMention() {
-    if (this.pendingNavigation()) return;
+    if (this.explicitNavigation()) return;
     const startedAt = performance.now();
     while (this.mentionJumpIds().length) {
       const target = this.mentionJumpIds().at(-1)!;
@@ -2699,7 +2731,7 @@ export class ConversationPage implements OnDestroy {
       const scrollTop = scroll.scrollTop;
       if (this.automaticScrollPaused()) this.pauseFollowing();
       if (
-        this.followMode() === FollowMode.Following &&
+        this.followingLatest() &&
         this.atBottom() &&
         this.conversation.atLatest() &&
         this.contentGeometry?.followingBottom !== false &&
@@ -2744,25 +2776,20 @@ export class ConversationPage implements OnDestroy {
 
   private async positionAndRead() {
     const entry = this.entryKey();
-    const version = this.navigationVersion;
+    const task = this.positioningTask();
     const scroll = await this.content()?.getScrollElement();
-    if (!scroll || !this.isCurrent(entry) || version !== this.navigationVersion || this.forwardCovered()) return;
+    if (!scroll || !this.isCurrent(entry) || task !== this.positioningTask() || this.forwardCovered()) return;
     // A response can replace the range while getScrollElement is awaiting.
     // Defer positioning until Angular has rendered the corresponding rows.
     if (this.rows().length !== this.messageElements().length) return;
     if (this.automaticScrollPaused()) this.pauseFollowing();
-    if (isViewportRestore(this.position())) this.measurePendingReadingScroll();
+    if (this.position()) this.measurePendingReadingScroll();
     const position = this.position();
     if (this.viewportPage?.position !== position) this.viewportPage = undefined;
     if (position?.type === PositionKind.Follow) {
       const maxTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
       const moved = this.readingScrollMoved(scroll.scrollTop, maxTop);
-      if (
-        this.followMode() !== FollowMode.Following ||
-        !this.conversation.atLatest() ||
-        this.conversation.provisional() ||
-        moved
-      ) {
+      if (!this.followingLatest() || !this.conversation.atLatest() || this.conversation.provisional() || moved) {
         this.position.set(undefined);
         this.measureScroll(scroll, moved);
         return;
@@ -2835,9 +2862,8 @@ export class ConversationPage implements OnDestroy {
           this.conversation.atLatest() &&
           scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < BOTTOM_TOLERANCE_PX;
         if (atLatest) {
-          this.followMode.set(this.automaticScrollPaused() ? FollowMode.Paused : FollowMode.Following);
-          if (position.type === PositionKind.Latest && this.rememberReadingPosition())
-            this.stageReadingPosition(entry, undefined);
+          this.setReadingMode(FollowMode.Following);
+          if (position.type === PositionKind.Latest) this.recordLatest(entry);
         }
       }
       this.position.set(undefined);
@@ -2846,20 +2872,19 @@ export class ConversationPage implements OnDestroy {
       this.selectionScroll = undefined;
     }
     this.measureScroll(scroll, false);
-    if (position && this.isCurrent(entry) && version === this.navigationVersion) this.positioned.set(true);
+    if (position && this.isCurrent(entry) && task === this.positioningTask()) this.positioned.set(true);
   }
 
   protected async trackScroll(fromScrollEvent = false) {
     const entry = this.entryKey();
-    const version = this.navigationVersion;
+    const task = this.positioningTask();
     const scroll = await this.content()?.getScrollElement();
-    if (!scroll || !this.isCurrent(entry) || version !== this.navigationVersion || this.forwardCovered()) return;
+    if (!scroll || !this.isCurrent(entry) || task !== this.positioningTask() || this.forwardCovered()) return;
     return this.measureScroll(scroll, fromScrollEvent);
   }
 
-  private measureScroll(scroll: HTMLElement, fromScrollEvent: boolean) {
+  private measureScroll(scroll: HTMLElement, fromScrollEvent: boolean, leaving = false) {
     const entry = this.entryKey();
-    const version = this.navigationVersion;
     const previous = this.contentGeometry;
     const height = scroll.clientHeight;
     const scrollHeight = scroll.scrollHeight;
@@ -2868,8 +2893,16 @@ export class ConversationPage implements OnDestroy {
     const readingMoved = this.readingScrollMoved(incomingTop, maxTop);
     const userScrolled = fromScrollEvent && readingMoved;
     const position = this.position();
-    if (userScrolled && (position?.type === PositionKind.Follow || isViewportRestore(position)))
-      this.position.set(undefined);
+    if (userScrolled) {
+      // A resume can still calibrate the window around the user's new viewport.
+      // An explicit jump would replace those rows, so cancel its read as well.
+      if (this.explicitNavigation()) {
+        this.positioningTask.set(undefined);
+        this.conversation.cancelLoading();
+        this.retryAction = () => void this.reloadViewport(this.hideMembershipMessages());
+      }
+      if (position) this.position.set(undefined);
+    }
     const provisional = this.conversation.provisional();
     if (
       previous?.entry === entry &&
@@ -2879,7 +2912,7 @@ export class ConversationPage implements OnDestroy {
       if (this.automaticScrollPaused()) this.pauseFollowing();
       if (
         !readingMoved &&
-        this.followMode() === FollowMode.Following &&
+        this.followingLatest() &&
         previous.followingBottom &&
         this.conversation.atLatest() &&
         (scroll.scrollTop === previous.scrollTop || maxTop - incomingTop < BOTTOM_TOLERANCE_PX)
@@ -2911,22 +2944,12 @@ export class ConversationPage implements OnDestroy {
     const viewport = scroll.getBoundingClientRect();
     const allElements = this.messageElements();
     if (rows.length !== allElements.length) return bounds;
-    let first = 0,
-      last = allElements.length - 1;
-    while (first < last) {
-      const middle = (first + last) >>> 1;
-      if (allElements[middle].nativeElement.getBoundingClientRect().bottom <= viewport.top) first = middle + 1;
-      else last = middle;
-    }
+    const first = this.firstVisibleRow(viewport.top);
     const geometryAnchor = allElements[first]?.nativeElement;
     const anchorRect = geometryAnchor?.getBoundingClientRect();
     this.compensateReadingScroll(currentTop - incomingTop);
-    if (userScrolled) {
-      this.followMode.set(atLatest ? FollowMode.Following : FollowMode.Reading);
-      if (atLatest && this.automaticScrollPaused()) this.pauseFollowing();
-    } else if (this.followMode() === FollowMode.Paused && !provisional && !loading && !this.automaticScrollPaused()) {
-      this.followMode.set(atLatest ? FollowMode.Following : FollowMode.Reading);
-    }
+    if (userScrolled || (this.followingPaused && !provisional && !loading && !this.automaticScrollPaused()))
+      this.setReadingMode(atLatest ? FollowMode.Following : FollowMode.Reading);
     this.contentGeometry =
       geometryAnchor && anchorRect
         ? {
@@ -2938,24 +2961,25 @@ export class ConversationPage implements OnDestroy {
             anchor: geometryAnchor,
             anchorHeight: anchorRect.height,
             bottom: anchorRect.bottom - viewport.top,
-            followingBottom: this.followMode() === FollowMode.Following && atLatest,
+            followingBottom: this.followingLatest() && atLatest,
           }
         : undefined;
-    if (this.document.hidden || this.panels.covered()) return bounds;
+    if ((this.document.hidden && !leaving) || this.panels.covered()) return bounds;
 
     const bottomLow = viewportBottomRow(allElements, viewport.bottom);
     this.measureReadingAnchors(first, bottomLow, viewport, anchorRect?.bottom);
     if (userScrolled) {
       this.viewingJumpTarget = false;
       this.readingScroll = { scroll, top: currentTop, until: performance.now() + READING_SCROLL_INTENT_MS };
-      this.manualViewport = atWindowTail ? { type: PositionKind.Bottom } : this.visibleScrollAnchor;
-      if (this.rememberReadingPosition()) {
-        if (atLatest) this.stageReadingPosition(entry, undefined);
-        else if (!atWindowTail && this.visibleScrollAnchor)
+      if (atLatest) this.recordLatest(entry);
+      else if (atWindowTail) this.manualViewport = { type: PositionKind.Bottom };
+      else {
+        this.manualViewport = this.visibleScrollAnchor;
+        if (this.visibleScrollAnchor && this.rememberReadingPosition())
           this.stageReadingPosition(entry, this.visibleScrollAnchor.messageId);
       }
     }
-    if (loading) return bounds;
+    if (loading || leaving) return bounds;
 
     bounds.measured = true;
     this.updateStickyAvatar(bottomLow, viewport.bottom);
@@ -3056,16 +3080,22 @@ export class ConversationPage implements OnDestroy {
     );
   }
 
-  private measurePendingReadingScroll() {
-    // A replacement can be ready after native scrolling has moved, before Ionic emits ionScroll.
+  private measurePendingReadingScroll(leaving = false) {
+    // Native scrolling can move before Ionic delivers ionScroll to the page.
     const scroll = this.readingScroll?.scroll;
     if (
       scroll &&
-      this.isCurrent() &&
+      (leaving ? this.active() : this.isCurrent()) &&
       !this.forwardCovered() &&
       this.readingScrollMoved(scroll.scrollTop, Math.max(0, scroll.scrollHeight - scroll.clientHeight))
     )
-      this.measureScroll(scroll, true);
+      this.measureScroll(scroll, true, leaving);
+  }
+
+  private recordLatest(entry: ConversationEntry) {
+    this.manualViewport = { type: PositionKind.Bottom };
+    this.viewingJumpTarget = false;
+    if (this.rememberReadingPosition()) this.stageReadingPosition(entry, undefined);
   }
 
   private stageReadingPosition(entry: ConversationEntry, messageId: SnowflakeID | undefined) {
@@ -3075,7 +3105,12 @@ export class ConversationPage implements OnDestroy {
     if (this.scrolling.idle()) this.saveReadingPosition();
   }
 
-  protected saveReadingPosition() {
+  protected flushReadingPosition() {
+    this.measurePendingReadingScroll(true);
+    this.saveReadingPosition();
+  }
+
+  private saveReadingPosition() {
     const pending = this.pendingReadingPosition;
     this.pendingReadingPosition = undefined;
     if (
@@ -3108,6 +3143,18 @@ export class ConversationPage implements OnDestroy {
     this.hiddenDateKey.set(rows[dateRow]?.key);
   }
 
+  private firstVisibleRow(top: number) {
+    const allElements = this.messageElements();
+    let first = 0,
+      last = allElements.length - 1;
+    while (first < last) {
+      const middle = (first + last) >>> 1;
+      if (allElements[middle].nativeElement.getBoundingClientRect().bottom <= top) first = middle + 1;
+      else last = middle;
+    }
+    return first;
+  }
+
   private canObserveReadProgress() {
     return (
       this.entered &&
@@ -3120,7 +3167,7 @@ export class ConversationPage implements OnDestroy {
       !!this.conversation.page() &&
       !this.conversation.provisional() &&
       !this.conversation.loading() &&
-      this.pendingEntryRead() !== this.navigationVersion &&
+      (!this.pendingEntryRead() || this.pendingEntryRead() !== this.positioningTask()) &&
       isAppForeground(this.document) &&
       !this.messagesCovered()
     );
@@ -3204,10 +3251,22 @@ export class ConversationPage implements OnDestroy {
     if (this.pendingRead && this.readPause == null) {
       const pause = setTimeout(() => {
         // A native scroll or resize can precede its delivered event.
-        if (this.canObserveReadProgress()) this.measureScroll(scroll, false);
         if (this.readPause !== pause) return;
-        this.cancelReadPause();
-        if (this.canObserveReadProgress()) this.flushReadProgress();
+        const bounds = scroll.getBoundingClientRect();
+        const elements = this.messageElements();
+        if (!this.canObserveReadProgress() || bounds.height <= 0 || elements.length !== this.rows().length) {
+          this.cancelReadPause();
+          return;
+        }
+        const top = Math.max(0, Math.min(scroll.scrollTop, scroll.scrollHeight - scroll.clientHeight));
+        this.observeReadProgress(
+          scroll,
+          bounds,
+          this.firstVisibleRow(bounds.top),
+          viewportBottomRow(elements, bounds.bottom),
+          top,
+        );
+        if (this.readPause === pause) this.flushReadProgress();
       }, READ_PAUSE_MS);
       this.readPause = pause;
     }
@@ -3321,24 +3380,29 @@ export class ConversationPage implements OnDestroy {
   }
 
   protected async onScrollEnd() {
+    const entry = this.entryKey();
+    const task = this.positioningTask();
     this.selectionScroll = undefined;
     this.scrolling.scrollEnd();
     await this.scrolling.wait();
-    if (!this.scrolling.idle()) return;
+    if (!this.scrolling.idle() || task !== this.positioningTask() || !this.isCurrent(entry)) return;
+    this.measurePendingReadingScroll();
     this.readingScroll = undefined;
     this.saveReadingPosition();
+    if (this.conversation.provisional() && !this.positioningTask() && this.manualViewport)
+      void this.goTo({ type: ConversationTargetKind.Resume });
   }
 
   protected async onScroll() {
     this.cancelReadPause();
     const entry = this.entryKey();
-    const version = this.navigationVersion;
+    const task = this.positioningTask();
     const provisional = this.conversation.provisional();
     const bounds = await this.trackScroll(true);
     if (
       !bounds ||
       !this.isCurrent(entry) ||
-      version !== this.navigationVersion ||
+      task !== this.positioningTask() ||
       !this.entered ||
       this.position() ||
       this.forwardCovered()
@@ -3357,13 +3421,13 @@ export class ConversationPage implements OnDestroy {
     if (!this.conversation.canLoad(direction)) return;
     const entry = this.entryKey();
     this.retryAction = () => void this.loadPage(direction);
-    const version = this.navigationVersion;
+    const task = this.positioningTask();
     const scroll = await this.content()?.getScrollElement();
-    if (!this.isCurrent(entry) || version !== this.navigationVersion) return;
+    if (!this.isCurrent(entry) || task !== this.positioningTask()) return;
     await this.conversation.load(direction, async () => {
       if (direction !== PageDirection.Older || !scroll) return;
       await this.scrolling.wait();
-      if (!this.isCurrent(entry) || version !== this.navigationVersion) return;
+      if (!this.isCurrent(entry) || task !== this.positioningTask()) return;
       const top = scroll.getBoundingClientRect().top;
       const index = this.messageElements().findIndex(
         ({ nativeElement }) => nativeElement.getBoundingClientRect().bottom > top,
@@ -3540,9 +3604,7 @@ export class ConversationPage implements OnDestroy {
       this.drafts.clear(this.id(), this.threadId());
     }
     this.cancelReply();
-    this.followMode.set(FollowMode.Following);
-    this.position.set({ type: PositionKind.Bottom });
-    if (!this.conversation.atLatest()) void this.goTo({ type: ConversationTargetKind.Latest });
+    void this.goTo({ type: ConversationTargetKind.Latest });
     return item.operation;
   }
 
@@ -3622,7 +3684,7 @@ export class ConversationPage implements OnDestroy {
     this.replyTo.set(this.realtime.redactKnownRecalls(message));
     this.savedReplyId.set(undefined);
     this.savedReplyDeleted.set(false);
-    if (this.followMode() === FollowMode.Following && this.atBottom()) this.position.set({ type: PositionKind.Follow });
+    if (this.followingLatest() && this.atBottom()) this.position.set({ type: PositionKind.Follow });
     void this.composer()?.setFocus();
   }
 }

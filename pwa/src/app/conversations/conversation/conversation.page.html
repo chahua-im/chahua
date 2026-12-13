@@ -77,7 +77,7 @@
   </ion-toolbar>
   @if (selectedPin(); as pin) {
     <ion-toolbar class="pinned-bar">
-      <button type="button" class="pinned-preview" [disabled]="!!pendingNavigation()" (click)="locatePin()">
+      <button type="button" class="pinned-preview" [disabled]="!!explicitNavigation()" (click)="locatePin()">
         @if (pinnedJumpId() === pin.message.id) {
           <ion-spinner class="pin-loading"></ion-spinner>
         }
@@ -233,7 +233,7 @@
           [canMention]="!speakingRestriction() && !groupChatWriteDisabled()"
           (mention)="composer()?.insertMention($event)"
           [allowOriginalReplyJump]="(row.message.replyRootId ?? undefined) === threadId()"
-          [jumpDisabled]="!!pendingNavigation()"
+          [jumpDisabled]="!!explicitNavigation()"
           [canOpenThread]="!threadId()"
           (reply)="row.confirmed && startReply(row.confirmed)"
           (menu)="menu()?.open($event)"
@@ -307,7 +307,7 @@
     <!-- Keep the fixed slot mounted: changing its nodes interrupts Safari's momentum scrolling. -->
     <ion-fab class="history-navigation" slot="fixed" vertical="bottom" horizontal="end">
       <div class="reaction-navigation" [hidden]="!canJumpReaction()">
-        <ion-fab-button size="small" [disabled]="!!pendingNavigation()" (click)="jumpToNextReaction()">
+        <ion-fab-button size="small" [disabled]="!!explicitNavigation()" (click)="jumpToNextReaction()">
           @if (attentionSpinner() === NavigationOrigin.Reaction) {
             <ion-spinner class="action-icon"></ion-spinner>
           } @else {
@@ -317,7 +317,7 @@
         <ion-badge>{{ reactionRemaining() >= 1000 ? '999+' : reactionRemaining() }}</ion-badge>
       </div>
       <div class="mention-navigation" [hidden]="!canJumpMention()">
-        <ion-fab-button size="small" [disabled]="!!pendingNavigation()" (click)="jumpToNextMention()">
+        <ion-fab-button size="small" [disabled]="!!explicitNavigation()" (click)="jumpToNextMention()">
           @if (attentionSpinner() === NavigationOrigin.Mention) {
             <ion-spinner class="action-icon"></ion-spinner>
           } @else {
@@ -327,7 +327,7 @@
         <ion-badge>{{ mentionRemaining() >= 1000 ? '999+' : mentionRemaining() }}</ion-badge>
       </div>
       <div class="down-navigation" [hidden]="!showDownButton()">
-        <ion-fab-button size="small" [disabled]="!!pendingNavigation()" (click)="navigateDown()">
+        <ion-fab-button size="small" [disabled]="!!explicitNavigation()" (click)="navigateDown()">
           @if (navigatingReply() || navigatingDown() || pendingNavigation()?.type === ConversationTargetKind.Latest) {
             <ion-spinner class="action-icon"></ion-spinner>
           } @else {
@@ -456,7 +456,7 @@
         <button
           type="button"
           class="reply-description"
-          [disabled]="message.isDeleted || !!pendingNavigation()"
+          [disabled]="message.isDeleted || !!explicitNavigation()"
           (click)="navigateReply(message.id)">
           <strong>
             @if (message.forwardedFrom; as origin) {
