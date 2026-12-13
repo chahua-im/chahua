@@ -789,6 +789,8 @@ pub struct MessageReaction {
     /// Author of the reacted message, denormalized so unread-reaction queries
     /// can filter "reactions on my messages" without scanning messages.
     pub message_author_uid: i32,
+    pub chat_id: i64,
+    pub thread_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable)]

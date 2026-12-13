@@ -134,13 +134,13 @@ const UNREAD_REACTIONS_FILTER: &str = "FROM message_reactions mr
     JOIN messages m ON m.id = mr.message_id
     WHERE mr.message_author_uid = $1
       AND mr.user_uid <> $1
-      AND m.chat_id = $2
+      AND mr.chat_id = $2
       AND m.deleted_at IS NULL
       AND m.is_published = TRUE";
 
 /// Main-scope tail (reactions on top-level messages), cursor from the chat
 /// membership row.
-const UNREAD_REACTIONS_MAIN_TAIL: &str = "AND m.reply_root_id IS NULL
+const UNREAD_REACTIONS_MAIN_TAIL: &str = "AND mr.thread_id IS NULL
     AND mr.created_at > COALESCE((
         SELECT gm.last_reactions_read_at
         FROM group_membership gm
@@ -149,7 +149,7 @@ const UNREAD_REACTIONS_MAIN_TAIL: &str = "AND m.reply_root_id IS NULL
 
 /// Thread-scope tail (reactions on the user's messages in thread `$3`),
 /// cursor from the per-thread user state row.
-const UNREAD_REACTIONS_THREAD_TAIL: &str = "AND m.reply_root_id = $3
+const UNREAD_REACTIONS_THREAD_TAIL: &str = "AND mr.thread_id = $3
     AND mr.created_at > COALESCE((
         SELECT tus.last_reactions_read_at
         FROM thread_user_states tus
@@ -498,31 +498,15 @@ impl UnreadService {
         if memberships.is_empty() {
             return Ok(HashMap::new());
         }
-        // Keep membership estimates out of the reaction/message join: otherwise
-        // some pages favor hashing entire chat histories before checking reads.
-        // Any unread reaction must be newer than the earliest cursor on this
-        // page. Apply that safe bound before loading historical message rows;
-        // the per-chat cursor below remains the authoritative read check.
         let rows = sql_query(
-            "WITH reacted_messages AS MATERIALIZED (
-                 SELECT m.chat_id, mr.message_id, mr.created_at
-                 FROM message_reactions mr
-                 JOIN messages m ON m.id = mr.message_id
-                 WHERE mr.message_author_uid = $1 AND m.chat_id = ANY($2)
-                   AND mr.created_at > (
-                       SELECT MIN(last_reactions_read_at)
-                       FROM group_membership
-                       WHERE uid = $1 AND chat_id = ANY($2)
-                   )
-                   AND mr.user_uid <> $1
-                   AND m.deleted_at IS NULL AND m.is_published = TRUE
-                   AND m.reply_root_id IS NULL
-             )
-             SELECT reacted.chat_id, COUNT(DISTINCT reacted.message_id)::BIGINT AS reaction_count
-             FROM reacted_messages reacted
-             JOIN group_membership gm ON gm.chat_id = reacted.chat_id AND gm.uid = $1
-             WHERE reacted.created_at > gm.last_reactions_read_at
-             GROUP BY reacted.chat_id",
+            "SELECT mr.chat_id, COUNT(DISTINCT mr.message_id) AS reaction_count
+             FROM group_membership gm
+             JOIN message_reactions mr ON mr.message_author_uid = gm.uid AND mr.chat_id = gm.chat_id
+                  AND mr.thread_id IS NULL AND mr.created_at > gm.last_reactions_read_at
+             JOIN messages m ON m.id = mr.message_id
+             WHERE gm.uid = $1 AND gm.chat_id = ANY($2) AND mr.user_uid <> $1
+               AND m.deleted_at IS NULL AND m.is_published
+             GROUP BY mr.chat_id",
         )
         .bind::<diesel::sql_types::Integer, _>(uid)
         .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(
@@ -1974,13 +1958,13 @@ mod tests {
                     ({b}, 'text', 'cutoff-{b}', {author}, {second}, '2020-01-01'),
                     ({c}, 'text', 'cutoff-{c}', {author}, {second}, '2020-01-01'),
                     ({boundary}, 'text', 'cutoff-{boundary}', {author}, {second}, '2020-01-01');
-                 INSERT INTO message_reactions (message_id, user_uid, emoji, created_at, message_author_uid) VALUES
-                    ({a}, {actor}, 'a', '2020-01-02', {author}),
-                    ({a}, {actor}, 'b', '2020-01-02', {author}),
-                    ({b}, {actor}, 'a', '2020-01-02', {author}),
-                    ({c}, {actor}, 'a', '2020-01-04', {author}),
-                    ({boundary}, {actor}, 'a', '2020-01-03', {author}),
-                    ({boundary}, {author}, 'self', '2020-01-04', {author});"
+                 INSERT INTO message_reactions (message_id, user_uid, emoji, created_at, message_author_uid, chat_id, thread_id) VALUES
+                    ({a}, {actor}, 'a', '2020-01-02', {author}, {first}, NULL),
+                    ({a}, {actor}, 'b', '2020-01-02', {author}, {first}, NULL),
+                    ({b}, {actor}, 'a', '2020-01-02', {author}, {second}, NULL),
+                    ({c}, {actor}, 'a', '2020-01-04', {author}, {second}, NULL),
+                    ({boundary}, {actor}, 'a', '2020-01-03', {author}, {second}, NULL),
+                    ({boundary}, {author}, 'self', '2020-01-04', {author}, {second}, NULL);"
             ))?;
             let page = [
                 membership(first, None, false, None),
@@ -2075,21 +2059,23 @@ mod tests {
             .execute(conn)?;
             diesel::sql_query(
                 "INSERT INTO message_reactions
-                    (message_id, user_uid, emoji, created_at, message_author_uid)
-                 VALUES ($1, $2, '👍', NOW() - interval '1 hour', $3)",
+                    (message_id, user_uid, emoji, created_at, message_author_uid, chat_id, thread_id)
+                 VALUES ($1, $2, '👍', NOW() - interval '1 hour', $3, $4, NULL)",
             )
             .bind::<diesel::sql_types::BigInt, _>(msg_a)
             .bind::<diesel::sql_types::Integer, _>(actor)
             .bind::<diesel::sql_types::Integer, _>(author)
+            .bind::<diesel::sql_types::BigInt, _>(chat_id)
             .execute(conn)?;
             assert_eq!(service.count_chat_unread_reactions(conn, author, chat_id, None)?, 1);
             diesel::sql_query(
-                "INSERT INTO message_reactions (message_id, user_uid, emoji, created_at, message_author_uid)
-                 VALUES ($1, $2, 'second', NOW() - interval '1 hour', $3)",
+                "INSERT INTO message_reactions (message_id, user_uid, emoji, created_at, message_author_uid, chat_id, thread_id)
+                 VALUES ($1, $2, 'second', NOW() - interval '1 hour', $3, $4, NULL)",
             )
             .bind::<diesel::sql_types::BigInt, _>(msg_a)
             .bind::<diesel::sql_types::Integer, _>(actor)
             .bind::<diesel::sql_types::Integer, _>(author)
+            .bind::<diesel::sql_types::BigInt, _>(chat_id)
             .execute(conn)?;
             let page = [membership(chat_id, None, false, None)];
             let counts = service.count_chat_unread_reactions_for_memberships(conn, author, &page)?;
@@ -2105,13 +2091,14 @@ mod tests {
             let boundary = Utc::now() - chrono::Duration::minutes(45);
             diesel::sql_query(
                 "INSERT INTO message_reactions
-                    (message_id, user_uid, emoji, created_at, message_author_uid)
-                 VALUES ($1, $2, '🍀', $3, $4)",
+                    (message_id, user_uid, emoji, created_at, message_author_uid, chat_id, thread_id)
+                 VALUES ($1, $2, '🍀', $3, $4, $5, NULL)",
             )
             .bind::<diesel::sql_types::BigInt, _>(msg_b)
             .bind::<diesel::sql_types::Integer, _>(actor)
             .bind::<diesel::sql_types::Timestamptz, _>(boundary + chrono::Duration::minutes(15))
             .bind::<diesel::sql_types::Integer, _>(author)
+            .bind::<diesel::sql_types::BigInt, _>(chat_id)
             .execute(conn)?;
             assert_eq!(
                 UnreadService::list_chat_unread_reactions(conn, author, chat_id, None, 1000, boundary, None)?,
@@ -2131,12 +2118,13 @@ mod tests {
             // A reaction created after the acknowledge is unread again.
             diesel::sql_query(
                 "INSERT INTO message_reactions
-                    (message_id, user_uid, emoji, created_at, message_author_uid)
-                 VALUES ($1, $2, '🎉', NOW() + interval '1 hour', $3)",
+                    (message_id, user_uid, emoji, created_at, message_author_uid, chat_id, thread_id)
+                 VALUES ($1, $2, '🎉', NOW() + interval '1 hour', $3, $4, NULL)",
             )
             .bind::<diesel::sql_types::BigInt, _>(msg_b)
             .bind::<diesel::sql_types::Integer, _>(actor)
             .bind::<diesel::sql_types::Integer, _>(author)
+            .bind::<diesel::sql_types::BigInt, _>(chat_id)
             .execute(conn)?;
             assert_eq!(service.count_chat_unread_reactions(conn, author, chat_id, None)?, 1);
 
@@ -2153,12 +2141,14 @@ mod tests {
             .execute(conn)?;
             diesel::sql_query(
                 "INSERT INTO message_reactions
-                    (message_id, user_uid, emoji, created_at, message_author_uid)
-                 VALUES ($1, $2, '❤️', NOW() - interval '1 hour', $3)",
+                    (message_id, user_uid, emoji, created_at, message_author_uid, chat_id, thread_id)
+                 VALUES ($1, $2, '❤️', NOW() - interval '1 hour', $3, $4, $5)",
             )
             .bind::<diesel::sql_types::BigInt, _>(thread_reply)
             .bind::<diesel::sql_types::Integer, _>(actor)
             .bind::<diesel::sql_types::Integer, _>(author)
+            .bind::<diesel::sql_types::BigInt, _>(chat_id)
+            .bind::<diesel::sql_types::BigInt, _>(thread_root)
             .execute(conn)?;
             assert_eq!(
                 service.count_chat_unread_reactions(conn, author, chat_id, Some(thread_root))?,
@@ -2190,8 +2180,8 @@ mod tests {
                     SELECT $1 + n, 'text', ($1 + n)::text, $2, $3, TRUE, NOW()
                     FROM generate_series(1::bigint, $4) n RETURNING id
                  )
-                 INSERT INTO message_reactions (message_id, user_uid, emoji, created_at, message_author_uid)
-                 SELECT id, $5, 'cap', NOW() + interval '1 hour', $2 FROM inserted",
+                 INSERT INTO message_reactions (message_id, user_uid, emoji, created_at, message_author_uid, chat_id, thread_id)
+                 SELECT id, $5, 'cap', NOW() + interval '1 hour', $2, $3, NULL FROM inserted",
             )
             .bind::<diesel::sql_types::BigInt, _>(chat_id + 100_000)
             .bind::<diesel::sql_types::Integer, _>(author)
@@ -2248,14 +2238,16 @@ mod tests {
             let newer = old + chrono::Duration::hours(1);
             for (scope, message_id) in [(None, ROOT), (Some(ROOT), REPLY)] {
                 sql_query(
-                    "INSERT INTO message_reactions (message_id, user_uid, emoji, created_at, message_author_uid)
-                     VALUES ($1, $2, 'old', $3, $5), ($1, $2, 'new', $4, $5)",
+                    "INSERT INTO message_reactions (message_id, user_uid, emoji, created_at, message_author_uid, chat_id, thread_id)
+                     VALUES ($1, $2, 'old', $3, $5, $6, $7), ($1, $2, 'new', $4, $5, $6, $7)",
                 )
                 .bind::<diesel::sql_types::BigInt, _>(message_id)
                 .bind::<diesel::sql_types::Integer, _>(ACTOR)
                 .bind::<diesel::sql_types::Timestamptz, _>(old)
                 .bind::<diesel::sql_types::Timestamptz, _>(newer)
                 .bind::<diesel::sql_types::Integer, _>(AUTHOR)
+                .bind::<diesel::sql_types::BigInt, _>(CHAT)
+                .bind::<diesel::sql_types::Nullable<diesel::sql_types::BigInt>, _>(scope)
                 .execute(conn)?;
 
                 // Bounds are exclusive at after and inclusive at readThrough.
