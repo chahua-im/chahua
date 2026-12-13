@@ -240,7 +240,8 @@ fn summarize(contributions: &[UnreadState]) -> Vec<UnreadCollection> {
     collections
 }
 
-const LIVE_MAIN: &str = "m.reply_root_id IS NULL AND m.deleted_at IS NULL AND m.is_published";
+pub(super) const LIVE_MAIN: &str =
+    "m.reply_root_id IS NULL AND m.deleted_at IS NULL AND m.is_published";
 // Deleted roots remain eligible: recalling the root does not remove its replies.
 const THREAD_ROOT: &str = "root.reply_root_id IS NULL AND root.has_thread AND root.is_published";
 const LIVE_REPLY: &str = "m.reply_root_id = s.thread_id AND m.deleted_at IS NULL AND m.is_published
@@ -258,7 +259,7 @@ const SCOPED_METADATA: &str = "s.chat_id, s.thread_id,
          ELSE ts.last_read_message_id END AS last_read_message_id,
     CASE WHEN s.thread_id IS NULL THEN group_membership.last_reactions_read_at
          ELSE ts.last_reactions_read_at END AS reactions_read_at";
-const REACTION_TARGET: &str = "JOIN LATERAL (
+pub(super) const REACTION_TARGET: &str = "JOIN LATERAL (
     SELECT m.chat_id, m.reply_root_id AS thread_id FROM messages m
     WHERE m.id = r.message_id AND m.is_published AND m.deleted_at IS NULL LIMIT 1
 ) target ON TRUE";

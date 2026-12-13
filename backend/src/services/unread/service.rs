@@ -3,7 +3,8 @@
 //! Descending-order binary search gives exact counts below the cap and saturated
 //! counts for older cursors, without retaining message history per user.
 //!
-//! Every request validates revisions in a batch. A missing window loads its IDs
+//! Multi-chat reads reuse warm windows and batch cold cursor probes by visibility.
+//! A single-chat request with a missing window loads its IDs
 //! and revision in one SQL snapshot; changed revisions reload the entire bounded
 //! window, including after deletion or delayed publication. Notifications are not
 //! required for cache correctness. The cache has a 64 MiB weighted eviction budget
@@ -774,13 +775,8 @@ impl UnreadService {
         cursors: impl IntoIterator<Item = ChatUnreadCursor>,
     ) -> Result<HashMap<ChatUnreadCursor, i64>, DieselError> {
         let mut cursors: Vec<_> = cursors.into_iter().collect();
-        cursors.sort_unstable_by_key(|c| {
-            (
-                c.chat_id,
-                c.last_read_message_id,
-                c.hide_membership_messages,
-            )
-        });
+        let scope = |c: &ChatUnreadCursor| (c.chat_id, c.hide_membership_messages);
+        cursors.sort_unstable_by_key(|c| (scope(c), c.last_read_message_id));
         cursors.dedup();
         if cursors.is_empty() {
             return Ok(HashMap::new());
@@ -807,25 +803,32 @@ impl UnreadService {
             .map(|row| (row.chat_id, row.revision))
             .collect()
         };
+        let multi_chat = cursors.first().map(|c| c.chat_id) != cursors.last().map(|c| c.chat_id);
         let mut counts = HashMap::with_capacity(cursors.len());
         let mut misses = Vec::new();
-        let mut windows = HashMap::new();
-        for cursor in cursors {
-            let Some(&revision) = revisions.get(&cursor.chat_id) else {
-                misses.push(cursor);
+        for chat in cursors.chunk_by(|a, b| scope(a) == scope(b)) {
+            let (chat_id, hidden) = scope(&chat[0]);
+            let Some(&revision) = revisions.get(&chat_id) else {
+                misses.extend_from_slice(chat);
                 continue;
             };
-            let scope = (cursor.chat_id, cursor.hide_membership_messages);
-            let ids = match windows.entry(scope) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(self.chat_unread_window(conn, scope, revision)?)
-                }
+            // Batch cold account probes instead of loading a whole ID window
+            // per chat. Push fan-out still shares one window across recipients.
+            let ids = if multi_chat && chat.len() == 1 {
+                let Some(ids) = self.windows.get(&(chat_id, hidden, revision)) else {
+                    misses.push(chat[0]);
+                    continue;
+                };
+                ids
+            } else {
+                self.chat_unread_window(conn, (chat_id, hidden), revision)?
             };
-            counts.insert(
-                cursor,
-                ids.partition_point(|id| *id > cursor.last_read_message_id) as i64,
-            );
+            for &cursor in chat {
+                counts.insert(
+                    cursor,
+                    ids.partition_point(|id| *id > cursor.last_read_message_id) as i64,
+                );
+            }
         }
         let (hidden, shown): (Vec<_>, Vec<_>) = misses
             .into_iter()
@@ -886,11 +889,9 @@ impl UnreadService {
     fn count_chat_unread_cursors_with_filter(
         &self,
         conn: &mut PgConnection,
-        mut cursors: Vec<ChatUnreadCursor>,
+        cursors: Vec<ChatUnreadCursor>,
         hide_membership_messages: bool,
     ) -> Result<HashMap<ChatUnreadCursor, i64>, DieselError> {
-        cursors.sort_unstable_by_key(|cursor| (cursor.chat_id, cursor.last_read_message_id));
-        cursors.dedup();
         if cursors.is_empty() {
             return Ok(HashMap::new());
         }
@@ -915,17 +916,14 @@ impl UnreadService {
              CROSS JOIN LATERAL (
                  SELECT COUNT(*)::BIGINT AS unread_count
                  FROM (
-                     SELECT 1 FROM messages
-                     WHERE chat_id = requested.chat_id
-                       AND id > requested.last_read_message_id
-                       AND deleted_at IS NULL
-                       AND is_published = TRUE
-                       AND reply_root_id IS NULL
-                       AND (deleted_at IS NULL OR has_thread = true)
-                       AND {predicate}
-                     ORDER BY id DESC LIMIT $3
+                     SELECT 1 FROM messages m
+                     WHERE m.chat_id = requested.chat_id
+                       AND m.id > requested.last_read_message_id
+                       AND {live_main} AND {predicate}
+                     ORDER BY m.id DESC LIMIT $3
                  ) unread
              ) counts",
+            live_main = super::snapshot::LIVE_MAIN,
         ))
         .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(chat_ids)
         .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(last_read_message_ids)
@@ -2428,6 +2426,44 @@ mod tests {
             ))
             .unwrap();
         verify(conn);
+
+        // Use committed, versioned rows: a transaction would bypass the
+        // shared cache and conceal a per-chat query on every cold miss.
+        conn.batch_execute(
+            "INSERT INTO groups SELECT n FROM generate_series(2, 51) n;
+             INSERT INTO messages (id, chat_id, is_published)
+             SELECT 100000 + n, n, TRUE FROM generate_series(2, 51) n;",
+        )
+        .unwrap();
+        let queries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let recorded = queries.clone();
+        conn.set_instrumentation(move |event: diesel::connection::InstrumentationEvent<'_>| {
+            if matches!(
+                event,
+                diesel::connection::InstrumentationEvent::StartQuery { .. }
+            ) {
+                recorded.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        let counts = service
+            .count_chat_unread_cursors(
+                conn,
+                (2..=51).map(|chat_id| ChatUnreadCursor {
+                    chat_id,
+                    last_read_message_id: if chat_id % 2 == 0 {
+                        100000 + chat_id
+                    } else {
+                        0
+                    },
+                    hide_membership_messages: chat_id % 3 == 0,
+                }),
+            )
+            .unwrap();
+        assert_eq!(counts.len(), 50);
+        for (cursor, count) in counts {
+            assert_eq!(count, cursor.chat_id % 2);
+        }
+        assert!(queries.load(std::sync::atomic::Ordering::Relaxed) <= 3);
     }
 
     #[test]
