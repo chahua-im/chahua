@@ -172,10 +172,15 @@ const enum PositionKind {
   Follow,
 }
 
-const enum AdjustmentKind {
-  Restore,
-  Layout,
+const enum ViewportPhase {
+  Pending,
+  Restoring,
+  Confirmed,
 }
+
+type ViewportState =
+  | { phase: ViewportPhase.Pending | ViewportPhase.Confirmed }
+  | { phase: ViewportPhase.Restoring; position: ScrollPosition };
 
 const enum FollowMode {
   Following,
@@ -278,6 +283,10 @@ type ScrollPosition =
   | { type: PositionKind.Follow }
   | { type: PositionKind.Unread; boundary: SnowflakeID; divider: boolean; lastRequestedCursor?: SnowflakeID }
   | { type: PositionKind.Message | PositionKind.Reaction; messageId: SnowflakeID };
+
+function hasReaction(message?: MessageResponse) {
+  return !!message && !message.isDeleted && !!message.reactions?.length;
+}
 
 function viewportTarget(viewport?: ViewportPosition, pausedAnchor?: ViewportAnchor) {
   if (!viewport) return;
@@ -1355,33 +1364,46 @@ export class ConversationPage implements OnDestroy {
   });
   private subscriptionVersion = 0;
   private retryAction?: (() => void) | { target: NavigationTarget; position: ScrollPosition };
-  // Both operations move the DOM, but layout compensation preserves the prior confirmation.
-  private readonly adjustment = signal<{ kind: AdjustmentKind; position: ScrollPosition } | undefined>(undefined);
-  private readonly position = computed(() => this.positioningTask()?.position() ?? this.adjustment()?.position);
+  // Recovery belongs to the window. A jump can suspend it without consuming it.
+  private readonly viewportState = linkedSignal({
+    source: this.entryKey,
+    computation: (): ViewportState => ({ phase: ViewportPhase.Pending }),
+  });
+  private readonly viewportConfirmed = computed(() => this.viewportState().phase === ViewportPhase.Confirmed);
+  private readonly layout = signal<ScrollPosition | undefined>(undefined);
+  private readonly position = computed(() => {
+    const task = this.positioningTask();
+    const active = task?.position() ?? this.layout();
+    if (active || (!this.conversation.provisional() && (task?.pending() || this.conversation.loading()))) return active;
+    const state = this.viewportState();
+    return state.phase === ViewportPhase.Restoring ? state.position : undefined;
+  });
 
   private restorePosition(position: ScrollPosition) {
-    this.adjustment.set({ kind: AdjustmentKind.Restore, position });
+    this.layout.set(undefined);
+    this.viewportState.set({ phase: ViewportPhase.Restoring, position });
   }
 
   private adjustLayout(position: ScrollPosition) {
-    this.adjustment.set({ kind: AdjustmentKind.Layout, position });
+    this.layout.set(position);
   }
 
   private place(position: ScrollPosition, task: PositioningTask) {
-    this.adjustment.set(undefined);
+    if (!this.viewportConfirmed() && task.target.type === ConversationTargetKind.Resume) this.restorePosition(position);
+    else this.layout.set(undefined);
     task.place(position);
   }
 
   private resetPositioning() {
     this.positioningTask.set(undefined);
     this.retryAction = undefined;
-    this.adjustment.set(undefined);
+    this.layout.set(undefined);
   }
 
   private clearPosition() {
     const task = this.positioningTask();
     if (task?.position()) task.finish();
-    this.adjustment.set(undefined);
+    this.layout.set(undefined);
   }
   private replacement?: ViewportReplacement;
   private viewport?: ReadingViewport;
@@ -1416,7 +1438,6 @@ export class ConversationPage implements OnDestroy {
   private readonly unreadBoundary = computed(() => this.chatInfo.unreadBoundary(this.id(), this.threadId()));
   /** Live unread start: the first unread after the shared read state's current boundary. */
   private readonly unreadStartId = computed(() => this.firstUnreadAfter(this.unreadBoundary()));
-  private readonly viewportConfirmed = linkedSignal({ source: this.entryKey, computation: () => false });
   protected readonly atBottom = signal(true);
   private readonly returnMessageIds = linkedSignal({
     source: this.entryKey,
@@ -1594,7 +1615,8 @@ export class ConversationPage implements OnDestroy {
     });
     this.conversation.replacedWindows$.pipe(takeUntilDestroyed()).subscribe(({ page, recovery }) => {
       if (!this.isCurrent()) return;
-      this.viewportConfirmed.set(false);
+      if (this.visibleScrollAnchor) this.restorePosition(this.visibleScrollAnchor);
+      else this.viewportState.set({ phase: ViewportPhase.Pending });
       if (recovery) this.refreshReplyFromWindow(page);
     });
     this.messageSync.resets$.pipe(takeUntilDestroyed()).subscribe(({ chatId, reason }) => {
@@ -2049,7 +2071,9 @@ export class ConversationPage implements OnDestroy {
   }
 
   private retainConversation() {
-    if (this.viewingJumpTarget) return;
+    const pending = this.positioningTask()?.position();
+    if (this.viewingJumpTarget || pending?.type === PositionKind.Message || pending?.type === PositionKind.Reaction)
+      return;
     const atBottom = this.atBottom() && this.followingLatest() && this.conversation.atLatest();
     this.conversation.retainRecent(atBottom ? undefined : this.visibleScrollAnchor, {
       atBottom,
@@ -2073,6 +2097,7 @@ export class ConversationPage implements OnDestroy {
     this.cancelEdit();
     this.entered = false;
     this.replacement = undefined;
+    if (!retainRange) this.retainConversation();
     this.resetPositioning();
     this.resetReactionSession();
     this.resetMentionSession(retainRange);
@@ -2082,7 +2107,6 @@ export class ConversationPage implements OnDestroy {
         this.retryAction = () => void this.reloadViewport(this.hideMembershipMessages());
       this.playback.pause();
     } else {
-      this.retainConversation();
       this.viewport = undefined;
       this.resumeAfter = undefined;
       this.contentGeometry = undefined;
@@ -2272,11 +2296,13 @@ export class ConversationPage implements OnDestroy {
         if (!isNavigating()) return;
         around = this.unreachedBoundary(scroll);
       }
+      const reaction = target.origin === NavigationOrigin.Reaction;
       const opening = this.conversation.open(
         around,
         target.type === ConversationTargetKind.Message,
         this.hideMembershipMessages(),
         {
+          acceptTarget: reaction ? hasReaction : undefined,
           unreadAfter: unread ? around : undefined,
           needsMessagesAfterAnchor:
             provisional && resume && (!resumeAnchor || resumeAnchor.resumeAfter != null) && !resumeViewport(),
@@ -2292,20 +2318,19 @@ export class ConversationPage implements OnDestroy {
       const loaded = await opening;
       if (!isNavigating()) return;
       if (loaded !== LoadResult.Success) return loaded;
-      const reaction = target.origin === NavigationOrigin.Reaction;
-      if (reaction && target.type === ConversationTargetKind.Message) {
-        const message = this.conversation.items().find((item) => item.id === target.messageId);
-        if (!message || message.isDeleted || !message.reactions?.length) return LoadResult.Success;
-      }
+      if (
+        reaction &&
+        target.type === ConversationTargetKind.Message &&
+        !hasReaction(this.conversation.items().find((item) => item.id === target.messageId))
+      )
+        return LoadResult.Missing;
       if (!resume) this.resumeAfter = undefined;
       const latest = target.type === ConversationTargetKind.Latest || (unread && around == null);
       if (latest) {
         this.viewingJumpTarget = false;
         this.returnMessageIds.set([]);
-      } else if (target.type === ConversationTargetKind.Message) {
-        this.viewingJumpTarget = true;
-        if (fromId && fromId > target.messageId)
-          this.returnMessageIds.update((ids) => (ids.at(-1) === fromId ? ids : [...ids, fromId]));
+      } else if (target.type === ConversationTargetKind.Message && fromId && fromId > target.messageId) {
+        this.returnMessageIds.update((ids) => (ids.at(-1) === fromId ? ids : [...ids, fromId]));
       }
       const scrolled = resumeViewport();
       const viewport = scrolled ?? resumeAnchor;
@@ -2346,6 +2371,7 @@ export class ConversationPage implements OnDestroy {
     this.threadRootUpdate = undefined;
     this.loadedThreadRoot.set(undefined);
     this.resetPositioning();
+    this.viewportState.set({ phase: ViewportPhase.Pending });
     this.renderedWindow = undefined;
     this.cancelReply();
     this.cancelEdit();
@@ -2459,9 +2485,14 @@ export class ConversationPage implements OnDestroy {
     this.positioningTask.set(task);
     const replacement = this.replaceViewport(position, task);
     this.retryAction = () => void this.reloadViewport(this.hideMembershipMessages(), position);
-    this.adjustLayout(position);
+    if (position.type === PositionKind.Anchor && this.conversation.viewportOutsidePage(position))
+      this.restorePosition(position);
+    else this.adjustLayout(position);
     try {
-      await this.conversation.open(replacement.around, false, hide, replacement);
+      const result = await this.conversation.open(replacement.around, false, hide, replacement);
+      // Leave the retry to the error action instead of restarting it on every render.
+      if (task === this.positioningTask() && result === LoadResult.Failed && !this.viewportConfirmed())
+        this.viewportState.set({ phase: ViewportPhase.Pending });
     } finally {
       task.finishOpen();
     }
@@ -2688,7 +2719,7 @@ export class ConversationPage implements OnDestroy {
       if (entry !== this.entryKey() || !this.reactionSessionEntered) return;
       const message = this.conversation.items().find((item) => item.id === target);
       const missing = reached === LoadResult.Missing;
-      if (missing || (reached === LoadResult.Success && message && (message.isDeleted || !message.reactions?.length))) {
+      if (missing || (reached === LoadResult.Success && message && !hasReaction(message))) {
         this.dismissReaction(target);
         continue;
       }
@@ -2958,13 +2989,17 @@ export class ConversationPage implements OnDestroy {
 
   private async loadForPosition(task: PositioningTask, position: ScrollPosition) {
     this.positioningTask.set(task);
-    this.adjustment.set(undefined);
+    this.layout.set(undefined);
     this.retryAction = undefined;
-    // A failed read must not make the partially rendered window eligible for read receipts.
-    this.viewportConfirmed.set(false);
+    // An interrupted request did not consume its cursor. A failed one needs an explicit retry.
+    if (task.target.type === ConversationTargetKind.Resume && position.type === PositionKind.Anchor)
+      this.restorePosition({ ...position, lastRequestedCursor: undefined });
+    else this.viewportState.set({ phase: ViewportPhase.Pending });
     const result = await task.loadMore(this.conversation, position);
-    if (task === this.positioningTask() && result === LoadResult.Failed)
+    if (task === this.positioningTask() && result === LoadResult.Failed) {
+      this.viewportState.set({ phase: ViewportPhase.Pending });
       this.retryAction = { target: task.target, position };
+    }
   }
 
   private async positionAndRead() {
@@ -2985,11 +3020,19 @@ export class ConversationPage implements OnDestroy {
       pending?.type === PositionKind.Bottom && this.followMode() === FollowMode.Paused
         ? pending.pausedAnchor
         : undefined;
-    if (paused && this.conversation.viewportOutsidePage(paused)) {
-      void this.reloadViewport(this.hideMembershipMessages(), paused);
+    const target = paused ?? pending;
+    // Only a trusted viewport can require a different window. Layout compensation
+    // and direct message searches may legitimately use a visible neighbour.
+    if (
+      target?.type === PositionKind.Anchor &&
+      target.visibleThrough != null &&
+      (paused || (!task?.position() && !this.layout())) &&
+      !this.conversation.provisional() &&
+      this.conversation.viewportOutsidePage(target)
+    ) {
+      void this.reloadViewport(this.hideMembershipMessages(), target);
       return;
     }
-    const target = paused ?? pending;
     let position = target && this.renderedPosition(target);
     if (!position && (target?.type === PositionKind.Unread || target?.type === PositionKind.Anchor)) {
       if (this.waitForNewer(target)) return;
@@ -3007,8 +3050,6 @@ export class ConversationPage implements OnDestroy {
     if (target && position) {
       const restoringViewport = isViewportRestore(position);
       if (position.type !== PositionKind.Follow && !restoringViewport) this.readingScroll = undefined;
-      if (position.type === PositionKind.Message || position.type === PositionKind.Reaction)
-        this.viewingJumpTarget = true;
       if (
         position.type === PositionKind.Bottom ||
         position.type === PositionKind.Latest ||
@@ -3030,6 +3071,8 @@ export class ConversationPage implements OnDestroy {
           if (position.type !== PositionKind.Anchor) this.clearPosition();
           return;
         }
+        if (position.type === PositionKind.Message || position.type === PositionKind.Reaction)
+          this.viewingJumpTarget = true;
         const element =
           position.type === PositionKind.Reaction
             ? (message.querySelector<HTMLElement>('app-message-reactions') ?? message)
@@ -3069,8 +3112,7 @@ export class ConversationPage implements OnDestroy {
           if (position.type === PositionKind.Latest) this.recordLatest(entry);
         }
       }
-      if (task?.position() === pending || this.adjustment()?.kind === AdjustmentKind.Restore)
-        this.viewportConfirmed.set(true);
+      if (pending !== this.layout()) this.viewportState.set({ phase: ViewportPhase.Confirmed });
       this.clearPosition();
       this.contentGeometry = undefined;
       this.selectionScroll = undefined;
@@ -3101,7 +3143,7 @@ export class ConversationPage implements OnDestroy {
     if (stale && (!userScrolled || rendered?.entry !== entry)) return;
     const position = this.position();
     if (userScrolled) {
-      this.viewportConfirmed.set(true);
+      this.viewportState.set({ phase: ViewportPhase.Confirmed });
       if (typeof this.retryAction !== 'function') this.retryAction = undefined;
       // A resume can still calibrate the window around the user's new viewport.
       // An explicit jump would replace those rows, so cancel its read as well.

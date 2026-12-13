@@ -6783,22 +6783,138 @@ describe('ConversationPage', () => {
     },
   );
 
-  it('pages past a recalled continuation before confirming the viewport', async () => {
+  it.each([false, true])(
+    'pages past a recalled continuation before confirming the viewport (interrupted: %s)',
+    async (interrupted) => {
+      await openHistoryForResume(300);
+      vi.spyOn(TestBed.inject(ReadingPositions), 'get').mockResolvedValue({ after: encodeId('149') });
+      const opening = component['goTo']({ type: ConversationTargetKind.Resume });
+      (await historyAround('149')).flush(historyPage(unreadRows(125, 174), { newerCursor: '174' }));
+      expect(await opening).toBe(LoadResult.Success);
+      for (const row of component['conversation'].items().slice(25))
+        events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...row, isDeleted: true } });
+      fixture.detectChanges();
+      let page = await peer.expectAsync('messages.list', nextUnreadPage);
+      if (interrupted) {
+        const jump = component['navigateReply'](encodeId('300'));
+        const request = await historyAround('300');
+        request.flush(historyPage(resumeRows(301, 324)));
+        expect(await jump).toBe(LoadResult.Missing);
+        page.flush(historyPage(unreadRows(190, 224)));
+        page = await peer.expectAsync('messages.list', nextUnreadPage);
+      }
+      expect(component['viewportConfirmed']()).toBe(false);
+      page.flush(historyPage(unreadRows(175, 224)));
+      await renderHistory();
+      expect(component['visibleScrollAnchor']?.messageId).toBe(encodeId('175'));
+      expect(component['viewportConfirmed']()).toBe(true);
+    },
+  );
+
+  it('keeps the current window when a remote reaction was withdrawn', async () => {
     await openHistoryForResume(300);
-    vi.spyOn(TestBed.inject(ReadingPositions), 'get').mockResolvedValue({ after: encodeId('149') });
-    const opening = component['goTo']({ type: ConversationTargetKind.Resume });
-    (await historyAround('149')).flush(historyPage(unreadRows(125, 174), { newerCursor: '174' }));
-    expect(await opening).toBe(LoadResult.Success);
-    for (const row of component['conversation'].items().slice(25))
-      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...row, isDeleted: true } });
-    fixture.detectChanges();
-    const page = await peer.expectAsync('messages.list', nextUnreadPage);
-    expect(component['viewportConfirmed']()).toBe(false);
-    page.flush(historyPage(unreadRows(175, 224)));
-    await renderHistory();
-    expect(component['visibleScrollAnchor']?.messageId).toBe(encodeId('175'));
     expect(component['viewportConfirmed']()).toBe(true);
+    component['reactionJumpIds'].set([encodeId('210')]);
+    const jumping = component['jumpToNextReaction']();
+    const req = await historyAround('210');
+    req.flush(historyPage(resumeRows(185, 234), { olderCursor: '185', newerCursor: '234' }));
+    await jumping;
+    await renderHistory();
+    expect({
+      first: decodeId(component['conversation'].items()[0].id),
+      targets: component['reactionJumpIds']().length,
+      confirmed: component['viewportConfirmed'](),
+      down: component['showDownButton'](),
+      read: component['canObserveReadProgress'](),
+    }).toEqual({ first: '100', targets: 0, confirmed: true, down: true, read: true });
+    expect(component['conversation'].error()).toBeUndefined();
+    expect(scroll.scrollTop).toBe(300);
   });
+
+  it.each([false, true])('resumes the pending position when an explicit jump fails (network: %s)', async (network) => {
+    await openHistoryForResume(300);
+    vi.spyOn(TestBed.inject(ReadingPositions), 'get').mockResolvedValue({ messageId: encodeId('175') });
+    const opening = component['goTo']({ type: ConversationTargetKind.Resume });
+    (await historyAround('175')).flush(historyPage(resumeRows(150, 199)));
+    expect(await opening).toBe(LoadResult.Success);
+    expect(component['viewportConfirmed']()).toBe(false);
+    const jumping = component['navigateReply'](encodeId('210'));
+    const req = await historyAround('210');
+    if (network) req.error(RpcErrorCode.Unavailable);
+    else req.flush(historyPage(resumeRows(211, 234)));
+    expect(await jumping).toBe(network ? LoadResult.Failed : LoadResult.Missing);
+    await renderHistory();
+    expect({
+      confirmed: component['viewportConfirmed'](),
+      down: component['showDownButton'](),
+      read: component['canObserveReadProgress'](),
+      top: scroll.scrollTop,
+    }).toEqual({ confirmed: true, down: true, read: true, top: 1000 });
+  });
+
+  it('restores the last measured viewport if a jump target disappears before render', async () => {
+    await openHistoryForResume(300);
+    const anchor = component['visibleScrollAnchor'];
+    const jump = component['navigateReply'](encodeId('160'));
+    const req = await historyAround('160');
+    req.flush(historyPage(resumeRows(100, 160)));
+    expect(await jump).toBe(LoadResult.Success);
+    const row = component['conversation'].items().at(-1)!;
+    events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...row, isDeleted: true } });
+    fixture.detectChanges();
+    await renderHistory();
+    expect(component['viewportConfirmed']()).toBe(true);
+    expect(component['visibleScrollAnchor']).toEqual(anchor);
+    expect(component['canObserveReadProgress']()).toBe(true);
+  });
+
+  it.each([
+    { timing: 'before', retry: true },
+    { timing: 'during', retry: false },
+  ])(
+    'restores the retained viewport after sync $timing the transition to a thread (retry: $retry)',
+    async ({ timing, retry }) => {
+      await openHistoryForResume(1900);
+      await component['goTo']({ type: ConversationTargetKind.Latest });
+      await fixture.whenStable();
+      expect(component['visibleScrollAnchor']?.messageId).toBe(encodeId('147'));
+      const opened = vi.spyOn(component['conversation'], 'open');
+      const response = resetSyncWindow();
+      const fresh = await peer.expectAsync('messageSync.page');
+      if (timing === 'during') component.ionViewWillLeave();
+      response(1, 180, 229, otherSender);
+      fresh.flush({});
+      await opened.mock.results.at(-1)!.value;
+      if (timing === 'before') component.ionViewWillLeave();
+      await fixture.whenStable();
+      component['leave'](true);
+      component.ionViewWillEnter();
+      component.ionViewDidEnter();
+      await renderHistory();
+      await component['positionAndRead']();
+      let requestId = 2;
+      const around = () =>
+        peer.expectAsync('messageSync.page', { chatId: wireChat.id, max: 50, around: '147', requestId });
+      if (retry) {
+        (await around()).error(RpcErrorCode.Unavailable);
+        await fixture.whenStable();
+        await component['positionAndRead']();
+        peer.expectNone('messageSync.page');
+        expect(component['viewportConfirmed']()).toBe(false);
+        requestId++;
+        component['retry']();
+      }
+      const page = await around();
+      expect(component['canObserveReadProgress']()).toBe(false);
+      response(requestId, 136, 160, otherSender);
+      page.flush({});
+      await renderHistory();
+      expect(component['visibleScrollAnchor']?.messageId).toBe(encodeId('147'));
+      expect(component['viewportConfirmed']()).toBe(true);
+      expect(scroll.scrollTop).toBe(460);
+      peer.expectNone('messageSync.page');
+    },
+  );
 
   it.each(['near bottom before scroll event', 'bottom', 'back from bottom'])(
     'keeps the scrolled position during resume (%s)',
