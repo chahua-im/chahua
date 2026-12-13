@@ -8,7 +8,7 @@ pub(crate) mod advance;
 pub(crate) mod publication;
 pub(crate) mod retrieval;
 mod snapshot;
-pub(crate) use snapshot::load_selected;
+pub(crate) use snapshot::{load_selected, Selection};
 pub mod watch;
 
 pub mod states;

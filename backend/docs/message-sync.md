@@ -290,10 +290,14 @@ native list checkpoint. The key is an ordering boundary, not a signed checkpoint
 `chats.getUnreadStates` (`POST /chats/unread-states`) takes
 up to 100 distinct `conversations`. An empty selection returns no states.
 Replace requested entries even when all counts are zero; remove inaccessible
-keys omitted from the result. Unsubscribed threads remain accessible but do
-not contribute to account summaries. Without saved thread state, message
-count is zero, both read cursors are absent, and mention and reaction flags
-are evaluated independently. Reading state never subscribes the viewer.
+keys omitted from the result. A published, undeleted top-level text message
+can be opened before its first reply or after its last ordinary reply is
+removed. It returns zero unread messages and no attention flags, and does
+not appear as a thread in lists or account summaries. Unsubscribed threads
+remain accessible but do not contribute to account summaries. Without saved
+thread state, message count is zero, both read cursors are absent, and mention
+and reaction flags are evaluated independently. Reading state never subscribes
+the viewer.
 
 ## Read progress and personal events
 

@@ -397,7 +397,7 @@ pub(crate) fn mark_unread(
                 thread_id: None,
             };
             Some(
-                snapshot::load_selected(conn, uid, &[scope])?
+                snapshot::load_selected(conn, uid, &[scope], snapshot::Selection::Unread)?
                     .pop()
                     .ok_or(diesel::result::Error::NotFound)?,
             )

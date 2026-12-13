@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 
 use super::{
-    snapshot::{load_page, load_selected},
+    snapshot::{load_page, load_selected, Selection},
     states::valid_scopes,
 };
 use crate::{
@@ -83,7 +83,7 @@ pub(crate) fn states(
             let states = if scopes.is_empty() {
                 Vec::new()
             } else {
-                load_selected(conn, uid, scopes)?
+                load_selected(conn, uid, scopes, Selection::Unread)?
             };
             Ok(UnreadStatesResponse {
                 shared_revision,
