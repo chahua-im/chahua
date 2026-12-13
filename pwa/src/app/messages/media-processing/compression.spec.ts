@@ -1,18 +1,19 @@
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compressImage, compressVideo } from './compression';
+import { heicTo } from './heic.testing';
+
 beforeEach(() => {
   vi.stubGlobal('File', NodeFile);
   vi.stubGlobal('Blob', NodeBlob);
-  heicMocks.heicTo.mockReset();
+  heicTo.mockReset();
   mediabunnyMocks.init.mockReset();
   mediabunnyMocks.execute.mockReset();
 });
 
-const heicMocks = vi.hoisted(() => ({ heicTo: vi.fn() }));
 const mediabunnyMocks = vi.hoisted(() => ({ init: vi.fn(), execute: vi.fn() }));
 
-vi.mock('heic-to/csp', () => ({ heicTo: heicMocks.heicTo }));
+vi.mock('heic-to/csp', () => ({ heicTo }));
 vi.mock('mediabunny', () => ({
   ALL_FORMATS: [],
   BlobSource: class {},
@@ -101,7 +102,7 @@ describe('image compression sources', () => {
     const createImageBitmapMock = vi.fn();
     const { context } = mockCanvas(new Blob(['larger output'], { type: 'image/webp' }));
     vi.stubGlobal('createImageBitmap', createImageBitmapMock);
-    heicMocks.heicTo.mockResolvedValue(bitmap);
+    heicTo.mockResolvedValue(bitmap);
 
     const result = await compressImage(file);
 
@@ -188,7 +189,7 @@ describe('image compression sources', () => {
     const bitmap = { width: 4032, height: 3024, close: vi.fn() } as unknown as ImageBitmap;
     const started = deferred<void>();
     const decoding = deferred<ImageBitmap>();
-    heicMocks.heicTo.mockImplementationOnce(() => {
+    heicTo.mockImplementationOnce(() => {
       started.resolve();
       return decoding.promise;
     });
