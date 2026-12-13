@@ -152,6 +152,7 @@
       "chatOpenPosition": "打开聊天时定位到",
       "chatOpenPositionLastReading": "上次阅读位置",
       "chatOpenPositionUnread": "未读位置",
+      "pauseFollowingOnBlur": "窗口失焦时暂停跟随",
       "colorMode": "颜色模式",
       "colorModeSystem": "跟随系统",
       "colorModeLight": "浅色",

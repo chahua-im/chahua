@@ -26,6 +26,7 @@ export interface RecentEmoji extends Readonly<Omit<Emoji, 'keywords'>> {
 export interface AccountData {
   [AccountStore.Preferences]: {
     chatOpenPosition: ChatOpenPosition;
+    pauseFollowingOnBlur: boolean;
     showThreadsInMessages: boolean;
     showAllAvatars: boolean;
     showDmDetails: boolean;

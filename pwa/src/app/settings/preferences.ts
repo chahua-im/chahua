@@ -59,6 +59,9 @@ export class Preferences {
       ? ChatOpenPosition.Unread
       : ChatOpenPosition.LastReading,
   );
+  readonly pauseFollowingOnBlur = computed(() =>
+    this.storage.read(AccountStore.Preferences, 'pauseFollowingOnBlur', false),
+  );
   readonly showMembershipMessages = computed(() => this.session.user()?.showMembershipMessages ?? true);
   readonly showUnreadMessageCount = computed(() => this.session.user()?.showUnreadMessageCount ?? false);
   readonly colorMode = this.mode.asReadonly();
@@ -83,6 +86,10 @@ export class Preferences {
 
   setChatOpenPosition(value: ChatOpenPosition) {
     this.storage.set(AccountStore.Preferences, 'chatOpenPosition', value);
+  }
+
+  setPauseFollowingOnBlur(value: boolean) {
+    this.storage.set(AccountStore.Preferences, 'pauseFollowingOnBlur', value);
   }
 
   setShowMembershipMessages(value: boolean) {

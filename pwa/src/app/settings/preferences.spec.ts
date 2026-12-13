@@ -69,10 +69,12 @@ describe('Preferences', () => {
   it('persists display settings and restores them in a fresh service', async () => {
     const preferences = TestBed.inject(Preferences);
     expect(preferences.chatOpenPosition()).toBe(ChatOpenPosition.LastReading);
+    expect(preferences.pauseFollowingOnBlur()).toBe(false);
     preferences.setShowThreadsInMessages(false);
     preferences.setShowAllAvatars(true);
     preferences.setShowDmDetails(false);
     preferences.setChatOpenPosition(ChatOpenPosition.Unread);
+    preferences.setPauseFollowingOnBlur(true);
     expect(preferences.showThreadsInMessages()).toBe(false);
     expect(preferences.showAllAvatars()).toBe(true);
     expect(preferences.showDmDetails()).toBe(false);
@@ -81,18 +83,21 @@ describe('Preferences', () => {
     await TestBed.inject(AccountStorage).activate(1);
     const restored = TestBed.inject(Preferences);
     expect(restored.chatOpenPosition()).toBe(ChatOpenPosition.Unread);
+    expect(restored.pauseFollowingOnBlur()).toBe(true);
     expect(restored.showThreadsInMessages()).toBe(false);
     expect(restored.showAllAvatars()).toBe(true);
     expect(restored.showDmDetails()).toBe(false);
     restored.setShowThreadsInMessages(true);
     restored.setShowAllAvatars(false);
     restored.setShowDmDetails(true);
+    restored.setPauseFollowingOnBlur(false);
     await TestBed.inject(AccountStorage).settled();
     TestBed.resetTestingModule();
     await TestBed.inject(AccountStorage).activate(1);
     expect(TestBed.inject(Preferences).showThreadsInMessages()).toBe(true);
     expect(TestBed.inject(Preferences).showAllAvatars()).toBe(false);
     expect(TestBed.inject(Preferences).showDmDetails()).toBe(true);
+    expect(TestBed.inject(Preferences).pauseFollowingOnBlur()).toBe(false);
   });
   it('uses the current account preference and ignores the legacy browser value', async () => {
     localStorage.setItem('chahua.preferences.showMembershipMessages', 'false');

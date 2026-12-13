@@ -275,16 +275,20 @@ describe('Settings', () => {
     expect(preview.style.getPropertyValue('--preview-line-height')).toBe('');
     const toggles = Array.from(page.querySelectorAll('ion-toggle'));
     expect(toggles[2].checked).toBe(true);
-    expect(toggles).toHaveLength(5);
+    expect(toggles).toHaveLength(6);
     expect(toggles[3].textContent).toContain('显示群成员进出群消息');
     expect(toggles[4].textContent).toContain('显示未读消息数量');
     expect(toggles[4].checked).toBe(false);
+    expect(toggles[5].textContent).toContain('窗口失焦时暂停跟随');
+    expect(toggles[5].checked).toBe(false);
     toggles[0].dispatchEvent(new CustomEvent('ionChange', { detail: { checked: false } }));
     toggles[1].dispatchEvent(new CustomEvent('ionChange', { detail: { checked: true } }));
     toggles[2].dispatchEvent(new CustomEvent('ionChange', { detail: { checked: false } }));
+    toggles[5].dispatchEvent(new CustomEvent('ionChange', { detail: { checked: true } }));
     expect(TestBed.inject(Preferences).showThreadsInMessages()).toBe(false);
     expect(TestBed.inject(Preferences).showAllAvatars()).toBe(true);
     expect(TestBed.inject(Preferences).showDmDetails()).toBe(false);
+    expect(TestBed.inject(Preferences).pauseFollowingOnBlur()).toBe(true);
     expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'showThreadsInMessages', null)).toBe(false);
     expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'showAllAvatars', null)).toBe(true);
     expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'showDmDetails', null)).toBe(false);
@@ -297,6 +301,7 @@ describe('Settings', () => {
     expect(restored[0].checked).toBe(false);
     expect(restored[1].checked).toBe(true);
     expect(restored[2].checked).toBe(false);
+    expect(restored[5].checked).toBe(true);
     const done = page.querySelector<HTMLButtonElement>('ion-buttons[slot="end"] app-modal-button button')!;
     done.click();
     expect(dismiss).toHaveBeenCalledOnce();
@@ -305,7 +310,7 @@ describe('Settings', () => {
     TestBed.inject(SessionStore).user.update((user) => user && { ...user, showMembershipMessages: false });
     await openPage('聊天设置');
     expect(page.querySelector('ion-title')!.textContent).toBe('聊天设置');
-    expect(page.querySelectorAll('ion-toggle')).toHaveLength(5);
+    expect(page.querySelectorAll('ion-toggle')).toHaveLength(6);
     const membership = page.querySelectorAll('ion-toggle')[3];
     expect(membership.textContent).toContain('显示群成员进出群消息');
     expect(membership.checked).toBe(false);
