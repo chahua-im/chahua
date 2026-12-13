@@ -43,7 +43,8 @@ fn database() -> Option<PgConnection> {
          );
          CREATE TEMP TABLE message_reactions (
              message_id BIGINT NOT NULL, message_author_uid INTEGER NOT NULL,
-             user_uid INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL
+             user_uid INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL,
+             chat_id BIGINT NOT NULL, thread_id BIGINT
          );",
     )
     .unwrap();
@@ -235,12 +236,13 @@ fn merges_attention_and_applies_recipient_scope_and_cursor_boundaries() {
              (2,NULL,299,1), (2,NULL,300,2), (3,310,311,1), (3,NULL,312,1),
              (4,NULL,401,1), (5,510,511,1);
          INSERT INTO message_reactions VALUES
-             (100,1,2,'2020-01-04'), (101,1,2,'2020-01-06'), (101,1,3,'2020-01-07'), (11,1,2,'2020-01-02'),
-             (21,1,2,'2020-01-09'), (31,1,2,'2020-01-09'),
-             (201,1,2,'2020-01-09'), (202,1,2,'2020-01-10'), (203,1,1,'2020-01-11'),
-             (204,2,3,'2020-01-11'), (205,1,2,'2020-01-11'), (206,1,2,'2020-01-11'),
-             (311,1,2,'2020-01-07'), (312,1,2,'2020-01-07'),
-             (511,1,2,'2020-01-07'), (600,1,2,'2020-01-06');",
+             (100,1,2,'2020-01-04',1,NULL), (101,1,2,'2020-01-06',1,NULL),
+             (101,1,3,'2020-01-07',1,NULL), (11,1,2,'2020-01-02',1,10),
+             (21,1,2,'2020-01-09',1,20), (31,1,2,'2020-01-09',1,30),
+             (201,1,2,'2020-01-09',2,NULL), (202,1,2,'2020-01-10',2,NULL), (203,1,1,'2020-01-11',2,NULL),
+             (204,2,3,'2020-01-11',2,NULL), (205,1,2,'2020-01-11',2,NULL), (206,1,2,'2020-01-11',2,NULL),
+             (311,1,2,'2020-01-07',3,310), (312,1,2,'2020-01-07',3,NULL),
+             (511,1,2,'2020-01-07',5,510), (600,1,2,'2020-01-06',6,NULL);",
     )
     .unwrap();
 
@@ -360,7 +362,7 @@ fn page_cursor_walks_messages_and_attention_in_scope_order() {
          INSERT INTO thread_user_states (chat_id, thread_root_id, last_read_message_id, last_reactions_read_at)
              VALUES (1,10,NULL,'2020-01-05'), (1,11,102,'2020-01-01'), (1,12,NULL,'2020-01-05');
          INSERT INTO message_mentions VALUES (1,12,103,1), (2,NULL,201,1);
-         INSERT INTO message_reactions VALUES (102,1,2,'2020-01-02');",
+         INSERT INTO message_reactions VALUES (102,1,2,'2020-01-02',1,11);",
     )
     .unwrap();
 
@@ -421,7 +423,7 @@ fn root_with_only_system_events_can_restart_without_reappearing_in_lists_or_badg
              VALUES (10,1,NULL,'text',2), (11,1,10,'system',1);
          INSERT INTO thread_user_states (chat_id, thread_root_id, subscribed) VALUES (1,10,TRUE);
          INSERT INTO message_mentions VALUES (1,10,11,1);
-         INSERT INTO message_reactions VALUES (11,1,2,'2020-01-06');",
+         INSERT INTO message_reactions VALUES (11,1,2,'2020-01-06',1,10);",
     )
     .unwrap();
     let requested = [scope(1, Some(10))];
@@ -465,8 +467,8 @@ fn selected_scopes_keep_zeroes_and_use_actual_thread_state_and_eligibility() {
          INSERT INTO message_mentions VALUES
              (1,10,110,1), (1,20,120,1), (2,210,211,1), (2,NULL,212,1);
          INSERT INTO message_reactions VALUES
-             (110,1,2,'2020-01-01'), (120,1,2,'2020-01-03'), (160,1,1,'2020-01-06'),
-             (170,1,2,'2020-01-09'), (211,1,2,'2020-01-01');",
+             (110,1,2,'2020-01-01',1,10), (120,1,2,'2020-01-03',1,20), (160,1,1,'2020-01-06',1,60),
+             (170,1,2,'2020-01-09',1,70), (211,1,2,'2020-01-01',2,210);",
     )
     .unwrap();
 

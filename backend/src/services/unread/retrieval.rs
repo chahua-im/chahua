@@ -130,9 +130,9 @@ mod tests {
              VALUES (4,400,1,true,401,'2020-01-01'), (3,302,1,true,302,'2020-01-01');
              INSERT INTO message_mentions(message_id,mentioned_uid,chat_id,created_at)
              VALUES (101,1,1,now()), (301,1,3,now());
-             INSERT INTO message_reactions(message_id,user_uid,emoji,created_at,message_author_uid)
-             VALUES (100,2,'one',now(),1), (100,3,'two',now(),1), (200,2,'one',now(),1),
-                    (300,2,'one',now(),1), (401,2,'one',now(),1);
+             INSERT INTO message_reactions(message_id,user_uid,emoji,created_at,message_author_uid,chat_id,thread_id)
+             VALUES (100,2,'one',now(),1,1,NULL), (100,3,'two',now(),1,1,NULL), (200,2,'one',now(),1,2,NULL),
+                    (300,2,'one',now(),1,3,NULL), (401,2,'one',now(),1,4,400);
              COMMIT;",
         )
         .unwrap();

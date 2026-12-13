@@ -76,8 +76,8 @@ async fn replay_coalesces_changes_and_projects_each_viewer_like_history() {
         setup(conn)?;
         conn.batch_execute("INSERT INTO messages (id, message_type, client_generated_id, sender_uid, chat_id, created_at, message, has_reactions)
             VALUES (9876750002, 'text', 'sync-replay-edit', 4000305, 9876750000, now(), 'before', true);
-            INSERT INTO message_reactions (message_id, user_uid, emoji, message_author_uid)
-            VALUES (9876750002, 4000305, '👍', 4000305);")?;
+            INSERT INTO message_reactions (message_id, user_uid, emoji, message_author_uid, chat_id)
+            VALUES (9876750002, 4000305, '👍', 4000305, 9876750000);")?;
         flush(conn)?;
         let author_at = expect_reset(service.advance_in_snapshot(conn, AUTHOR, CHAT, None)?, ResetReason::NoBaseline);
         let viewer_at = expect_reset(service.advance_in_snapshot(conn, VIEWER, CHAT, None)?, ResetReason::NoBaseline);

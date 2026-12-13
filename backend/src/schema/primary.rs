@@ -342,6 +342,8 @@ diesel::table! {
         emoji -> Varchar,
         created_at -> Timestamptz,
         message_author_uid -> Int4,
+        chat_id -> Int8,
+        thread_id -> Nullable<Int8>,
     }
 }
 

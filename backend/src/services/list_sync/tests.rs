@@ -621,8 +621,8 @@ async fn list_sync_projection_matches_legacy_and_history_with_hidden_tail_and_mi
         INSERT INTO attachments(id,kind,external_reference,size,created_at)
         VALUES (501,'image/png','test',1,now()),(502,'image/png','reply-test',1,now());
         INSERT INTO message_attachments(message_id,attachment_id,position) VALUES (110,501,0),(103,502,0);
-        INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid)
-        VALUES (110,4305,'👍',4306),(103,4305,'👍',4306);
+        INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid,chat_id,thread_id)
+        VALUES (110,4305,'👍',4306,10,NULL),(103,4305,'👍',4306,10,101);
         UPDATE messages SET has_attachments=true, has_reactions=true WHERE id IN (110,103);
         COMMIT;").unwrap();
     let deps = Dependencies::new();
@@ -834,9 +834,9 @@ async fn list_sync_read_only_pages_patch_chat_and_thread_without_resending_entri
         VALUES (10,101,4305,true,101,'2020-01-01T00:00:00Z');
         INSERT INTO message_mentions(message_id,mentioned_uid,chat_id,thread_root_id)
         VALUES (110,4305,10,NULL),(102,4305,10,101);
-        INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid,created_at)
-        VALUES (101,4306,'👍',4305,'2020-01-02T00:00:00Z'),
-               (103,4306,'👍',4305,'2020-01-02T00:00:00Z');
+        INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid,chat_id,thread_id,created_at)
+        VALUES (101,4306,'👍',4305,10,NULL,'2020-01-02T00:00:00Z'),
+               (103,4306,'👍',4305,10,101,'2020-01-02T00:00:00Z');
         COMMIT;",
     )
     .unwrap();

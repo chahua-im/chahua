@@ -3508,18 +3508,19 @@ mod tests {
             "CREATE TEMP TABLE message_reactions (
                  message_id bigint NOT NULL, user_uid integer NOT NULL,
                  emoji varchar(32) NOT NULL, created_at timestamptz NOT NULL,
+                 chat_id bigint NOT NULL, thread_id bigint,
                  PRIMARY KEY (message_id, user_uid, emoji)
              );
-             INSERT INTO message_reactions (message_id, user_uid, emoji, created_at)
-             SELECT 1, n, 'alpha',
+             INSERT INTO message_reactions (message_id, user_uid, emoji, chat_id, created_at)
+             SELECT 1, n, 'alpha', 10,
                     '2026-01-01 00:00:00+00'::timestamptz + ((n - 1) / 2) * interval '1 second'
              FROM generate_series(100, 1, -1) n;
-             INSERT INTO message_reactions (message_id, user_uid, emoji, created_at) VALUES
-                 (1, 99, 'beta', '2026-01-01 00:00:03+00'),
-                 (1, 7, 'beta', '2026-01-01 00:00:01+00'),
-                 (1, 3, 'beta', '2026-01-01 00:00:01+00'),
-                 (2, 50, 'alpha', '2026-01-01 00:00:00+00'),
-                 (3, 99, 'ignored', '2026-01-01 00:00:00+00');",
+             INSERT INTO message_reactions (message_id, user_uid, emoji, chat_id, thread_id, created_at) VALUES
+                 (1, 99, 'beta', 10, NULL, '2026-01-01 00:00:03+00'),
+                 (1, 7, 'beta', 10, NULL, '2026-01-01 00:00:01+00'),
+                 (1, 3, 'beta', 10, NULL, '2026-01-01 00:00:01+00'),
+                 (2, 50, 'alpha', 10, 1, '2026-01-01 00:00:00+00'),
+                 (3, 99, 'ignored', 20, NULL, '2026-01-01 00:00:00+00');",
         )
         .unwrap();
 

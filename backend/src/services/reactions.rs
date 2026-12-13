@@ -49,6 +49,8 @@ pub fn insert_reaction(
                 emoji,
                 created_at,
                 message_author_uid: message.sender_uid,
+                chat_id: message.chat_id,
+                thread_id: message.reply_root_id,
             })
             .on_conflict_do_nothing()
             .execute(conn)?;

@@ -361,8 +361,8 @@ fn rewind_and_reaction_ack_publish_authoritative_state_only_for_changes() {
          INSERT INTO messages(id,chat_id,sender_uid,message_type,client_generated_id,created_at) VALUES
              (101,10,1,'text','101',now()),(102,10,2,'text','102',now());
          INSERT INTO message_mentions(message_id,mentioned_uid,chat_id,created_at) VALUES (102,1,10,now());
-         INSERT INTO message_reactions(message_id,user_uid,emoji,created_at,message_author_uid) VALUES
-             (101,2,'first','2020-01-01T00:00:00Z',1),(101,3,'later','2020-01-03T00:00:00Z',1);
+         INSERT INTO message_reactions(message_id,user_uid,emoji,created_at,message_author_uid,chat_id,thread_id) VALUES
+             (101,2,'first','2020-01-01T00:00:00Z',1,10,NULL),(101,3,'later','2020-01-03T00:00:00Z',1,10,NULL);
          COMMIT;",
     )
     .unwrap();

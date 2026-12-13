@@ -220,7 +220,7 @@ async fn list_sync_dependency_projection_and_thread_lifecycle() {
     let (mut token, mut map) = start(&deps, &mut conn, UID);
     for sql in [
         "UPDATE messages SET message='edited',updated_at=now() WHERE id=110",
-        "INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid) VALUES (110,4305,'👍',4306)",
+        "INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid,chat_id) VALUES (110,4305,'👍',4306,10)",
         "INSERT INTO message_mentions(message_id,mentioned_uid,chat_id) VALUES (110,4305,10)",
         "DELETE FROM message_mentions WHERE message_id=110 AND mentioned_uid=4305",
         "UPDATE group_membership SET archived=true WHERE chat_id=10 AND uid=4305",

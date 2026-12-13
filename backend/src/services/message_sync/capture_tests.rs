@@ -56,8 +56,10 @@ fn captures_published_rows_replies_and_reactions_once_per_transaction() {
     conn.batch_execute("BEGIN;
         UPDATE messages SET transcode_status = 'done', is_published = true WHERE id IN (9876830002, 9876830003);
         UPDATE messages SET updated_at = clock_timestamp() WHERE id = 9876830002;
-        INSERT INTO message_reactions (message_id, user_uid, emoji, message_author_uid) VALUES (9876830002, 4306, '👍', 4305);
-        INSERT INTO message_reactions (message_id, user_uid, emoji, message_author_uid) VALUES (9876830002, 4306, '👍', 4305) ON CONFLICT DO NOTHING;
+        INSERT INTO message_reactions (message_id, user_uid, emoji, message_author_uid, chat_id, thread_id)
+        VALUES (9876830002, 4306, '👍', 4305, 9876830000, 9876830001);
+        INSERT INTO message_reactions (message_id, user_uid, emoji, message_author_uid, chat_id, thread_id)
+        VALUES (9876830002, 4306, '👍', 4305, 9876830000, 9876830001) ON CONFLICT DO NOTHING;
         DELETE FROM message_reactions WHERE message_id = 9876830002;
         DELETE FROM message_reactions WHERE message_id = 9876830002;
         UPDATE messages SET is_published = false WHERE id = 9876830003;

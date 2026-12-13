@@ -152,11 +152,22 @@ fn load_states(
             .collect();
         // Lateral probes retain the indexed per-scope predicates and stop at
         // the cap without issuing a database round trip for each watch.
-        // Resolve each distinct recent reaction target once for the whole
-        // watch. Legacy clients need a count, not the snapshot's presence bit.
         static SQL: LazyLock<String> = LazyLock::new(|| {
+            // Legacy clients count distinct messages, not individual reactions.
+            let reactions = |thread: &str| {
+                format!(
+                    "(SELECT COUNT(*) FROM (
+                         SELECT DISTINCT r.message_id
+                         FROM message_reactions r {target}
+                         WHERE r.message_author_uid = $3 AND r.chat_id = s.chat_id AND {thread}
+                           AND r.created_at > s.since AND r.user_uid <> $3
+                         LIMIT $4
+                     ) items)",
+                    target = super::snapshot::REACTION_TARGET,
+                )
+            };
             format!(
-            "WITH scopes AS MATERIALIZED (
+                "WITH scopes AS (
              SELECT s.chat_id, s.thread_id,
                     CASE WHEN s.thread_id = 0 THEN gm.last_read_message_id
                          ELSE ts.last_read_message_id END AS last_read_message_id,
@@ -170,23 +181,12 @@ fn load_states(
              LEFT JOIN thread_user_states ts ON ts.chat_id = s.chat_id
                  AND ts.thread_root_id = s.thread_id AND ts.uid = $3
              WHERE s.thread_id = 0 OR root.id IS NOT NULL
-             ), recent AS (
-                 SELECT message_id, MAX(created_at) AS latest
-                 FROM message_reactions
-                 WHERE message_author_uid = $3 AND user_uid <> $3
-                   AND created_at > (SELECT MIN(since) FROM scopes)
-                 GROUP BY message_id
-             ), targets AS MATERIALIZED (
-                 SELECT target.chat_id, COALESCE(target.thread_id, 0) AS thread_id, r.latest
-                 FROM recent r {reaction_target}
-             ), reactions AS (
-                 SELECT chat_id, thread_id, LEAST(COUNT(*), $4) AS unread_reactions
-                 FROM targets JOIN scopes USING (chat_id, thread_id)
-                 WHERE latest > since GROUP BY chat_id, thread_id
              )
              SELECT s.chat_id, s.thread_id, s.last_read_message_id, unread.unread_count,
-                    mentions.unread_mentions, COALESCE(reactions.unread_reactions, 0) AS unread_reactions
-             FROM scopes s LEFT JOIN reactions USING (chat_id, thread_id)
+                    mentions.unread_mentions,
+                    CASE WHEN s.thread_id = 0 THEN {main_reactions}
+                         ELSE {thread_reactions} END AS unread_reactions
+             FROM scopes s
              CROSS JOIN LATERAL (
                  SELECT COUNT(*)::bigint AS unread_count FROM (
                      SELECT 1 FROM messages m
@@ -206,8 +206,9 @@ fn load_states(
                      LIMIT $4
                  ) items
              ) mentions",
-            reaction_target = super::snapshot::REACTION_TARGET,
-        )
+                main_reactions = reactions("r.thread_id IS NULL"),
+                thread_reactions = reactions("r.thread_id = s.thread_id"),
+            )
         });
         let rows = diesel::sql_query(SQL.as_str())
             .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(chat_ids)
@@ -417,12 +418,12 @@ mod tests {
                     VALUES (98767100013,987671000,9876710001,NULL),
                            (98767100015,987671000,9876710001,98767100011),
                            (98767100025,987671000,9876710002,98767100021);
-                 INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid,created_at)
-                    VALUES (98767100013,1717,'a',987671000,NOW() + INTERVAL '1 second'),
-                           (98767100013,1718,'b',987671000,NOW() + INTERVAL '1 second'),
-                           (98767100015,1717,'a',987671000,NOW() + INTERVAL '1 second'),
-                           (98767100025,1717,'a',987671000,NOW() + INTERVAL '1 second'),
-                           (98767100025,987671000,'self',987671000,NOW() + INTERVAL '1 second');"
+                 INSERT INTO message_reactions(message_id,user_uid,emoji,message_author_uid,created_at,chat_id,thread_id)
+                    VALUES (98767100013,1717,'a',987671000,NOW() + INTERVAL '1 second',9876710001,NULL),
+                           (98767100013,1718,'b',987671000,NOW() + INTERVAL '1 second',9876710001,NULL),
+                           (98767100015,1717,'a',987671000,NOW() + INTERVAL '1 second',9876710001,98767100011),
+                           (98767100025,1717,'a',987671000,NOW() + INTERVAL '1 second',9876710002,98767100021),
+                           (98767100025,987671000,'self',987671000,NOW() + INTERVAL '1 second',9876710002,98767100021);"
             )?;
             let uid = 987671000;
             crate::services::user::save_chat_settings(conn, uid, crate::dto::users::UpdateChatSettings {
