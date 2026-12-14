@@ -3,7 +3,7 @@ use std::sync::Arc;
 use diesel::{connection::SimpleConnection, prelude::*, r2d2::ConnectionManager};
 use uuid::Uuid;
 
-use super::{Advance, ReplayService};
+use super::{replay::ResumeCheck, Advance, ReplayService};
 use crate::{
     config::{AppConfig, ConfigFile},
     features::{
@@ -148,6 +148,9 @@ async fn replay_distinguishes_cursor_fences_and_retention_boundaries() {
     conn.test_transaction::<_, crate::errors::AppError, _>(|conn| {
         setup(conn)?;
         let cursor = expect_reset(service.advance_in_snapshot(conn, VIEWER, CHAT, None)?, ResetReason::NoBaseline);
+        let positions = ReplayService::resume_positions(conn, VIEWER, &[CHAT, CHAT + 1])?;
+        assert!(matches!(service.resume_check(positions.get(&CHAT), Some(&cursor)), ResumeCheck::Complete(Advance::Unchanged)));
+        assert!(matches!(service.resume_check(positions.get(&(CHAT + 1)), Some(&cursor)), ResumeCheck::Complete(Advance::Revoked)));
         let mut tampered = cursor.clone().into_bytes();
         let last = tampered.last_mut().unwrap();
         *last = if *last == b'A' { b'B' } else { b'A' };
@@ -166,6 +169,9 @@ async fn replay_distinguishes_cursor_fences_and_retention_boundaries() {
         assert!(matches!(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&tampered))?, Advance::Revoked));
         conn.batch_execute("INSERT INTO group_membership (chat_id, uid, joined_at) VALUES (9876750000, 4000306, now() + interval '1 second');")?;
         let rejoined = expect_reset(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&cursor))?, ResetReason::VisibilityChanged);
+        let positions = ReplayService::resume_positions(conn, VIEWER, &[CHAT, CHAT + 1])?;
+        assert!(matches!(service.resume_check(positions.get(&CHAT), Some(&cursor)),
+            ResumeCheck::Complete(Advance::Reset { reason: ResetReason::VisibilityChanged, cursor: new }) if new == rejoined));
         conn.batch_execute("INSERT INTO messages (id, message_type, client_generated_id, sender_uid, chat_id, created_at)
             SELECT 9876750000 + id, 'text', 'sync-replay-limit-' || id, 4000305, 9876750000, now() FROM generate_series(1, 1025) id;")?;
         flush(conn)?;
@@ -174,6 +180,9 @@ async fn replay_distinguishes_cursor_fences_and_retention_boundaries() {
         super::prune::prune_chat(conn, CHAT, chrono::Utc::now() - chrono::TimeDelta::days(3))?;
         assert!(matches!(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&at_first))?, Advance::Unchanged));
         expect_reset(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&rejoined))?, ResetReason::Expired);
+        let positions = ReplayService::resume_positions(conn, VIEWER, &[CHAT, CHAT + 1])?;
+        assert!(matches!(service.resume_check(positions.get(&CHAT), Some(&rejoined)),
+            ResumeCheck::Complete(Advance::Reset { reason: ResetReason::Expired, .. })));
         conn.batch_execute("UPDATE message_sync_head SET head = head + 1025 WHERE chat_id = 9876750000;")?;
         expect_reset(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&at_first))?, ResetReason::TooLarge);
         Ok(())

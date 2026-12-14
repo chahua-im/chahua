@@ -24,7 +24,7 @@ use crate::{
     services::{events::ServerWsMessage, sync_projection::check_projection},
 };
 
-use super::{Advance, ReplayService, SyncSubscription};
+use super::{replay::ResumeCheck, Advance, ReplayService, SyncSubscription};
 
 const CHUNK_LIMIT: usize = 128;
 
@@ -133,13 +133,40 @@ impl SyncDriver {
             manifest.named.entry(chat_id).or_insert((None, false));
         }
         self.subscription.attach(manifest.named.keys().copied());
-        if let Some(chat_id) = manifest.priority {
-            if let Some((cursor, named)) = manifest.named.remove(&chat_id) {
-                self.resume_chat(chat_id, cursor, named, &mut send).await?;
+        let priority = manifest
+            .priority
+            .and_then(|id| manifest.named.remove_entry(&id));
+        let mut pending = priority.into_iter().chain(manifest.named).peekable();
+        while pending.peek().is_some() {
+            let batch: Vec<_> = pending.by_ref().take(CHUNK_LIMIT).collect();
+            let positions = if batch.len() == 1 {
+                None
+            } else {
+                let ids: Vec<_> = batch.iter().map(|(id, _)| *id).collect();
+                Some(
+                    self.replay
+                        .snapshot(move |_, conn| {
+                            Ok(ReplayService::resume_positions(conn, uid, &ids)?)
+                        })
+                        .await?,
+                )
+            };
+            for (chat_id, (cursor, named)) in batch {
+                let check = positions.as_ref().map_or(ResumeCheck::Replay, |positions| {
+                    self.replay
+                        .resume_check(positions.get(&chat_id), cursor.as_deref())
+                });
+                let advance = match check {
+                    ResumeCheck::Complete(result) => result,
+                    // Revalidate membership, visibility and retention in the
+                    // same snapshot as the messages, after any earlier sends.
+                    ResumeCheck::Replay => {
+                        self.replay.advance(uid, chat_id, cursor.clone()).await?
+                    }
+                };
+                self.resume_chat(chat_id, cursor, named, advance, &mut send)
+                    .await?;
             }
-        }
-        for (chat_id, (cursor, named)) in manifest.named {
-            self.resume_chat(chat_id, cursor, named, &mut send).await?;
         }
         // The RPC worker may have received a notification before resume. The
         // dirty IDs were left alone and must run now, even without another wake.
@@ -152,12 +179,9 @@ impl SyncDriver {
         chat_id: i64,
         cursor: Option<String>,
         named: bool,
+        advance: Advance,
         send: &mut impl SyncSink,
     ) -> Result<(), SyncError> {
-        let advance = self
-            .replay
-            .advance(self.uid, chat_id, cursor.clone())
-            .await?;
         match advance {
             Advance::Unchanged => {
                 let frame = ServerWsMessage::MessageSyncReady(MessageSyncReady {

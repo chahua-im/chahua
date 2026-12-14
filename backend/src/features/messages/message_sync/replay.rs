@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
+use chrono::{DateTime, Utc};
 use diesel::{prelude::*, sql_types::Bool};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -17,7 +18,11 @@ use crate::{
             message_visibility::MessageVisibility,
         },
     },
-    schema::{message_sync_change as change, message_sync_head as head, message_sync_meta as meta},
+    models::{GroupKind, GroupRole, MembershipMessageVisibility},
+    schema::{
+        group_membership as gm, groups, message_sync_change as change, message_sync_head as head,
+        message_sync_meta as meta, user_extra,
+    },
     services::{sync_cursor::CursorKey, sync_projection::check_projection},
     state::DbPool,
 };
@@ -45,6 +50,29 @@ pub(crate) enum Advance {
     Reset { cursor: String, reason: ResetReason },
     Unchanged,
     Batch { to: String, changes: Vec<Change> },
+}
+
+pub(super) enum ResumeCheck {
+    Complete(Advance),
+    Replay,
+}
+
+fn fingerprint(
+    joined_at: DateTime<Utc>,
+    role: GroupRole,
+    policy: MembershipMessageVisibility,
+    show_membership_messages: bool,
+    kind: GroupKind,
+) -> [u8; 16] {
+    let bytes = serde_json::to_vec(&(
+        joined_at.timestamp_micros(),
+        role,
+        policy,
+        show_membership_messages,
+        kind,
+    ))
+    .expect("chat visibility fingerprint is serializable");
+    Sha256::digest(bytes)[..16].try_into().unwrap()
 }
 
 impl ReplayService {
@@ -93,6 +121,76 @@ impl ReplayService {
         })?
     }
 
+    /// Check only metadata here. Never hold a connection while sending frames
+    /// or buffer a batch of fully hydrated message histories.
+    pub(super) fn resume_positions(
+        conn: &mut PgConnection,
+        uid: i32,
+        ids: &[i64],
+    ) -> QueryResult<HashMap<i64, (Position, i64)>> {
+        let (epoch, show) = meta::table
+            .left_join(user_extra::table.on(user_extra::uid.eq(uid)))
+            .filter(meta::singleton.eq(true))
+            .select((meta::epoch, user_extra::show_membership_messages.nullable()))
+            .first::<(Uuid, Option<bool>)>(conn)?;
+        let heads: HashMap<_, _> = head::table
+            .filter(head::chat_id.eq_any(ids))
+            .select((head::chat_id, (head::head, head::retained_after)))
+            .load::<(i64, (i64, i64))>(conn)?
+            .into_iter()
+            .collect();
+        let members = gm::table
+            .inner_join(groups::table)
+            .filter(gm::uid.eq(uid))
+            .filter(gm::chat_id.eq_any(ids))
+            .select((
+                gm::chat_id,
+                gm::joined_at,
+                gm::role,
+                groups::membership_message_visibility,
+                groups::kind,
+            ))
+            .load::<(
+                i64,
+                DateTime<Utc>,
+                GroupRole,
+                MembershipMessageVisibility,
+                GroupKind,
+            )>(conn)?;
+        Ok(members
+            .into_iter()
+            .map(|(chat_id, joined, role, policy, kind)| {
+                let (h, retained) = heads.get(&chat_id).copied().unwrap_or_default();
+                let position = Position {
+                    e: epoch,
+                    u: uid,
+                    c: chat_id,
+                    h,
+                    f: fingerprint(joined, role, policy, show.unwrap_or(true), kind),
+                };
+                (chat_id, (position, retained))
+            })
+            .collect())
+    }
+
+    pub(super) fn resume_check(
+        &self,
+        current: Option<&(Position, i64)>,
+        cursor: Option<&str>,
+    ) -> ResumeCheck {
+        let Some((position, retained)) = current else {
+            return ResumeCheck::Complete(Advance::Revoked);
+        };
+        match check_position(&self.key, position, *retained, cursor) {
+            Err(reason) => ResumeCheck::Complete(Advance::Reset {
+                cursor: self.key.encode(position),
+                reason,
+            }),
+            Ok(from) if from == position.h => ResumeCheck::Complete(Advance::Unchanged),
+            Ok(_) => ResumeCheck::Replay,
+        }
+    }
+
     pub(super) fn advance_in_snapshot(
         &self,
         conn: &mut PgConnection,
@@ -121,21 +219,18 @@ impl ReplayService {
             ))
             .first(conn)?;
         let head = head.unwrap_or(0);
-        let fingerprint = serde_json::to_vec(&(
-            joined_at.timestamp_micros(),
-            &role,
-            viewer.policy.visibility,
-            visibility.show_membership_messages,
-            visibility.kind,
-        ))
-        .expect("chat visibility fingerprint is serializable");
-        let digest = Sha256::digest(fingerprint);
         let position = Position {
             e: epoch,
             u: uid,
             c: chat_id,
             h: head,
-            f: digest[..16].try_into().unwrap(),
+            f: fingerprint(
+                joined_at,
+                role,
+                viewer.policy.visibility,
+                visibility.show_membership_messages,
+                visibility.kind,
+            ),
         };
         let reset = |reason| Advance::Reset {
             cursor: self.key.encode(&position),

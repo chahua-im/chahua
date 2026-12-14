@@ -728,12 +728,28 @@ async fn message_sync_both_protocols_isolate_live_events_and_order_rpc_pages() {
         }),
     )
     .await;
+    // Cross the batch boundary with explicitly named inaccessible chats.
+    // The higher priority chat must still replay before any revocations.
+    let absent: Vec<_> = (1..=128)
+        .map(|id| json!({"chatId": id.to_string()}))
+        .collect();
+    send_call(
+        &mut receiver,
+        "absent",
+        "messageSync.resume",
+        json!({
+            "chats": absent, "last": false,
+        }),
+    )
+    .await;
+    assert_eq!(after_presence(&mut receiver).await["result"], json!({}));
     send_call(
         &mut receiver,
         "resume",
         "messageSync.resume",
         json!({
             "chats": [{"chatId": chat_id, "cursor": checkpoint}], "last": true,
+            "priorityChatId": chat_id,
         }),
     )
     .await;
@@ -747,6 +763,11 @@ async fn message_sync_both_protocols_isolate_live_events_and_order_rpc_pages() {
     let ready = after_presence(&mut receiver).await;
     assert_eq!(ready["method"], "events.messageSyncReady");
     assert_eq!(ready["params"]["cursor"], resumed["params"]["to"]);
+    for id in 1..=128 {
+        let revoked = after_presence(&mut receiver).await;
+        assert_eq!(revoked["method"], "events.messageSyncRevoked");
+        assert_eq!(revoked["params"]["chatId"], id.to_string());
+    }
     assert_eq!(after_presence(&mut receiver).await["result"], json!({}));
 
     edit("inside page snapshot");
