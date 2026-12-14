@@ -12,6 +12,16 @@
       </ion-item>
     }
     @if (!list().archived && !list().requestHistory) {
+      @if (list().tab === ListTab.Messages && joinRequests.count()) {
+        <app-chat-list-item
+          [button]="true"
+          (selected)="openJoinRequests()"
+          [entry]="{
+            title: ('chats.invites.requests' | transloco),
+            icon: requestsIcon,
+            unreadCount: joinRequests.count(),
+          }" />
+      }
       <app-chat-list-item
         [button]="true"
         (selected)="openList.emit({ tab: list().tab, archived: true, requestHistory: false })"

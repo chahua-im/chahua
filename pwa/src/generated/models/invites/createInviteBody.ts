@@ -9,9 +9,13 @@ import type { InviteType } from '../inviteType';
 import type { SnowflakeID } from '../snowflakeID';
 
 export interface CreateInviteBody {
+  /** Custom question for applicants when approval is required. Maximum 100 characters. */
+  approvalQuestion?: string;
   chatId: SnowflakeID;
   expiresAt?: string;
   inviteType: InviteType;
   requiredChatId?: SnowflakeID;
+  /** Generic invite holders who meet the requirement must apply for administrator approval. */
+  requiresApproval?: boolean;
   targetUid?: number;
 }

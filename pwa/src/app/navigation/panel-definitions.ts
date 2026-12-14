@@ -9,6 +9,7 @@ export enum PanelKind {
   Info = 'info',
   Search = 'search',
   Invites = 'invites',
+  JoinRequests = 'join-requests',
   Reactions = 'reactions',
   Stickers = 'stickers',
   StickerDiscovery = 'sticker-discovery',
@@ -42,6 +43,7 @@ export enum PanelContent {
   StickerPack,
   ChatDetails,
   ChatSearch,
+  JoinRequests,
 }
 
 type PanelProps = {
@@ -103,6 +105,7 @@ export const panelDefinitions: readonly PanelDefinition[] = [
     content: PanelContent.StartChat,
     props: { kind: StartChatKind.Friend },
   },
+  { path: 'chats/join-requests', kind: PanelKind.JoinRequests, content: PanelContent.JoinRequests },
   { path: 'chats/join', kind: PanelKind.Join, content: PanelContent.StartChat, props: { kind: StartChatKind.Join } },
   {
     path: 'chats/join/:code',
@@ -242,6 +245,7 @@ export const panelDefinitions: readonly PanelDefinition[] = [
 export const panelViews: Record<string, string> = {
   [DetailView.Info]: 'overview',
   [DetailView.Invites]: 'invites',
+  [DetailView.Review]: 'review',
   [DetailView.Privacy]: 'privacy',
   [DetailView.Management]: 'management',
   image: 'images',

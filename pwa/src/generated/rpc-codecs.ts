@@ -62,11 +62,15 @@ import type {
   GroupsUpdateNotificationSettingParams,
   GroupsUpdateParams,
   GroupsUpdateSpeakingModeParams,
-  InvitesCreateParams,
+  InvitesApplyParams,
+  InvitesDecideJoinRequestParams,
   InvitesDeleteParams,
   InvitesGetByCodeParams,
   InvitesGetParams,
+  InvitesListJoinRequestsParams,
   InvitesListParams,
+  InvitesMyJoinRequestParams,
+  InvitesPendingChatsParams,
   InvitesRedeemParams,
   InvitesSendParams,
   InvitesUpdateParams,
@@ -75,6 +79,7 @@ import type {
   ListChatsQuery,
   ListFriendRequestsQuery,
   ListGroupsQuery,
+  ListInviteJoinRequestsQuery,
   ListInvitesQuery,
   ListMembersQuery,
   ListMessagesQuery,
@@ -97,6 +102,7 @@ import type {
   MessagesSendForwardParams,
   MessagesSendInThreadParams,
   MessagesSendParams,
+  MyInviteJoinRequestQuery,
   PinsCreateForThreadParams,
   PinsCreateParams,
   PinsDeleteForThreadParams,
@@ -368,6 +374,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     messageId: 1,
   },
+  DecideInviteJoinRequestBody: {
+    decision: 'InviteJoinRequestDecision',
+  },
   EntriesResponse: {
     chats: ['ChatEntry'],
     removed: ['ListSyncRemoval'],
@@ -582,9 +591,19 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     speakingMode: 'SpeakingMode',
   },
+  InviteJoinRequestResponse: {
+    chatId: 1,
+    id: 1,
+    inviteId: 1,
+    status: 'InviteJoinRequestStatus',
+  },
+  InviteJoinRequestsChangedPayload: {
+    chatId: 1,
+  },
   InvitePreviewResponse: {
     chat: 'GroupInfoResponse',
     invite: 'InviteResponse',
+    requestStatus: 'InviteJoinRequestStatus',
   },
   InviteResponse: {
     chatId: 1,
@@ -592,10 +611,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     inviteType: 'InviteType',
     requiredChatId: 1,
   },
-  InvitesCreateParams: {
-    chatId: 1,
-    inviteType: 'InviteType',
-    requiredChatId: 1,
+  InvitesDecideJoinRequestParams: {
+    decision: 'InviteJoinRequestDecision',
+    requestId: 1,
   },
   InvitesDeleteParams: {
     inviteId: 1,
@@ -603,8 +621,14 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   InvitesGetParams: {
     inviteId: 1,
   },
+  InvitesListJoinRequestsParams: {
+    chatId: 1,
+  },
   InvitesListParams: {
     groupId: 1,
+  },
+  InvitesMyJoinRequestParams: {
+    chatId: 1,
   },
   InvitesSendParams: {
     destinationChatId: 1,
@@ -665,6 +689,12 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   ListGroupsResponse: {
     groups: ['GroupSelectorItem'],
     nextCursor: 1,
+  },
+  ListInviteJoinRequestsQuery: {
+    chatId: 1,
+  },
+  ListInviteJoinRequestsResponse: {
+    requests: ['InviteJoinRequestResponse'],
   },
   ListInvitesQuery: {
     groupId: 1,
@@ -928,6 +958,12 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     replyToId: 1,
     stickerId: 1,
   },
+  MyInviteJoinRequestQuery: {
+    chatId: 1,
+  },
+  MyInviteJoinRequestResponse: {
+    request: 'InviteJoinRequestResponse',
+  },
   NotificationException: {
     chatId: 1,
     kind: 'GroupKind',
@@ -950,6 +986,12 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   OnlineClientConnectionResponse: {
     status: 'OnlineClientStatus',
+  },
+  PendingInviteChat: {
+    chatId: 1,
+  },
+  PendingInviteChatsResponse: {
+    chats: ['PendingInviteChat'],
   },
   PinResponse: {
     chatId: 1,
@@ -1816,7 +1858,7 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
     result: 'ListInvitesResponse',
   },
   'invites.create': {
-    params: 'InvitesCreateParams',
+    params: 'CreateInviteBody',
     result: 'InviteResponse',
   },
   'invites.send': {
@@ -1841,6 +1883,26 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   'invites.redeem': {
     params: 'InvitesRedeemParams',
     result: 'RedeemInviteResponse',
+  },
+  'invites.apply': {
+    params: 'InvitesApplyParams',
+    result: 'InviteJoinRequestResponse',
+  },
+  'invites.myJoinRequest': {
+    params: 'InvitesMyJoinRequestParams',
+    result: 'MyInviteJoinRequestResponse',
+  },
+  'invites.listJoinRequests': {
+    params: 'InvitesListJoinRequestsParams',
+    result: 'ListInviteJoinRequestsResponse',
+  },
+  'invites.pendingChats': {
+    params: 'InvitesPendingChatsParams',
+    result: 'PendingInviteChatsResponse',
+  },
+  'invites.decideJoinRequest': {
+    params: 'InvitesDecideJoinRequestParams',
+    result: 'InviteJoinRequestResponse',
   },
   'friends.list': {
     params: 'FriendsListParams',
@@ -2161,6 +2223,11 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'invites.update': 'mutation',
   'invites.delete': 'mutation',
   'invites.redeem': 'mutation',
+  'invites.apply': 'mutation',
+  'invites.myJoinRequest': 'read',
+  'invites.listJoinRequests': 'read',
+  'invites.pendingChats': 'read',
+  'invites.decideJoinRequest': 'mutation',
   'friends.list': 'read',
   'friends.getRelationship': 'read',
   'friends.remove': 'mutation',
@@ -2222,6 +2289,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'sessions.listClients': 'read',
 };
 export const rpcEvents: Record<string, JsonCodec> = {
+  'events.inviteJoinRequestsChanged': 'InviteJoinRequestsChangedPayload',
   'events.chatMembershipChanged': 'ChatMembershipChangedPayload',
   'events.membershipMessagePolicyChanged': 'MembershipMessagePolicyChanged',
   'events.message': 'MessageResponse',
@@ -2267,6 +2335,7 @@ export const rpcEvents: Record<string, JsonCodec> = {
   'session.unavailable': 'SessionUnavailableNotification',
 };
 export interface RpcEventMap {
+  'events.inviteJoinRequestsChanged': Shared.InviteJoinRequestsChangedPayload;
   'events.chatMembershipChanged': Shared.ChatMembershipChangedPayload;
   'events.membershipMessagePolicyChanged': Shared.MembershipMessagePolicyChanged;
   'events.message': Shared.MessageResponse;

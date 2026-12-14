@@ -7,6 +7,7 @@
  */
 
 export enum ServerWsMessageType {
+  inviteJoinRequestsChanged = 'inviteJoinRequestsChanged',
   chatMembershipChanged = 'chatMembershipChanged',
   membershipMessagePolicyChanged = 'membershipMessagePolicyChanged',
   message = 'message',

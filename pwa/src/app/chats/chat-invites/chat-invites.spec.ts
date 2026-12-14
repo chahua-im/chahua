@@ -43,6 +43,7 @@ describe('Invite management', () => {
     inviteType: InviteType.generic,
     createdAt: '2026-01-01T00:00:00Z',
     creatorUid: 1,
+    requiresApproval: false,
   };
   const wire = { ...invite, id: '3', chatId: '4' };
   let peer: RpcTestPeer;
@@ -124,7 +125,7 @@ describe('Invite management', () => {
     expect(fixture.nativeElement.querySelector('ion-segment')).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('历史邀请');
     expect(fixture.nativeElement.textContent).not.toContain('刷新');
-    expect(fixture.nativeElement.textContent).toContain('邀请 任意获得链接的人');
+    expect(fixture.nativeElement.textContent).toContain('任何持有链接的用户');
     expect(fixture.nativeElement.querySelectorAll('.invite-actions ion-button')).toHaveLength(3);
     peer.expectNone('invites.list');
     const pending = component['load'](true);
@@ -157,11 +158,39 @@ describe('Invite management', () => {
     expect(component['list']().rows[0].id).toBe(invite.id);
     peer.expectNone('invites.send');
   });
+  it('creates an approval link with a question and a group membership requirement', async () => {
+    const fixture = await page();
+    const component = fixture.componentInstance;
+    const response = directInvite(component, InviteType.membership);
+    component['requiresApproval'].set(true);
+    component['verification'].set(component['Verification'].Question);
+    expect(component['canCreate']()).toBe(false);
+    const question = '你是从哪里找到这个群的？';
+    component['fields'].approvalQuestion().value.set(' ' + question + ' ');
+    const created = component['create']();
+    peer
+      .expect(
+        'invites.create',
+        (params) =>
+          params['inviteType'] === InviteType.generic &&
+          params['requiresApproval'] === true &&
+          params['approvalQuestion'] === question &&
+          params['requiredChatId'] === '12',
+      )
+      .flush({ ...response, requiresApproval: true, approvalQuestion: question });
+    await created;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('条件群');
+    expect(fixture.nativeElement.textContent).toContain('需要管理员审核');
+    expect(fixture.nativeElement.textContent).toContain(question);
+  });
+
   function directInvite(component: ChatInvites, type: InviteType) {
     component['startCreate']();
-    component['change'](type);
-    if (type === InviteType.targeted) component['target'].set({ uid: 9, username: '小张', gender: 0 });
-    else
+    if (type === InviteType.targeted) {
+      void component['change'](type);
+      component['target'].set({ uid: 9, username: '小张', gender: 0 });
+    } else {
       component['requiredGroup'].set({
         chatId: encodeId('12'),
         name: '条件群',
@@ -169,10 +198,12 @@ describe('Invite management', () => {
         avatar: {},
         time: 0,
       });
+      component['changeRequirement'](component['Requirement'].Chat);
+    }
     return {
       ...wire,
       id: '30',
-      inviteType: type,
+      inviteType: type === InviteType.targeted ? type : InviteType.generic,
       targetUid: type === InviteType.targeted ? 9 : undefined,
       requiredChatId: type === InviteType.membership ? '12' : undefined,
     };
@@ -444,12 +475,12 @@ describe('Invite management', () => {
     component['startCreate']();
     component['changeExpiry']('custom');
     for (const expiry of ['', 'invalid', '2000-01-01T12:00']) {
-      component['values'].set({ expiry });
+      component['values'].set({ expiry, approvalQuestion: '' });
       await component['create']();
     }
     peer.expectNone('invites.create');
     const expiry = '2099-01-01T12:00';
-    component['values'].set({ expiry });
+    component['values'].set({ expiry, approvalQuestion: '' });
     const failed = component['create']();
     peer.expect('invites.create').error(RpcErrorCode.Unavailable);
     await failed;
@@ -502,7 +533,7 @@ describe('Invite management', () => {
   it('keeps the membership condition separate from the selected sending destination', async () => {
     const component = (await page()).componentInstance;
     component['startCreate']();
-    component['change'](InviteType.membership);
+    component['changeRequirement'](component['Requirement'].Chat);
     const condition = { chatId: encodeId('12'), name: '条件群', kind: GroupKind.group, avatar: {}, time: 0 };
     component['picker'].set(component['Picker'].GroupCondition);
     await component['chooseChat'](condition, () => true);
@@ -646,7 +677,7 @@ describe('Invite management', () => {
     picker.closed.emit();
     expect(component['target']()?.uid).toBe(9);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('ion-note[slot="end"]').textContent.trim()).toBe('小张');
+    expect(fixture.nativeElement.textContent).toContain('小张');
     const created = component['create']();
     const request = peer.expect('invites.create');
     expect(request.params).toEqual({ chatId: '4', inviteType: 'targeted', targetUid: 9 });
@@ -672,7 +703,7 @@ describe('Invite management', () => {
     expect(component['creating']()).toBe(false);
     expect(component['expiry']()).toBe(component['Expiry'].Week);
     expect(component['type']()).toBe(InviteType.generic);
-    expect(component['values']()).toEqual({ expiry: '' });
+    expect(component['values']()).toEqual({ expiry: '', approvalQuestion: '' });
     peer.expectNone('invites.create');
   });
 
@@ -686,7 +717,8 @@ describe('Invite management', () => {
       fixture.detectChanges();
       const modal = fixture.debugElement.query(By.directive(ModalStub)).componentInstance as ModalStub;
       modal.didPresent.emit();
-      await component['change'](type);
+      if (type === InviteType.targeted) await component['change'](type);
+      else component['changeRequirement'](component['Requirement'].Chat);
       fixture.detectChanges();
       if (type === InviteType.membership) peer.expect('groups.list').flush({ groups: [] });
       const picker = fixture.debugElement.query(By.directive(ChatPicker)).componentInstance as ChatPicker;
@@ -700,11 +732,11 @@ describe('Invite management', () => {
         );
       picker.closed.emit();
       fixture.detectChanges();
-      expect(component['type']()).toBe(type);
-      expect(fixture.nativeElement.querySelector('ion-note[slot="end"]').textContent).toContain(
-        type === InviteType.targeted ? '用户A' : '群聊A',
+      expect(component['type']()).toBe(type === InviteType.targeted ? InviteType.targeted : InviteType.generic);
+      expect(fixture.nativeElement.textContent).toContain(type === InviteType.targeted ? '用户A' : '群聊A');
+      component['picker'].set(
+        type === InviteType.targeted ? component['Picker'].User : component['Picker'].GroupCondition,
       );
-      await component['change'](type);
       fixture.detectChanges();
       if (type === InviteType.membership) peer.expect('groups.list').flush({ groups: [] });
       const reopened = fixture.debugElement.query(By.directive(ChatPicker)).componentInstance as ChatPicker;
@@ -713,10 +745,10 @@ describe('Invite management', () => {
       fixture.detectChanges();
       expect(modal.isOpen()).toBe(true);
       expect(component['expiry']()).toBe(component['Expiry'].Never);
-      expect(component['type']()).toBe(InviteType.generic);
-      expect(component['target']()).toBeUndefined();
-      expect(component['requiredGroup']()).toBeUndefined();
-      expect(fixture.nativeElement.querySelector('ion-note[slot="end"]').textContent.trim()).toBe('任何获得链接的人');
+      expect(component['type']()).toBe(type === InviteType.targeted ? InviteType.targeted : InviteType.generic);
+      expect(component['target']()?.username ?? component['requiredGroup']()?.name).toBe(
+        type === InviteType.targeted ? '用户A' : '群聊A',
+      );
       expect(component['canCreate']()).toBe(true);
       peer.expectNone('invites.create');
     },

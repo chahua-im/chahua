@@ -28,6 +28,7 @@ import { PanelNavigation } from '../../navigation/panel-navigation';
 import { DiscardChanges } from '../../navigation/discard-changes';
 import { Presence } from '../../presence/presence';
 import { SessionStore } from '../../session/session-store';
+import { JoinRequestInbox } from '../join-requests/join-request-inbox';
 import { ChatListStore } from '../chat-list-store';
 import { ChatStore } from '../chat-store';
 import { ChatDetails, DetailView } from './chat-details';
@@ -285,7 +286,7 @@ describe('ChatDetails', () => {
   it('shows group management, invitations and leaving as direct actions', async () => {
     const fixture = await open({ ...wireChat, myRole: GroupRole.admin });
     const buttons = [...fixture.nativeElement.querySelectorAll('.quick-actions ion-button')];
-    expect(buttons.map((button: Element) => button.textContent?.trim())).toEqual(['群管理', '邀请', '退群']);
+    expect(buttons.map((button: Element) => button.textContent?.trim())).toEqual(['群管理', '入群管理', '退群']);
     expect(fixture.nativeElement.querySelector('ion-popover')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('群管理');
     expect(fixture.nativeElement.querySelector('.field-edit, ion-select')).toBeNull();
@@ -320,7 +321,7 @@ describe('ChatDetails', () => {
     const component = fixture.componentInstance;
     const createModal = vi.spyOn(TestBed.inject(ModalController), 'create');
     const invite = [...fixture.nativeElement.querySelectorAll('.quick-actions ion-button')].find(
-      (button: Element) => button.textContent?.trim() === '邀请',
+      (button: Element) => button.textContent?.trim() === '入群管理',
     ) as HTMLElement;
     invite.click();
     await fixture.whenStable();
@@ -874,12 +875,14 @@ describe('ChatDetails', () => {
     const fixture = await open();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     alert.onDidDismiss.mockResolvedValue({ role: 'confirm' });
+    const removeChat = vi.spyOn(TestBed.inject(JoinRequestInbox), 'removeChat');
     const leaving = fixture.componentInstance['leave']();
     await vi.waitFor(() => expect(fixture.componentInstance['busy']()).toBe(true));
     const request = peer.expect('groups.removeMember', { chatId: wireChat.id, uid: testUser.uid });
     fixture.destroy();
     request.flush(null);
     await leaving;
+    expect(removeChat).toHaveBeenCalledWith(testChat.id);
     expect(TestBed.inject(ChatListStore).refreshChats).toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });

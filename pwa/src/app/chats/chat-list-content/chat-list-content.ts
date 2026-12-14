@@ -72,6 +72,7 @@ import { ChatMute } from '../chat-mute/chat-mute';
 import { ChatStore } from '../chat-store';
 import { chatListTraceEnabled, traceChatList } from '../chat-list-trace';
 import { containsConversation, conversationView, mainCategories, threadCategories } from '../conversation-views';
+import { JoinRequestInbox } from '../join-requests/join-request-inbox';
 import { ListTab, type ListSelection } from '../list-tabs';
 
 enum ListRowKind {
@@ -111,6 +112,10 @@ export class ChatListContent {
   protected readonly lists = inject(ChatListStore);
   private readonly connection = inject(Connection);
   protected readonly unreadUnsupported = computed(() => this.connection.connected() && !this.connection.unreadSync());
+  protected readonly joinRequests = inject(JoinRequestInbox);
+  protected openJoinRequests() {
+    void this.router.navigateByUrl('/chats/join-requests');
+  }
   protected readonly navigation = inject(ConversationNavigation);
   private readonly router = inject(Router);
   private readonly preferences = inject(Preferences);
@@ -519,6 +524,10 @@ export class ChatListContent {
   }
 
   protected refresh() {
+    const { tab, archived, requestHistory } = this.list();
+    if (tab === ListTab.Messages && !archived && !requestHistory && this.joinRequests.error()) {
+      this.joinRequests.refresh();
+    }
     for (const query of this.countQueries()) query.refresh();
     if (this.showThreads()) {
       this.metadata.invalidate();

@@ -1,5 +1,16 @@
-import { Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import { disabled, form, FormField } from '@angular/forms/signals';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
+import { disabled, form, FormField, maxLength, pattern, required } from '@angular/forms/signals';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
@@ -17,9 +28,11 @@ import {
   IonNote,
   IonPopover,
   IonToast,
+  IonToggle,
   IonSelect,
   IonSelectOption,
   IonSpinner,
+  IonTextarea,
   IonTitle,
   IonToolbar,
 } from '@ionic/angular';
@@ -40,7 +53,18 @@ import { inviteStatus, InviteStatus } from '../invite';
 import { ChatStore } from '../chat-store';
 import { SpeakingAction, speakingErrorMode } from '../speaking';
 import { ChatPicker, ChatPickerScope, type ChatPickerTarget, type ChooseChat } from '../chat-picker/chat-picker';
+import { ChatAvatar } from '../chat-avatar/chat-avatar';
 import { DiscardChanges } from '../../navigation/discard-changes';
+
+enum InviteRequirement {
+  None = 'none',
+  Chat = 'chat',
+}
+
+enum ApprovalVerification {
+  Message = 'message',
+  Question = 'question',
+}
 
 enum InvitePicker {
   User,
@@ -82,10 +106,13 @@ const emptyList = (): InviteList => ({ rows: [], loading: false, loaded: false, 
     FormField,
     IonPopover,
     ChatPicker,
+    ChatAvatar,
+    IonToggle,
     IonIcon,
     IonList,
     IonNote,
     IonToast,
+    IonToggle,
     IonItem,
     IonLabel,
     IonButton,
@@ -93,6 +120,7 @@ const emptyList = (): InviteList => ({ rows: [], loading: false, loaded: false, 
     IonSpinner,
     IonSelect,
     IonSelectOption,
+    IonTextarea,
     IonModal,
     IonHeader,
     IonToolbar,
@@ -103,6 +131,7 @@ const emptyList = (): InviteList => ({ rows: [], loading: false, loaded: false, 
 })
 export class ChatInvites {
   readonly chatId = input.required<SnowflakeID>();
+  readonly active = input(true);
   private readonly api = inject(RpcApi);
   private readonly store = inject(ChatStore);
   private readonly destroy = inject(DestroyRef);
@@ -134,20 +163,37 @@ export class ChatInvites {
   protected readonly selected = signal<InviteResponse | undefined>(undefined);
   protected readonly target = signal<MemberSummary | undefined>(undefined);
   protected readonly type = signal(InviteType.generic);
+  protected readonly Requirement = InviteRequirement;
+  protected readonly requirement = signal(InviteRequirement.None);
+  protected readonly requiresApproval = signal(false);
+  protected readonly Verification = ApprovalVerification;
+  protected readonly verification = signal(ApprovalVerification.Message);
+  private readonly questionField = viewChild('questionField', { read: ElementRef<HTMLElement> });
+  protected readonly multilineQuestion = signal(false);
+  protected readonly asksQuestion = computed(
+    () =>
+      this.type() === InviteType.generic &&
+      this.requiresApproval() &&
+      this.verification() === ApprovalVerification.Question,
+  );
+  protected readonly useGroupRequirement = computed(
+    () => this.type() === InviteType.generic && this.requirement() === InviteRequirement.Chat,
+  );
+  protected readonly canSendDirect = computed(() => this.type() === InviteType.targeted || this.useGroupRequirement());
   protected readonly expiry = signal(Expiry.Week);
-  protected readonly values = signal({ expiry: '' });
+  protected readonly values = signal({ expiry: '', approvalQuestion: '' });
   protected readonly fields = form(this.values, (path) => {
     disabled(path.expiry, () => this.busy());
+    disabled(path.approvalQuestion, () => this.busy());
+    required(path.approvalQuestion);
+    pattern(path.approvalQuestion, /\S/);
+    maxLength(path.approvalQuestion, 100);
   });
   protected readonly inputInvalid = signal(false);
   protected readonly requiredGroup = signal<ChatPickerTarget | undefined>(undefined);
   protected readonly directSendRestricted = computed(() => {
     const target = this.requiredGroup();
-    return (
-      this.type() === InviteType.membership &&
-      !!target &&
-      this.store.groupChatWriteRestricted(target.chatId, target.kind)
-    );
+    return this.useGroupRequirement() && !!target && this.store.groupChatWriteRestricted(target.chatId, target.kind);
   });
   protected readonly destination = signal<ChatPickerTarget | undefined>(undefined);
   protected readonly pending = signal<{ action: InviteAction; id?: SnowflakeID } | undefined>(undefined);
@@ -161,8 +207,8 @@ export class ChatInvites {
       this.type() !== InviteType.generic ||
       this.expiry() !== Expiry.Week ||
       !!this.values().expiry ||
-      !!this.target() ||
-      !!this.requiredGroup();
+      this.requirement() !== InviteRequirement.None ||
+      this.requiresApproval();
     return !changed || this.discardChanges.confirm();
   };
   private readonly sendDialogOpen = signal(false);
@@ -184,12 +230,23 @@ export class ChatInvites {
     () =>
       !this.busy() &&
       !this.expiryInvalid() &&
+      (!this.asksQuestion() || this.fields.approvalQuestion().valid()) &&
       (this.type() !== InviteType.targeted || !!this.target()) &&
-      (this.type() !== InviteType.membership || !!this.requiredGroup()),
+      (!this.useGroupRequirement() || !!this.requiredGroup()),
   );
   private context = 0;
   private sendAttempt?: { inviteId: SnowflakeID; destinationId: SnowflakeID; clientGeneratedId: string };
   constructor() {
+    effect((onCleanup) => {
+      const field = this.questionField()?.nativeElement;
+      if (!field) return;
+      const observer = new ResizeObserver(([entry]) => {
+        const singleLineHeight = parseFloat(getComputedStyle(field).minHeight);
+        this.multilineQuestion.set(entry.contentRect.height > singleLineHeight + 1);
+      });
+      observer.observe(field);
+      onCleanup(() => observer.disconnect());
+    });
     effect(() => {
       this.chatId();
       untracked(() => {
@@ -200,8 +257,14 @@ export class ChatInvites {
         this.editorReady.set(false);
         this.pending.set(undefined);
         this.sendDialogOpen.set(false);
-        void this.load();
       });
+    });
+    effect(() => {
+      this.chatId();
+      if (this.active())
+        untracked(() => {
+          if (!this.list().loaded) void this.load();
+        });
     });
     // Expiration can change while this panel is left open.
     const timer = setInterval(() => {
@@ -259,18 +322,15 @@ export class ChatInvites {
   protected async change(value: InviteType, menu?: IonPopover) {
     if (menu) await menu.dismiss();
     this.type.set(value);
-    this.target.set(undefined);
-    this.requiredGroup.set(undefined);
     if (value === InviteType.targeted) this.picker.set(InvitePicker.User);
-    else if (value === InviteType.membership) this.picker.set(InvitePicker.GroupCondition);
   }
   protected closePicker() {
-    if (
-      (this.picker() === InvitePicker.User && !this.target()) ||
-      (this.picker() === InvitePicker.GroupCondition && !this.requiredGroup())
-    )
-      this.type.set(InviteType.generic);
+    if (this.picker() === InvitePicker.User && !this.target()) this.type.set(InviteType.generic);
     this.picker.set(undefined);
+  }
+  protected changeRequirement(value: InviteRequirement) {
+    this.requirement.set(value);
+    if (value === InviteRequirement.Chat && !this.requiredGroup()) this.picker.set(InvitePicker.GroupCondition);
   }
   protected changeExpiry(value: unknown) {
     if (Object.values(Expiry).includes(value as Expiry)) {
@@ -281,15 +341,18 @@ export class ChatInvites {
     this.creating.set(false);
     this.type.set(InviteType.generic);
     this.expiry.set(Expiry.Week);
-    this.values.set({ expiry: '' });
+    this.values.set({ expiry: '', approvalQuestion: '' });
     this.target.set(undefined);
     this.requiredGroup.set(undefined);
+    this.requirement.set(InviteRequirement.None);
+    this.requiresApproval.set(false);
+    this.verification.set(ApprovalVerification.Message);
     this.inputInvalid.set(false);
     this.operationError.set(undefined);
   }
   protected async create(andSend = false) {
     this.now.set(Date.now());
-    if (!this.canCreate() || (andSend && this.directSendRestricted())) return;
+    if (!this.canCreate() || (andSend && (!this.canSendDirect() || this.directSendRestricted()))) return;
     const context = this.context;
     this.pending.set({ action: andSend ? InviteAction.CreateAndSend : InviteAction.Create });
     this.operationError.set(undefined);
@@ -315,14 +378,16 @@ export class ChatInvites {
           inviteType: this.type(),
           expiresAt,
           targetUid: this.type() === InviteType.targeted ? this.target()?.uid : undefined,
-          requiredChatId: this.type() === InviteType.membership ? this.requiredGroup()?.chatId : undefined,
+          requiredChatId: this.useGroupRequirement() ? this.requiredGroup()?.chatId : undefined,
+          requiresApproval: this.type() === InviteType.generic && this.requiresApproval() ? true : undefined,
+          approvalQuestion: this.asksQuestion() ? this.values().approvalQuestion.trim() : undefined,
         }),
       );
       if (!this.current(context)) return;
       const invite = {
         ...result,
         targetName: this.type() === InviteType.targeted ? this.target()?.username : undefined,
-        requiredChatName: this.type() === InviteType.membership ? this.requiredGroup()?.name : undefined,
+        requiredChatName: this.useGroupRequirement() ? this.requiredGroup()?.name : undefined,
       };
       this.updateList({ rows: this.merge(this.list().rows, [invite]) });
       if (destination) await this.share(invite, destination, available);
@@ -377,16 +442,16 @@ export class ChatInvites {
     if (this.busy() || inviteStatus(invite) !== InviteStatus.Active || this.inviteSendRestricted(invite)) return;
     this.selected.set(invite);
     this.operationError.set(undefined);
-    if (invite.inviteType === InviteType.generic) {
+    if (invite.inviteType === InviteType.generic && invite.requiredChatId == null) {
       this.picker.set(InvitePicker.Destination);
       return;
     }
     this.destination.set(
-      invite.inviteType === InviteType.membership
+      invite.requiredChatId != null
         ? {
-            chatId: invite.requiredChatId!,
+            chatId: invite.requiredChatId,
             kind: GroupKind.group,
-            name: invite.requiredChatName || decodeId(invite.requiredChatId!),
+            name: invite.requiredChatName || decodeId(invite.requiredChatId),
             avatar: {},
             time: 0,
           }
@@ -395,11 +460,7 @@ export class ChatInvites {
     await this.confirmShare();
   }
   protected inviteSendRestricted(invite: InviteResponse) {
-    return (
-      invite.inviteType === InviteType.membership &&
-      invite.requiredChatId != null &&
-      this.store.groupChatWriteRestricted(invite.requiredChatId, GroupKind.group)
-    );
+    return invite.requiredChatId != null && this.store.groupChatWriteRestricted(invite.requiredChatId, GroupKind.group);
   }
   private async confirmShare(available: () => boolean = () => true) {
     const invite = this.selected();

@@ -18,6 +18,7 @@ import type { FriendRequestReceivedPayload } from './friendRequestReceivedPayloa
 import type { FriendRequestResolvedPayload } from './friendRequestResolvedPayload';
 import type { FriendshipRemovedPayload } from './friendshipRemovedPayload';
 import type { GroupSpeakingModeResponse } from './groups/groupSpeakingModeResponse';
+import type { InviteJoinRequestsChangedPayload } from './inviteJoinRequestsChangedPayload';
 import type { MemberSpeakingModeResponse } from './members/memberSpeakingModeResponse';
 import type { MembershipMessagePolicyChanged } from './membershipMessagePolicyChanged';
 import type { MessageResponse } from './messageResponse';
@@ -42,6 +43,10 @@ import type { UnreadSyncHello } from './unreadSyncHello';
 import type { NotificationExceptionsCleared } from './users/notificationExceptionsCleared';
 
 export type ServerWsMessage =
+  | {
+      payload: InviteJoinRequestsChangedPayload;
+      type: 'inviteJoinRequestsChanged';
+    }
   | {
       payload: ChatMembershipChangedPayload;
       type: 'chatMembershipChanged';

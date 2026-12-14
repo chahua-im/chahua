@@ -725,6 +725,22 @@ describe('ChatListContent', () => {
     }
   });
 
+  it('retries a failed join request overview only when refreshing the main messages list', () => {
+    const inbox = fixture.componentInstance['joinRequests'];
+    const error = vi.spyOn(inbox, 'error').mockReturnValue(false);
+    const retry = vi.spyOn(inbox, 'refresh');
+    const pull = () => fixture.debugElement.query(By.css('ion-refresher')).triggerEventHandler('ionRefresh');
+    pull();
+    expect(retry).not.toHaveBeenCalled();
+    error.mockReturnValue(true);
+    pull();
+    expect(retry).toHaveBeenCalledTimes(1);
+    fixture.componentRef.setInput('selection', { tab: ListTab.Messages, archived: true, requestHistory: false });
+    fixture.detectChanges();
+    pull();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
   it('shows only the native refresher and never re-shows the skeleton over existing rows', async () => {
     chats.items.set([{ ...testChat, kind: GroupKind.dm }]);
     chats.refresh.mockImplementationOnce(() => chats.loading.set(true));

@@ -247,7 +247,7 @@ describe('Chat feature requests', () => {
     const fixture = TestBed.createComponent(StartChat);
     fixture.componentRef.setInput('kind', StartChatKind.Join);
     fixture.detectChanges();
-    fixture.componentInstance['values'].set({ name: '', code: 'abcdefghij' });
+    fixture.componentInstance['values'].update((values) => ({ ...values, code: 'abcdefghij' }));
     fixture.detectChanges();
     (await peer.expectAsync('invites.getByCode', { inviteCode: 'abcdefghij' })).flush({
       chat: { ...wireChat },

@@ -11,13 +11,21 @@ import type { HttpContext, HttpEvent, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
 import type {
+  ApplyInviteBody,
   CreateInviteBody,
+  DecideInviteJoinRequestBody,
   GetInviteByCodeParams,
   GetInvitesParams,
+  InviteJoinRequestResponse,
   InvitePreviewResponse,
   InviteResponse,
+  ListInviteJoinRequestsResponse,
   ListInvitesResponse,
+  ListJoinRequestsParams,
+  MyInviteJoinRequestResponse,
+  MyJoinRequestParams,
   PatchInviteBody,
+  PendingInviteChatsResponse,
   RedeemInviteBody,
   RedeemInviteResponse,
   SendInviteMessageBody,
@@ -331,6 +339,189 @@ export class InvitesService {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
     });
+  }
+  listJoinRequests<TData = ListInviteJoinRequestsResponse>(
+    params: ListJoinRequestsParams,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  listJoinRequests<TData = ListInviteJoinRequestsResponse>(
+    params: ListJoinRequestsParams,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  listJoinRequests<TData = ListInviteJoinRequestsResponse>(
+    params: ListJoinRequestsParams,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  listJoinRequests<TData = ListInviteJoinRequestsResponse>(
+    params: ListJoinRequestsParams,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    const filteredParams = filterParams({ ...params, ...options?.params }, new Set<string>([]));
+    if (options?.observe === 'events') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/join-requests`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+        params: filteredParams,
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/join-requests`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+        params: filteredParams,
+      });
+    }
+    return this.http.get<TData>(`${this.baseUrl}/invites/join-requests`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+      params: filteredParams,
+    });
+  }
+  apply<TData = InviteJoinRequestResponse>(
+    applyInviteBody: ApplyInviteBody,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  apply<TData = InviteJoinRequestResponse>(
+    applyInviteBody: ApplyInviteBody,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  apply<TData = InviteJoinRequestResponse>(
+    applyInviteBody: ApplyInviteBody,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  apply<TData = InviteJoinRequestResponse>(
+    applyInviteBody: ApplyInviteBody,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.post<TData>(`${this.baseUrl}/invites/join-requests`, applyInviteBody, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.post<TData>(`${this.baseUrl}/invites/join-requests`, applyInviteBody, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+      });
+    }
+    return this.http.post<TData>(`${this.baseUrl}/invites/join-requests`, applyInviteBody, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+    });
+  }
+  pendingInviteChats<TData = PendingInviteChatsResponse>(options?: HttpClientBodyOptions): Observable<TData>;
+  pendingInviteChats<TData = PendingInviteChatsResponse>(
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  pendingInviteChats<TData = PendingInviteChatsResponse>(
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  pendingInviteChats<TData = PendingInviteChatsResponse>(
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/join-requests/chats`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/join-requests/chats`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+      });
+    }
+    return this.http.get<TData>(`${this.baseUrl}/invites/join-requests/chats`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+    });
+  }
+  myJoinRequest<TData = MyInviteJoinRequestResponse>(
+    params: MyJoinRequestParams,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  myJoinRequest<TData = MyInviteJoinRequestResponse>(
+    params: MyJoinRequestParams,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  myJoinRequest<TData = MyInviteJoinRequestResponse>(
+    params: MyJoinRequestParams,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  myJoinRequest<TData = MyInviteJoinRequestResponse>(
+    params: MyJoinRequestParams,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    const filteredParams = filterParams({ ...params, ...options?.params }, new Set<string>([]));
+    if (options?.observe === 'events') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/join-requests/mine`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+        params: filteredParams,
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/join-requests/mine`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+        params: filteredParams,
+      });
+    }
+    return this.http.get<TData>(`${this.baseUrl}/invites/join-requests/mine`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+      params: filteredParams,
+    });
+  }
+  decideJoinRequest<TData = InviteJoinRequestResponse>(
+    requestId: SnowflakeID,
+    decideInviteJoinRequestBody: DecideInviteJoinRequestBody,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  decideJoinRequest<TData = InviteJoinRequestResponse>(
+    requestId: SnowflakeID,
+    decideInviteJoinRequestBody: DecideInviteJoinRequestBody,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  decideJoinRequest<TData = InviteJoinRequestResponse>(
+    requestId: SnowflakeID,
+    decideInviteJoinRequestBody: DecideInviteJoinRequestBody,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  decideJoinRequest<TData = InviteJoinRequestResponse>(
+    requestId: SnowflakeID,
+    decideInviteJoinRequestBody: DecideInviteJoinRequestBody,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.post<TData>(
+        `${this.baseUrl}/invites/join-requests/${decodeId(requestId)}/decision`,
+        decideInviteJoinRequestBody,
+        {
+          ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+          observe: 'events',
+        },
+      );
+    }
+    if (options?.observe === 'response') {
+      return this.http.post<TData>(
+        `${this.baseUrl}/invites/join-requests/${decodeId(requestId)}/decision`,
+        decideInviteJoinRequestBody,
+        {
+          ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+          observe: 'response',
+        },
+      );
+    }
+    return this.http.post<TData>(
+      `${this.baseUrl}/invites/join-requests/${decodeId(requestId)}/decision`,
+      decideInviteJoinRequestBody,
+      {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'body',
+      },
+    );
   }
   postRedeemInvite<TData = RedeemInviteResponse>(
     redeemInviteBody: RedeemInviteBody,

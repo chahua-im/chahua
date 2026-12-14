@@ -11,7 +11,12 @@ import type {
   GetInvitesParams,
   InvitePreviewResponse,
   InviteResponse,
+  ListInviteJoinRequestsResponse,
   ListInvitesResponse,
+  ListJoinRequestsParams,
+  MyInviteJoinRequestResponse,
+  MyJoinRequestParams,
+  PendingInviteChatsResponse,
   SnowflakeID,
 } from '../../models';
 import { HttpHeaders, httpResource } from '@angular/common/http';
@@ -225,9 +230,84 @@ export function getInviteResource(
     options,
   );
 }
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function listJoinRequestsResource(
+  params: Signal<ListJoinRequestsParams>,
+  options: OrvalHttpResourceOptions<ListInviteJoinRequestsResponse, unknown> & {
+    defaultValue: NoInfer<ListInviteJoinRequestsResponse>;
+  },
+): HttpResourceRef<ListInviteJoinRequestsResponse>;
+export function listJoinRequestsResource(
+  params: Signal<ListJoinRequestsParams>,
+  options?: OrvalHttpResourceOptions<ListInviteJoinRequestsResponse, unknown>,
+): HttpResourceRef<ListInviteJoinRequestsResponse | undefined>;
+export function listJoinRequestsResource(
+  params: Signal<ListJoinRequestsParams>,
+  options?: OrvalHttpResourceOptions<ListInviteJoinRequestsResponse, unknown>,
+): HttpResourceRef<ListInviteJoinRequestsResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<ListInviteJoinRequestsResponse>(() => {
+    const request = {
+      url: `${baseUrl}/invites/join-requests`,
+      params: filterParams(params?.() ?? {}, new Set<string>([])),
+    };
+    return applyOrvalRequestExtension(request, options);
+  }, options);
+}
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function pendingInviteChatsResource(
+  options: OrvalHttpResourceOptions<PendingInviteChatsResponse, unknown> & {
+    defaultValue: NoInfer<PendingInviteChatsResponse>;
+  },
+): HttpResourceRef<PendingInviteChatsResponse>;
+export function pendingInviteChatsResource(
+  options?: OrvalHttpResourceOptions<PendingInviteChatsResponse, unknown>,
+): HttpResourceRef<PendingInviteChatsResponse | undefined>;
+export function pendingInviteChatsResource(
+  options?: OrvalHttpResourceOptions<PendingInviteChatsResponse, unknown>,
+): HttpResourceRef<PendingInviteChatsResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<PendingInviteChatsResponse>(
+    () => applyOrvalRequestExtension(`${baseUrl}/invites/join-requests/chats`, options),
+    options,
+  );
+}
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function myJoinRequestResource(
+  params: Signal<MyJoinRequestParams>,
+  options: OrvalHttpResourceOptions<MyInviteJoinRequestResponse, unknown> & {
+    defaultValue: NoInfer<MyInviteJoinRequestResponse>;
+  },
+): HttpResourceRef<MyInviteJoinRequestResponse>;
+export function myJoinRequestResource(
+  params: Signal<MyJoinRequestParams>,
+  options?: OrvalHttpResourceOptions<MyInviteJoinRequestResponse, unknown>,
+): HttpResourceRef<MyInviteJoinRequestResponse | undefined>;
+export function myJoinRequestResource(
+  params: Signal<MyJoinRequestParams>,
+  options?: OrvalHttpResourceOptions<MyInviteJoinRequestResponse, unknown>,
+): HttpResourceRef<MyInviteJoinRequestResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<MyInviteJoinRequestResponse>(() => {
+    const request = {
+      url: `${baseUrl}/invites/join-requests/mine`,
+      params: filterParams(params?.() ?? {}, new Set<string>([])),
+    };
+    return applyOrvalRequestExtension(request, options);
+  }, options);
+}
 export type GetInvitesResourceResult = NonNullable<ListInvitesResponse>;
 export type GetInviteByCodeResourceResult = NonNullable<InvitePreviewResponse>;
 export type GetInviteResourceResult = NonNullable<InviteResponse>;
+export type ListJoinRequestsResourceResult = NonNullable<ListInviteJoinRequestsResponse>;
+export type PendingInviteChatsResourceResult = NonNullable<PendingInviteChatsResponse>;
+export type MyJoinRequestResourceResult = NonNullable<MyInviteJoinRequestResponse>;
 /**
  * Utility type for httpResource results with status tracking.
  * Inspired by @angular-architects/ngrx-toolkit withResource pattern.

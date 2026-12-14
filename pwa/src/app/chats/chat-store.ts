@@ -1,3 +1,4 @@
+import { JoinRequestInbox } from './join-requests/join-request-inbox';
 import { mentionsUser } from '../markdown/mentions';
 import { computed, DestroyRef, effect, inject, linkedSignal, Service, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -20,6 +21,7 @@ import {
   type NotificationException,
   type NotificationExceptionsCleared,
   GroupKind,
+  GroupRole,
   type ChatListItem,
   type GroupInfoResponse,
   type ReadStateResponse,
@@ -217,6 +219,7 @@ export class ChatStore {
   private readonly realtime = inject(Connection);
   private readonly session = inject(SessionStore);
   private readonly messageSync = inject(MessageSync);
+  private readonly joinRequests = inject(JoinRequestInbox);
   private readonly revokedChats = new Set<SnowflakeID>();
   private readonly revokedThreads = new Map<SnowflakeID, Set<SnowflakeID>>();
   private readonly accessWatches = new Map<SnowflakeID, () => void>();
@@ -1141,6 +1144,8 @@ export class ChatStore {
     if (!this.isAccessible(chat.id) || (this.accessVersions().get(chat.id) ?? 0) > version) return;
     const { id, myRole, description, visibility } = chat;
     this.applySpeakingState(id, chat, version, true);
+    if (chat.kind === GroupKind.group && this.speakingStates().get(id)?.value.myRole === GroupRole.admin)
+      this.joinRequests.discoveredAdmin();
     this.applyChatStates([[id, chat]], version, true);
     this.entries.update((entries) =>
       new Map(entries).set(id, { ...entries.get(id)!, myRole, description, visibility }),

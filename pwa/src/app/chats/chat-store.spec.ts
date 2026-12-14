@@ -1,3 +1,4 @@
+import { JoinRequestInbox } from './join-requests/join-request-inbox';
 import { createEnvironmentInjector, EnvironmentInjector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom, Subject, switchMap, take } from 'rxjs';
@@ -1010,6 +1011,25 @@ describe('ChatStore', () => {
     expect(store.threadSummary(otherRoot)).toBeUndefined();
     TestBed.inject(SessionStore).user.set({ ...testUser, uid: 2 });
     expect(store.isAccessible(testChat.id, rootId)).toBe(true);
+  });
+
+  it('loads pending counts when group details first reveal an administrator', async () => {
+    vi.useFakeTimers();
+    TestBed.inject(JoinRequestInbox).start();
+    TestBed.tick();
+    vi.advanceTimersByTime(1);
+    peer.expectNone('invites.pendingChats');
+    const first = store.ensureDetails(testChat.id);
+    peer.expect('groups.get', { chatId: wireChat.id }).flush(response);
+    await first;
+    vi.advanceTimersByTime(1);
+    peer.expect('invites.pendingChats').flush({ chats: [] });
+    store.invalidate();
+    const second = store.ensureDetails(testChat.id);
+    peer.expect('groups.get', { chatId: wireChat.id }).flush(response);
+    await second;
+    vi.advanceTimersByTime(3000);
+    peer.expectNone('invites.pendingChats');
   });
 
   it('deduplicates detail requests and retains the fields used by the info panel', async () => {

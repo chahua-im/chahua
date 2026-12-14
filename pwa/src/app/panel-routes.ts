@@ -3,6 +3,7 @@ import { type Type } from '@angular/core';
 import { type Routes } from '@angular/router';
 import { ChatDetails } from './chats/chat-details/chat-details';
 import { ChatSearch } from './chats/chat-search/chat-search';
+import { JoinRequestChats } from './chats/join-requests/join-request-chats';
 import { StartChat } from './chats/start-chat/start-chat';
 import { MediaViewer } from './messages/media-viewer/media-viewer';
 import { ReactionDetails } from './messages/reaction-details/reaction-details';
@@ -46,6 +47,7 @@ export const panelComponents: Record<PanelContent, Type<unknown>> = {
   [PanelContent.StickerPack]: StickerPackDetail,
   [PanelContent.ChatDetails]: ChatDetails,
   [PanelContent.ChatSearch]: ChatSearch,
+  [PanelContent.JoinRequests]: JoinRequestChats,
 };
 
 export const panelRoutes: Routes = panelDefinitions.map(({ path }) => ({ path, data: { modal: true } }));

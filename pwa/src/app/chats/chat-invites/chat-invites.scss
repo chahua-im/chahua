@@ -1,3 +1,9 @@
+.approval-question {
+  --padding-top: var(--app-item-spacing);
+  --padding-bottom: var(--app-item-spacing);
+  min-height: calc(var(--app-line-body) + 2 * var(--app-item-spacing));
+}
+
 .create-actions {
   display: flex;
   gap: 8px;

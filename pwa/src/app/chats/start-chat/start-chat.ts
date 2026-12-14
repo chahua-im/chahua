@@ -1,6 +1,7 @@
 import { ModalButton } from '../../ui/modal-button';
-import { Component, computed, DestroyRef, effect, inject, input, linkedSignal, signal } from '@angular/core';
-import { form, FormField } from '@angular/forms/signals';
+import { Component, computed, DestroyRef, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { disabled, form, FormField, maxLength, pattern, required } from '@angular/forms/signals';
 import {
   IonButton,
   IonButtons,
@@ -11,15 +12,24 @@ import {
   IonSearchbar,
   IonSkeletonText,
   IonSpinner,
+  IonTextarea,
   IonTitle,
   IonToolbar,
 } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { people } from 'ionicons/icons';
-import { firstValueFrom, of, switchMap, timer } from 'rxjs';
+import { firstValueFrom, of, Subject, switchMap, takeUntil, timer } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
+import { Connection, ResyncReason } from '../../api/connection';
 import { RpcError, RpcErrorCode } from '../../api/rpc-error';
-import { SpeakingMode, type InvitePreviewResponse, type SnowflakeID } from '../../../generated/models';
+import {
+  InviteJoinRequestStatus,
+  InviteType,
+  ServerWsMessageType,
+  SpeakingMode,
+  type InvitePreviewResponse,
+  type SnowflakeID,
+} from '../../../generated/models';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import { PanelNavigation } from '../../navigation/panel-navigation';
@@ -66,6 +76,7 @@ enum StartChatAction {
     IonSpinner,
     IonSearchbar,
     IonSkeletonText,
+    IonTextarea,
     LoadError,
     DirectorySearch,
     TranslocoPipe,
@@ -88,11 +99,18 @@ export class StartChat {
   private readonly lists = inject(ChatListStore);
   private readonly store = inject(ChatStore);
   private readonly session = inject(SessionStore);
-  protected readonly values = linkedSignal(() => ({ name: '', code: this.code() }));
-  protected readonly fields = form(this.values);
+  protected readonly values = linkedSignal(() => ({ name: '', code: this.code(), verificationMessage: '' }));
+  protected readonly approvalQuestion = computed(() => this.preview()?.invite.approvalQuestion);
+  protected readonly fields = form(this.values, (path) => {
+    disabled(path.verificationMessage, () => this.pending() === StartChatAction.Submit);
+    required(path.verificationMessage, { when: () => !!this.approvalQuestion() });
+    pattern(path.verificationMessage, /\S/, { when: () => !!this.approvalQuestion() });
+    maxLength(path.verificationMessage, 200);
+  });
   private readonly resolvedCode = computed(() => inviteCode(this.values().code));
   protected readonly uid = computed(() => this.session.user()?.uid);
   private readonly lookupAttempt = signal(0);
+  private readonly cancelLookup = new Subject<void>();
   protected readonly query = signal('');
   protected readonly Action = StartChatAction;
   protected readonly pending = signal<StartChatAction | undefined>(undefined);
@@ -104,41 +122,77 @@ export class StartChat {
   private readonly destroy = inject(DestroyRef);
   private leaveConfirmation?: Promise<boolean>;
   private submitted = false;
+  private membershipChangedDuringSubmit = false;
+  private readonly connection = inject(Connection);
   constructor() {
     effect((onCleanup) => {
       const path = this.panelPath();
       if (path) onCleanup(this.panels.registerLeaveCheck(path, () => this.canLeave()));
     });
+    this.connection.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
+      const preview = this.preview();
+      if (
+        this.kind() === StartChatKind.Join &&
+        this.pending() !== StartChatAction.Submit &&
+        preview &&
+        (reason !== ResyncReason.Foreground || preview.requestStatus === InviteJoinRequestStatus.pending)
+      )
+        this.retryLookup();
+    });
+    this.connection.events$.pipe(takeUntilDestroyed()).subscribe((event) => {
+      if (
+        event.type === ServerWsMessageType.chatMembershipChanged &&
+        this.preview()?.chat.id === event.payload.chatId
+      ) {
+        if (this.pending() === StartChatAction.Submit) this.membershipChangedDuringSubmit = true;
+        else this.retryLookup();
+      }
+    });
+    let previousCode: string | undefined;
+    let previousUid: number | undefined;
     effect((onCleanup) => {
       if (this.kind() !== StartChatKind.Join) return;
       const code = this.resolvedCode();
       const uid = this.uid();
       this.lookupAttempt();
       this.error.set(false);
-      this.previewIssue.set(undefined);
-      this.preview.set(undefined);
-      this.pending.set(undefined);
-      if (!code || uid == null) return;
-
-      this.pending.set(StartChatAction.Lookup);
+      const sameInvite = previousCode === code && previousUid === uid;
+      previousCode = code;
+      previousUid = uid;
+      if (!sameInvite) {
+        this.previewIssue.set(undefined);
+        this.preview.set(undefined);
+        this.pending.set(undefined);
+        this.clearVerificationMessage();
+        this.submitted = false;
+      }
+      if (!code || uid == null || untracked(this.pending) === StartChatAction.Submit) return;
+      if (!sameInvite || !untracked(this.preview)) this.pending.set(StartChatAction.Lookup);
       const delay = this.code() ? of(0) : timer(300);
-      const subscription = delay.pipe(switchMap(() => this.api.invites.getByCode({ inviteCode: code }))).subscribe({
-        next: (preview) => {
-          this.preview.set(preview);
-          this.pending.set(undefined);
-        },
-        error: (error: unknown) => {
-          const issue = invitePreviewIssue(error);
-          this.previewIssue.set(issue);
-          this.error.set(issue == null);
-          this.pending.set(undefined);
-        },
-      });
+      const subscription = delay
+        .pipe(
+          switchMap(() => this.api.invites.getByCode({ inviteCode: code })),
+          takeUntil(this.cancelLookup),
+        )
+        .subscribe({
+          next: (preview) => {
+            this.acceptPreview(preview);
+            this.previewIssue.set(undefined);
+            if (this.pending() !== StartChatAction.Submit) this.pending.set(undefined);
+          },
+          error: (error: unknown) => {
+            const issue = invitePreviewIssue(error);
+            this.previewIssue.set(issue);
+            if (issue != null) this.preview.set(undefined);
+            this.error.set(issue == null);
+            if (this.pending() !== StartChatAction.Submit) this.pending.set(undefined);
+          },
+        });
       onCleanup(() => subscription.unsubscribe());
     });
   }
   private canLeave() {
-    if (this.submitted) return true;
+    if (this.submitted && !this.values().verificationMessage) return true;
     if (this.pending() === StartChatAction.Submit) return false;
     this.leaveConfirmation ??= this.discardForm().finally(() => {
       this.leaveConfirmation = undefined;
@@ -147,27 +201,55 @@ export class StartChat {
   }
   private async discardForm() {
     const values = this.values();
-    if ((values.name || values.code !== this.code()) && !(await this.discardChanges.confirm())) return false;
+    if (
+      (values.name || values.code !== this.code() || values.verificationMessage) &&
+      !(await this.discardChanges.confirm())
+    )
+      return false;
     if (this.destroy.destroyed || this.values() !== values) return false;
-    this.values.set({ name: '', code: this.code() });
+    this.values.set({ name: '', code: this.code(), verificationMessage: '' });
     return true;
   }
   protected retryLookup() {
     this.lookupAttempt.update((attempt) => attempt + 1);
   }
-  protected readonly previewValid = computed(
-    () =>
-      !!this.preview() &&
-      this.preview()!.invite.code === inviteCode(this.values().code) &&
-      !inviteExpired(this.preview()!.invite) &&
-      (this.preview()!.alreadyMember || this.preview()!.canJoin),
-  );
+  protected readonly previewValid = computed(() => {
+    const preview = this.preview();
+    return (
+      !!preview &&
+      preview.invite.code === this.resolvedCode() &&
+      (preview.alreadyMember ||
+        (!inviteExpired(preview.invite) &&
+          (preview.canJoin || (preview.canApply && this.fields.verificationMessage().valid()))))
+    );
+  });
+  protected readonly submitLabel = computed(() => {
+    if (this.kind() === StartChatKind.Create) return 'chats.start.submitCreate';
+    const preview = this.preview();
+    if (!preview) return 'chats.start.submitJoin';
+    if (preview.alreadyMember) return 'chats.start.submitOpen';
+    if (preview.requestStatus === InviteJoinRequestStatus.pending) return 'chats.invites.requestStatus.pending';
+    if (preview.invite.revokedAt) return 'chats.inviteStatus.revoked';
+    if (inviteExpired(preview.invite)) return 'chats.inviteStatus.expired';
+    if (preview.canApply)
+      return preview.requestStatus === InviteJoinRequestStatus.rejected
+        ? 'chats.invites.reapply'
+        : 'chats.invites.apply';
+    if (preview.canJoin) return 'chats.start.submitJoin';
+    if (preview.invite.usedAt && preview.invite.targetUid === this.uid()) return 'chats.inviteStatus.used';
+    return preview.invite.inviteType === InviteType.targeted ? 'chats.start.notInvited' : 'chats.invites.ineligible';
+  });
+  protected readonly showReviewStatus = computed(() => {
+    const status = this.preview()?.requestStatus;
+    return status && status !== InviteJoinRequestStatus.pending ? status : undefined;
+  });
   protected async submit() {
     if (this.busy() || (this.kind() === StartChatKind.Join && !this.previewValid())) return;
     const uid = this.session.user()?.uid;
     const code = this.resolvedCode();
     const version = this.store.snapshot();
     const alreadyMember = this.preview()?.alreadyMember;
+    this.cancelLookup.next();
     this.pending.set(StartChatAction.Submit);
     this.error.set(false);
     try {
@@ -175,10 +257,19 @@ export class StartChat {
       if (this.kind() === StartChatKind.Create) {
         chatId = (await firstValueFrom(this.api.groups.create({ name: this.values().name.trim() }))).id;
       } else {
+        if (!alreadyMember && this.preview()?.canApply) {
+          const verificationMessage = this.values().verificationMessage.trim() || undefined;
+          const request = await firstValueFrom(this.api.invites.apply({ code, verificationMessage }));
+          if (uid !== this.uid() || code !== this.resolvedCode()) return;
+          this.preview.update((preview) => preview && { ...preview, canApply: false, requestStatus: request.status });
+          this.clearVerificationMessage();
+          this.submitted = true;
+          return;
+        }
         const chat = alreadyMember
           ? this.preview()!.chat
           : (await firstValueFrom(this.api.invites.redeem({ code }))).chat;
-        if (uid !== this.session.user()?.uid) return;
+        if (uid !== this.session.user()?.uid || code !== this.resolvedCode()) return;
         if (!alreadyMember) this.store.acceptJoinedChat(chat, version);
         chatId = chat.id;
       }
@@ -196,7 +287,7 @@ export class StartChat {
         try {
           const preview = await firstValueFrom(this.api.invites.getByCode({ inviteCode: code }));
           if (uid !== this.session.user()?.uid || code !== this.resolvedCode()) return;
-          this.preview.set(preview);
+          this.acceptPreview(preview);
           return;
         } catch (refreshError) {
           if (uid !== this.session.user()?.uid || code !== this.resolvedCode()) return;
@@ -210,7 +301,22 @@ export class StartChat {
       }
       this.error.set(issue == null);
     } finally {
-      if (uid === this.session.user()?.uid && code === this.resolvedCode()) this.pending.set(undefined);
+      if (uid === this.session.user()?.uid && code === this.resolvedCode()) {
+        this.pending.set(undefined);
+        if (this.membershipChangedDuringSubmit && this.preview()?.requestStatus === InviteJoinRequestStatus.pending) {
+          this.retryLookup();
+        }
+      }
+      this.membershipChangedDuringSubmit = false;
     }
+  }
+
+  private acceptPreview(preview: InvitePreviewResponse) {
+    if (preview.alreadyMember) this.clearVerificationMessage();
+    this.preview.set(preview);
+  }
+
+  private clearVerificationMessage() {
+    this.values.update((values) => (values.verificationMessage ? { ...values, verificationMessage: '' } : values));
   }
 }

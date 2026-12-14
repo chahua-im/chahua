@@ -9,6 +9,7 @@ export type {
   AdvanceReadRequest,
   AdvanceReadResponse,
   ApiPushProvider,
+  ApplyInviteBody,
   AttachmentConfigResponse,
   AttachmentResponse,
   AttachmentState,
@@ -48,6 +49,7 @@ export type {
   CreateServiceTokenRequest,
   CreateServiceTokenResponse,
   CreateStickerPackBody,
+  DecideInviteJoinRequestBody,
   DevSessionRequest,
   EntriesResponse,
   ExternalCreateInviteRequest,
@@ -89,6 +91,10 @@ export type {
   GroupSelectorScope,
   GroupSpeakingModeResponse,
   GroupVisibility,
+  InviteJoinRequestDecision,
+  InviteJoinRequestResponse,
+  InviteJoinRequestStatus,
+  InviteJoinRequestsChangedPayload,
   InvitePreviewResponse,
   InviteResponse,
   InviteType,
@@ -105,6 +111,7 @@ export type {
   ListFriendRequestHistoryResponse,
   ListFriendsResponse,
   ListGroupsResponse,
+  ListInviteJoinRequestsResponse,
   ListInvitesResponse,
   ListMembersResponse,
   ListMessagesResponse,
@@ -151,6 +158,7 @@ export type {
   MessageType,
   MuteBody,
   MuteResponse,
+  MyInviteJoinRequestResponse,
   NotificationException,
   NotificationExceptionsCleared,
   NotificationExceptionsResponse,
@@ -162,6 +170,8 @@ export type {
   OnlineClientStatus,
   PatchInviteBody,
   PendingFriendRequestCountResponse,
+  PendingInviteChat,
+  PendingInviteChatsResponse,
   PinResponse,
   PinUpdatePayload,
   PostStickerMultipart,
@@ -414,17 +424,18 @@ export type GroupsUpdateParams = {
   visibility?: Shared.GroupVisibility;
 };
 export type GroupsUpdateSpeakingModeParams = { chatId: Shared.SnowflakeID; speakingMode: Shared.SpeakingMode };
-export type InvitesCreateParams = {
-  chatId: Shared.SnowflakeID;
-  expiresAt?: string;
-  inviteType: Shared.InviteType;
-  requiredChatId?: Shared.SnowflakeID;
-  targetUid?: number;
+export type InvitesApplyParams = { code: string; verificationMessage?: string };
+export type InvitesDecideJoinRequestParams = {
+  decision: Shared.InviteJoinRequestDecision;
+  requestId: Shared.SnowflakeID;
 };
 export type InvitesDeleteParams = { inviteId: Shared.SnowflakeID };
 export type InvitesGetByCodeParams = { inviteCode: string };
 export type InvitesGetParams = { inviteId: Shared.SnowflakeID };
+export type InvitesListJoinRequestsParams = { after?: string; chatId: Shared.SnowflakeID; limit?: number };
 export type InvitesListParams = { activeOnly?: boolean; after?: string; groupId?: Shared.SnowflakeID; limit?: number };
+export type InvitesMyJoinRequestParams = { chatId: Shared.SnowflakeID };
+export type InvitesPendingChatsParams = {};
 export type InvitesRedeemParams = { code: string };
 export type InvitesSendParams = {
   clientGeneratedId: string;
@@ -455,6 +466,7 @@ export type ListGroupsQuery = {
   q?: string;
   scope?: Shared.GroupSelectorScope;
 };
+export type ListInviteJoinRequestsQuery = { after?: string; chatId: Shared.SnowflakeID; limit?: number };
 export type ListInvitesQuery = { activeOnly?: boolean; after?: string; groupId?: Shared.SnowflakeID; limit?: number };
 export type ListMembersQuery = { after?: number; limit?: number; mode?: Shared.UserSearchMode; q?: string };
 export type ListMessagesQuery = {
@@ -554,6 +566,7 @@ export type MessagesSendParams = {
   replyToId?: Shared.SnowflakeID;
   stickerId?: Shared.SnowflakeID;
 };
+export type MyInviteJoinRequestQuery = { chatId: Shared.SnowflakeID };
 export type PinsCreateForThreadParams = {
   chatId: Shared.SnowflakeID;
   messageId: Shared.SnowflakeID;

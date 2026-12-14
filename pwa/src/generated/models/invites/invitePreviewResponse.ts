@@ -7,11 +7,15 @@
  */
 import type { GroupInfoResponse } from '../groupInfoResponse';
 import type { InviteResponse } from '../inviteResponse';
+import type { InviteJoinRequestStatus } from './inviteJoinRequestStatus';
 
 export interface InvitePreviewResponse {
   alreadyMember: boolean;
+  /** Whether the current user can create a join request for this invitation. */
+  canApply: boolean;
   /** Whether the current user can redeem this invitation. Independent of preview availability. */
   canJoin: boolean;
   chat: GroupInfoResponse;
   invite: InviteResponse;
+  requestStatus?: InviteJoinRequestStatus;
 }
