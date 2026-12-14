@@ -2,8 +2,9 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::features::chats::dto::invites::{
-    CreateInviteBody, GetInviteByCodeQuery, ListInvitesQuery, PatchInviteBody, RedeemInviteBody,
-    SendInviteMessageBody,
+    ApplyInviteBody, DecideInviteJoinRequestBody, GetInviteByCodeQuery,
+    ListInviteJoinRequestsQuery, ListInvitesQuery, MyInviteJoinRequestQuery, PatchInviteBody,
+    RedeemInviteBody, SendInviteMessageBody,
 };
 
 #[derive(Deserialize, ToSchema)]
@@ -11,13 +12,6 @@ use crate::features::chats::dto::invites::{
 pub struct InvitesListParams {
     #[serde(flatten)]
     pub query: ListInvitesQuery,
-}
-
-#[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct InvitesCreateParams {
-    #[serde(flatten)]
-    pub body: CreateInviteBody,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -66,3 +60,38 @@ pub struct InvitesRedeemParams {
     #[serde(flatten)]
     pub body: RedeemInviteBody,
 }
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitesApplyParams {
+    #[serde(flatten)]
+    pub body: ApplyInviteBody,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitesMyJoinRequestParams {
+    #[serde(flatten)]
+    pub query: MyInviteJoinRequestQuery,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitesListJoinRequestsParams {
+    #[serde(flatten)]
+    pub query: ListInviteJoinRequestsQuery,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitesDecideJoinRequestParams {
+    #[serde(deserialize_with = "crate::serde_i64_string::deserialize_str")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub request_id: i64,
+    #[serde(flatten)]
+    pub body: DecideInviteJoinRequestBody,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitesPendingChatsParams {}

@@ -2,6 +2,31 @@ use super::*;
 use diesel::connection::SimpleConnection;
 
 #[test]
+fn create_allows_membership_requirements_and_review_for_generic() {
+    let valid = serde_json::from_value::<CreateInviteBody>(json!({
+        "chatId": "10", "inviteType": "generic", "requiredChatId": "20",
+        "requiresApproval": true,
+    }))
+    .unwrap();
+    assert!(policy::validate_create_body(&valid).is_ok());
+    assert!(serde_json::from_value::<CreateInviteBody>(json!({
+        "chatId": "10", "inviteType": "generic", "requiredUserGroupIds": [7, 9],
+    }))
+    .is_err());
+
+    let direct = serde_json::from_value::<CreateInviteBody>(json!({
+        "chatId": "10", "inviteType": "targeted", "targetUid": 42,
+    }))
+    .unwrap();
+    assert!(policy::validate_create_body(&direct).is_ok());
+    assert!(policy::validate_create_body(&CreateInviteBody {
+        requires_approval: true,
+        ..direct
+    })
+    .is_err());
+}
+
+#[test]
 fn preview_availability_is_independent_of_join_permission() {
     let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
         eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
@@ -11,12 +36,13 @@ fn preview_availability_is_independent_of_join_permission() {
     conn.batch_execute(
         "CREATE TEMP TABLE invites (LIKE public.invites INCLUDING ALL);
          CREATE TEMP TABLE group_membership (LIKE public.group_membership INCLUDING ALL);
-         INSERT INTO invites (id, code, chat_id, invite_type, created_at, target_uid, required_chat_id)
+         INSERT INTO invites (id, code, chat_id, invite_type, created_at, target_uid, eligibility_rule)
          VALUES (1, 'expired1', 10, 'generic', NOW(), NULL, NULL),
                 (2, 'revoked1', 10, 'generic', NOW(), NULL, NULL),
                 (3, 'used0001', 10, 'targeted', NOW(), 9, NULL),
                 (4, 'targeted', 10, 'targeted', NOW(), 9, NULL),
-                (5, 'members1', 10, 'membership', NOW(), NULL, 20),
+                (5, 'members1', 10, 'membership', NOW(), NULL,
+                    '{\"version\":1,\"rule\":{\"type\":\"chatMembership\",\"chatId\":\"20\"}}'),
                 (6, 'active01', 10, 'generic', NOW(), NULL, NULL);
          UPDATE invites SET expires_at = NOW() - INTERVAL '1 day' WHERE id = 1;
          UPDATE invites SET revoked_at = NOW() WHERE id = 2;

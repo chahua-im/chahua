@@ -26,6 +26,10 @@ pub mod sql_types {
     pub struct GroupVisibility;
 
     #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
+    #[diesel(postgres_type(name = "invite_join_request_status"))]
+    pub struct InviteJoinRequestStatus;
+
+    #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
     #[diesel(postgres_type(name = "invite_type"))]
     pub struct InviteType;
 
@@ -234,6 +238,24 @@ diesel::table! {
 
 diesel::table! {
     use diesel::sql_types::*;
+    use super::sql_types::InviteJoinRequestStatus;
+
+    invite_join_requests (id) {
+        id -> Int8,
+        invite_id -> Int8,
+        chat_id -> Int8,
+        applicant_uid -> Int4,
+        status -> InviteJoinRequestStatus,
+        created_at -> Timestamptz,
+        resolved_at -> Nullable<Timestamptz>,
+        reviewer_uid -> Nullable<Int4>,
+        verification_question -> Nullable<Text>,
+        verification_message -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    use diesel::sql_types::*;
     use super::sql_types::InviteType;
 
     invites (id) {
@@ -244,11 +266,13 @@ diesel::table! {
         invite_type -> InviteType,
         creator_uid -> Nullable<Int4>,
         target_uid -> Nullable<Int4>,
-        required_chat_id -> Nullable<Int8>,
         created_at -> Timestamptz,
         expires_at -> Nullable<Timestamptz>,
         revoked_at -> Nullable<Timestamptz>,
         used_at -> Nullable<Timestamptz>,
+        eligibility_rule -> Nullable<Jsonb>,
+        requires_approval -> Bool,
+        approval_question -> Nullable<Text>,
     }
 }
 
@@ -628,6 +652,9 @@ diesel::table! {
 diesel::joinable!(chat_unread_revisions -> groups (chat_id));
 diesel::joinable!(group_membership -> groups (chat_id));
 diesel::joinable!(groups -> media (avatar_image_id));
+diesel::joinable!(invite_join_requests -> groups (chat_id));
+diesel::joinable!(invite_join_requests -> invites (invite_id));
+diesel::joinable!(invites -> groups (chat_id));
 diesel::joinable!(message_attachments -> attachments (attachment_id));
 diesel::joinable!(message_attachments -> messages (message_id));
 diesel::joinable!(message_mentions -> groups (chat_id));
@@ -663,6 +690,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     friendships,
     group_membership,
     groups,
+    invite_join_requests,
     invites,
     list_sync_account,
     list_sync_meta,

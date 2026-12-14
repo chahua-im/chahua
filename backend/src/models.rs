@@ -169,6 +169,19 @@ pub enum InviteType {
 }
 
 #[derive(
+    diesel_derive_enum::DbEnum, Debug, Clone, Copy, Serialize, PartialEq, Eq, utoipa::ToSchema,
+)]
+#[ExistingTypePath = "crate::schema::sql_types::InviteJoinRequestStatus"]
+#[serde(rename_all = "camelCase")]
+pub enum InviteJoinRequestStatus {
+    Pending,
+    Approved,
+    Rejected,
+    Cancelled,
+    Joined,
+}
+
+#[derive(
     diesel_derive_enum::DbEnum,
     Debug,
     Clone,
@@ -670,11 +683,13 @@ pub struct Invite {
     pub invite_type: InviteType,
     pub creator_uid: Option<i32>,
     pub target_uid: Option<i32>,
-    pub required_chat_id: Option<i64>,
     pub created_at: DateTime<Utc>,
     pub expires_at: Option<DateTime<Utc>>,
     pub revoked_at: Option<DateTime<Utc>>,
     pub used_at: Option<DateTime<Utc>>,
+    pub eligibility_rule: Option<serde_json::Value>,
+    pub requires_approval: bool,
+    pub approval_question: Option<String>,
 }
 
 #[derive(Debug, Clone, Insertable)]
@@ -686,11 +701,28 @@ pub struct NewInvite {
     pub invite_type: InviteType,
     pub creator_uid: Option<i32>,
     pub target_uid: Option<i32>,
-    pub required_chat_id: Option<i64>,
     pub created_at: DateTime<Utc>,
     pub expires_at: Option<DateTime<Utc>>,
     pub revoked_at: Option<DateTime<Utc>>,
     pub used_at: Option<DateTime<Utc>>,
+    pub eligibility_rule: Option<serde_json::Value>,
+    pub requires_approval: bool,
+    pub approval_question: Option<String>,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = schema::invite_join_requests)]
+pub struct InviteJoinRequest {
+    pub id: i64,
+    pub invite_id: i64,
+    pub chat_id: i64,
+    pub applicant_uid: i32,
+    pub status: InviteJoinRequestStatus,
+    pub created_at: DateTime<Utc>,
+    pub resolved_at: Option<DateTime<Utc>>,
+    pub reviewer_uid: Option<i32>,
+    pub verification_question: Option<String>,
+    pub verification_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable, Serialize)]

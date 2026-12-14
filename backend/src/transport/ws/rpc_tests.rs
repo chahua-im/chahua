@@ -28,16 +28,19 @@ impl Drop for Server {
     }
 }
 
-async fn server(services: &RpcServices) -> Server {
+fn router(services: &RpcServices) -> axum::Router {
     let state = AppState(services.0.clone());
-    let app = api_router()
+    api_router()
         .split_for_parts()
         .0
         .layer(middleware::from_fn_with_state(
             state.clone(),
             track_client_activity,
         ))
-        .with_state(state);
+        .with_state(state)
+}
+async fn server(services: &RpcServices) -> Server {
+    let app = router(services);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let task = tokio::spawn(async move {
@@ -513,6 +516,205 @@ async fn unread_sync_negotiates_independently_and_delivers_to_mixed_connections(
             json!({"jsonrpc":"2.0", "method":"events.readReceiptChanged", "params":params})
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invitation_approval_is_shared_by_http_and_rpc() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let Some(services) = test_support::services().await else {
+        return;
+    };
+    services
+        .db
+        .get()
+        .unwrap()
+        .batch_execute(
+            "INSERT INTO groups (id, name, visibility)
+         VALUES (9876780000, 'Review destination', 'private'), (9876780001, 'Source', 'private');
+         INSERT INTO group_membership (chat_id, uid, role)
+         VALUES (9876780000, 1, 'admin'), (9876780001, 1, 'member'), (9876780001, 2, 'member');",
+        )
+        .unwrap();
+
+    let admin_token = services
+        .auth_token_service
+        .issue_session(1, "invite-review-admin", 0)
+        .unwrap();
+    let applicant_token = services
+        .auth_token_service
+        .issue_session(2, "invite-review-applicant", 0)
+        .unwrap();
+    let server = server(&services).await;
+    let mut admin = connect(&server, &admin_token).await;
+    let mut applicant = connect(&server, &applicant_token).await;
+    for (client, token) in [
+        (&mut admin, &admin_token),
+        (&mut applicant, &applicant_token),
+    ] {
+        rpc(
+            client,
+            "open",
+            "session.open",
+            json!({"protocolVersion": 1, "token": token}),
+        )
+        .await;
+    }
+
+    let chat_id = "9876780000";
+    let question = "你是在哪里看到这个群的？";
+    let invite = rpc(&mut admin, "create", "invites.create", json!({
+        "chatId": chat_id, "inviteType": "generic", "requiredChatId": "9876780001", "requiresApproval": true,
+        "approvalQuestion": format!("  {question}  "),
+    })).await;
+    assert_eq!(invite["requiredChatId"], "9876780001");
+    let request = |method, path: &str, body: Value| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {applicant_token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let app = router(&services);
+    let code = invite["code"].as_str().unwrap();
+    let response = app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/invites/invite?inviteCode={code}"),
+            Value::Null,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let preview: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(preview["canApply"], true);
+    assert_eq!(preview["canJoin"], false);
+    assert!(preview["invite"]["requiredChatId"].is_null());
+    assert_eq!(preview["invite"]["approvalQuestion"], question);
+    let response = app
+        .clone()
+        .oneshot(request("POST", "/invites/redeem", json!({"code": code})))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/invites/join-requests",
+            json!({"code": code}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let answer = "通过周末计划群";
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/invites/join-requests",
+            json!({"code": code, "verificationMessage": format!("  {answer}  ")}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let application: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(application["status"], "pending");
+    assert_eq!(
+        next_notification(&mut admin, "events.inviteJoinRequestsChanged").await,
+        json!({"chatId": chat_id})
+    );
+    let repeated = rpc(
+        &mut applicant,
+        "retry",
+        "invites.apply",
+        json!({"code": code, "verificationMessage": "replace attempt"}),
+    )
+    .await;
+    assert_eq!(repeated["id"], application["id"]);
+    assert_eq!(repeated["verificationMessage"], answer);
+    assert_eq!(
+        rpc(&mut applicant, "counts", "invites.pendingChats", json!({})).await["chats"],
+        json!([])
+    );
+
+    let queue = rpc(
+        &mut admin,
+        "list",
+        "invites.listJoinRequests",
+        json!({"chatId": chat_id}),
+    )
+    .await;
+    assert_eq!(queue["requests"][0]["id"], application["id"]);
+    assert_eq!(queue["requests"][0]["applicantUid"], 2);
+    assert!(queue["requests"][0]["applicantName"].is_string());
+    assert_eq!(queue["requests"][0]["verificationQuestion"], question);
+    assert_eq!(queue["requests"][0]["verificationMessage"], answer);
+    let counts = rpc(&mut admin, "counts", "invites.pendingChats", json!({})).await;
+    assert_eq!(counts["chats"][0]["count"], 1);
+    rpc(
+        &mut admin,
+        "expire",
+        "invites.update",
+        json!({
+            "inviteId": invite["id"], "expiresAt": "2001-01-01T00:00:00Z",
+        }),
+    )
+    .await;
+    let preview = rpc(
+        &mut applicant,
+        "expired",
+        "invites.getByCode",
+        json!({"inviteCode": code}),
+    )
+    .await;
+    assert_eq!(preview["requestStatus"], "pending");
+    assert_eq!(preview["canApply"], false);
+    let approved = rpc(
+        &mut admin,
+        "approve",
+        "invites.decideJoinRequest",
+        json!({
+            "requestId": application["id"], "decision": "approve",
+        }),
+    )
+    .await;
+    assert_eq!(approved["status"], "approved");
+    assert_eq!(
+        rpc(
+            &mut admin,
+            "counts-after",
+            "invites.pendingChats",
+            json!({})
+        )
+        .await["chats"],
+        json!([])
+    );
+    assert_eq!(
+        next_notification(&mut applicant, "events.chatMembershipChanged").await["chatId"],
+        chat_id
+    );
+    let response = app
+        .oneshot(request(
+            "GET",
+            &format!("/invites/join-requests/mine?chatId={chat_id}"),
+            Value::Null,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mine: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(mine["request"], approved);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

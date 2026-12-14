@@ -54,11 +54,28 @@ pub(super) fn invite_limit(limit: Option<i64>) -> i64 {
 }
 
 pub(super) fn validate_create_body(body: &CreateInviteBody) -> Result<(), AppError> {
+    if body.invite_type != InviteType::Generic && body.requires_approval {
+        return Err(AppError::BadRequest(
+            "Approval is only available for generic invites",
+        ));
+    }
+    if let Some(question) = body.approval_question.as_deref().map(str::trim) {
+        if !body.requires_approval {
+            return Err(AppError::BadRequest(
+                "An approval question requires administrator approval",
+            ));
+        }
+        if question.is_empty() || question.contains('\0') || question.chars().count() > 100 {
+            return Err(AppError::BadRequest(
+                "Approval question must contain 1 to 100 characters",
+            ));
+        }
+    }
     match body.invite_type {
         InviteType::Generic => {
-            if body.target_uid.is_some() || body.required_chat_id.is_some() {
+            if body.target_uid.is_some() {
                 return Err(AppError::BadRequest(
-                    "Generic invites cannot have target_uid or required_chat_id",
+                    "Generic invites cannot have target_uid",
                 ));
             }
         }

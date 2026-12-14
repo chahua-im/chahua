@@ -7,6 +7,7 @@ use serde::Serialize;
 macro_rules! server_ws_messages {
     ($callback:ident) => {
         $callback! {
+            InviteJoinRequestsChanged(crate::features::chats::dto::invites::InviteJoinRequestsChangedPayload) => "inviteJoinRequestsChanged",
             ChatMembershipChanged(crate::features::chats::dto::groups::ChatMembershipChangedPayload) => "chatMembershipChanged",
             MembershipMessagePolicyChanged(crate::features::chats::dto::groups::MembershipMessagePolicyChanged) => "membershipMessagePolicyChanged",
             Message(crate::features::messages::dto::MessageResponse) => "message",

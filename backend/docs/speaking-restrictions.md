@@ -79,6 +79,12 @@ locking rows. Sends may proceed concurrently; a restriction change waits for
 already-accepted writes and is observed by later writes. PostgreSQL coordinates
 these locks across backend processes; permissions are not TTL-cached.
 
+Invite applications, reviews and member additions take the shared chat lock
+followed by an exclusive lock for the destination chat and applicant. Revoking
+an invitation takes the exclusive chat lock. When adding a member, a shared row
+lock on the group keeps the initial read cursor stable until commit while
+allowing other admissions to read the same boundary.
+
 The acceptance boundary is the send transaction, including for audio. Audio
 accepted before a restriction changes may finish transcoding and publish later;
 new sends must pass the current policy. Duplicate send retries also undergo current

@@ -40,17 +40,21 @@ pub fn allows(mode: SpeakingMode, action: SpeakingAction) -> bool {
     }
 }
 
+const SPEAKING_LOCK_NAMESPACE: i32 = 0x53504b;
+
+fn chat_lock_key(chat_id: i64) -> i32 {
+    (chat_id ^ (chat_id >> 32)) as i32
+}
+
 /// Acquire before reading authorization state or locking message/member rows,
 /// inside the transaction that performs the write. Concurrent sends take shared
-/// locks; moderation and membership changes take exclusive locks until commit.
+/// locks. Moderation, revocation and removal hold exclusive locks until commit.
 ///
 /// Raw SQL is necessary because Diesel's row-lock DSL cannot express advisory
 /// locks. A separate lock avoids lock upgrades on groups.last_message_id and
 /// serializing all sends. The two-int namespace is disjoint from forwarding's
 /// bigint advisory locks. Hash collisions only serialize unrelated chats.
 pub fn lock_chat(conn: &mut PgConnection, chat_id: i64, exclusive: bool) -> QueryResult<()> {
-    const SPEAKING_LOCK_NAMESPACE: i32 = 0x53504b;
-    let key = (chat_id ^ (chat_id >> 32)) as i32;
     let sql = if exclusive {
         "SELECT pg_advisory_xact_lock($1, $2)"
     } else {
@@ -58,8 +62,24 @@ pub fn lock_chat(conn: &mut PgConnection, chat_id: i64, exclusive: bool) -> Quer
     };
     diesel::sql_query(sql)
         .bind::<diesel::sql_types::Integer, _>(SPEAKING_LOCK_NAMESPACE)
-        .bind::<diesel::sql_types::Integer, _>(key)
+        .bind::<diesel::sql_types::Integer, _>(chat_lock_key(chat_id))
         .execute(conn)?;
+    Ok(())
+}
+
+/// Acquire the shared chat lock in FROM before evaluating the applicant lock.
+/// This keeps admission to one lock round trip and serializes only competing
+/// operations for the same user in the same chat across all invite links.
+pub(super) fn lock_admission(conn: &mut PgConnection, chat_id: i64, uid: i32) -> QueryResult<()> {
+    diesel::sql_query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('admission:' || $3::bigint || ':' || $4::integer, 0))
+         FROM pg_advisory_xact_lock_shared($1, $2)",
+    )
+    .bind::<diesel::sql_types::Integer, _>(SPEAKING_LOCK_NAMESPACE)
+    .bind::<diesel::sql_types::Integer, _>(chat_lock_key(chat_id))
+    .bind::<diesel::sql_types::BigInt, _>(chat_id)
+    .bind::<diesel::sql_types::Integer, _>(uid)
+    .execute(conn)?;
     Ok(())
 }
 
@@ -271,7 +291,7 @@ pub fn broadcast_member_mode(
         };
         let uids = gm::table
             .filter(gm::chat_id.eq(chat_id))
-            .filter(gm::role.eq(GroupRole::Admin).or(gm::uid.eq(uid)))
+            .filter(gm::role.eq(super::db::admin_role()).or(gm::uid.eq(uid)))
             .select(gm::uid)
             .load::<i32>(conn)?;
         registry.broadcast_to_uids(
