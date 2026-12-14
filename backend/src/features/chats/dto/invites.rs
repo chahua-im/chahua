@@ -7,6 +7,36 @@ use crate::{
     models::{InviteJoinRequestStatus, InviteType},
 };
 
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum InviteRequirement {
+    /// Exactly two or three distinct, non-composite conditions must all hold.
+    AllOf {
+        #[schema(no_recursion, min_items = 2, max_items = 3)]
+        rules: Vec<InviteRequirement>,
+    },
+    /// At least one of two or three distinct, non-composite conditions must hold.
+    AnyOf {
+        #[schema(no_recursion, min_items = 2, max_items = 3)]
+        rules: Vec<InviteRequirement>,
+    },
+    ChatMembership {
+        #[serde(rename = "chatId", with = "crate::serde_i64_string")]
+        #[schema(schema_with = crate::serde_i64_string::schema)]
+        chat_id: i64,
+    },
+    MinimumReadAccess {
+        #[schema(minimum = 0, maximum = 10)]
+        minimum: i32,
+    },
+    Medals {
+        /// Holding any one of these unexpired medals qualifies.
+        #[serde(rename = "medalIds")]
+        #[schema(min_items = 1)]
+        medal_ids: Vec<i32>,
+    },
+}
+
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InviteResponse {
@@ -25,6 +55,8 @@ pub struct InviteResponse {
     #[schema(schema_with = crate::serde_i64_string::schema_opt)]
     pub required_chat_id: Option<i64>,
     pub required_chat_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<InviteRequirement>,
     pub requires_approval: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_question: Option<String>,
@@ -74,19 +106,57 @@ pub struct CreateInviteBody {
     pub chat_id: i64,
     pub invite_type: InviteType,
     pub target_uid: Option<i32>,
-    /// Membership in this chat is the only eligibility requirement. Can be used with a generic invite.
-    #[serde(
-        default,
-        deserialize_with = "crate::serde_i64_string::opt::deserialize"
-    )]
-    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
-    pub required_chat_id: Option<i64>,
+    /// A single condition or one allOf/anyOf group, with each condition type used at most once.
+    pub requirement: Option<InviteRequirement>,
     /// Generic invite holders who meet the requirement must apply for administrator approval.
     #[serde(default)]
     pub requires_approval: bool,
     /// Custom question for applicants when approval is required. Maximum 100 characters.
     pub approval_question: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize, ToSchema, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteCatalogQuery {
+    #[serde(deserialize_with = "crate::serde_i64_string::deserialize")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    #[param(value_type = String)]
+    pub chat_id: i64,
+}
+
+#[derive(Serialize, ToSchema, diesel::QueryableByName)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteMedal {
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pub id: i32,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InviteReadAccessGroupsResponse {
+    pub groups: Vec<InviteReadAccessGroup>,
+}
+
+#[derive(Serialize, ToSchema, diesel::QueryableByName)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteReadAccessGroup {
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pub id: i32,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub name: String,
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pub read_access: i32,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    pub chat_group_color: Option<String>,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    pub chat_group_color_dark: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InviteMedalCatalogResponse {
+    pub medals: Vec<InviteMedal>,
 }
 
 #[derive(Serialize, ToSchema)]

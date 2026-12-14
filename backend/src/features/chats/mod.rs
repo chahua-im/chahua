@@ -6,6 +6,7 @@ pub(in crate::features) mod chat;
 mod db;
 pub mod dto;
 pub(in crate::features) mod groups;
+mod invite_requirements;
 mod invites;
 pub(in crate::features) mod members;
 mod policy;

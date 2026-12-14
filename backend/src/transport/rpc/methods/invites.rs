@@ -14,6 +14,30 @@ pub async fn list(
     services.chats.list_invites(&mut conn, &actor, params.query)
 }
 
+pub async fn read_access_groups(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    query: InviteCatalogQuery,
+) -> Result<InviteReadAccessGroupsResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services
+        .chats
+        .invite_read_access_groups(&mut conn, &actor, query.chat_id)
+}
+
+pub async fn medal_catalog(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    query: InviteCatalogQuery,
+) -> Result<InviteMedalCatalogResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services
+        .chats
+        .invite_medal_catalog(&mut conn, &actor, query.chat_id)
+}
+
 pub async fn create(
     context: &RpcCallContext,
     services: &RpcServices,

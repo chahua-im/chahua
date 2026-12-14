@@ -184,6 +184,8 @@ register_methods! {
     ("groups.updateMember", crate::transport::rpc::dto::groups::GroupsUpdateMemberParams, crate::features::chats::dto::members::MemberResponse, Mutation, groups::update_member),
     ("groups.updateMemberSpeakingMode", crate::transport::rpc::dto::groups::GroupsUpdateMemberSpeakingModeParams, crate::features::chats::dto::speaking::MemberSpeakingModeResponse, Mutation, groups::update_member_speaking_mode),
     ("invites.list", crate::transport::rpc::dto::invites::InvitesListParams, crate::features::chats::dto::invites::ListInvitesResponse, Read, invites::list),
+    ("invites.readAccessGroups", crate::features::chats::dto::invites::InviteCatalogQuery, crate::features::chats::dto::invites::InviteReadAccessGroupsResponse, Read, invites::read_access_groups),
+    ("invites.medalCatalog", crate::features::chats::dto::invites::InviteCatalogQuery, crate::features::chats::dto::invites::InviteMedalCatalogResponse, Read, invites::medal_catalog),
     ("invites.create", crate::features::chats::dto::invites::CreateInviteBody, crate::features::chats::dto::invites::InviteResponse, Mutation, invites::create),
     ("invites.send", crate::transport::rpc::dto::invites::InvitesSendParams, crate::features::chats::dto::invites::SendInviteMessageResponse, Mutation, invites::send),
     ("invites.get", crate::transport::rpc::dto::invites::InvitesGetParams, crate::features::chats::dto::invites::InviteResponse, Read, invites::get),

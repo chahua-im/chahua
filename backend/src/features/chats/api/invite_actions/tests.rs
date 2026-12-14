@@ -4,7 +4,7 @@ use diesel::connection::SimpleConnection;
 #[test]
 fn create_allows_membership_requirements_and_review_for_generic() {
     let valid = serde_json::from_value::<CreateInviteBody>(json!({
-        "chatId": "10", "inviteType": "generic", "requiredChatId": "20",
+        "chatId": "10", "inviteType": "generic", "requirement": {"type": "chatMembership", "chatId": "20"},
         "requiresApproval": true,
     }))
     .unwrap();
@@ -27,6 +27,65 @@ fn create_allows_membership_requirements_and_review_for_generic() {
 }
 
 #[test]
+fn create_validates_forum_requirements_as_a_single_rule() {
+    for (requirement, valid) in [
+        (json!({"type": "minimumReadAccess", "minimum": 0}), true),
+        (json!({"type": "minimumReadAccess", "minimum": 10}), true),
+        (json!({"type": "minimumReadAccess", "minimum": 11}), false),
+        (json!({"type": "medals", "medalIds": [65535]}), true),
+        (json!({"type": "medals", "medalIds": [65536]}), false),
+        (json!({"type": "medals", "medalIds": [4, 17]}), true),
+        (json!({"type": "medals", "medalIds": []}), false),
+        (json!({"type": "medals", "medalIds": [0]}), false),
+    ] {
+        let body = serde_json::from_value::<CreateInviteBody>(json!({
+            "chatId": "10", "inviteType": "generic", "requirement": requirement,
+        }))
+        .unwrap();
+        assert_eq!(policy::validate_create_body(&body).is_ok(), valid);
+    }
+}
+
+#[test]
+fn combinations_require_two_or_three_distinct_leaf_conditions() {
+    let chat = json!({"type": "chatMembership", "chatId": "20"});
+    let access = json!({"type": "minimumReadAccess", "minimum": 5});
+    let medals = json!({"type": "medals", "medalIds": [4, 17]});
+    for kind in ["allOf", "anyOf"] {
+        for (rules, valid) in [
+            (json!([chat, access]), true),
+            (json!([chat, access, medals]), true),
+            (json!([]), false),
+            (json!([chat]), false),
+            (
+                json!([chat, {"type":"chatMembership", "chatId":"21"}]),
+                false,
+            ),
+            (json!([chat, access, medals, medals]), false),
+            (
+                json!([medals, {"type":"minimumReadAccess","minimum":11}]),
+                false,
+            ),
+            (
+                json!([chat, {"type":"anyOf","rules":[access, medals]}]),
+                false,
+            ),
+        ] {
+            let body = serde_json::from_value::<CreateInviteBody>(json!({
+                "chatId": "10", "inviteType": "generic", "requiresApproval": true,
+                "requirement": {"type": kind, "rules": rules},
+            }))
+            .unwrap();
+            assert_eq!(
+                policy::validate_create_body(&body).is_ok(),
+                valid,
+                "{kind} {rules}"
+            );
+        }
+    }
+}
+
+#[test]
 fn preview_availability_is_independent_of_join_permission() {
     let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
         eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
@@ -41,7 +100,7 @@ fn preview_availability_is_independent_of_join_permission() {
                 (2, 'revoked1', 10, 'generic', NOW(), NULL, NULL),
                 (3, 'used0001', 10, 'targeted', NOW(), 9, NULL),
                 (4, 'targeted', 10, 'targeted', NOW(), 9, NULL),
-                (5, 'members1', 10, 'membership', NOW(), NULL,
+                (5, 'members1', 10, 'generic', NOW(), NULL,
                     '{\"version\":1,\"rule\":{\"type\":\"chatMembership\",\"chatId\":\"20\"}}'),
                 (6, 'active01', 10, 'generic', NOW(), NULL, NULL);
          UPDATE invites SET expires_at = NOW() - INTERVAL '1 day' WHERE id = 1;
