@@ -7,17 +7,20 @@ HTTP APIs, JSON-RPC operations, and real-time updates for the PWA and other clie
 
 | Layer | Responsibility |
 | --- | --- |
-| `src/main.rs`, `src/config.rs`, `src/state.rs` | Startup, configuration, dependency wiring, and shared state. |
-| `src/handlers/`, `src/rpc/` | HTTP and WebSocket transport, request decoding, session management, and response mapping. |
-| `src/services/api/` | Shared application operations, authorization, transactions, and post-commit publication. |
-| `src/services/` | Domain logic and integrations: messages, users, unread state, presence, media, search, and push. |
-| `src/dto/`, `src/models.rs`, `src/schema/` | Wire contracts, database models, and Diesel schema definitions. |
+| `src/main.rs`, `src/config.rs`, `src/startup.rs`, `src/state.rs` | Server lifecycle, configuration, dependency wiring, and shared state. |
+| `src/transport/http/` | Routes, request extraction, middleware, external integrations, HTTP errors, and OpenAPI. |
+| `src/transport/rpc/` | JSON-RPC sessions, dispatch, method parameters, notifications, and OpenRPC. |
+| `src/transport/ws/` | WebSocket upgrade, protocol selection, frames, and legacy commands. |
+| `src/features/` | Each feature owns its application operations, policy, database queries, and integrations. Its `dto` module defines the wire types other features and transports can use. |
+| `src/services/` | Shared infrastructure: event catalog, connection registry, background work, and synchronization utilities. |
+| `src/models.rs`, `src/schema/` | Database models and Diesel schema definitions. |
 
 Configuration is resolved once at startup from optional TOML plus environment
 overrides; secret values remain outside TOML. See [application configuration](../docs/local-setup.md#application-configuration).
 
-Transport adapters call shared application services rather than duplicating business
-logic. Services receive the dependencies they need, not the entire `AppState`.
+HTTP and RPC call the same feature methods. Startup constructs feature handles
+once. Each handle receives only its dependencies, not the entire `AppState`.
+Private tests live in separate files under the module that owns the behavior.
 HTTP database operations and DB-capable authentication run on blocking workers;
 request-body streaming stays on the async side.
 
@@ -53,9 +56,9 @@ uploads, resource delivery, and external/service-token integrations.
 ## Client WebSocket controls
 
 Clients report application activity and subscribe to scoped presence and
-conversation updates. RPC contracts are defined in `src/rpc/`; legacy command and
-event types live in `src/dto/ws.rs`. Watch request IDs are optional correlation
-values that clients can supply to reject stale snapshots.
+conversation updates. The two protocols use the same feature-owned watch parameters
+and event payloads. `src/services/events.rs` maps each payload to its event name.
+Clients can use watch request IDs to reject stale snapshots.
 
 ## Scoped WebSocket presence
 

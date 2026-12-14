@@ -1,67 +1,35 @@
-use axum::body::{Body, Bytes};
-use axum::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
-use axum::http::{Method, Request};
-use axum::{middleware, routing::get, Router};
 use clap::{Parser, Subcommand};
 use diesel::r2d2::ConnectionManager;
 use diesel::PgConnection;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use tower::ServiceBuilder;
-use tower_http::cors::CorsLayer;
-use tower_http::limit::RequestBodyLimitLayer;
-use tower_http::request_id::{MakeRequestId, RequestId};
-use tower_http::trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer};
-use tower_http::LatencyUnit;
-use tower_http::ServiceBuilderExt;
-use tracing::{debug_span, info, Level};
+use tracing::info;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
-use utils::auth::{X_APP_VERSION, X_CLIENT_ID};
+use transport::http;
 
 mod config;
 mod constants;
 mod db_tracing;
-mod dto;
 pub mod errors;
-pub mod extractors;
-mod handlers;
+mod features;
 mod metrics;
 mod models;
-mod openapi;
-mod rpc;
 mod schema;
 mod serde_i64_string;
 mod services;
+mod startup;
 mod state;
+mod transport;
 mod utils;
 
 use config::{AppConfig, LogFormat};
-use state::{AppInner, DbPool};
+use features::messages::message_search;
+use state::DbPool;
 
 pub use state::AppState;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
-
-/// Produces a request ID from the `X-Request-ID` header or generates a new UUID.
-#[derive(Clone, Default)]
-struct RequestIdMaker;
-
-impl MakeRequestId for RequestIdMaker {
-    fn make_request_id<B>(&mut self, _request: &Request<B>) -> Option<RequestId> {
-        let id = uuid::Uuid::new_v4().to_string();
-        let hv = axum::http::HeaderValue::try_from(id.as_str())
-            .unwrap_or_else(|_| axum::http::HeaderValue::from_static("unknown"));
-        Some(RequestId::new(hv))
-    }
-}
-
-pub const MAX_AUTO_SORT_LIMIT: usize = 20;
-pub const MAX_CHATS_LIMIT: i64 = 100;
-pub const MAX_CHAT_ATTACHMENTS_LIMIT: i64 = 100;
-pub const MAX_MESSAGES_LIMIT: i64 = 100;
-pub const MAX_MEMBERS_LIMIT: i64 = 100;
-const MAX_REQUEST_BODY_BYTES: usize = 50 * 1024 * 1024;
 
 #[tokio::main]
 async fn main() {
@@ -69,7 +37,7 @@ async fn main() {
 
     let cli = BackendCli::parse();
     if let Some(directory) = cli.export_api_schemas.as_deref() {
-        if let Err(error) = export_api_schemas(directory) {
+        if let Err(error) = transport::export_api_schemas(directory) {
             eprintln!("failed to export API schemas: {error}");
             std::process::exit(1);
         }
@@ -77,16 +45,14 @@ async fn main() {
     }
 
     // Load TOML once, initialize logging, then resolve and validate runtime settings.
-    let config = Arc::new(
-        tokio::task::spawn_blocking(|| {
-            let file = config::ConfigFile::from_env();
-            let (format, filter) = file.logging_from_env();
-            init_tracing(format, filter);
-            AppConfig::from_env(file)
-        })
-        .await
-        .expect("Failed to load application configuration"),
-    );
+    let config = tokio::task::spawn_blocking(|| {
+        let file = config::ConfigFile::from_env();
+        let (format, filter) = file.logging_from_env();
+        init_tracing(format, filter);
+        AppConfig::from_env(file)
+    })
+    .await
+    .expect("Failed to load application configuration");
     db_tracing::install(std::time::Duration::from_millis(
         config.database_slow_query_threshold_ms,
     ));
@@ -149,74 +115,27 @@ async fn main() {
     )
     .expect("Failed to initialize message search service");
 
-    let ws_registry = Arc::new(services::ws_registry::ConnectionRegistry::new(
-        metrics.ws.clone(),
-    ));
-    let unread_service = Arc::new(services::unread::UnreadService::new());
-    let client_tracking = services::client_tracking::ClientTrackingService::start(
+    let media = build_media_store(&config).await;
+    let (services, audio_worker, audio_messages) = startup::build_services(
+        &config,
         pool.clone(),
-        metrics.client_tracking.clone(),
+        metrics,
+        media,
+        push_config,
+        message_search,
     );
-    ws_registry.set_last_seen(client_tracking.last_seen.clone());
+    let state = AppState(Arc::new(services));
+    state
+        .ws_registry
+        .set_last_seen(state.client_tracking.last_seen.clone());
     let (activity_shutdown, shutdown_requested) = tokio::sync::oneshot::channel();
-    let activity_worker = tokio::spawn(services::client_tracking::run_activity_worker(
-        client_tracking.clone(),
+    let activity_worker = tokio::spawn(features::presence::client_tracking::run_activity_worker(
+        state.client_tracking.clone(),
         shutdown_requested,
     ));
-    let media = build_media_store(&config).await;
-    let avatars = Arc::new(services::avatars::AvatarService::new(
-        config.avatars.clone(),
-        metrics.avatars.clone(),
-    ));
-    let link_previews = services::link_previews::LinkPreviewService::start(
-        pool.clone(),
-        media.clone(),
-        avatars.clone(),
-        ws_registry.clone(),
-        config.link_previews.clone(),
-    );
-
-    let state = AppState::new(AppInner {
-        db: pool.clone(),
-        id_gen: Arc::new(utils::ids::new_generator(config.node_id)),
-        metrics: metrics.clone(),
-        media,
-        avatars,
-        link_previews,
-        authz_service: services::authz::AuthorizationService::start(),
-        ws_registry: ws_registry.clone(),
-        presence_service: Arc::new(services::presence::PresenceSnapshotService::new(
-            pool.clone(),
-            ws_registry.clone(),
-            metrics.presence.clone(),
-            client_tracking.last_seen.clone(),
-        )),
-        push_service: services::push::PushService::start(
-            pool.clone(),
-            ws_registry.clone(),
-            metrics.push.clone(),
-            unread_service.clone(),
-            push_config,
-        ),
-        unread_service: unread_service.clone(),
-        client_tracking,
-        background_service: services::background::BackgroundService::start(
-            pool.clone(),
-            ws_registry.clone(),
-            metrics.background.clone(),
-            message_search.clone(),
-        ),
-        message_search,
-        auth_token_service: Arc::new(services::auth_token::AuthTokenService::new(
-            &config.auth.jwt_signing_key,
-        )),
-        token_generation: services::token_generation::TokenGenerationService::start(),
-        config: config.clone(),
-    });
-
-    services::audio_transcode::start(state.clone());
-    services::list_sync::start_pruning(pool.clone(), config.list_sync_retention_days);
-    services::message_sync::start_pruning(pool, config.message_sync_retention_hours);
+    audio_worker.start(audio_messages);
+    features::inbox::list_sync::start_pruning(pool.clone(), config.list_sync_retention_days);
+    features::messages::message_sync::start_pruning(pool, config.message_sync_retention_hours);
 
     let registry = state.ws_registry.clone();
     tokio::spawn(async move {
@@ -227,109 +146,8 @@ async fn main() {
         }
     });
 
-    // --- Sub-routers ---
-    // Sub-routers are mounted via handlers::api_router()
-
-    let trace_layer = TraceLayer::new_for_http()
-        .make_span_with(|request: &Request<Body>| {
-            let request_id = request
-                .extensions()
-                .get::<RequestId>()
-                .map(|id| id.header_value().to_str().unwrap_or("").to_string())
-                .unwrap_or_else(|| "".to_string());
-            debug_span!(
-                "request",
-                method = %request.method(),
-                uri = %request.uri(),
-                request_id = %request_id,
-            )
-        })
-        .on_request(DefaultOnRequest::new().level(Level::DEBUG))
-        .on_response(
-            DefaultOnResponse::new()
-                .level(Level::DEBUG)
-                .latency_unit(LatencyUnit::Micros),
-        );
-
-    let metrics_registry = state.metrics.clone();
-    let http_metrics = state.metrics.api.clone();
-    let client_tracking_state = state.clone();
-
-    let (api_router, _) = handlers::api_router().split_for_parts();
-    let openapi_doc = openapi::document();
-    let openrpc_document = Bytes::from(
-        serde_json::to_vec(&rpc::schema::openrpc_document())
-            .expect("OpenRPC document is serializable"),
-    );
-
-    let app = Router::new()
-        .route(
-            "/api-docs/openrpc.json",
-            get({
-                let openrpc_document = openrpc_document.clone();
-                move || {
-                    let openrpc_document = openrpc_document.clone();
-                    async move { ([(CONTENT_TYPE, "application/json")], openrpc_document) }
-                }
-            }),
-        )
-        .merge(api_router)
-        // Keep enough headroom for sticker multipart uploads; per-feature logic still
-        // enforces tighter file-size checks where needed.
-        .layer(RequestBodyLimitLayer::new(MAX_REQUEST_BODY_BYTES))
-        .layer(
-            ServiceBuilder::new()
-                .set_x_request_id(RequestIdMaker)
-                .propagate_x_request_id()
-                .layer(trace_layer),
-        )
-        .layer(middleware::from_fn_with_state(
-            client_tracking_state,
-            services::client_tracking::track_client_activity,
-        ))
-        .with_state(state);
-
-    let app = app
-        .merge(
-            utoipa_swagger_ui::SwaggerUi::new("/docs").url("/api-docs/openapi.json", openapi_doc),
-        )
-        .layer(middleware::from_fn_with_state(
-            http_metrics,
-            metrics::track_http_metrics,
-        ));
-    let app = if let Some(allowed_origins) = config.server.cors_allowed_origins.clone() {
-        info!(
-            allowed_origins = ?allowed_origins,
-            "Enabling CORS for configured origins"
-        );
-        app.layer(
-            CorsLayer::new()
-                .allow_origin(allowed_origins)
-                .allow_credentials(true)
-                .allow_methods([
-                    Method::GET,
-                    Method::POST,
-                    Method::PUT,
-                    Method::PATCH,
-                    Method::DELETE,
-                    Method::OPTIONS,
-                ])
-                .allow_headers([
-                    ACCEPT,
-                    AUTHORIZATION,
-                    CONTENT_TYPE,
-                    ORIGIN,
-                    axum::http::header::HeaderName::from_static(X_APP_VERSION),
-                    axum::http::header::HeaderName::from_static(X_CLIENT_ID),
-                ]),
-        )
-    } else {
-        app
-    };
-
-    let metrics_app = Router::new()
-        .route("/metrics", get(metrics::metrics_handler))
-        .with_state(metrics_registry);
+    let metrics_app = http::metrics::router(state.metrics.clone());
+    let app = http::router(state, config.server.cors_allowed_origins);
 
     info!(
         "Starting API server listening on {:?}",
@@ -377,7 +195,7 @@ async fn shutdown_signal() {
         .expect("install interrupt signal handler");
 }
 
-async fn build_media_store(config: &AppConfig) -> services::media::MediaStore {
+async fn build_media_store(config: &AppConfig) -> crate::features::media::storage::MediaStore {
     let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest());
     if let Some(region) = config.aws_region.as_ref() {
         loader = loader.region(aws_config::Region::new(region.clone()));
@@ -391,7 +209,7 @@ async fn build_media_store(config: &AppConfig) -> services::media::MediaStore {
             .force_path_style(true);
     }
 
-    services::media::MediaStore::new(
+    crate::features::media::storage::MediaStore::new(
         aws_sdk_s3::Client::from_conf(s3_config_builder.build()),
         config.media.clone(),
     )
@@ -422,38 +240,18 @@ enum BackendCommand {
     },
 }
 
-fn export_api_schemas(directory: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(directory)?;
-    write_schema_file(&directory.join("openapi.json"), &openapi::document())?;
-    write_schema_file(
-        &directory.join("openrpc.json"),
-        &rpc::schema::openrpc_document(),
-    )?;
-    Ok(())
-}
-
-fn write_schema_file<T: serde::Serialize>(path: &Path, document: &T) -> std::io::Result<()> {
-    let content = serde_json::to_vec_pretty(document).map_err(std::io::Error::other)?;
-    std::fs::write(path, content)
-}
-
 fn build_message_search_service(
-    config: Option<services::message_search::MessageSearchConfig>,
-    metrics: Arc<services::message_search::MessageSearchMetrics>,
+    config: Option<message_search::MessageSearchConfig>,
+    metrics: Arc<message_search::MessageSearchMetrics>,
     pool: DbPool,
-) -> Result<
-    Option<Arc<services::message_search::MessageSearchService>>,
-    services::message_search::MessageSearchError,
-> {
+) -> Result<Option<Arc<message_search::MessageSearchService>>, message_search::MessageSearchError> {
     let Some(config) = config else {
         info!("Message search disabled");
         return Ok(None);
     };
 
     let index_uid = config.index_uid.clone();
-    let service = Arc::new(services::message_search::MessageSearchService::new(
-        config, metrics,
-    )?);
+    let service = Arc::new(message_search::MessageSearchService::new(config, metrics)?);
     service.start_setup_best_effort();
     service.start_indexer(pool);
     info!(
@@ -465,12 +263,12 @@ fn build_message_search_service(
 
 async fn run_message_search_reindex(
     pool: DbPool,
-    metrics: Arc<services::message_search::MessageSearchMetrics>,
-    config: services::message_search::MessageSearchConfig,
+    metrics: Arc<message_search::MessageSearchMetrics>,
+    config: message_search::MessageSearchConfig,
     max_batch_size: u32,
-) -> Result<(), services::message_search::MessageSearchError> {
+) -> Result<(), message_search::MessageSearchError> {
     let index_uid = config.index_uid.clone();
-    let service = services::message_search::MessageSearchService::new(config, metrics)?;
+    let service = message_search::MessageSearchService::new(config, metrics)?;
     info!(
         index_uid,
         max_batch_size, "preparing message search reindex"
@@ -495,55 +293,4 @@ fn init_tracing(format: LogFormat, filter: String) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::MIGRATIONS;
-    use diesel::{connection::SimpleConnection, Connection, PgConnection};
-    use diesel_migrations::MigrationHarness;
-
-    struct TempSchemaGuard {
-        url: String,
-        schema: String,
-    }
-
-    impl Drop for TempSchemaGuard {
-        fn drop(&mut self) {
-            if let Ok(mut conn) = PgConnection::establish(&self.url) {
-                let _ = conn.batch_execute(&format!(
-                    "DROP SCHEMA IF EXISTS \"{}\" CASCADE",
-                    self.schema
-                ));
-            }
-        }
-    }
-
-    #[test]
-    fn pending_migrations_ignore_removed_discuz_versions() {
-        let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
-            eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
-            return;
-        };
-        let mut conn = PgConnection::establish(&url).unwrap();
-        let schema = format!("migration_test_{}", uuid::Uuid::new_v4().simple());
-        let _guard = TempSchemaGuard {
-            url: url.clone(),
-            schema: schema.clone(),
-        };
-        conn.batch_execute(&format!(
-            "CREATE SCHEMA \"{schema}\";
-             SET search_path TO \"{schema}\";
-             CREATE TABLE __diesel_schema_migrations (
-                 version VARCHAR(50) PRIMARY KEY,
-                 run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-             );
-             INSERT INTO __diesel_schema_migrations (version) VALUES
-                 ('202603170558000000'),
-                 ('202603212347250000'),
-                 ('202603231200000000'),
-                 ('202608201200000000'),
-                 ('202609120550030000');"
-        ))
-        .unwrap();
-
-        conn.run_pending_migrations(MIGRATIONS).unwrap();
-    }
-}
+mod tests;

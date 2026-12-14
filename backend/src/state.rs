@@ -1,97 +1,85 @@
-//! Shared application state.
-//!
-//! [`AppState`] is a newtype over `Arc<AppInner>` that `Deref`s to the inner
-//! struct, which is the shape axum documents for state that needs `FromRef`
-//! substates (see `axum_extra::extract::cookie::PrivateCookieJar`). axum clones
-//! the router state on every request, so keeping the payload behind one `Arc`
-//! makes that clone a single refcount bump no matter how many fields accumulate.
+//! HTTP and RPC share the same graph. Features receive their own dependencies,
+//! never the graph or a transport's session state.
+
+use std::{ops::Deref, sync::Arc};
 
 use axum::extract::FromRef;
 use diesel::r2d2::{ConnectionManager, Pool};
 use diesel::PgConnection;
-use std::ops::Deref;
-use std::sync::Arc;
 
-use crate::config::AppConfig;
+use crate::features::{
+    chats::Chats,
+    identity::{auth_token::AuthTokenService, token_generation::TokenGenerationService, Identity},
+    inbox::{unread::UnreadService, Inbox},
+    media::attachments::Attachments,
+    messages::{message_sync::ReplayService, Messages},
+    notifications::Notifications,
+    presence::{
+        client_tracking::ClientTrackingService, snapshot::PresenceSnapshotService, Presence,
+    },
+    saved_messages::SavedMessages,
+    social::Social,
+    stickers::Stickers,
+};
 use crate::metrics::Metrics;
-use crate::services::auth_token::AuthTokenService;
-use crate::services::authz::AuthorizationService;
-use crate::services::avatars::AvatarService;
-use crate::services::background::BackgroundService;
-use crate::services::client_tracking::ClientTrackingService;
-use crate::services::link_previews::LinkPreviewService;
-use crate::services::media::MediaStore;
-use crate::services::message_search::MessageSearchService;
-use crate::services::presence::PresenceSnapshotService;
-use crate::services::push::PushService;
-use crate::services::token_generation::TokenGenerationService;
-use crate::services::unread::UnreadService;
 use crate::services::ws_registry::ConnectionRegistry;
-use crate::utils::ids::IdGen;
 
 pub type DbPool = Pool<ConnectionManager<PgConnection>>;
 
-pub struct AppInner {
+pub struct Services {
     pub db: DbPool,
-    pub id_gen: Arc<IdGen>,
     pub metrics: Arc<Metrics>,
-    pub config: Arc<AppConfig>,
-    /// Object storage for attachments, avatars and stickers.
-    pub media: MediaStore,
-    /// Discuz user-avatar resolution.
-    pub avatars: Arc<AvatarService>,
-    pub link_previews: Arc<LinkPreviewService>,
-    pub authz_service: Arc<AuthorizationService>,
-    pub ws_registry: Arc<ConnectionRegistry>,
-    pub presence_service: Arc<PresenceSnapshotService>,
-    pub push_service: Arc<PushService>,
-    pub unread_service: Arc<UnreadService>,
-    pub client_tracking: Arc<ClientTrackingService>,
-    pub background_service: Arc<BackgroundService>,
-    pub message_search: Option<Arc<MessageSearchService>>,
+    pub identity: Arc<Identity>,
+    pub social: Arc<Social>,
+    pub chats: Arc<Chats>,
+    pub messages: Arc<Messages>,
+    pub inbox: Arc<Inbox>,
+    pub attachments: Arc<Attachments>,
+    pub stickers: Arc<Stickers>,
+    pub saved_messages: Arc<SavedMessages>,
+    pub notifications: Arc<Notifications>,
+    pub presence: Arc<Presence>,
+
+    // Long-lived sessions also drive authentication, watches and sync directly.
     pub auth_token_service: Arc<AuthTokenService>,
     pub token_generation: Arc<TokenGenerationService>,
+    pub ws_registry: Arc<ConnectionRegistry>,
+    pub client_tracking: Arc<ClientTrackingService>,
+    pub presence_service: Arc<PresenceSnapshotService>,
+    pub unread_service: Arc<UnreadService>,
+    pub replay: ReplayService,
 }
 
 #[derive(Clone)]
-pub struct AppState(Arc<AppInner>);
+pub struct AppState(pub Arc<Services>);
 
-impl AppState {
-    pub fn new(inner: AppInner) -> Self {
-        Self(Arc::new(inner))
-    }
-}
-
-/// Lets every existing `state.db` / `state.metrics` access keep working while
-/// the payload sits behind a single `Arc`.
 impl Deref for AppState {
-    type Target = AppInner;
+    type Target = Services;
 
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl FromRef<AppState> for DbPool {
-    fn from_ref(state: &AppState) -> Self {
-        state.db.clone()
-    }
+macro_rules! substate {
+    ($field:ident: $ty:ty) => {
+        impl FromRef<AppState> for $ty {
+            fn from_ref(state: &AppState) -> Self {
+                state.$field.clone()
+            }
+        }
+    };
 }
 
-impl FromRef<AppState> for Arc<AvatarService> {
-    fn from_ref(state: &AppState) -> Self {
-        state.avatars.clone()
-    }
-}
-
-impl FromRef<AppState> for MediaStore {
-    fn from_ref(state: &AppState) -> Self {
-        state.media.clone()
-    }
-}
-
-impl FromRef<AppState> for Arc<Metrics> {
-    fn from_ref(state: &AppState) -> Self {
-        state.metrics.clone()
-    }
-}
+substate!(db: DbPool);
+substate!(metrics: Arc<Metrics>);
+substate!(identity: Arc<Identity>);
+substate!(social: Arc<Social>);
+substate!(chats: Arc<Chats>);
+substate!(messages: Arc<Messages>);
+substate!(inbox: Arc<Inbox>);
+substate!(attachments: Arc<Attachments>);
+substate!(stickers: Arc<Stickers>);
+substate!(saved_messages: Arc<SavedMessages>);
+substate!(notifications: Arc<Notifications>);
+substate!(presence: Arc<Presence>);
