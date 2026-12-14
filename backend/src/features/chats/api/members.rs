@@ -121,30 +121,40 @@ impl ChatsApi {
             return Err(AppError::BadRequest("User not found"));
         }
 
-        if db::is_member(conn, chat_id, body.uid)? {
-            return Err(AppError::Conflict("User is already a member"));
-        }
-
         let role = body.role.unwrap_or(GroupRole::Member);
-        let last_message_id: Option<i64> = groups::table
-            .filter(groups::id.eq(chat_id))
-            .select(groups::last_message_id)
-            .first(conn)
-            .optional()?
-            .flatten();
-        let now = Utc::now();
-        diesel::insert_into(group_membership::table)
-            .values(&NewGroupMembership {
-                chat_id,
-                uid: body.uid,
-                role: role.clone(),
-                joined_at: now,
-                join_reason: GroupJoinReason::DirectInvite,
-                join_reason_extra: Some(json!({ "inviter_uid": uid })),
-                last_read_message_id: last_message_id,
-            })
-            .execute(conn)?;
+        let (now, request_closed) = conn.transaction::<_, AppError, _>(|conn| {
+            speaking::lock_admission(conn, chat_id, body.uid)?;
+            let _admin = ChatAdmin::authorize(conn, actor, chat_id)?;
+            let last_message_id = groups::table
+                .find(chat_id)
+                .select(groups::last_message_id)
+                .for_share()
+                .first(conn)?;
+            let now = Utc::now();
+            let inserted = diesel::insert_into(group_membership::table)
+                .values(&NewGroupMembership {
+                    chat_id,
+                    uid: body.uid,
+                    role: role.clone(),
+                    joined_at: now,
+                    join_reason: GroupJoinReason::DirectInvite,
+                    join_reason_extra: Some(json!({ "inviter_uid": uid })),
+                    last_read_message_id: last_message_id,
+                })
+                .on_conflict((group_membership::chat_id, group_membership::uid))
+                .do_nothing()
+                .execute(conn)?;
+            if inserted == 0 {
+                return Err(AppError::Conflict("User is already a member"));
+            }
+            let request_closed =
+                super::invite_actions::close_join_request_for_member(conn, chat_id, body.uid, now)?;
+            Ok((now, request_closed))
+        })?;
 
+        if request_closed {
+            super::invite_actions::publish_join_requests_changed(conn, &self.ws_registry, chat_id);
+        }
         let target_username = profile
             .and_then(|profile| profile.username.clone())
             .unwrap_or_else(|| "Someone".to_string());
@@ -225,7 +235,7 @@ impl ChatsApi {
                     .filter(
                         gm_dsl::chat_id
                             .eq(chat_id)
-                            .and(gm_dsl::role.eq(GroupRole::Admin)),
+                            .and(gm_dsl::role.eq(db::admin_role())),
                     )
                     .count()
                     .get_result::<i64>(conn)?;

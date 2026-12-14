@@ -13,6 +13,11 @@ use crate::models::{
 };
 use crate::schema::{group_membership, groups, invites, media};
 
+// Keep the fixed predicate visible to generic plans using the partial admin index.
+pub(super) fn admin_role() -> diesel::expression::SqlLiteral<crate::schema::sql_types::GroupRole> {
+    diesel::dsl::sql("'admin'::group_role")
+}
+
 pub(super) fn load_chat(conn: &mut PgConnection, chat_id: i64) -> Result<Group, AppError> {
     groups::table
         .filter(groups::id.eq(chat_id))
@@ -118,7 +123,7 @@ pub(super) fn load_groups(
     query_builder = match scope {
         GroupSelectorScope::Joined => query_builder.filter(group_membership::uid.is_not_null()),
         GroupSelectorScope::Manageable => {
-            query_builder.filter(group_membership::role.eq(GroupRole::Admin))
+            query_builder.filter(group_membership::role.eq(admin_role()))
         }
         GroupSelectorScope::Public => {
             query_builder.filter(groups::visibility.eq(GroupVisibility::Public))

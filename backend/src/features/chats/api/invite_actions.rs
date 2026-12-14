@@ -18,31 +18,31 @@ use crate::features::messages::core::{
 };
 use crate::metrics::Metrics;
 use crate::models::{
-    Group, GroupJoinReason, GroupRole, Invite, InviteType, MessageType, NewGroupMembership,
-    SystemMessageKind,
+    Group, GroupJoinReason, GroupKind, GroupRole, Invite, InviteJoinRequestStatus, InviteType,
+    MessageType, NewGroupMembership, SystemMessageKind,
 };
-use crate::schema::{group_membership, invites};
+use crate::schema::{group_membership, groups, invites};
 use crate::utils::transaction::AsyncTransaction;
 
-use super::super::invites::{load_preview_invite, PreviewEligibility, INVALID_INVITE_CODE_MESSAGE};
+mod join_requests;
+use super::super::db::{is_member, load_invite_by_id};
 #[cfg(test)]
+use super::super::invites::load_preview_invite;
+use super::super::invites::{
+    load_invite_by_code, meets_requirement, preview_eligibility, require_active_invite,
+    validate_invite_is_active, InviteRequirement, PreviewEligibility,
+};
 use super::super::policy::parse_invite_cursor;
-use super::super::{chat, db, groups, invites as invite_service, policy, TargetedInviteOutcome};
+use super::super::speaking::{lock_admission, lock_chat};
+use super::super::{
+    chat, db, groups::load_group_info, invites as invite_service, policy, TargetedInviteOutcome,
+};
 use super::members::MembershipAnnouncement;
 use super::ChatsApi;
+pub(super) use join_requests::{close_join_request_for_member, publish_join_requests_changed};
 
 #[cfg(test)]
 mod tests;
-
-enum RedeemInviteError {
-    App(AppError),
-    Db(diesel::result::Error),
-}
-
-enum RedeemInviteOutcome {
-    Joined(i64, crate::models::GroupKind),
-    AlreadyMember,
-}
 
 /// An invitation bound to an administrator of its source chat.
 struct AdminInvite<'a> {
@@ -72,18 +72,108 @@ impl<'a> AdminInvite<'a> {
     }
 }
 
-impl From<diesel::result::Error> for RedeemInviteError {
-    fn from(error: diesel::result::Error) -> Self {
-        Self::Db(error)
-    }
+fn lock_invite_by_code(conn: &mut PgConnection, code: &str, uid: i32) -> Result<Invite, AppError> {
+    let invite = load_invite_by_code(conn, code)?;
+    lock_admission(conn, invite.chat_id, uid)?;
+    load_invite_by_id(conn, invite.id)
 }
 
-impl From<AppError> for RedeemInviteError {
-    fn from(error: AppError) -> Self {
-        Self::App(error)
-    }
+fn delete_invite(
+    actor: &Actor,
+    invite_id: i64,
+    conn: &mut PgConnection,
+) -> Result<Option<i64>, AppError> {
+    conn.transaction(|conn| {
+        let invite = load_invite_by_id(conn, invite_id)?;
+        lock_chat(conn, invite.chat_id, true)?;
+        let admin = ChatAdmin::authorize(conn, actor, invite.chat_id)?;
+        let now = Utc::now();
+        diesel::update(
+            invites::table
+                .find(invite_id)
+                .filter(invites::revoked_at.is_null()),
+        )
+        .set(invites::revoked_at.eq(now))
+        .execute(conn)?;
+        let changed = join_requests::cancel_requests(conn, invite_id, admin.uid(), now)?;
+        Ok(changed.then_some(invite.chat_id))
+    })
 }
 
+fn redeem_membership(
+    conn: &mut PgConnection,
+    uid: i32,
+    code: &str,
+) -> Result<(i64, GroupKind, bool), AppError> {
+    conn.transaction(|conn| {
+        let invite = lock_invite_by_code(conn, code, uid)?;
+        require_active_invite(&invite)?;
+        match preview_eligibility(conn, &invite, uid)? {
+            PreviewEligibility::AlreadyMember => {
+                return Err(AppError::Conflict("Already a member of this chat"));
+            }
+            PreviewEligibility::NotInvited => {
+                return Err(AppError::Forbidden("Not eligible for this invite"));
+            }
+            PreviewEligibility::Used => return Err(AppError::Conflict("Invite already used")),
+            PreviewEligibility::RequiresApproval => {
+                return Err(AppError::Forbidden("This invitation requires approval"));
+            }
+            PreviewEligibility::Eligible => {}
+        }
+
+        let now = Utc::now();
+        let chat_kind = insert_invited_member(conn, &invite, uid, now)?;
+        if invite.invite_type == InviteType::Targeted {
+            diesel::update(invites::table.find(invite.id))
+                .set(invites::used_at.eq(now))
+                .execute(conn)?;
+        }
+        let request_closed = close_join_request_for_member(conn, invite.chat_id, uid, now)?;
+        Ok((invite.chat_id, chat_kind, request_closed))
+    })
+}
+
+fn insert_invited_member(
+    conn: &mut PgConnection,
+    invite: &Invite,
+    uid: i32,
+    now: DateTime<Utc>,
+) -> Result<GroupKind, AppError> {
+    let (last_message_id, kind): (Option<i64>, GroupKind) = groups::table
+        .find(invite.chat_id)
+        // Concurrent joins can share the boundary. A message cannot advance
+        // last_message_id between this read and the membership commit.
+        .select((groups::last_message_id, groups::kind))
+        .for_share()
+        .first(conn)?;
+    if kind != GroupKind::Group {
+        return Err(AppError::BadRequest("DM chats cannot have invites"));
+    }
+    let inserted = diesel::insert_into(group_membership::table)
+        .values(&NewGroupMembership {
+            chat_id: invite.chat_id,
+            uid,
+            role: GroupRole::Member,
+            joined_at: now,
+            join_reason: GroupJoinReason::InviteCode,
+            join_reason_extra: Some(json!({
+                "invite_id": invite.id.to_string(),
+                "code": invite.code,
+                "creator_uid": invite.creator_uid,
+            })),
+            last_read_message_id: last_message_id,
+        })
+        .on_conflict((group_membership::chat_id, group_membership::uid))
+        .do_nothing()
+        .execute(conn)?;
+    if inserted == 0 {
+        return Err(AppError::Conflict("Already a member of this chat"));
+    }
+    Ok(kind)
+}
+
+/// Resolves display names in batches for this page only, excluding the lookahead row.
 fn load_invite_page(
     actor: &Actor,
     query: ListInvitesQuery,
@@ -120,7 +210,7 @@ impl ChatsApi {
         {
             return Ok((
                 chat,
-                TargetedInviteOutcome::Existing(invite_service::invite_to_response(invite)),
+                TargetedInviteOutcome::Existing(invite_service::invite_to_response(invite)?),
             ));
         }
         let invite = invite_service::create_targeted_invite(
@@ -134,7 +224,7 @@ impl ChatsApi {
         .await?;
         Ok((
             chat,
-            TargetedInviteOutcome::Created(invite_service::invite_to_response(invite)),
+            TargetedInviteOutcome::Created(invite_service::invite_to_response(invite)?),
         ))
     }
 
@@ -147,6 +237,30 @@ impl ChatsApi {
         policy::validate_create_body(&body)?;
 
         let admin = ChatAdmin::authorize(conn, actor, body.chat_id)?;
+        if let Some(required_chat_id) = body.required_chat_id {
+            if required_chat_id == body.chat_id {
+                return Err(AppError::BadRequest(
+                    "Required chat must differ from the invited chat",
+                ));
+            }
+            let _member = crate::features::authorization::ChatMember::authorize(
+                conn,
+                actor,
+                required_chat_id,
+            )?;
+            let kind: GroupKind = groups::table
+                .find(required_chat_id)
+                .select(groups::kind)
+                .first(conn)?;
+            if kind != GroupKind::Group {
+                return Err(AppError::BadRequest(
+                    "The membership requirement must reference a group chat",
+                ));
+            }
+        }
+        let requirement = body
+            .required_chat_id
+            .map(|chat_id| InviteRequirement::ChatMembership { chat_id });
         let invite = invite_service::create_invite(
             conn,
             &self.id_gen,
@@ -155,13 +269,16 @@ impl ChatsApi {
                 invite_type: body.invite_type,
                 creator_uid: Some(admin.uid()),
                 target_uid: body.target_uid,
-                required_chat_id: body.required_chat_id,
+                requirement,
+                requires_approval: body.requires_approval,
+                approval_question: body
+                    .approval_question
+                    .map(|question| question.trim().to_owned()),
                 expires_at: body.expires_at,
             },
         )
         .await?;
-
-        Ok(invite_service::invite_to_response(invite))
+        invite_service::invite_to_response(invite)
     }
 
     /// Creates or validates an invite and inserts its message in one transaction.
@@ -253,7 +370,7 @@ impl ChatsApi {
         };
 
         Ok(SendInviteMessageResponse {
-            invite: invite_service::invite_to_response(invite),
+            invite: invite_service::invite_to_response(invite)?,
             message,
         })
     }
@@ -274,7 +391,7 @@ impl ChatsApi {
         invite_id: i64,
     ) -> Result<InviteResponse, AppError> {
         let invite = AdminInvite::load(conn, actor, invite_id)?;
-        Ok(invite_service::invite_to_response(invite.into_invite()))
+        invite_service::invite_to_response(invite.into_invite())
     }
 
     pub fn preview_invite(
@@ -284,14 +401,46 @@ impl ChatsApi {
         query: GetInviteByCodeQuery,
     ) -> Result<InvitePreviewResponse, AppError> {
         let uid = actor.uid();
-        let (invite, eligibility) = load_preview_invite(conn, uid, &query.invite_code)?;
-        let chat = groups::load_group_info(conn, &self.media, &self.avatars, invite.chat_id, uid)?;
-
+        let invite = load_invite_by_code(conn, &query.invite_code)?;
+        let active = validate_invite_is_active(&invite, Utc::now());
+        let (eligibility, request_status) = if active {
+            let eligibility = preview_eligibility(conn, &invite, uid)?;
+            let status = if invite.requires_approval
+                && eligibility != PreviewEligibility::AlreadyMember
+            {
+                join_requests::preview_request_status(conn, invite.chat_id, invite.id, uid, active)?
+            } else {
+                None
+            };
+            (eligibility, status)
+        } else {
+            if !invite.requires_approval {
+                return Err(AppError::Gone("Invite is no longer active"));
+            }
+            let status = join_requests::preview_request_status(
+                conn,
+                invite.chat_id,
+                invite.id,
+                uid,
+                active,
+            )?
+            .ok_or(AppError::Gone("Invite is no longer active"))?;
+            let eligibility = if is_member(conn, invite.chat_id, uid)? {
+                PreviewEligibility::AlreadyMember
+            } else {
+                PreviewEligibility::NotInvited
+            };
+            (eligibility, Some(status))
+        };
+        let chat = load_group_info(conn, &self.media, &self.avatars, invite.chat_id, uid)?;
         Ok(InvitePreviewResponse {
-            invite: invite_service::invite_to_response(invite),
+            invite: invite_service::invite_to_preview(invite, uid),
             chat,
-            already_member: matches!(eligibility, PreviewEligibility::AlreadyMember),
-            can_join: matches!(eligibility, PreviewEligibility::Eligible),
+            already_member: eligibility == PreviewEligibility::AlreadyMember,
+            can_join: eligibility == PreviewEligibility::Eligible,
+            can_apply: eligibility == PreviewEligibility::RequiresApproval
+                && request_status != Some(InviteJoinRequestStatus::Pending),
+            request_status,
         })
     }
 
@@ -313,7 +462,7 @@ impl ChatsApi {
             .returning(Invite::as_returning())
             .get_result::<Invite>(conn)?;
 
-        Ok(invite_service::invite_to_response(updated))
+        invite_service::invite_to_response(updated)
     }
 
     pub fn revoke_invite(
@@ -322,15 +471,11 @@ impl ChatsApi {
         actor: &Actor,
         invite_id: i64,
     ) -> Result<(), AppError> {
-        let invite = AdminInvite::load(conn, actor, invite_id)?;
-
-        diesel::update(invites::table.filter(invites::id.eq(invite.id())))
-            .set(invites::revoked_at.eq(Utc::now()))
-            .execute(conn)?;
-
+        if let Some(chat_id) = delete_invite(actor, invite_id, conn)? {
+            publish_join_requests_changed(conn, &self.ws_registry, chat_id);
+        }
         Ok(())
     }
-
     /// Atomically records membership and consumes a targeted invite. Joining is
     /// durable even if the subsequent system announcement cannot be delivered.
     pub async fn redeem_invite(
@@ -341,92 +486,24 @@ impl ChatsApi {
         metrics: &Arc<Metrics>,
     ) -> Result<RedeemInviteResponse, AppError> {
         let uid = actor.uid();
-        let code = body.code.trim();
-        if code.is_empty() {
-            return Err(AppError::BadRequest(INVALID_INVITE_CODE_MESSAGE));
+        let (chat_id, chat_kind, request_closed) = redeem_membership(conn, uid, &body.code)?;
+        if request_closed {
+            publish_join_requests_changed(conn, &self.ws_registry, chat_id);
         }
 
-        let outcome = conn
-            .transaction::<RedeemInviteOutcome, RedeemInviteError, _>(|conn| {
-                let (invite, eligibility) = load_preview_invite(conn, uid, code)?;
-                match eligibility {
-                    PreviewEligibility::AlreadyMember => {
-                        return Ok(RedeemInviteOutcome::AlreadyMember)
-                    }
-                    PreviewEligibility::NotInvited => {
-                        return Err(AppError::Forbidden("Not eligible for this invite").into());
-                    }
-                    PreviewEligibility::Used => {
-                        return Err(AppError::Conflict("Invite already used").into());
-                    }
-                    PreviewEligibility::Eligible => {}
-                }
-                let now = Utc::now();
-
-                let (last_message_id, chat_kind): (Option<i64>, crate::models::GroupKind) =
-                    crate::schema::groups::table
-                        .filter(crate::schema::groups::id.eq(invite.chat_id))
-                        .select((
-                            crate::schema::groups::last_message_id,
-                            crate::schema::groups::kind,
-                        ))
-                        .first(conn)?;
-                match diesel::insert_into(group_membership::table)
-                    .values(&NewGroupMembership {
-                        chat_id: invite.chat_id,
-                        uid,
-                        role: GroupRole::Member,
-                        joined_at: now,
-                        join_reason: GroupJoinReason::InviteCode,
-                        join_reason_extra: Some(json!({
-                            "invite_id": invite.id.to_string(),
-                            "code": invite.code,
-                            "creator_uid": invite.creator_uid,
-                        })),
-                        last_read_message_id: last_message_id,
-                    })
-                    .execute(conn)
-                {
-                    Ok(_) => {}
-                    Err(diesel::result::Error::DatabaseError(
-                        diesel::result::DatabaseErrorKind::UniqueViolation,
-                        _,
-                    )) => {
-                        return Ok(RedeemInviteOutcome::AlreadyMember);
-                    }
-                    Err(other) => return Err(RedeemInviteError::Db(other)),
-                }
-
-                if invite.invite_type == InviteType::Targeted {
-                    let updated = diesel::update(
-                        invites::table
-                            .filter(invites::id.eq(invite.id).and(invites::used_at.is_null())),
-                    )
-                    .set(invites::used_at.eq(now))
-                    .execute(conn)?;
-
-                    if updated != 1 {
-                        return Err(AppError::Conflict("Invite already used").into());
-                    }
-                }
-
-                Ok(RedeemInviteOutcome::Joined(invite.chat_id, chat_kind))
-            })
-            .map_err(|error| match error {
-                RedeemInviteError::App(error) => error,
-                RedeemInviteError::Db(other) => {
-                    tracing::error!("redeem invite: {:?}", other);
-                    AppError::Internal("Failed to redeem invite")
-                }
-            })?;
-
-        let (chat_id, chat_kind) = match outcome {
-            RedeemInviteOutcome::Joined(chat_id, chat_kind) => (chat_id, chat_kind),
-            RedeemInviteOutcome::AlreadyMember => {
-                return Err(AppError::Conflict("Already a member of this chat"));
-            }
-        };
-
+        self.publish_invite_join(conn, uid, chat_id, chat_kind, metrics)
+            .await;
+        let chat = load_group_info(conn, &self.media, &self.avatars, chat_id, uid)?;
+        Ok(RedeemInviteResponse { chat })
+    }
+    async fn publish_invite_join(
+        &self,
+        conn: &mut PgConnection,
+        uid: i32,
+        chat_id: i64,
+        chat_kind: GroupKind,
+        metrics: &Arc<Metrics>,
+    ) {
         self.announce_membership(
             conn,
             MembershipAnnouncement {
@@ -440,7 +517,5 @@ impl ChatsApi {
         )
         .await;
         chat::publish_membership_changed(&self.ws_registry, uid, chat_id);
-        let chat = groups::load_group_info(conn, &self.media, &self.avatars, chat_id, uid)?;
-        Ok(RedeemInviteResponse { chat })
     }
 }

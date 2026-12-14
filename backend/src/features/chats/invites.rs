@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel::PgConnection;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::dto::invites::{InviteResponse, ListInvitesQuery, ListInvitesResponse};
@@ -13,18 +14,20 @@ use crate::utils::ids::IdGen;
 
 const INVITE_CODE_LEN: usize = 10;
 const INVITE_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
-pub(super) const INVALID_INVITE_CODE_MESSAGE: &str = "Invalid invite code";
+const ELIGIBILITY_RULE_VERSION: u8 = 1;
+
+const INVALID_INVITE_CODE_MESSAGE: &str = "Invalid invite code";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum PreviewEligibility {
     Eligible,
+    RequiresApproval,
     AlreadyMember,
     NotInvited,
     Used,
 }
 
-/// Computes redemption rights separately from visibility of an active invite.
-fn preview_eligibility(
+pub(super) fn preview_eligibility(
     conn: &mut PgConnection,
     invite: &Invite,
     uid: i32,
@@ -33,57 +36,68 @@ fn preview_eligibility(
         return Ok(PreviewEligibility::AlreadyMember);
     }
 
-    match invite.invite_type {
-        InviteType::Generic => Ok(PreviewEligibility::Eligible),
-        InviteType::Targeted => {
-            if invite.target_uid != Some(uid) {
-                Ok(PreviewEligibility::NotInvited)
-            } else if invite.used_at.is_some() {
-                Ok(PreviewEligibility::Used)
-            } else {
-                Ok(PreviewEligibility::Eligible)
-            }
-        }
-        InviteType::Membership => {
-            let required_chat_id = invite
-                .required_chat_id
-                .ok_or(AppError::Internal("Invalid membership invite"))?;
-            if super::db::is_member(conn, required_chat_id, uid)? {
-                Ok(PreviewEligibility::Eligible)
-            } else {
-                Ok(PreviewEligibility::NotInvited)
-            }
+    if !meets_requirement(conn, invite, uid)? {
+        return Ok(PreviewEligibility::NotInvited);
+    }
+    if invite.used_at.is_some() {
+        return Ok(PreviewEligibility::Used);
+    }
+    if invite.requires_approval {
+        return Ok(PreviewEligibility::RequiresApproval);
+    }
+    Ok(PreviewEligibility::Eligible)
+}
+
+pub(super) fn meets_requirement(
+    conn: &mut PgConnection,
+    invite: &Invite,
+    uid: i32,
+) -> Result<bool, AppError> {
+    let requirement = invite_requirement(invite)?;
+    if invite.invite_type == InviteType::Targeted {
+        return Ok(invite.target_uid == Some(uid));
+    }
+    match requirement {
+        None => Ok(true),
+        Some(InviteRequirement::ChatMembership { chat_id }) => {
+            Ok(super::db::is_member(conn, chat_id, uid)?)
         }
     }
 }
 
+#[cfg(test)]
 pub(super) fn load_preview_invite(
     conn: &mut PgConnection,
     uid: i32,
     code: &str,
 ) -> Result<(Invite, PreviewEligibility), AppError> {
+    let invite = load_invite_by_code(conn, code)?;
+    require_active_invite(&invite)?;
+    let eligibility = preview_eligibility(conn, &invite, uid)?;
+    Ok((invite, eligibility))
+}
+
+pub(super) fn load_invite_by_code(conn: &mut PgConnection, code: &str) -> Result<Invite, AppError> {
     let invite_code = code.trim();
     if invite_code.is_empty() {
         return Err(AppError::BadRequest(INVALID_INVITE_CODE_MESSAGE));
     }
 
-    let invite = invites::table
+    invites::table
         .filter(invites::code.eq(invite_code))
         .select(Invite::as_select())
         .first::<Invite>(conn)
         .optional()?
-        .ok_or(AppError::NotFound("Invite not found"))?;
-
-    if !validate_invite_is_active(&invite, Utc::now()) {
-        return Err(AppError::Gone("Invite is no longer active"));
-    }
-
-    let eligibility = preview_eligibility(conn, &invite, uid)?;
-
-    Ok((invite, eligibility))
+        .ok_or(AppError::NotFound("Invite not found"))
 }
 
-/// Resolves display names in batches for this page only, excluding the lookahead row.
+pub(super) fn require_active_invite(invite: &Invite) -> Result<(), AppError> {
+    if !validate_invite_is_active(invite, Utc::now()) {
+        return Err(AppError::Gone("Invite is no longer active"));
+    }
+    Ok(())
+}
+
 pub(super) fn load_invite_page(
     conn: &mut PgConnection,
     actor: &Actor,
@@ -114,30 +128,93 @@ pub(super) fn load_invite_page(
     } else {
         None
     };
-    let target_uids: Vec<_> = rows.iter().filter_map(|row| row.target_uid).collect();
+    let mut invite_responses = rows
+        .into_iter()
+        .map(invite_to_response)
+        .collect::<Result<Vec<_>, _>>()?;
+    let target_uids: Vec<_> = invite_responses
+        .iter()
+        .filter_map(|row| row.target_uid)
+        .collect();
     let profiles = crate::features::identity::user::lookup_user_profiles(conn, &target_uids)?;
-    let required_ids: Vec<_> = rows.iter().filter_map(|row| row.required_chat_id).collect();
+    let required_ids: Vec<_> = invite_responses
+        .iter()
+        .filter_map(|row| row.required_chat_id)
+        .collect();
     let names = super::db::required_chat_names(conn, required_ids)?;
+    for response in &mut invite_responses {
+        response.target_name = response
+            .target_uid
+            .and_then(|uid| profiles.get(&uid))
+            .and_then(|profile| profile.username.clone());
+        response.required_chat_name = response
+            .required_chat_id
+            .and_then(|id| names.get(&id).cloned());
+    }
     Ok(ListInvitesResponse {
-        invites: rows
-            .into_iter()
-            .map(|row| {
-                let mut response = invite_to_response(row);
-                response.target_name = response
-                    .target_uid
-                    .and_then(|uid| profiles.get(&uid))
-                    .and_then(|profile| profile.username.clone());
-                response.required_chat_name = response
-                    .required_chat_id
-                    .and_then(|id| names.get(&id).cloned());
-                response
-            })
-            .collect(),
+        invites: invite_responses,
         next_cursor,
     })
 }
 
-pub fn invite_to_response(invite: Invite) -> InviteResponse {
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EligibilityRule {
+    version: u8,
+    rule: InviteRequirement,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum InviteRequirement {
+    ChatMembership {
+        #[serde(with = "crate::serde_i64_string")]
+        chat_id: i64,
+    },
+}
+
+pub fn invite_requirement(invite: &Invite) -> Result<Option<InviteRequirement>, AppError> {
+    let invalid = || AppError::Forbidden("Unsupported invite eligibility rule");
+    let Some(value) = &invite.eligibility_rule else {
+        return if invite.invite_type == InviteType::Membership {
+            Err(invalid())
+        } else {
+            Ok(None)
+        };
+    };
+    let stored = EligibilityRule::deserialize(value).map_err(|_| invalid())?;
+    if stored.version != ELIGIBILITY_RULE_VERSION || invite.invite_type == InviteType::Targeted {
+        return Err(invalid());
+    }
+    Ok(Some(stored.rule))
+}
+
+pub fn invite_to_response(invite: Invite) -> Result<InviteResponse, AppError> {
+    let requirement = invite_requirement(&invite)?;
+    let mut response = invite_response(invite);
+    match requirement {
+        Some(InviteRequirement::ChatMembership { chat_id }) => {
+            response.required_chat_id = Some(chat_id)
+        }
+        None => {}
+    }
+    Ok(response)
+}
+
+pub fn invite_to_preview(invite: Invite, viewer_uid: i32) -> InviteResponse {
+    let mut response = invite_response(invite);
+    response.target_uid = response
+        .target_uid
+        .filter(|&target_uid| target_uid == viewer_uid);
+    response
+}
+
+fn invite_response(invite: Invite) -> InviteResponse {
     InviteResponse {
         id: invite.id,
         code: invite.code,
@@ -147,7 +224,9 @@ pub fn invite_to_response(invite: Invite) -> InviteResponse {
         target_uid: invite.target_uid,
         target_name: None,
         required_chat_name: None,
-        required_chat_id: invite.required_chat_id,
+        requires_approval: invite.requires_approval,
+        approval_question: invite.approval_question,
+        required_chat_id: None,
         created_at: invite.created_at,
         expires_at: invite.expires_at,
         revoked_at: invite.revoked_at,
@@ -206,7 +285,9 @@ pub async fn create_generic_invite(
             invite_type: InviteType::Generic,
             creator_uid: Some(creator_uid),
             target_uid: None,
-            required_chat_id: None,
+            requirement: None,
+            requires_approval: false,
+            approval_question: None,
             expires_at,
         },
     )
@@ -229,7 +310,9 @@ pub async fn create_targeted_invite(
             invite_type: InviteType::Targeted,
             creator_uid,
             target_uid: Some(target_uid),
-            required_chat_id: None,
+            requirement: None,
+            requires_approval: false,
+            approval_question: None,
             expires_at,
         },
     )
@@ -241,7 +324,9 @@ pub struct NewInviteInput {
     pub invite_type: InviteType,
     pub creator_uid: Option<i32>,
     pub target_uid: Option<i32>,
-    pub required_chat_id: Option<i64>,
+    pub requirement: Option<InviteRequirement>,
+    pub requires_approval: bool,
+    pub approval_question: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }
 
@@ -279,6 +364,19 @@ fn insert_invite_with_codes(
     input: NewInviteInput,
     mut next_code: impl FnMut() -> String,
 ) -> Result<Invite, AppError> {
+    let eligibility_rule = input
+        .requirement
+        .map(|rule| {
+            serde_json::to_value(EligibilityRule {
+                version: ELIGIBILITY_RULE_VERSION,
+                rule,
+            })
+            .map_err(|error| {
+                tracing::error!(?error, "encode invite eligibility rule");
+                AppError::Internal("Failed to encode invite eligibility rule")
+            })
+        })
+        .transpose()?;
     for _ in 0..8 {
         let new_invite = NewInvite {
             id,
@@ -287,11 +385,13 @@ fn insert_invite_with_codes(
             invite_type: input.invite_type.clone(),
             creator_uid: input.creator_uid,
             target_uid: input.target_uid,
-            required_chat_id: input.required_chat_id,
             created_at: now,
             expires_at: input.expires_at,
             revoked_at: None,
             used_at: None,
+            eligibility_rule: eligibility_rule.clone(),
+            requires_approval: input.requires_approval,
+            approval_question: input.approval_question.clone(),
         };
 
         match diesel::insert_into(invites::table)

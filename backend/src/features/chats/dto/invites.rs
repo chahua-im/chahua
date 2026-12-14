@@ -4,7 +4,7 @@ use utoipa::ToSchema;
 
 use crate::{
     features::{chats::dto::groups::GroupInfoResponse, messages::dto::MessageResponse},
-    models::InviteType,
+    models::{InviteJoinRequestStatus, InviteType},
 };
 
 #[derive(Serialize, ToSchema)]
@@ -25,6 +25,9 @@ pub struct InviteResponse {
     #[schema(schema_with = crate::serde_i64_string::schema_opt)]
     pub required_chat_id: Option<i64>,
     pub required_chat_name: Option<String>,
+    pub requires_approval: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_question: Option<String>,
     pub created_at: DateTime<Utc>,
     pub expires_at: Option<DateTime<Utc>>,
     pub revoked_at: Option<DateTime<Utc>>,
@@ -46,6 +49,9 @@ pub struct InvitePreviewResponse {
     pub already_member: bool,
     /// Whether the current user can redeem this invitation. Independent of preview availability.
     pub can_join: bool,
+    /// Whether the current user can create a join request for this invitation.
+    pub can_apply: bool,
+    pub request_status: Option<InviteJoinRequestStatus>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -61,20 +67,113 @@ pub struct SendInviteMessageResponse {
     pub message: MessageResponse,
 }
 #[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateInviteBody {
     #[serde(deserialize_with = "crate::serde_i64_string::deserialize")]
     #[schema(schema_with = crate::serde_i64_string::schema)]
     pub chat_id: i64,
     pub invite_type: InviteType,
     pub target_uid: Option<i32>,
+    /// Membership in this chat is the only eligibility requirement. Can be used with a generic invite.
     #[serde(
         default,
         deserialize_with = "crate::serde_i64_string::opt::deserialize"
     )]
     #[schema(schema_with = crate::serde_i64_string::schema_opt)]
     pub required_chat_id: Option<i64>,
+    /// Generic invite holders who meet the requirement must apply for administrator approval.
+    #[serde(default)]
+    pub requires_approval: bool,
+    /// Custom question for applicants when approval is required. Maximum 100 characters.
+    pub approval_question: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteJoinRequestResponse {
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub id: i64,
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub invite_id: i64,
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub chat_id: i64,
+    pub applicant_uid: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applicant_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applicant_avatar_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification_question: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification_message: Option<String>,
+    pub status: InviteJoinRequestStatus,
+    pub created_at: DateTime<Utc>,
+    pub resolved_at: Option<DateTime<Utc>>,
+    pub reviewer_uid: Option<i32>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MyInviteJoinRequestResponse {
+    pub request: Option<InviteJoinRequestResponse>,
+}
+
+#[derive(Deserialize, ToSchema, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct MyInviteJoinRequestQuery {
+    #[serde(deserialize_with = "crate::serde_i64_string::deserialize")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub chat_id: i64,
+}
+
+#[derive(Deserialize, ToSchema, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct ListInviteJoinRequestsQuery {
+    #[serde(deserialize_with = "crate::serde_i64_string::deserialize")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub chat_id: i64,
+    pub limit: Option<i64>,
+    pub after: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListInviteJoinRequestsResponse {
+    pub requests: Vec<InviteJoinRequestResponse>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingInviteChat {
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub chat_id: i64,
+    pub chat_name: String,
+    pub count: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingInviteChatsResponse {
+    pub chats: Vec<PendingInviteChat>,
+}
+
+#[derive(Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum InviteJoinRequestDecision {
+    Approve,
+    Reject,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DecideInviteJoinRequestBody {
+    pub decision: InviteJoinRequestDecision,
 }
 
 #[derive(Deserialize, ToSchema, utoipa::IntoParams)]
@@ -112,6 +211,14 @@ pub struct RedeemInviteBody {
 
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct ApplyInviteBody {
+    pub code: String,
+    /// Optional verification message, or a required answer when the invite has an approval question. Maximum 200 characters.
+    pub verification_message: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct SendInviteMessageBody {
     #[serde(deserialize_with = "crate::serde_i64_string::deserialize")]
     #[schema(schema_with = crate::serde_i64_string::schema)]
@@ -143,3 +250,11 @@ mod double_opt_datetime {
 #[cfg(test)]
 #[path = "invites_tests.rs"]
 mod tests;
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteJoinRequestsChangedPayload {
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub chat_id: i64,
+}

@@ -1,5 +1,6 @@
 use crate::errors::AppError;
 use crate::features::chats::dto::invites::*;
+use crate::features::chats::ChatsApi;
 use crate::transport::rpc::dto::invites::*;
 use crate::transport::rpc::{RpcCallContext, RpcServices};
 
@@ -16,14 +17,11 @@ pub async fn list(
 pub async fn create(
     context: &RpcCallContext,
     services: &RpcServices,
-    params: InvitesCreateParams,
+    body: CreateInviteBody,
 ) -> Result<InviteResponse, AppError> {
     let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services
-        .chats
-        .create_invite(&mut conn, &actor, params.body)
-        .await
+    services.chats.create_invite(&mut conn, &actor, body).await
 }
 
 pub async fn send(
@@ -98,4 +96,68 @@ pub async fn redeem(
         .chats
         .redeem_invite(&mut conn, &actor, params.body, &services.metrics)
         .await
+}
+
+pub async fn apply(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: InvitesApplyParams,
+) -> Result<InviteJoinRequestResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services
+        .chats
+        .apply_for_invite(&actor, params.body, &mut conn)
+        .await
+}
+
+pub async fn my_join_request(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: InvitesMyJoinRequestParams,
+) -> Result<MyInviteJoinRequestResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    ChatsApi::my_join_request(&actor, params.query, &mut conn)
+}
+
+pub async fn list_join_requests(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: InvitesListJoinRequestsParams,
+) -> Result<ListInviteJoinRequestsResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services
+        .chats
+        .list_join_requests(&actor, params.query, &mut conn)
+}
+
+pub async fn decide_join_request(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: InvitesDecideJoinRequestParams,
+) -> Result<InviteJoinRequestResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services
+        .chats
+        .decide_join_request(
+            &actor,
+            params.request_id,
+            params.body,
+            &mut conn,
+            &services.metrics,
+        )
+        .await
+}
+
+pub async fn pending_invite_chats(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    _: InvitesPendingChatsParams,
+) -> Result<PendingInviteChatsResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    ChatsApi::pending_invite_chats(&actor, &mut conn)
 }

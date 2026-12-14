@@ -25,7 +25,9 @@ fn generic_input() -> NewInviteInput {
         invite_type: InviteType::Generic,
         creator_uid: None,
         target_uid: None,
-        required_chat_id: None,
+        requirement: None,
+        requires_approval: false,
+        approval_question: None,
         expires_at: None,
     }
 }
@@ -89,11 +91,13 @@ fn invite(invite_type: InviteType) -> Invite {
         invite_type,
         creator_uid: None,
         target_uid: Some(42),
-        required_chat_id: None,
         created_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
         expires_at: None,
         revoked_at: None,
         used_at: None,
+        eligibility_rule: None,
+        requires_approval: false,
+        approval_question: None,
     }
 }
 
