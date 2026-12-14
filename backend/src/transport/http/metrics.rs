@@ -261,6 +261,7 @@ fn canonical_api(method: &Method, path: Option<&str>) -> &'static str {
         ("POST", "/service-tokens/{id}/rotate") => "serviceTokens.rotate",
         ("POST", "/external/invites") => "external.createInvite",
         ("GET", "/external/social/friends") => "external.listFriends",
+        ("GET", "/external/social/has-unread") => "external.hasUnread",
         ("POST", "/external/social/relationships") => "external.getRelationships",
         ("GET", "/external/sessions/{uid}") => "external.getSessionGeneration",
         ("POST", "/external/sessions/{uid}/revoke") => "external.revokeSessions",

@@ -232,12 +232,9 @@ macro_rules! thread_columns {
     };
 }
 
-fn chats(conn: &mut PgConnection, uid: i32, ids: &[i64]) -> QueryResult<Vec<Chat>> {
-    gm::table
-        .inner_join(groups::table)
-        .filter(gm::uid.eq(uid))
-        .filter(gm::chat_id.eq_any(ids))
-        .select((
+macro_rules! chat_columns {
+    () => {
+        (
             gm::chat_id,
             groups::kind,
             gm::archived,
@@ -245,8 +242,38 @@ fn chats(conn: &mut PgConnection, uid: i32, ids: &[i64]) -> QueryResult<Vec<Chat
             gm::last_reactions_read_at,
             (gm::muted_until, gm::mute_override),
             membership_allowed(),
-        ))
+        )
+    };
+}
+
+fn chats(conn: &mut PgConnection, uid: i32, ids: &[i64]) -> QueryResult<Vec<Chat>> {
+    gm::table
+        .inner_join(groups::table)
+        .filter(gm::uid.eq(uid))
+        .filter(gm::chat_id.eq_any(ids))
+        .select(chat_columns!())
         .load(conn)
+}
+
+pub(super) fn active_main_chats(conn: &mut PgConnection, uid: i32) -> QueryResult<Vec<Probe>> {
+    let (_, account) = list_account(conn, uid)?;
+    gm::table
+        .inner_join(groups::table)
+        .filter(gm::uid.eq(uid))
+        .filter(gm::archived.eq(false))
+        .select(chat_columns!())
+        .load_iter::<Chat, diesel::connection::DefaultLoadingMode>(conn)?
+        .filter_map(|row| {
+            let prepared = match row {
+                Ok(chat) => chat.prepare(uid, &account),
+                Err(error) => return Some(Err(error)),
+            };
+            if prepared.state.muted {
+                return None;
+            }
+            prepared.probe.map(Ok)
+        })
+        .collect()
 }
 
 fn selected_threads(

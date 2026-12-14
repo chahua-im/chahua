@@ -10,13 +10,14 @@ use super::dto::social::{
 };
 use crate::errors::AppError;
 use crate::features::identity::authentication::Principal;
+use crate::features::inbox::InboxApi;
 use crate::features::social::dto::friends::ExternalFriendsResponse;
 use crate::features::social::SocialApi;
 use crate::transport::http::extractors::DbConn;
 
 #[derive(serde::Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
-struct ExternalFriendsQuery {
+struct ExternalUserQuery {
     uid: i32,
 }
 
@@ -25,7 +26,7 @@ struct ExternalFriendsQuery {
     get,
     path = "/friends",
     tag = "external-social",
-    params(ExternalFriendsQuery),
+    params(ExternalUserQuery),
     responses((status = 200, description = "Friend IDs and usernames", body = ExternalFriendsResponse)),
     security(("service_token_bearer" = []))
 )]
@@ -33,12 +34,34 @@ async fn get_friends(
     principal: Principal,
     State(social): State<Arc<SocialApi>>,
     conn: DbConn,
-    Query(query): Query<ExternalFriendsQuery>,
+    Query(query): Query<ExternalUserQuery>,
 ) -> Result<Json<ExternalFriendsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
             .list_external_friends(&mut conn, principal, query.uid)
             .map(Json)
+    })
+    .await
+}
+
+/// Whether the active, unmuted main-chat message count is positive.
+#[utoipa::path(
+    get,
+    path = "/has-unread",
+    tag = "external-social",
+    params(ExternalUserQuery),
+    responses((status = 200, description = "Unread message indicator", body = super::dto::social::UnreadIndicator)),
+    security(("service_token_bearer" = []))
+)]
+async fn has_unread(
+    principal: Principal,
+    State(inbox): State<Arc<InboxApi>>,
+    conn: DbConn,
+    Query(query): Query<ExternalUserQuery>,
+) -> Result<Json<super::dto::social::UnreadIndicator>, AppError> {
+    conn.run(move |mut conn| async move {
+        let has_unread = inbox.has_unread(&mut conn, principal, query.uid)?;
+        Ok(Json(super::dto::social::UnreadIndicator { has_unread }))
     })
     .await
 }
@@ -105,5 +128,6 @@ async fn post_relationships(
 pub fn router() -> OpenApiRouter<crate::AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_friends))
+        .routes(routes!(has_unread))
         .routes(routes!(post_relationships))
 }

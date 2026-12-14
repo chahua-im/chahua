@@ -137,6 +137,54 @@ pub(in crate::features::inbox) fn visit_windows(
     Ok(())
 }
 
+/// Each chat has its own cursor. A scalar LIMIT keeps the indexed range probe
+/// correlated; the outer EXISTS stops at the first qualifying chat.
+pub(in crate::features::inbox) fn has_main_messages(
+    conn: &mut PgConnection,
+    probes: &[Probe],
+) -> QueryResult<bool> {
+    #[derive(QueryableByName)]
+    struct Hit {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        found: bool,
+    }
+    fn query(predicate: &str) -> String {
+        format!(
+            "SELECT EXISTS (
+                SELECT 1 FROM unnest($1::bigint[], $2::bigint[]) AS s(id, cursor)
+                WHERE (SELECT 1 FROM messages m WHERE {predicate}
+                    AND m.id > s.cursor AND m.deleted_at IS NULL AND m.is_published
+                    LIMIT 1) IS NOT NULL
+             ) AS found"
+        )
+    }
+    static ALL: LazyLock<String> = LazyLock::new(|| query(MAIN));
+    static VISIBLE: LazyLock<String> =
+        LazyLock::new(|| query(&format!("{MAIN} AND {NON_MEMBERSHIP_PREDICATE}")));
+    for (hidden, sql) in [(false, &ALL), (true, &VISIBLE)] {
+        let (ids, cursors): (Vec<_>, Vec<_>) = probes
+            .iter()
+            .filter(|p| p.hide_membership_messages == hidden)
+            .map(|p| {
+                (
+                    p.conversation.chat_id,
+                    super::service::unread_cursor(p.last_read_message_id),
+                )
+            })
+            .unzip();
+        if !ids.is_empty()
+            && sql_query(sql.as_str())
+                .bind::<Array<BigInt>, _>(ids)
+                .bind::<Array<BigInt>, _>(cursors)
+                .get_result::<Hit>(conn)?
+                .found
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) fn messages(
     conn: &mut PgConnection,
     scopes: &[Probe],

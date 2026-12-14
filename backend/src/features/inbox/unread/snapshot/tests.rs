@@ -60,6 +60,44 @@ fn database() -> Option<PgConnection> {
     Some(conn)
 }
 
+#[test]
+fn external_indicator_matches_active_message_total() {
+    let Some(mut conn) = database() else { return };
+    let service = crate::features::inbox::unread::UnreadService::new();
+    conn.batch_execute(
+        "INSERT INTO groups (id) VALUES (1);
+         INSERT INTO user_extra (uid, show_membership_messages) VALUES (6, FALSE);
+         INSERT INTO group_membership (chat_id, uid, archived, muted_until, last_read_message_id) VALUES
+          (1,1,FALSE,NULL,NULL), (1,2,TRUE,NULL,NULL), (1,3,FALSE,now()+interval '1 day',NULL),
+          (1,4,FALSE,now()-interval '1 day',NULL), (1,5,FALSE,NULL,11), (1,6,FALSE,NULL,10);
+         INSERT INTO messages (id,chat_id,system_kind) VALUES (10,1,NULL),(11,1,'member_joined');
+         INSERT INTO messages (id,chat_id,reply_root_id) VALUES (12,1,10);
+         INSERT INTO messages (id,chat_id,deleted_at) VALUES (13,1,now());
+         INSERT INTO messages (id,chat_id,is_published) VALUES (14,1,FALSE);"
+    ).unwrap();
+    for (uid, expected) in [
+        (1, true),
+        (2, false),
+        (3, false),
+        (4, true),
+        (5, false),
+        (6, false),
+        (7, false),
+    ] {
+        let probes = crate::features::inbox::selection::active_main_chats(&mut conn, uid).unwrap();
+        let actual = super::super::activity::has_main_messages(&mut conn, &probes).unwrap();
+        assert_eq!(actual, expected, "uid {uid}");
+        assert_eq!(
+            actual,
+            service
+                .count_user_unread_summary(&mut conn, uid)
+                .unwrap()
+                .unread_count
+                > 0
+        );
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Snapshot {
     entries: Vec<UnreadState>,

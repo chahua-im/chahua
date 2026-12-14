@@ -531,6 +531,20 @@ impl InboxApi {
         Ok(UnreadReactionsAckResponse { unread_reactions })
     }
 
+    pub fn has_unread(
+        &self,
+        conn: &mut PgConnection,
+        principal: Principal,
+        uid: i32,
+    ) -> Result<bool, AppError> {
+        principal.require_service_action(conn, &self.authz, AuthzAction::OnBehalfOfSocialRead)?;
+        if uid <= 0 {
+            return Err(AppError::BadRequest("UID must be positive"));
+        }
+        let probes = super::selection::active_main_chats(conn, uid)?;
+        Ok(super::unread::activity::has_main_messages(conn, &probes)?)
+    }
+
     /// Authorize the acting user before aggregating both active and archived counters.
     pub fn total_unread_count(
         &self,
