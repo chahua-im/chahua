@@ -1,0 +1,11 @@
+@mixin colors {
+  background: var(
+    --message-group-background,
+    light-dark(
+      var(--group-light, rgba(var(--ion-text-color-rgb), 0.25)),
+      var(--group-dark, var(--group-light, rgba(var(--ion-text-color-rgb), 0.25)))
+    )
+  );
+  color: var(--message-contrast, white);
+  opacity: 0.85;
+}

@@ -9,14 +9,18 @@ import { decodeId } from '../../../app/api/snowflake-id';
 import type {
   GetInviteByCodeParams,
   GetInvitesParams,
+  InviteMedalCatalogResponse,
   InvitePreviewResponse,
+  InviteReadAccessGroupsResponse,
   InviteResponse,
   ListInviteJoinRequestsResponse,
   ListInvitesResponse,
   ListJoinRequestsParams,
+  MedalCatalogParams,
   MyInviteJoinRequestResponse,
   MyJoinRequestParams,
   PendingInviteChatsResponse,
+  ReadAccessGroupsParams,
   SnowflakeID,
 } from '../../models';
 import { HttpHeaders, httpResource } from '@angular/common/http';
@@ -302,12 +306,66 @@ export function myJoinRequestResource(
     return applyOrvalRequestExtension(request, options);
   }, options);
 }
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function medalCatalogResource(
+  params: Signal<MedalCatalogParams>,
+  options: OrvalHttpResourceOptions<InviteMedalCatalogResponse, unknown> & {
+    defaultValue: NoInfer<InviteMedalCatalogResponse>;
+  },
+): HttpResourceRef<InviteMedalCatalogResponse>;
+export function medalCatalogResource(
+  params: Signal<MedalCatalogParams>,
+  options?: OrvalHttpResourceOptions<InviteMedalCatalogResponse, unknown>,
+): HttpResourceRef<InviteMedalCatalogResponse | undefined>;
+export function medalCatalogResource(
+  params: Signal<MedalCatalogParams>,
+  options?: OrvalHttpResourceOptions<InviteMedalCatalogResponse, unknown>,
+): HttpResourceRef<InviteMedalCatalogResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<InviteMedalCatalogResponse>(() => {
+    const request = {
+      url: `${baseUrl}/invites/medal-catalog`,
+      params: filterParams(params?.() ?? {}, new Set<string>([])),
+    };
+    return applyOrvalRequestExtension(request, options);
+  }, options);
+}
+/**
+ * @remarks httpResource is available in Angular 19.2 and later.
+ */
+export function readAccessGroupsResource(
+  params: Signal<ReadAccessGroupsParams>,
+  options: OrvalHttpResourceOptions<InviteReadAccessGroupsResponse, unknown> & {
+    defaultValue: NoInfer<InviteReadAccessGroupsResponse>;
+  },
+): HttpResourceRef<InviteReadAccessGroupsResponse>;
+export function readAccessGroupsResource(
+  params: Signal<ReadAccessGroupsParams>,
+  options?: OrvalHttpResourceOptions<InviteReadAccessGroupsResponse, unknown>,
+): HttpResourceRef<InviteReadAccessGroupsResponse | undefined>;
+export function readAccessGroupsResource(
+  params: Signal<ReadAccessGroupsParams>,
+  options?: OrvalHttpResourceOptions<InviteReadAccessGroupsResponse, unknown>,
+): HttpResourceRef<InviteReadAccessGroupsResponse | undefined> {
+  const baseUrl = options?.injector ? options.injector.get(CHAHUA_BASE_URL) : inject(CHAHUA_BASE_URL);
+  return httpResource<InviteReadAccessGroupsResponse>(() => {
+    const request = {
+      url: `${baseUrl}/invites/read-access-groups`,
+      params: filterParams(params?.() ?? {}, new Set<string>([])),
+    };
+    return applyOrvalRequestExtension(request, options);
+  }, options);
+}
 export type GetInvitesResourceResult = NonNullable<ListInvitesResponse>;
 export type GetInviteByCodeResourceResult = NonNullable<InvitePreviewResponse>;
 export type GetInviteResourceResult = NonNullable<InviteResponse>;
 export type ListJoinRequestsResourceResult = NonNullable<ListInviteJoinRequestsResponse>;
 export type PendingInviteChatsResourceResult = NonNullable<PendingInviteChatsResponse>;
 export type MyJoinRequestResourceResult = NonNullable<MyInviteJoinRequestResponse>;
+export type MedalCatalogResourceResult = NonNullable<InviteMedalCatalogResponse>;
+export type ReadAccessGroupsResourceResult = NonNullable<InviteReadAccessGroupsResponse>;
 /**
  * Utility type for httpResource results with status tracking.
  * Inspired by @angular-architects/ngrx-toolkit withResource pattern.

@@ -6,23 +6,110 @@
   @for (invite of list.rows; track invite.id) {
     <ion-item>
       <ion-label class="ion-text-wrap">
-        <h3>
-          @if (invite.inviteType === Type.targeted) {
-            {{ 'chats.invites.inviteUser' | transloco: { name: invite.targetName || invite.targetUid } }}
-          } @else if (invite.requiredChatId != null) {
-            {{
-              'chats.invites.inviteMembers'
-                | transloco: { group: invite.requiredChatName || decodeId(invite.requiredChatId) }
-            }}
-          } @else {
-            {{ 'chats.invites.typeGeneric' | transloco }}
-          }
-        </h3>
-        <p>{{ (invite.requiresApproval ? 'chats.invites.reviewRequired' : 'chats.invites.directJoin') | transloco }}</p>
+        @let root = invite.requirement;
+        <div class="invite-header">
+          <h3>
+            @if (invite.inviteType === Type.targeted) {
+              {{ 'chats.invites.inviteUser' | transloco: { name: invite.targetName || invite.targetUid } }}
+            } @else {
+              @switch (root?.type) {
+                @case (Requirement.Chat) {
+                  {{
+                    'chats.invites.inviteMembers'
+                      | transloco: { group: invite.requiredChatName || decodeId(root.chatId) }
+                  }}
+                }
+                @case (Requirement.ReadAccess) {
+                  {{ 'chats.invites.readAccessUsers' | transloco: { minimum: root.minimum } }}
+                }
+                @case (Requirement.Medals) {
+                  @if (root.medalIds.length === 1) {
+                    {{ 'chats.invites.medalUsers' | transloco: { medal: medalName(root.medalIds[0]) } }}
+                  } @else {
+                    @for (id of root.medalIds; track id) {
+                      @let prefix = $first ? 'chats.invites.anyMedalUsers' : 'chats.invites.medalSeparator';
+                      <span>{{ prefix | transloco }}{{ medalName(id) }}</span>
+                    }
+                  }
+                }
+                @case (Combination.All) {
+                  {{ 'chats.invites.allConditionUsers' | transloco }}
+                }
+                @case (Combination.Any) {
+                  {{ 'chats.invites.anyConditionUsers' | transloco }}
+                }
+                @default {
+                  {{ 'chats.invites.typeGeneric' | transloco }}
+                }
+              }
+            }
+          </h3>
+          <div class="invite-actions">
+            <ion-button
+              fill="clear"
+              [title]="'chats.invites.copy' | transloco"
+              [disabled]="busy()"
+              (click)="copy(invite)">
+              <ion-icon slot="icon-only" [icon]="icons.linkOutline" />
+            </ion-button>
+            <ion-button
+              fill="clear"
+              [title]="'chats.invites.share' | transloco"
+              [disabled]="busy() || inviteSendRestricted(invite)"
+              (click)="startShare(invite)">
+              @if (progress()?.id === invite.id && progress()?.action === Action.Share) {
+                <ion-spinner />
+              } @else {
+                <ion-icon slot="icon-only" [icon]="icons.paperPlaneOutline" />
+              }
+            </ion-button>
+            <ion-button
+              fill="clear"
+              color="danger"
+              [title]="'chats.invites.revoke' | transloco"
+              [disabled]="busy() || reading()"
+              (click)="revoke(invite)">
+              @if (progress()?.id === invite.id && progress()?.action === Action.Revoke) {
+                <ion-spinner />
+              } @else {
+                <ion-icon slot="icon-only" [icon]="icons.trashOutline" />
+              }
+            </ion-button>
+          </div>
+        </div>
+        @if (root?.type === Combination.All || root?.type === Combination.Any) {
+          <ul class="invite-conditions">
+            @for (rule of root.rules; track rule.type) {
+              <li>
+                @switch (rule.type) {
+                  @case (Requirement.Chat) {
+                    {{
+                      'chats.invites.inviteMembers'
+                        | transloco: { group: invite.requiredChatName || decodeId(rule.chatId) }
+                    }}
+                  }
+                  @case (Requirement.ReadAccess) {
+                    {{ 'chats.invites.readAccessSummary' | transloco: { minimum: rule.minimum } }}
+                  }
+                  @case (Requirement.Medals) {
+                    @let label =
+                      rule.medalIds.length === 1 ? 'chats.invites.singleMedalLabel' : 'chats.invites.anyMedalLabel';
+                    @for (id of rule.medalIds; track id) {
+                      @let prefix = $first ? label : 'chats.invites.medalSeparator';
+                      <span>{{ prefix | transloco }}{{ medalName(id) }}</span>
+                    }
+                  }
+                }
+              </li>
+            }
+          </ul>
+        }
         @if (invite.approvalQuestion; as question) {
+          <p>{{ 'chats.invites.joinAfterAnswer' | transloco }}</p>
+          <p class="invite-question">{{ 'chats.invites.questionSummary' | transloco: { question } }}</p>
+        } @else {
           <p>
-            <strong>{{ 'chats.invites.approvalQuestion' | transloco }}</strong>
-            {{ question }}
+            {{ (invite.requiresApproval ? 'chats.invites.joinAfterReview' : 'chats.invites.directJoin') | transloco }}
           </p>
         }
         <p>
@@ -43,34 +130,6 @@
           </ion-button>
         </div>
       </ion-label>
-      <div slot="end" class="invite-actions">
-        <ion-button fill="clear" [title]="'chats.invites.copy' | transloco" [disabled]="busy()" (click)="copy(invite)">
-          <ion-icon slot="icon-only" [icon]="icons.linkOutline" />
-        </ion-button>
-        <ion-button
-          fill="clear"
-          [title]="'chats.invites.share' | transloco"
-          [disabled]="busy() || inviteSendRestricted(invite)"
-          (click)="startShare(invite)">
-          @if (progress()?.id === invite.id && progress()?.action === Action.Share) {
-            <ion-spinner />
-          } @else {
-            <ion-icon slot="icon-only" [icon]="icons.paperPlaneOutline" />
-          }
-        </ion-button>
-        <ion-button
-          fill="clear"
-          color="danger"
-          [title]="'chats.invites.revoke' | transloco"
-          [disabled]="busy() || reading()"
-          (click)="revoke(invite)">
-          @if (progress()?.id === invite.id && progress()?.action === Action.Revoke) {
-            <ion-spinner />
-          } @else {
-            <ion-icon slot="icon-only" [icon]="icons.trashOutline" />
-          }
-        </ion-button>
-      </div>
     </ion-item>
   }
 </ion-list>
@@ -150,27 +209,32 @@
             </ion-item>
           }
         } @else {
-          <ion-item>
-            <ion-select
-              [label]="'chats.invites.requirement' | transloco"
-              [cancelText]="'common.cancel' | transloco"
-              [okText]="'common.confirm' | transloco"
-              [value]="requirement()"
-              [disabled]="busy()"
-              (ionChange)="changeRequirement($event.detail.value)">
-              <ion-select-option [value]="Requirement.None">
-                {{ 'chats.invites.noRequirement' | transloco }}
-              </ion-select-option>
-              <ion-select-option [value]="Requirement.Chat">
-                {{ 'chats.invites.typeMembership' | transloco }}
-              </ion-select-option>
-            </ion-select>
+          <ion-item [button]="true" [disabled]="busy()" (click)="openConditions()">
+            <span slot="start">{{ 'chats.invites.requirement' | transloco }}</span>
+            <ion-label class="ion-text-end">
+              @let saved = requirement();
+              @switch (saved?.type) {
+                @case (Requirement.Chat) {
+                  {{ 'chats.invites.typeMembership' | transloco }}
+                }
+                @case (Requirement.ReadAccess) {
+                  {{ 'chats.invites.readAccessSummary' | transloco: { minimum: saved.minimum } }}
+                }
+                @case (Requirement.Medals) {
+                  {{ 'chats.invites.medalsSelected' | transloco: { count: saved.medalIds.length } }}
+                }
+                @case (Combination.All) {
+                  {{ 'chats.invites.allSummary' | transloco: { count: saved.rules.length } }}
+                }
+                @case (Combination.Any) {
+                  {{ 'chats.invites.anySummary' | transloco: { count: saved.rules.length } }}
+                }
+                @default {
+                  {{ 'chats.invites.noRequirement' | transloco }}
+                }
+              }
+            </ion-label>
           </ion-item>
-          @if (requirement() === Requirement.Chat) {
-            <ion-item [button]="true" [disabled]="busy()" (click)="picker.set(Picker.GroupCondition)">
-              <ion-label>{{ requiredGroup()?.name || ('chats.invites.chooseGroup' | transloco) }}</ion-label>
-            </ion-item>
-          }
           <ion-item>
             <ion-toggle
               [checked]="requiresApproval()"
@@ -274,6 +338,217 @@
           <ion-note color="danger">{{ message | transloco }}</ion-note>
         </p>
       }
+    </ion-content>
+  </ng-template>
+</ion-modal>
+<ion-modal
+  [isOpen]="editingConditions() && editorReady()"
+  (willDismiss)="medalPickerOpen.set(false); picker.set(undefined)"
+  (didDismiss)="editingConditions.set(false)">
+  <ng-template>
+    <ion-header>
+      <ion-toolbar>
+        <ion-buttons slot="start">
+          <ion-button (click)="editingConditions.set(false)">{{ 'common.cancel' | transloco }}</ion-button>
+        </ion-buttons>
+        <ion-title>{{ 'chats.invites.requirement' | transloco }}</ion-title>
+        <ion-buttons slot="end">
+          <ion-button [disabled]="!canConfirmConditions()" (click)="confirmConditions()">
+            {{ 'common.confirm' | transloco }}
+          </ion-button>
+        </ion-buttons>
+      </ion-toolbar>
+    </ion-header>
+    <ion-content appScrollbars>
+      @if (enabled().size > 1) {
+        <ion-list [inset]="true">
+          <ion-item>
+            <ion-select
+              [label]="'chats.invites.conditionMode' | transloco"
+              interface="popover"
+              [value]="combination()"
+              (ionChange)="combination.set($event.detail.value)">
+              <ion-select-option [value]="Combination.All">
+                {{ 'chats.invites.allConditions' | transloco }}
+              </ion-select-option>
+              <ion-select-option [value]="Combination.Any">
+                {{ 'chats.invites.anyCondition' | transloco }}
+              </ion-select-option>
+            </ion-select>
+          </ion-item>
+        </ion-list>
+      }
+      <ion-list [inset]="true">
+        <ion-item>
+          <ion-toggle
+            [checked]="enabled().has(Requirement.Chat)"
+            (ionChange)="toggleCondition(Requirement.Chat, $event.detail.checked)">
+            {{ 'chats.invites.typeMembership' | transloco }}
+          </ion-toggle>
+        </ion-item>
+        @if (enabled().has(Requirement.Chat)) {
+          <ion-item [button]="true" [disabled]="busy()" (click)="picker.set(Picker.GroupCondition)">
+            <span slot="start">{{ 'chats.invites.requiredGroup' | transloco }}</span>
+            <ion-label class="ion-text-end">
+              {{ requiredGroup()?.name || ('chats.invites.chooseGroup' | transloco) }}
+            </ion-label>
+          </ion-item>
+        }
+      </ion-list>
+      <ion-list [inset]="true">
+        <ion-item>
+          <ion-toggle
+            [checked]="enabled().has(Requirement.ReadAccess)"
+            (ionChange)="toggleCondition(Requirement.ReadAccess, $event.detail.checked)">
+            {{ 'chats.invites.readAccess' | transloco }}
+          </ion-toggle>
+        </ion-item>
+        @if (enabled().has(Requirement.ReadAccess)) {
+          <ion-item>
+            <label for="invite-minimum-read-access">{{ 'chats.invites.minimumReadAccess' | transloco }}</label>
+            <ion-button
+              fill="clear"
+              [attr.aria-label]="'chats.invites.qualifyingGroups' | transloco"
+              [disabled]="values().minimumReadAccess == null || readAccessInvalid()"
+              (click)="accessGroupsRequested.set(true); groupInfo.present($event)">
+              <ion-icon slot="icon-only" [icon]="icons.informationCircleOutline" />
+            </ion-button>
+            <input
+              id="invite-minimum-read-access"
+              slot="end"
+              class="field read-access-field"
+              type="number"
+              step="1"
+              placeholder="0–10"
+              [formField]="fields.minimumReadAccess" />
+          </ion-item>
+          <ion-popover #groupInfo alignment="center">
+            <ng-template>
+              <ion-item lines="none">
+                @if (accessGroups.error()) {
+                  <ion-label>{{ 'chats.invites.accessGroupsFailed' | transloco }}</ion-label>
+                  <ion-button slot="end" fill="clear" (click)="accessGroups.reload()">
+                    {{ 'common.retry' | transloco }}
+                  </ion-button>
+                } @else if (accessGroups.isLoading()) {
+                  <ion-spinner />
+                } @else {
+                  <ion-label class="ion-text-wrap">
+                    {{ 'chats.invites.qualifyingGroups' | transloco }}
+                    <div class="group-tags">
+                      @for (group of qualifyingGroups(); track group.id) {
+                        <span
+                          [style.--group-light]="group.chatGroupColor"
+                          [style.--group-dark]="group.chatGroupColorDark"
+                          [class.uncolored]="!group.chatGroupColor && !group.chatGroupColorDark">
+                          {{ group.name || '#' + group.id }}
+                        </span>
+                      } @empty {
+                        <ion-note>{{ 'chats.invites.noQualifyingGroups' | transloco }}</ion-note>
+                      }
+                    </div>
+                  </ion-label>
+                }
+              </ion-item>
+            </ng-template>
+          </ion-popover>
+          @if (readAccessInvalid()) {
+            <ion-item lines="none">
+              <ion-note color="danger">{{ 'chats.invites.invalidReadAccess' | transloco }}</ion-note>
+            </ion-item>
+          }
+        }
+      </ion-list>
+      <ion-list [inset]="true">
+        <ion-item>
+          <ion-toggle
+            [checked]="enabled().has(Requirement.Medals)"
+            (ionChange)="toggleCondition(Requirement.Medals, $event.detail.checked)">
+            {{ 'chats.invites.forumMedals' | transloco }}
+          </ion-toggle>
+        </ion-item>
+        @if (enabled().has(Requirement.Medals)) {
+          <ion-item [button]="true" [disabled]="busy()" (click)="openMedalPicker()">
+            <ion-label>
+              {{ 'chats.invites.chooseMedals' | transloco }}
+              @if (selectedMedals().length === 1) {
+                <p>{{ medalName(selectedMedals()[0]) }}</p>
+              } @else if (selectedMedals().length > 1) {
+                <p>{{ 'chats.invites.anyMedal' | transloco }}</p>
+              }
+            </ion-label>
+            @if (selectedMedals().length) {
+              <span slot="end">
+                {{ 'chats.invites.medalsSelected' | transloco: { count: selectedMedals().length } }}
+              </span>
+            }
+          </ion-item>
+        }
+      </ion-list>
+    </ion-content>
+  </ng-template>
+</ion-modal>
+<ion-modal
+  [isOpen]="medalPickerOpen() && editingConditions() && editorReady()"
+  (didDismiss)="medalPickerOpen.set(false)">
+  <ng-template>
+    <ion-header>
+      <ion-toolbar>
+        <ion-buttons slot="start">
+          <ion-button (click)="medalPickerOpen.set(false)">{{ 'common.cancel' | transloco }}</ion-button>
+        </ion-buttons>
+        <ion-title>{{ 'chats.invites.chooseMedals' | transloco }}</ion-title>
+        <ion-buttons slot="end">
+          <ion-button [disabled]="!draftMedals().size" (click)="confirmMedals()">
+            {{ 'common.confirm' | transloco }}
+          </ion-button>
+        </ion-buttons>
+      </ion-toolbar>
+      <ion-searchbar
+        [value]="medalQuery()"
+        (ionInput)="medalQuery.set($event.detail.value ?? '')"
+        [placeholder]="'chats.invites.searchMedals' | transloco" />
+      <ion-toolbar>
+        <span class="ion-padding-start">
+          {{ 'chats.invites.medalsSelected' | transloco: { count: draftMedals().size } }}
+        </span>
+        @if (draftMedals().size > 1) {
+          <span slot="end" class="ion-padding-end">{{ 'chats.invites.anyMedal' | transloco }}</span>
+        }
+      </ion-toolbar>
+    </ion-header>
+    <ion-content appScrollbars>
+      <ion-list [inset]="true">
+        @switch (medalCatalogStatus()) {
+          @case ('error') {
+            <ion-item>
+              <ion-label>{{ 'chats.invites.medalCatalogFailed' | transloco }}</ion-label>
+              <ion-button slot="end" fill="clear" (click)="loadMedals()">
+                {{ 'common.retry' | transloco }}
+              </ion-button>
+            </ion-item>
+          }
+          @case ('ready') {
+            <div class="medal-tags ion-padding">
+              @for (medal of filteredMedals(); track medal.id) {
+                <ion-button
+                  shape="round"
+                  [fill]="draftMedals().has(medal.id) ? 'solid' : 'outline'"
+                  (click)="toggleMedal(medal.id)">
+                  {{ medal.name }}
+                </ion-button>
+              } @empty {
+                <ion-note>
+                  {{ (medals().length ? 'chats.invites.noMatchingMedals' : 'chats.invites.noMedals') | transloco }}
+                </ion-note>
+              }
+            </div>
+          }
+          @default {
+            <ion-item><ion-spinner /></ion-item>
+          }
+        }
+      </ion-list>
     </ion-content>
   </ng-template>
 </ion-modal>

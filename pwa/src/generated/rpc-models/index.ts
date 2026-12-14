@@ -95,7 +95,12 @@ export type {
   InviteJoinRequestResponse,
   InviteJoinRequestStatus,
   InviteJoinRequestsChangedPayload,
+  InviteMedal,
+  InviteMedalCatalogResponse,
   InvitePreviewResponse,
+  InviteReadAccessGroup,
+  InviteReadAccessGroupsResponse,
+  InviteRequirement,
   InviteResponse,
   InviteType,
   LastSeenBucket,
@@ -424,6 +429,7 @@ export type GroupsUpdateParams = {
   visibility?: Shared.GroupVisibility;
 };
 export type GroupsUpdateSpeakingModeParams = { chatId: Shared.SnowflakeID; speakingMode: Shared.SpeakingMode };
+export type InviteCatalogQuery = { chatId: Shared.SnowflakeID };
 export type InvitesApplyParams = { code: string; verificationMessage?: string };
 export type InvitesDecideJoinRequestParams = {
   decision: Shared.InviteJoinRequestDecision;

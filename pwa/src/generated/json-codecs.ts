@@ -92,6 +92,7 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   },
   CreateInviteBody: {
     chatId: 1,
+    requirement: 'InviteRequirement',
   },
   CreateMessageBody: {
     attachmentIds: [1],
@@ -194,9 +195,14 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     chat: 'GroupInfoResponse',
     invite: 'InviteResponse',
   },
+  InviteRequirement: {
+    rules: ['InviteRequirement'],
+    chatId: 1,
+  },
   InviteResponse: {
     chatId: 1,
     id: 1,
+    requirement: 'InviteRequirement',
   },
   ListChatAttachmentsResponse: {
     attachments: ['ChatAttachmentResponse'],
@@ -1032,6 +1038,16 @@ export const jsonOperations: JsonOperationCodec[] = [
     path: '/invites/join-requests/{request_id}/decision',
     body: 'DecideInviteJoinRequestBody',
     response: 'InviteJoinRequestResponse',
+  },
+  {
+    method: 'GET',
+    path: '/invites/medal-catalog',
+    response: 'InviteMedalCatalogResponse',
+  },
+  {
+    method: 'GET',
+    path: '/invites/read-access-groups',
+    response: 'InviteReadAccessGroupsResponse',
   },
   {
     method: 'POST',

@@ -1,3 +1,5 @@
+@use '../../ui/user-group';
+
 .approval-question {
   --padding-top: var(--app-item-spacing);
   --padding-bottom: var(--app-item-spacing);
@@ -16,10 +18,24 @@
   }
 }
 
-.invite-actions {
+.invite-header {
   display: flex;
   align-items: center;
-  margin-block: 8px;
+  gap: 8px;
+
+  h3 {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.invite-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-self: flex-start;
+
   ion-button {
     width: 40px;
     height: 40px;
@@ -31,6 +47,20 @@
     font-size: 24px;
   }
 }
+
+.invite-conditions {
+  margin: 0 0 2px;
+  padding-inline-start: 1.4em;
+  color: var(--ion-color-step-400, var(--ion-text-color-step-600, #999));
+  font-size: var(--app-font-secondary);
+  line-height: var(--app-line-secondary);
+}
+
+.invite-question {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .invite-code {
   display: flex;
   align-items: center;
@@ -40,5 +70,44 @@
   overflow-wrap: anywhere;
   ion-button {
     margin: 0;
+  }
+}
+
+.read-access-field {
+  width: 6ch;
+}
+
+.medal-tags,
+.group-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.medal-tags ion-button {
+  margin: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-transform: none;
+  --border-width: 1px;
+  --border-style: solid;
+  --border-color: var(--ion-color-primary);
+  --box-shadow: none;
+}
+
+.group-tags {
+  margin-top: 8px;
+
+  span {
+    @include user-group.colors;
+    padding: 4px 10px;
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+
+    &.uncolored {
+      background: var(--ion-background-color-step-100);
+      color: inherit;
+    }
   }
 }

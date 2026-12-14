@@ -9,5 +9,4 @@
 export enum InviteType {
   generic = 'generic',
   targeted = 'targeted',
-  membership = 'membership',
 }

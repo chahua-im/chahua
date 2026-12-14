@@ -1,3 +1,5 @@
+@use '../../ui/user-group';
+
 :host {
   display: flex;
   align-items: center;
@@ -15,20 +17,12 @@
   color: var(--message-accent);
 }
 .sender-group {
-  background: var(
-    --message-group-background,
-    light-dark(
-      var(--group-light, rgba(var(--ion-text-color-rgb), 0.25)),
-      var(--group-dark, var(--group-light, rgba(var(--ion-text-color-rgb), 0.25)))
-    )
-  );
-  color: var(--message-contrast, white);
+  @include user-group.colors;
   padding: 0 5px;
   border-radius: 2px;
   font-size: 10px;
   line-height: 1.4;
   white-space: nowrap;
-  opacity: 0.85;
 }
 .gender {
   flex-shrink: 0;

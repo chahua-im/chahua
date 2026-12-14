@@ -17,15 +17,19 @@ import type {
   GetInviteByCodeParams,
   GetInvitesParams,
   InviteJoinRequestResponse,
+  InviteMedalCatalogResponse,
   InvitePreviewResponse,
+  InviteReadAccessGroupsResponse,
   InviteResponse,
   ListInviteJoinRequestsResponse,
   ListInvitesResponse,
   ListJoinRequestsParams,
+  MedalCatalogParams,
   MyInviteJoinRequestResponse,
   MyJoinRequestParams,
   PatchInviteBody,
   PendingInviteChatsResponse,
+  ReadAccessGroupsParams,
   RedeemInviteBody,
   RedeemInviteResponse,
   SendInviteMessageBody,
@@ -522,6 +526,80 @@ export class InvitesService {
         observe: 'body',
       },
     );
+  }
+  medalCatalog<TData = InviteMedalCatalogResponse>(
+    params: MedalCatalogParams,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  medalCatalog<TData = InviteMedalCatalogResponse>(
+    params: MedalCatalogParams,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  medalCatalog<TData = InviteMedalCatalogResponse>(
+    params: MedalCatalogParams,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  medalCatalog<TData = InviteMedalCatalogResponse>(
+    params: MedalCatalogParams,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    const filteredParams = filterParams({ ...params, ...options?.params }, new Set<string>([]));
+    if (options?.observe === 'events') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/medal-catalog`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+        params: filteredParams,
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/medal-catalog`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+        params: filteredParams,
+      });
+    }
+    return this.http.get<TData>(`${this.baseUrl}/invites/medal-catalog`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+      params: filteredParams,
+    });
+  }
+  readAccessGroups<TData = InviteReadAccessGroupsResponse>(
+    params: ReadAccessGroupsParams,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  readAccessGroups<TData = InviteReadAccessGroupsResponse>(
+    params: ReadAccessGroupsParams,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  readAccessGroups<TData = InviteReadAccessGroupsResponse>(
+    params: ReadAccessGroupsParams,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  readAccessGroups<TData = InviteReadAccessGroupsResponse>(
+    params: ReadAccessGroupsParams,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    const filteredParams = filterParams({ ...params, ...options?.params }, new Set<string>([]));
+    if (options?.observe === 'events') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/read-access-groups`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+        params: filteredParams,
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.get<TData>(`${this.baseUrl}/invites/read-access-groups`, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+        params: filteredParams,
+      });
+    }
+    return this.http.get<TData>(`${this.baseUrl}/invites/read-access-groups`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+      params: filteredParams,
+    });
   }
   postRedeemInvite<TData = RedeemInviteResponse>(
     redeemInviteBody: RedeemInviteBody,
