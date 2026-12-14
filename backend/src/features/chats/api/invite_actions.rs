@@ -6,9 +6,9 @@ use diesel::PgConnection;
 use serde_json::json;
 
 use super::super::dto::invites::{
-    CreateInviteBody, GetInviteByCodeQuery, InviteMedalCatalogResponse, InvitePreviewResponse,
-    InviteReadAccessGroupsResponse, InviteRequirement, InviteResponse, ListInvitesQuery,
-    ListInvitesResponse, PatchInviteBody, RedeemInviteBody, RedeemInviteResponse,
+    CreateInviteBody, GetInviteByCodeQuery, InviteCardResponse, InviteMedalCatalogResponse,
+    InvitePreviewResponse, InviteReadAccessGroupsResponse, InviteRequirement, InviteResponse,
+    ListInvitesQuery, ListInvitesResponse, PatchInviteBody, RedeemInviteBody, RedeemInviteResponse,
     SendInviteMessageBody, SendInviteMessageResponse,
 };
 use crate::errors::AppError;
@@ -22,7 +22,7 @@ use crate::models::{
     Group, GroupJoinReason, GroupKind, GroupRole, Invite, InviteJoinRequestStatus, InviteType,
     MessageType, NewGroupMembership, SystemMessageKind,
 };
-use crate::schema::{group_membership, groups, invites};
+use crate::schema::{group_membership, groups, invites, media};
 use crate::utils::transaction::AsyncTransaction;
 
 mod join_requests;
@@ -429,6 +429,48 @@ impl ChatsApi {
     ) -> Result<InviteResponse, AppError> {
         let invite = AdminInvite::load(conn, actor, invite_id)?;
         invite_service::invite_to_response(invite.into_invite())
+    }
+
+    /// Cards show the same public fields to every viewer. Eligibility and
+    /// application history are evaluated only when opening the invitation.
+    pub fn invite_card(
+        &self,
+        conn: &mut PgConnection,
+        code: &str,
+    ) -> Result<InviteCardResponse, AppError> {
+        let (name, description, avatar_key, expires_at, revoked_at) = invites::table
+            .inner_join(groups::table)
+            .left_join(
+                media::table.on(groups::avatar_image_id
+                    .eq(media::id.nullable())
+                    .and(media::deleted_at.is_null())),
+            )
+            .filter(invites::code.eq(invite_service::checked_code(code)?))
+            .select((
+                groups::name,
+                groups::description,
+                media::storage_key.nullable(),
+                invites::expires_at,
+                invites::revoked_at,
+            ))
+            .first::<(
+                String,
+                Option<String>,
+                Option<String>,
+                Option<DateTime<Utc>>,
+                Option<DateTime<Utc>>,
+            )>(conn)
+            .optional()?
+            .ok_or(AppError::NotFound("Invite not found"))?;
+        if !invite_service::is_active(revoked_at, expires_at, Utc::now()) {
+            return Err(AppError::Gone("Invite is no longer active"));
+        }
+        Ok(InviteCardResponse {
+            name,
+            description,
+            avatar: avatar_key.map(|key| self.media.public_url(&key)),
+            expires_at,
+        })
     }
 
     pub fn preview_invite(

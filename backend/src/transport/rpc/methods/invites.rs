@@ -73,6 +73,18 @@ pub async fn get(
         .get_invite(&mut conn, &actor, params.invite_id)
 }
 
+pub async fn get_card(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: InvitesGetByCodeParams,
+) -> Result<InviteCardResponse, AppError> {
+    context.actor()?;
+    let mut conn = services.db.get()?;
+    services
+        .chats
+        .invite_card(&mut conn, &params.query.invite_code)
+}
+
 pub async fn get_by_code(
     context: &RpcCallContext,
     services: &RpcServices,

@@ -75,6 +75,15 @@ pub struct ListInvitesResponse {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct InviteCardResponse {
+    pub name: String,
+    pub description: Option<String>,
+    pub avatar: Option<String>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct InvitePreviewResponse {
     pub invite: InviteResponse,
     pub chat: GroupInfoResponse,

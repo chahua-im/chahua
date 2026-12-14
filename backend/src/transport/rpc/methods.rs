@@ -189,6 +189,7 @@ register_methods! {
     ("invites.create", crate::features::chats::dto::invites::CreateInviteBody, crate::features::chats::dto::invites::InviteResponse, Mutation, invites::create),
     ("invites.send", crate::transport::rpc::dto::invites::InvitesSendParams, crate::features::chats::dto::invites::SendInviteMessageResponse, Mutation, invites::send),
     ("invites.get", crate::transport::rpc::dto::invites::InvitesGetParams, crate::features::chats::dto::invites::InviteResponse, Read, invites::get),
+    ("invites.getCard", crate::transport::rpc::dto::invites::InvitesGetByCodeParams, crate::features::chats::dto::invites::InviteCardResponse, Read, invites::get_card),
     ("invites.getByCode", crate::transport::rpc::dto::invites::InvitesGetByCodeParams, crate::features::chats::dto::invites::InvitePreviewResponse, Read, invites::get_by_code),
     ("invites.update", crate::transport::rpc::dto::invites::InvitesUpdateParams, crate::features::chats::dto::invites::InviteResponse, Mutation, invites::update),
     ("invites.delete", crate::transport::rpc::dto::invites::InvitesDeleteParams, (), Mutation, invites::delete),

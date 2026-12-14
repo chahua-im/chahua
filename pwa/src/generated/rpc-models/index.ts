@@ -429,6 +429,7 @@ export type GroupsUpdateParams = {
   visibility?: Shared.GroupVisibility;
 };
 export type GroupsUpdateSpeakingModeParams = { chatId: Shared.SnowflakeID; speakingMode: Shared.SpeakingMode };
+export type InviteCardResponse = { avatar?: string; description?: string; expiresAt?: string; name: string };
 export type InviteCatalogQuery = { chatId: Shared.SnowflakeID };
 export type InvitesApplyParams = { code: string; verificationMessage?: string };
 export type InvitesDecideJoinRequestParams = {

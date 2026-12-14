@@ -26,7 +26,7 @@ describe('InviteCard availability', () => {
     [RpcErrorCode.Gone, '邀请已过期'],
   ])('shows the server-confirmed availability instead of a loading failure (%s)', (code, message) => {
     const fixture = card();
-    peer.expect('invites.getByCode', { inviteCode: 'old-code' }).error(code);
+    peer.expect('invites.getCard', { inviteCode: 'old-code' }).error(code);
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(message);
     expect(fixture.nativeElement.textContent).not.toContain('邀请加载失败');
@@ -35,70 +35,54 @@ describe('InviteCard availability', () => {
 
   it('keeps service failures distinct from an invalid invite', () => {
     const fixture = card();
-    peer.expect('invites.getByCode').error(RpcErrorCode.Unavailable);
+    peer.expect('invites.getCard').error(RpcErrorCode.Unavailable);
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('邀请加载失败');
     expect(fixture.nativeElement.textContent).not.toContain('邀请已过期');
   });
 
-  it.each([
-    ['generic', false, true, undefined],
-    ['generic', true, false, undefined],
-    ['targeted', false, true, undefined],
-    ['targeted', false, false, undefined],
-    ['targeted', true, false, '2026-01-01T00:00:00Z'],
-    ['targeted', false, false, '2026-01-01T00:00:00Z'],
-    ['membership', false, true, undefined],
-    ['membership', false, false, undefined],
-  ])(
-    'renders the same active invitation regardless of join eligibility: %s / %s / %s / %s',
-    (inviteType, alreadyMember, canJoin, usedAt) => {
-      const fixture = card();
-      peer.expect('invites.getByCode').flush({
-        alreadyMember,
-        canJoin,
-        chat: { ...wireChat, description: '一起聊聊茶' },
-        invite: { id: '100', chatId: wireChat.id, code: 'old-code', inviteType, usedAt, createdAt: '' },
-      });
-      fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('strong').textContent.trim()).toBe(wireChat.name);
-      expect(fixture.nativeElement.querySelector('small').textContent.trim()).toBe('一起聊聊茶');
-    },
-  );
+  it('shows the invitation heading, group name and description', () => {
+    const fixture = card();
+    peer.expect('invites.getCard').flush({ name: wireChat.name, description: '一起聊聊茶' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('strong').textContent.trim()).toBe(wireChat.name);
+    expect(fixture.nativeElement.querySelector('small').textContent.trim()).toBe('一起聊聊茶');
+    expect(fixture.nativeElement.querySelector('ion-card-subtitle').textContent.trim()).toBe('群聊邀请');
+  });
 
-  it.each([false, true])(
-    'treats a loaded revoked invitation as expired even for current members: %s',
-    (alreadyMember) => {
-      const fixture = card();
-      peer.expect('invites.getByCode').flush({
-        alreadyMember,
-        canJoin: !alreadyMember,
-        chat: wireChat,
-        invite: {
-          id: '100',
-          chatId: wireChat.id,
-          code: 'old-code',
-          inviteType: 'generic',
-          revokedAt: '2026-01-01T00:00:00Z',
-          createdAt: '',
-        },
-      });
-      fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('strong').textContent.trim()).toBe('邀请已过期');
-      expect(fixture.nativeElement.querySelector('small')).toBeNull();
-    },
-  );
+  it('shares a pending lookup but checks availability again after it completes', () => {
+    const first = card();
+    const second = card();
+    const request = peer.expect('invites.getCard');
+    peer.expectNone('invites.getCard');
+    first.destroy();
+    request.flush({ name: wireChat.name });
+    second.detectChanges();
+    expect(second.nativeElement.textContent).toContain(wireChat.name);
+    const reopened = card();
+    peer.expect('invites.getCard').error(RpcErrorCode.Gone);
+    reopened.detectChanges();
+    expect(reopened.nativeElement.textContent).toContain('邀请已过期');
+  });
+
+  it('hides group details after expiry', () => {
+    const fixture = card();
+    peer.expect('invites.getCard').flush({
+      name: wireChat.name,
+      expiresAt: '2020-01-01T00:00:00Z',
+    });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('strong').textContent.trim()).toBe('邀请已过期');
+    expect(fixture.nativeElement.querySelector('small')).toBeNull();
+  });
 
   it('ignores a late unavailable response for a different invite', () => {
     const fixture = card();
-    const old = peer.expect('invites.getByCode');
+    const old = peer.expect('invites.getCard');
     fixture.componentRef.setInput('code', 'new-code');
     fixture.detectChanges();
-    peer.expect('invites.getByCode', { inviteCode: 'new-code' }).flush({
-      alreadyMember: false,
-      canJoin: true,
-      chat: wireChat,
-      invite: { id: '100', chatId: wireChat.id, code: 'new-code', inviteType: 'generic', createdAt: '' },
+    peer.expect('invites.getCard', { inviteCode: 'new-code' }).flush({
+      name: wireChat.name,
     });
     old.error(RpcErrorCode.Gone);
     fixture.detectChanges();

@@ -12,12 +12,7 @@ describe('DirectorySearch combined results', () => {
   const code = 'abcdefghij';
   const group = { ...wireChat, name: code };
   const person = { uid: 12345678, username: code, gender: 0 };
-  const preview = {
-    alreadyMember: false,
-    canJoin: false,
-    chat: wireChat,
-    invite: { id: '100', chatId: wireChat.id, code, inviteType: 'targeted', createdAt: '' },
-  };
+  const preview = { name: wireChat.name };
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
@@ -49,13 +44,13 @@ describe('DirectorySearch combined results', () => {
     const fixture = search(code);
     peer.expect('groups.list', (p) => p['q'] === code && p['scope'] === 'joined').flush({ groups: [group] });
     peer.expect('users.search', { q: code, limit: 40 }).flush({ members: [person] });
-    peer.expect('invites.getByCode', { inviteCode: code }).flush(preview);
+    peer.expect('invites.getCard', { inviteCode: code }).flush(preview);
     await settle(fixture);
     expect(fixture.nativeElement.querySelectorAll('ion-list-header')).toHaveLength(3);
     expect(fixture.nativeElement.querySelector('app-invite-card')).not.toBeNull();
     expect(fixture.nativeElement.textContent).toContain(String(person.uid));
     expect(fixture.nativeElement.textContent).not.toContain('未受邀');
-    peer.expectNone('invites.getByCode');
+    peer.expectNone('invites.getCard');
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     fixture.nativeElement.querySelector('.invite-result').click();
     expect(navigate).toHaveBeenCalledWith(['/chats/join', code]);
@@ -67,7 +62,7 @@ describe('DirectorySearch combined results', () => {
     const fixture = search(q);
     peer.expect('groups.list').flush({ groups: [group] });
     peer.expect('users.search', { q, limit: 40 }).flush({ members: [person, { uid: 42, username: q, gender: 0 }] });
-    peer.expect('invites.getByCode', { inviteCode: q }).error(RpcErrorCode.NotFound);
+    peer.expect('invites.getCard', { inviteCode: q }).error(RpcErrorCode.NotFound);
     await settle(fixture);
     expect(fixture.componentInstance['groups']()).toHaveLength(1);
     expect(fixture.componentInstance['people']()).toHaveLength(2);
@@ -82,7 +77,7 @@ describe('DirectorySearch combined results', () => {
       const requests = {
         groups: peer.expect('groups.list'),
         people: peer.expect('users.search'),
-        invitation: peer.expect('invites.getByCode'),
+        invitation: peer.expect('invites.getCard'),
       };
       const responses = {
         groups: { groups: [group], nextCursor: '100' },
@@ -105,7 +100,7 @@ describe('DirectorySearch combined results', () => {
       await settle(fixture);
       expect(fixture.nativeElement.contains(result)).toBe(true);
       expect(fixture.nativeElement.querySelectorAll('ion-list-header')).toHaveLength(3);
-      peer.expectNone('invites.getByCode');
+      peer.expectNone('invites.getCard');
     },
   );
 
@@ -116,19 +111,19 @@ describe('DirectorySearch combined results', () => {
     const fixture = search(`https://example.com/chats/join/${code}`);
     peer.expect('groups.list').flush({ groups: [] });
     peer.expect('users.search').flush({ members: [] });
-    peer.expect('invites.getByCode', { inviteCode: code }).error(error);
+    peer.expect('invites.getCard', { inviteCode: code }).error(error);
     await settle(fixture);
     expect(fixture.nativeElement.querySelector('app-invite-card').textContent).toContain(text);
     expect(fixture.nativeElement.textContent).not.toContain('没有找到结果');
     expect(fixture.nativeElement.querySelector('app-load-error')).toBeNull();
-    peer.expectNone('invites.getByCode');
+    peer.expectNone('invites.getCard');
   });
 
   it('preserves successful categories and their DOM while retrying a partial failure', async () => {
     const fixture = search(code);
     peer.expect('groups.list').error(RpcErrorCode.Unavailable);
     peer.expect('users.search').flush({ members: [person] });
-    peer.expect('invites.getByCode').flush(preview);
+    peer.expect('invites.getCard').flush(preview);
     await settle(fixture);
     const card = fixture.nativeElement.querySelector('app-invite-card');
     expect(fixture.nativeElement.querySelector('app-load-error')).not.toBeNull();
@@ -138,7 +133,7 @@ describe('DirectorySearch combined results', () => {
     expect(fixture.componentInstance['people']()).toHaveLength(1);
     peer.expect('groups.list').flush({ groups: [group] });
     peer.expect('users.search').flush({ members: [person] });
-    peer.expect('invites.getByCode').flush(preview);
+    peer.expect('invites.getCard').flush(preview);
     await retry;
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-invite-card')).toBe(card);
@@ -149,7 +144,7 @@ describe('DirectorySearch combined results', () => {
     const fixture = search(code);
     peer.expect('groups.list').flush({ groups: [group], nextCursor: '100' });
     peer.expect('users.search').flush({ members: [person] });
-    peer.expect('invites.getByCode').flush(preview);
+    peer.expect('invites.getCard').flush(preview);
     await settle(fixture);
     const more = fixture.componentInstance['search'](true);
     peer.expect('groups.list', (p) => p['after'] === '100').flush({ groups: [{ ...group, id: '101' }] });
@@ -159,7 +154,7 @@ describe('DirectorySearch combined results', () => {
     expect(fixture.componentInstance['people']()).toHaveLength(1);
     expect(fixture.nativeElement.querySelector('app-invite-card')).not.toBeNull();
     peer.expectNone('users.search');
-    peer.expectNone('invites.getByCode');
+    peer.expectNone('invites.getCard');
   });
 
   it.each(['people', 'invitation'] as const)(
@@ -168,7 +163,7 @@ describe('DirectorySearch combined results', () => {
       const fixture = search(code);
       peer.expect('groups.list').flush({ groups: [group], nextCursor: '100' });
       const users = peer.expect('users.search');
-      const invite = peer.expect('invites.getByCode');
+      const invite = peer.expect('invites.getCard');
       if (failed === 'people') {
         users.error(RpcErrorCode.Unavailable);
         invite.flush(preview);
@@ -189,11 +184,11 @@ describe('DirectorySearch combined results', () => {
       expect(fixture.nativeElement.querySelector('app-load-error')).toBe(error);
       expect(fixture.componentInstance['groups']()).toHaveLength(2);
       peer.expectNone('users.search');
-      peer.expectNone('invites.getByCode');
+      peer.expectNone('invites.getCard');
       const retry = fixture.componentInstance['search']();
       peer.expect('groups.list').flush({ groups: [group] });
       peer.expect('users.search').flush({ members: [person] });
-      peer.expect('invites.getByCode').flush(preview);
+      peer.expect('invites.getCard').flush(preview);
       await retry;
       fixture.detectChanges();
       expect(fixture.componentInstance['error']()).toBe(false);
@@ -205,7 +200,7 @@ describe('DirectorySearch combined results', () => {
     const fixture = search(code);
     peer.expect('groups.list').flush({ groups: [group], nextCursor: '100' });
     peer.expect('users.search').flush({ members: [person] });
-    peer.expect('invites.getByCode').flush(preview);
+    peer.expect('invites.getCard').flush(preview);
     await settle(fixture);
     const failedPage = fixture.componentInstance['search'](true);
     peer.expect('groups.list', (p) => p['after'] === '100').error(RpcErrorCode.Unavailable);
@@ -217,14 +212,14 @@ describe('DirectorySearch combined results', () => {
     expect(fixture.componentInstance['error']()).toBe(false);
     expect(fixture.componentInstance['groups']()).toHaveLength(2);
     peer.expectNone('users.search');
-    peer.expectNone('invites.getByCode');
+    peer.expectNone('invites.getCard');
   });
 
   it.each(['query', 'account'])('discards late results after the %s changes', async (change) => {
     const fixture = search(code);
     const groups = peer.expect('groups.list');
     const users = peer.expect('users.search');
-    const invite = peer.expect('invites.getByCode');
+    const invite = peer.expect('invites.getCard');
     if (change === 'query') fixture.componentRef.setInput('query', '');
     else TestBed.inject(SessionStore).user.set(undefined);
     fixture.detectChanges();
@@ -243,6 +238,6 @@ describe('DirectorySearch combined results', () => {
     await settle(fixture);
     expect(fixture.componentInstance['people']()).toHaveLength(1);
     peer.expectNone('groups.list');
-    peer.expectNone('invites.getByCode');
+    peer.expectNone('invites.getCard');
   });
 });

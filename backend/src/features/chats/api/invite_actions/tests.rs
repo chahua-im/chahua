@@ -223,3 +223,56 @@ fn active_filter_keeps_old_invites_and_unfiltered_pagination_stays_compatible() 
     }
     assert_eq!(ids, (1..=122).rev().collect::<Vec<_>>());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invite_cards_use_one_query_and_ignore_personal_eligibility() {
+    use diesel::connection::InstrumentationEvent;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let Some(services) = crate::transport::rpc::test_support::services().await else {
+        return;
+    };
+    let mut conn = services.db.get().unwrap();
+    conn.batch_execute(
+        "INSERT INTO media (id,storage_key,content_type,size,file_name,purpose,created_at)
+         VALUES (9876783000,'cards/icon.png','image/png',1,'icon.png','avatar',now());
+         INSERT INTO groups (id,name,description,avatar_image_id)
+         VALUES (9876783000,'Card','Description',9876783000);
+         INSERT INTO invites (id,code,chat_id,invite_type,target_uid,used_at)
+         VALUES (9876783000,'cardused',9876783000,'targeted',9,now());",
+    )
+    .unwrap();
+    let queries = Arc::new(AtomicUsize::new(0));
+    let recorded = queries.clone();
+    conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+        if matches!(event, InstrumentationEvent::StartQuery { .. }) {
+            recorded.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    let card = services.chats.invite_card(&mut conn, " cardused ").unwrap();
+    assert_eq!(queries.load(Ordering::Relaxed), 1);
+    assert_eq!(card.description.as_deref(), Some("Description"));
+    assert!(card.avatar.unwrap().ends_with("/cards/icon.png"));
+    conn.batch_execute("UPDATE media SET deleted_at = now() WHERE id = 9876783000")
+        .unwrap();
+    assert!(services
+        .chats
+        .invite_card(&mut conn, "cardused")
+        .unwrap()
+        .avatar
+        .is_none());
+    for patch in [
+        "expires_at = now()",
+        "expires_at = NULL, revoked_at = now()",
+    ] {
+        conn.batch_execute(&format!("UPDATE invites SET {patch} WHERE id = 9876783000"))
+            .unwrap();
+        assert!(matches!(
+            services.chats.invite_card(&mut conn, "cardused"),
+            Err(AppError::Gone(_))
+        ));
+    }
+    assert!(matches!(
+        services.chats.invite_card(&mut conn, "missingcode"),
+        Err(AppError::NotFound(_))
+    ));
+}

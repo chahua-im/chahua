@@ -30,7 +30,7 @@ export enum InviteStatus {
   Revoked,
   Used,
 }
-export function inviteExpired(invite: InviteResponse, now = Date.now()) {
+export function inviteExpired(invite: Pick<InviteResponse, 'expiresAt' | 'revokedAt'>, now = Date.now()) {
   return !!invite.revokedAt || (!!invite.expiresAt && Date.parse(invite.expiresAt) <= now);
 }
 export function inviteStatus(invite: InviteResponse, now = Date.now()) {

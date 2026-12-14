@@ -583,6 +583,17 @@ async fn invitation_approval_is_shared_by_http_and_rpc() {
     };
     let app = router(&services);
     let code = invite["code"].as_str().unwrap();
+    let card = rpc(
+        &mut applicant,
+        "card",
+        "invites.getCard",
+        json!({"inviteCode": code}),
+    )
+    .await;
+    assert_eq!(
+        card,
+        json!({"name": "Review destination", "description": null, "avatar": null, "expiresAt": null})
+    );
     let response = app
         .clone()
         .oneshot(request(
@@ -598,6 +609,7 @@ async fn invitation_approval_is_shared_by_http_and_rpc() {
     assert_eq!(preview["canApply"], true);
     assert_eq!(preview["canJoin"], false);
     assert!(preview["invite"]["requiredChatId"].is_null());
+    assert_eq!(preview["invite"]["requiresApproval"], true);
     assert_eq!(preview["invite"]["approvalQuestion"], question);
     let response = app
         .clone()
