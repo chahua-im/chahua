@@ -460,6 +460,30 @@ fn create_dm_for_friendship(
     Ok(inserted)
 }
 
+/// Join the configured Discuz schema directly to avoid loading full profiles.
+/// The schema name is dynamic, so this join cannot use a static Diesel table.
+pub(super) fn external_friends(
+    conn: &mut PgConnection,
+    uid: i32,
+) -> QueryResult<Vec<super::dto::friends::ExternalFriend>> {
+    let schema = user::quoted_discuz_schema(conn);
+    let mut friends = diesel::sql_query(format!(
+        "SELECT peer.uid, peer.username
+         FROM friendships f
+         JOIN {schema}.common_member peer
+           ON peer.uid = CASE WHEN f.uid1 = $1 THEN f.uid2 ELSE f.uid1 END
+         WHERE (f.uid1 = $1 OR f.uid2 = $1)
+           AND EXISTS (SELECT 1 FROM {schema}.common_member WHERE uid = $1)
+         ORDER BY f.created_at DESC, peer.uid"
+    ))
+    .bind::<diesel::sql_types::Integer, _>(uid)
+    .load::<super::dto::friends::ExternalFriend>(conn)?;
+    for friend in &mut friends {
+        friend.username.truncate(friend.username.trim_end().len());
+    }
+    Ok(friends)
+}
+
 /// A user's friends with the friendship creation time (unordered).
 pub fn list_friends_with_since(
     conn: &mut PgConnection,

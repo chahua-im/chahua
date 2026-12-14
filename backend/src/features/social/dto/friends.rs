@@ -14,6 +14,21 @@ pub struct FriendResponse {
     pub since: DateTime<Utc>,
 }
 
+#[derive(Debug, diesel::QueryableByName, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalFriend {
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pub uid: i32,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub username: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalFriendsResponse {
+    pub friends: Vec<ExternalFriend>,
+}
+
 /// The current user's relationship with one profile user.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use axum::extract::{Json, State};
+use axum::extract::{Json, Query, State};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -10,8 +10,38 @@ use super::dto::social::{
 };
 use crate::errors::AppError;
 use crate::features::identity::authentication::Principal;
+use crate::features::social::dto::friends::ExternalFriendsResponse;
 use crate::features::social::SocialApi;
 use crate::transport::http::extractors::DbConn;
+
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+struct ExternalFriendsQuery {
+    uid: i32,
+}
+
+/// List all existing friends, newest first. Unknown owners return an empty list.
+#[utoipa::path(
+    get,
+    path = "/friends",
+    tag = "external-social",
+    params(ExternalFriendsQuery),
+    responses((status = 200, description = "Friend IDs and usernames", body = ExternalFriendsResponse)),
+    security(("service_token_bearer" = []))
+)]
+async fn get_friends(
+    principal: Principal,
+    State(social): State<Arc<SocialApi>>,
+    conn: DbConn,
+    Query(query): Query<ExternalFriendsQuery>,
+) -> Result<Json<ExternalFriendsResponse>, AppError> {
+    conn.run(move |mut conn| async move {
+        social
+            .list_external_friends(&mut conn, principal, query.uid)
+            .map(Json)
+    })
+    .await
+}
 
 /// Report stored relationship facts for arbitrary UID pairs.
 ///
@@ -73,5 +103,7 @@ async fn post_relationships(
 }
 
 pub fn router() -> OpenApiRouter<crate::AppState> {
-    OpenApiRouter::new().routes(routes!(post_relationships))
+    OpenApiRouter::new()
+        .routes(routes!(get_friends))
+        .routes(routes!(post_relationships))
 }

@@ -196,7 +196,7 @@ histogram_quantile(0.95,
   unrecognized operations/routes and whole-envelope rejections. Paths, arbitrary
   method names, IDs, tokens, request bodies and error text are not labels.
 - HTTP-only labels are `sessions.createWebSocketTicket`, `users.getAuthToken`,
-  `stickers.uploadToPack`, `external.createInvite`, `external.getRelationships`,
+  `stickers.uploadToPack`, `external.createInvite`, `external.listFriends`, `external.getRelationships`,
   `external.getSessionGeneration`, `external.revokeSessions`, and GET-only
   `chats.difference` (HEAD is classified as `unknown`).
   `users.getAuthToken` is legacy signing, distinct from the shared `auth.refresh`

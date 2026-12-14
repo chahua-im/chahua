@@ -84,6 +84,21 @@ impl SocialApi {
         Ok(())
     }
 
+    pub fn list_external_friends(
+        &self,
+        conn: &mut PgConnection,
+        principal: Principal,
+        uid: i32,
+    ) -> Result<dto::friends::ExternalFriendsResponse, AppError> {
+        principal.require_service_action(conn, &self.authz, Action::OnBehalfOfSocialRead)?;
+        if uid <= 0 {
+            return Err(AppError::BadRequest("UID must be positive"));
+        }
+        Ok(dto::friends::ExternalFriendsResponse {
+            friends: relationships::external_friends(conn, uid)?,
+        })
+    }
+
     /// Service-only lookup. Return stored facts in request order, without looking
     /// up profiles or disclosing whether unknown UIDs exist.
     pub fn query_relationships(
