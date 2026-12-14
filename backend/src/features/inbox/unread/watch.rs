@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
-use diesel::prelude::*;
+use diesel::{dsl::now, prelude::*, sql_types::Timestamptz};
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::Instant;
 
@@ -251,10 +251,13 @@ async fn load_snapshot(
             .read_only()
             .repeatable_read()
             .run::<Snapshot, diesel::result::Error, _>(|conn| {
-                // uid uses the existing membership index. Permanent mutes need no timer.
+                // Match the summary's transaction timestamp so a mute expiring
+                // during this load still schedules an immediate refresh.
                 let expiry = group_membership::table
                     .filter(group_membership::uid.eq(uid))
-                    .filter(group_membership::muted_until.gt(Utc::now()))
+                    .filter(
+                        group_membership::muted_until.gt(now.into_sql::<Timestamptz>().nullable()),
+                    )
                     .filter(
                         group_membership::muted_until
                             .lt(crate::features::chats::chat::indefinite_mute_until()),
