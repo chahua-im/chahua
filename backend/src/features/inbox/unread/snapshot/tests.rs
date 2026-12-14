@@ -1,6 +1,14 @@
 use diesel::connection::SimpleConnection;
 
-use super::{UnreadCategory::*, *};
+use super::*;
+use crate::{
+    constants::MAX_UNREAD_COUNT,
+    features::inbox::{
+        dto::conversations::{UnreadCategory, UnreadCategory::*},
+        selection::{load_selected, Selection},
+    },
+};
+use chrono::{DateTime, Utc};
 
 fn database() -> Option<PgConnection> {
     let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
@@ -12,6 +20,7 @@ fn database() -> Option<PgConnection> {
         "SET TIME ZONE 'UTC';
          CREATE TEMP TABLE user_extra (
              uid INTEGER PRIMARY KEY, show_membership_messages BOOLEAN NOT NULL DEFAULT TRUE,
+             show_unread_message_count BOOLEAN NOT NULL DEFAULT FALSE,
              mute_group_chats_by_default BOOLEAN NOT NULL DEFAULT FALSE,
              mute_direct_chats_by_default BOOLEAN NOT NULL DEFAULT FALSE
          );
@@ -342,6 +351,30 @@ fn empty_snapshot_returns_every_zero_collection_even_with_read_history() {
 
 fn scope(chat_id: i64, thread_id: Option<i64>) -> ConversationRef {
     ConversationRef { chat_id, thread_id }
+}
+
+#[test]
+fn continuation_skips_read_conversations_without_losing_a_reaction_only_thread() {
+    let Some(mut conn) = database() else { return };
+    conn.batch_execute(
+        "INSERT INTO groups(id) SELECT generate_series(1, 600);
+         INSERT INTO group_membership(chat_id, last_read_message_id)
+             SELECT id, 1000 FROM groups;
+         INSERT INTO messages(id, chat_id, sender_uid, reply_root_id, has_thread) VALUES
+             (800, 599, 2, NULL, TRUE), (801, 599, 1, 800, FALSE), (1001, 600, 2, NULL, FALSE);
+         INSERT INTO thread_user_states(chat_id, thread_root_id, last_read_message_id)
+             VALUES (599, 800, 801);
+         INSERT INTO message_reactions VALUES (801, 1, 2, '2020-01-06', 599, 800);",
+    )
+    .unwrap();
+
+    let (states, collections) = page(&mut conn, Some(scope(1, None)), 1);
+    assert!(collections.is_none());
+    assert_eq!(states[0].conversation, scope(599, Some(800)));
+    assert!(states[0].has_unread_reaction);
+    assert_eq!(states[0].unread_message_count, 0);
+    assert_eq!(states[1].conversation, scope(600, None));
+    assert_eq!(states[1].unread_message_count, 1);
 }
 
 #[test]

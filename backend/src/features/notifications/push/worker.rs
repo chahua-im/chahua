@@ -6,6 +6,7 @@ use diesel::r2d2::{ConnectionManager, Pool};
 use diesel::PgConnection;
 use futures::future::FutureExt;
 use futures::stream::{self, StreamExt};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -28,6 +29,7 @@ use super::{PushJob, PushService};
 use crate::services::worker::panic_payload_message;
 
 const PUSH_CONCURRENCY: usize = 10;
+const PUSH_BATCH_SIZE: usize = 16;
 const PUSH_SUPPRESSION_FRESHNESS_SECS: u64 = 30;
 const PUSH_WORKER_RESTART_DELAY: Duration = Duration::from_secs(1);
 const PUSH_COUNTED_FAILURE_PRUNE_THRESHOLD: i32 = 3;
@@ -62,7 +64,14 @@ pub(super) async fn supervise_push_worker(
     }
 }
 
-/// Background worker that processes push notification jobs.
+/// Wait for one job, then take only work already queued, up to the memory bound.
+async fn receive_push_batch(rx: &mut mpsc::Receiver<PushJob>) -> Option<Vec<PushJob>> {
+    let mut jobs = Vec::with_capacity(PUSH_BATCH_SIZE);
+    let received = rx.recv_many(&mut jobs, PUSH_BATCH_SIZE).await;
+    (received != 0).then_some(jobs)
+}
+
+/// Background worker that processes push notification jobs in delivery order.
 async fn run_push_worker(
     rx: &mut mpsc::Receiver<PushJob>,
     service: &Arc<PushService>,
@@ -71,38 +80,183 @@ async fn run_push_worker(
 ) {
     info!("Push notification worker started");
 
-    while let Some(job) = rx.recv().await {
-        debug!(
-            "Processing push job: chat_id={} sender_uid={} message_id={}",
-            job.chat_id, job.sender_uid, job.message_id
-        );
+    while let Some(jobs) = receive_push_batch(rx).await {
         let started_at = Instant::now();
+        let message_ids: Vec<_> = jobs.iter().map(|job| job.message_id).collect();
+        let pool = db.clone();
+        let metrics = service.metrics.clone();
+        let registry = ws_registry.clone();
+        let batch = tokio::task::spawn_blocking(move || {
+            prepare_push_batch(&pool, &metrics, &registry, jobs)
+        })
+        .await;
+        let preparation_time = started_at.elapsed();
 
-        #[cfg(test)]
-        maybe_panic_for_test(&job);
-        let message_id = job.message_id;
+        let PreparedBatch { jobs, badges } = match batch {
+            Ok(batch) => batch,
+            Err(error) => {
+                for message_id in message_ids {
+                    error!(
+                        "Push worker: preparation task failed for message_id={message_id}: {error}"
+                    );
+                    service
+                        .metrics
+                        .record_job("failure", preparation_time.as_secs_f64());
+                }
+                continue;
+            }
+        };
 
-        match process_push_job(service, db, ws_registry, job).await {
-            Ok(()) => service
-                .metrics
-                .record_job("success", started_at.elapsed().as_secs_f64()),
-            Err(e) => {
-                error!(
-                    "Push worker: job failed for message_id={}: {}",
-                    message_id, e
-                );
-                service
-                    .metrics
-                    .record_job("failure", started_at.elapsed().as_secs_f64());
+        // Charge shared preparation to each job, without charging it for preparing
+        // or delivering its siblings.
+        let shared_preparation = jobs.iter().fold(preparation_time, |duration, job| {
+            duration.saturating_sub(job.preparation_time)
+        });
+        // Earlier deliveries may change or prune subscriptions used by later jobs.
+        let mut delivery_states = HashMap::new();
+        for BatchJob {
+            job,
+            prepared,
+            preparation_time,
+        } in jobs
+        {
+            let delivery_started_at = Instant::now();
+            let message_id = job.message_id;
+            let result = match prepared {
+                Ok(Some(prepared)) => std::panic::AssertUnwindSafe(deliver_push_job(
+                    service,
+                    db,
+                    ws_registry,
+                    job,
+                    prepared,
+                    &badges,
+                    &mut delivery_states,
+                ))
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|panic| {
+                    Err(format!(
+                        "Push delivery panicked: {}",
+                        panic_payload_message(panic.as_ref())
+                    ))
+                }),
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
+            };
+            let elapsed = shared_preparation + preparation_time + delivery_started_at.elapsed();
+            match result {
+                Ok(()) => service.metrics.record_job("success", elapsed.as_secs_f64()),
+                Err(error) => {
+                    error!("Push worker: job failed for message_id={message_id}: {error}");
+                    service.metrics.record_job("failure", elapsed.as_secs_f64());
+                }
             }
         }
     }
 }
 
+struct BatchJob {
+    job: PushJob,
+    prepared: Result<Option<PreparedPush>, String>,
+    preparation_time: Duration,
+}
+
+struct PreparedBatch {
+    jobs: Vec<BatchJob>,
+    badges: HashMap<i32, i64>,
+}
+
 struct PreparedPush {
     subscriptions: Vec<PushSubscription>,
-    unread_counts: std::collections::HashMap<i32, i64>,
     is_dm: bool,
+}
+
+fn batch_recipient_uids(jobs: &[BatchJob]) -> Vec<i32> {
+    let mut seen = HashSet::new();
+    jobs.iter()
+        .filter_map(|job| job.prepared.as_ref().ok()?.as_ref())
+        .flat_map(|prepared| &prepared.subscriptions)
+        .filter_map(|sub| seen.insert(sub.user_id).then_some(sub.user_id))
+        .collect()
+}
+
+fn prepare_push_batch(
+    pool: &Pool<ConnectionManager<PgConnection>>,
+    metrics: &super::metrics::PushMetrics,
+    ws_registry: &ConnectionRegistry,
+    jobs: Vec<PushJob>,
+) -> PreparedBatch {
+    let mut conn = match pool.get() {
+        Ok(conn) => conn,
+        Err(error) => {
+            let error = format!("Failed to get DB connection: {error}");
+            return PreparedBatch {
+                jobs: jobs
+                    .into_iter()
+                    .map(|job| BatchJob {
+                        job,
+                        prepared: Err(error.clone()),
+                        preparation_time: Duration::ZERO,
+                    })
+                    .collect(),
+                badges: HashMap::new(),
+            };
+        }
+    };
+
+    let jobs: Vec<_> = jobs
+        .into_iter()
+        .map(|job| {
+            debug!(
+                "Processing push job: chat_id={} sender_uid={} message_id={}",
+                job.chat_id, job.sender_uid, job.message_id
+            );
+            let started_at = Instant::now();
+            let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(test)]
+                maybe_panic_for_test(&job);
+                prepare_push_job(&mut conn, metrics, ws_registry, &job)
+            }))
+            .unwrap_or_else(|panic| {
+                Err(format!(
+                    "Push preparation panicked: {}",
+                    panic_payload_message(panic.as_ref())
+                ))
+            });
+            BatchJob {
+                job,
+                prepared,
+                preparation_time: started_at.elapsed(),
+            }
+        })
+        .collect();
+
+    let uids = batch_recipient_uids(&jobs);
+    let badges = if uids.is_empty() {
+        HashMap::new()
+    } else {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            conn.build_transaction()
+                .read_only()
+                .repeatable_read()
+                .run(|conn| crate::features::inbox::aggregation::app_badges(conn, &uids))
+        }));
+        match result {
+            Ok(Ok(badges)) => badges,
+            Ok(Err(error)) => {
+                warn!("Failed to load push batch badges: {error}");
+                HashMap::new()
+            }
+            Err(panic) => {
+                error!(
+                    "Push batch badge calculation panicked: {}",
+                    panic_payload_message(panic.as_ref())
+                );
+                HashMap::new()
+            }
+        }
+    };
+    PreparedBatch { jobs, badges }
 }
 
 #[derive(Debug)]
@@ -146,7 +300,7 @@ fn load_recipient_candidates(
     use crate::schema::group_membership;
     use crate::schema::group_membership::dsl as gm_dsl;
 
-    let mut candidates = std::collections::HashMap::<i32, RecipientCandidate>::new();
+    let mut candidates = HashMap::<i32, RecipientCandidate>::new();
 
     if let Some(thread_root_id) = job.thread_root_id {
         use crate::schema::thread_user_states::dsl as ts_dsl;
@@ -254,42 +408,68 @@ fn load_recipient_candidates(
     Ok(candidates.into_values().collect())
 }
 
-/// Process a single push job without holding a database connection during delivery.
-async fn process_push_job(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubscriptionState {
+    Pruned,
+    Active {
+        failure_count: i32,
+        has_failure: bool,
+    },
+}
+
+fn delivery_state(
+    sub: &PushSubscription,
+    states: &HashMap<i64, SubscriptionState>,
+) -> Option<(i32, bool)> {
+    match states.get(&sub.id) {
+        Some(SubscriptionState::Pruned) => None,
+        Some(SubscriptionState::Active {
+            failure_count,
+            has_failure,
+        }) => Some((*failure_count, *has_failure)),
+        None => Some((
+            sub.delivery_failure_count,
+            sub.delivery_failure_count != 0
+                || sub.last_delivery_error.is_some()
+                || sub.last_delivery_error_at.is_some(),
+        )),
+    }
+}
+
+/// Deliver one job without holding a database connection during network requests.
+async fn deliver_push_job(
     service: &Arc<PushService>,
     db: &Pool<ConnectionManager<PgConnection>>,
-    ws_registry: &Arc<ConnectionRegistry>,
+    ws_registry: &ConnectionRegistry,
     job: PushJob,
+    prepared: PreparedPush,
+    badges: &HashMap<i32, i64>,
+    states: &mut HashMap<i64, SubscriptionState>,
 ) -> Result<(), String> {
-    let pool = db.clone();
-    let metrics = service.metrics.clone();
-    let unread_service = service.unread_service.clone();
-    let registry = ws_registry.clone();
-    let (job, prepared) = tokio::task::spawn_blocking(move || {
-        let mut conn = pool
-            .get()
-            .map_err(|error| format!("Failed to get DB connection: {error}"))?;
-        let prepared = prepare_push_job(&mut conn, &metrics, &unread_service, &registry, &job)?;
-        Ok::<_, String>((job, prepared))
-    })
-    .await
-    .map_err(|error| format!("Push preparation task failed: {error}"))??;
-
-    let Some(PreparedPush {
-        subscriptions: subs,
-        unread_counts,
-        is_dm,
-    }) = prepared
-    else {
-        return Ok(());
-    };
+    let mut presence = HashMap::new();
+    let subs: Vec<_> = prepared
+        .subscriptions
+        .into_iter()
+        .filter_map(|sub| {
+            let (failure_count, has_failure) = delivery_state(&sub, states)?;
+            let suppressed = *presence.entry(sub.user_id).or_insert_with(|| {
+                let suppressed =
+                    ws_registry.should_suppress_push(sub.user_id, PUSH_SUPPRESSION_FRESHNESS_SECS);
+                if suppressed {
+                    service.metrics.record_suppressed();
+                }
+                suppressed
+            });
+            (!suppressed).then_some((sub, failure_count, has_failure))
+        })
+        .collect();
 
     // Send concurrently with bounded parallelism, after the connection is returned.
     let delivery_results: Vec<DeliveryAttemptResult> = stream::iter(subs)
-        .map(|sub| {
+        .map(|(sub, failure_count, has_failure)| {
             let service = service.clone();
 
-            let unread = unread_counts.get(&sub.user_id).copied().unwrap_or(0);
+            let unread = badges.get(&sub.user_id).copied();
             let body_text = match payload_type_for(&job, sub.user_id) {
                 PushPayloadType::Reply => {
                     format_reply_push_body(&job.sender_username, job.body_preview.as_deref())
@@ -299,7 +479,7 @@ async fn process_push_job(
                 }
             };
             let mut web_payload = build_push_payload(&job, unread, &body_text, sub.user_id);
-            if is_dm {
+            if prepared.is_dm {
                 web_payload.ordinary_message_body = Some(format_push_body(
                     &job.sender_username,
                     job.body_preview.as_deref(),
@@ -315,13 +495,11 @@ async fn process_push_job(
                 {
                     Ok(()) => DeliveryAttemptResult::Success {
                         subscription_id: sub.id,
-                        should_reset_failure_state: sub.delivery_failure_count != 0
-                            || sub.last_delivery_error.is_some()
-                            || sub.last_delivery_error_at.is_some(),
+                        should_reset_failure_state: has_failure,
                     },
                     Err(failure) => DeliveryAttemptResult::Failure {
                         failure,
-                        next_failure_count: sub.delivery_failure_count.saturating_add(1),
+                        next_failure_count: failure_count.saturating_add(1),
                     },
                 }
             }
@@ -335,20 +513,22 @@ async fn process_push_job(
         return Ok(());
     }
     let pool = db.clone();
-    tokio::task::spawn_blocking(move || {
+    let changes = tokio::task::spawn_blocking(move || {
         let mut conn = pool
             .get()
             .map_err(|error| format!("Failed to get DB connection: {error}"))?;
-        apply_delivery_changes(&mut conn, changes)
+        apply_delivery_changes(&mut conn, &changes)?;
+        Ok::<_, String>(changes)
     })
     .await
-    .map_err(|error| format!("Push cleanup task failed: {error}"))?
+    .map_err(|error| format!("Push cleanup task failed: {error}"))??;
+    remember_delivery_changes(states, &changes);
+    Ok(())
 }
 
 fn prepare_push_job(
     conn: &mut PgConnection,
     metrics: &super::metrics::PushMetrics,
-    unread_service: &crate::features::inbox::unread::UnreadService,
     ws_registry: &ConnectionRegistry,
     job: &PushJob,
 ) -> Result<Option<PreparedPush>, String> {
@@ -369,7 +549,7 @@ fn prepare_push_job(
             .collect::<Vec<_>>(),
     )
     .map_err(|e| format!("Failed to load push notification defaults: {e}"))?;
-    let mut ordinary_recipients = std::collections::HashSet::new();
+    let mut ordinary_recipients = HashSet::new();
 
     let target_uids: Vec<i32> = candidates
         .into_iter()
@@ -446,23 +626,8 @@ fn prepare_push_job(
         job.message_id
     );
 
-    // 3.5 Compute each recipient's account badge, including subscribed threads.
-    let sub_uids: Vec<i32> = {
-        let mut seen = std::collections::HashSet::with_capacity(subs.len());
-        subs.iter()
-            .filter_map(|s| seen.insert(s.user_id).then_some(s.user_id))
-            .collect()
-    };
-    let unread_counts = unread_service
-        .count_users_app_badges(conn, &sub_uids)
-        .unwrap_or_else(|error| {
-            warn!("Failed to load unread counts for push job: {error}");
-            std::collections::HashMap::new()
-        });
-
     Ok(Some(PreparedPush {
         subscriptions: subs,
-        unread_counts,
         is_dm,
     }))
 }
@@ -569,47 +734,76 @@ fn collect_delivery_changes(
     }
 }
 
-fn apply_delivery_changes(conn: &mut PgConnection, changes: DeliveryChanges) -> Result<(), String> {
-    let DeliveryChanges {
-        reset_ids,
-        prune_ids,
-        counted_failures,
-    } = changes;
-    let now = chrono::Utc::now();
-    if !reset_ids.is_empty() {
-        diesel::update(
-            push_subscriptions::table.filter(push_subscriptions::dsl::id.eq_any(&reset_ids)),
-        )
-        .set((
-            push_subscriptions::dsl::delivery_failure_count.eq(0),
-            push_subscriptions::dsl::last_delivery_error.eq::<Option<String>>(None),
-            push_subscriptions::dsl::last_delivery_error_at
-                .eq::<Option<chrono::DateTime<chrono::Utc>>>(None),
-        ))
-        .execute(conn)
-        .map_err(|e| format!("Failed to reset push delivery failure state: {:?}", e))?;
+fn remember_delivery_changes(
+    states: &mut HashMap<i64, SubscriptionState>,
+    changes: &DeliveryChanges,
+) {
+    for id in &changes.reset_ids {
+        states.insert(
+            *id,
+            SubscriptionState::Active {
+                failure_count: 0,
+                has_failure: false,
+            },
+        );
     }
+    for (failure, count) in &changes.counted_failures {
+        states.insert(
+            failure.subscription_id,
+            SubscriptionState::Active {
+                failure_count: *count,
+                has_failure: true,
+            },
+        );
+    }
+    for id in &changes.prune_ids {
+        states.insert(*id, SubscriptionState::Pruned);
+    }
+}
 
-    for (failure, next_failure_count) in counted_failures {
-        diesel::update(push_subscriptions::table.find(failure.subscription_id))
+fn apply_delivery_changes(
+    conn: &mut PgConnection,
+    changes: &DeliveryChanges,
+) -> Result<(), String> {
+    // Later jobs reuse this batch's subscriptions, so persistence and the
+    // in-memory delivery state must either both advance or neither advance.
+    conn.transaction::<_, diesel::result::Error, _>(|conn| {
+        let now = chrono::Utc::now();
+        if !changes.reset_ids.is_empty() {
+            diesel::update(
+                push_subscriptions::table
+                    .filter(push_subscriptions::dsl::id.eq_any(&changes.reset_ids)),
+            )
             .set((
-                push_subscriptions::dsl::delivery_failure_count.eq(next_failure_count),
-                push_subscriptions::dsl::last_delivery_error.eq(Some(failure.reason)),
-                push_subscriptions::dsl::last_delivery_error_at.eq(Some(now)),
+                push_subscriptions::dsl::delivery_failure_count.eq(0),
+                push_subscriptions::dsl::last_delivery_error.eq::<Option<String>>(None),
+                push_subscriptions::dsl::last_delivery_error_at
+                    .eq::<Option<chrono::DateTime<chrono::Utc>>>(None),
             ))
-            .execute(conn)
-            .map_err(|e| format!("Failed to update push delivery failure state: {:?}", e))?;
-    }
+            .execute(conn)?;
+        }
 
-    if !prune_ids.is_empty() {
-        diesel::delete(
-            push_subscriptions::table.filter(push_subscriptions::dsl::id.eq_any(&prune_ids)),
-        )
-        .execute(conn)
-        .map_err(|e| format!("Failed to prune push subscriptions: {:?}", e))?;
-    }
+        for (failure, next_failure_count) in &changes.counted_failures {
+            diesel::update(push_subscriptions::table.find(failure.subscription_id))
+                .set((
+                    push_subscriptions::dsl::delivery_failure_count.eq(*next_failure_count),
+                    push_subscriptions::dsl::last_delivery_error.eq(Some(failure.reason.as_str())),
+                    push_subscriptions::dsl::last_delivery_error_at.eq(Some(now)),
+                ))
+                .execute(conn)?;
+        }
 
-    Ok(())
+        if !changes.prune_ids.is_empty() {
+            diesel::delete(
+                push_subscriptions::table
+                    .filter(push_subscriptions::dsl::id.eq_any(&changes.prune_ids)),
+            )
+            .execute(conn)?;
+        }
+
+        Ok(())
+    })
+    .map_err(|error| format!("Failed to persist push delivery state: {error:?}"))
 }
 
 #[cfg(test)]

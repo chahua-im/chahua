@@ -6,15 +6,13 @@ use diesel::{
 };
 
 use super::super::{
-    chat_list::load_chat_rows_by_ids, read_receipts::visible_list_receipts, unread,
+    chat_list::load_chat_rows_by_ids, read_receipts::visible_list_receipts, selection,
 };
 use crate::{
     errors::AppError,
     features::{
         chats::dto::groups::MembershipMessagePolicy,
-        identity::{
-            avatars::AvatarService, dto::users::ChatSettings, users::build_member_summary_map,
-        },
+        identity::{avatars::AvatarService, users::build_member_summary_map},
         inbox::dto::{
             conversations::{ConversationRef, UnreadCategory},
             list_sync::{ChatEntry, ListReadState, ListSyncRemoval, ThreadEntry},
@@ -44,24 +42,19 @@ pub(super) fn project(
     uid: i32,
     scopes: &[ConversationRef],
     lightweight: &HashSet<ConversationRef>,
-    settings: ChatSettings,
+    account: &selection::Account,
     media: &MediaStore,
     avatars: &AvatarService,
 ) -> Result<Projection, AppError> {
-    let mut states: HashMap<_, _> =
-        unread::load_selected(conn, uid, scopes, unread::Selection::List)?
-            .into_iter()
-            .map(|state| (state.conversation, state))
-            .collect();
-
     let mut chat_ids = Vec::new();
     let mut thread_ids = Vec::new();
-    let mut receipt_scopes = Vec::new();
-    for (&scope, state) in &states {
-        if state.category != UnreadCategory::Group {
-            receipt_scopes.push(scope);
-        }
-        if !lightweight.contains(&scope) {
+    let mut light_scopes = Vec::new();
+    let mut full_scopes = HashSet::new();
+    for &scope in scopes {
+        if lightweight.contains(&scope) {
+            light_scopes.push(scope);
+        } else {
+            full_scopes.insert(scope);
             if let Some(thread_id) = scope.thread_id {
                 thread_ids.push(thread_id);
             } else {
@@ -69,12 +62,13 @@ pub(super) fn project(
             }
         }
     }
-    let mut receipts = visible_list_receipts(conn, uid, &receipt_scopes)?;
 
+    // The full rows already authorize the conversation and contain its cursors.
+    // Lightweight patches use only the smaller selection queries.
     let mut chat_rows: HashMap<_, _> =
-        load_chat_rows_by_ids(conn, uid, &chat_ids, !settings.show_membership_messages)?
+        load_chat_rows_by_ids(conn, uid, &chat_ids, !account.show_membership_messages)?
             .into_iter()
-            .map(|row| (row.chat_id, row))
+            .map(|row| (row.row.chat_id, row))
             .collect();
     let mut thread_rows: HashMap<_, _> = load_thread_rows_by_roots(conn, uid, &thread_ids)?
         .into_iter()
@@ -83,13 +77,43 @@ pub(super) fn project(
                 chat_id: row.chat_id,
                 thread_id: Some(row.thread_root_id),
             };
-            states.contains_key(&scope).then_some((scope, row))
+            full_scopes.contains(&scope).then_some((scope, row))
         })
         .collect();
 
+    let mut prepared = selection::prepare_selected(
+        conn,
+        uid,
+        &light_scopes,
+        selection::Selection::List,
+        Some(account),
+    )?;
+    prepared.extend(
+        chat_rows
+            .values()
+            .map(|row| selection::list_chat(uid, row, account)),
+    );
+    prepared.extend(
+        thread_rows
+            .values()
+            .map(|row| selection::list_thread(uid, row)),
+    );
+    let mut states: HashMap<_, _> = selection::with_activity(conn, prepared)?
+        .into_iter()
+        .map(|state| (state.conversation, state))
+        .collect();
+    let receipt_scopes: Vec<_> = states
+        .iter()
+        .filter_map(|(&scope, state)| (state.category != UnreadCategory::Group).then_some(scope))
+        .collect();
+    let mut receipts = visible_list_receipts(conn, uid, &receipt_scopes)?;
+
     let mut peer_uids: Vec<_> = chat_rows
         .values()
-        .filter_map(|row| dm_peer(uid, row.kind, row.dm_uid1, row.dm_uid2))
+        .filter_map(|selected| {
+            let row = &selected.row;
+            dm_peer(uid, row.kind, row.dm_uid1, row.dm_uid2)
+        })
         .chain(
             thread_rows
                 .values()
@@ -115,7 +139,8 @@ pub(super) fn project(
     for root in root_previews.values_mut() {
         root.pin_target_preview = root_pin_targets.remove(&root.id).map(Box::new);
     }
-    latest.extend(chat_rows.values_mut().filter_map(|row| {
+    latest.extend(chat_rows.values_mut().filter_map(|selected| {
+        let row = &mut selected.row;
         row.last_message.take().filter(|message| {
             message.chat_id == row.chat_id
                 && message.reply_root_id.is_none()
@@ -172,7 +197,8 @@ pub(super) fn project(
                     });
                     continue;
                 }
-            } else if let Some(row) = chat_rows.remove(&scope.chat_id) {
+            } else if let Some(selected) = chat_rows.remove(&scope.chat_id) {
+                let row = selected.row;
                 let last_message = latest_by_scope.remove(&scope);
                 result.chats.push(ChatEntry {
                     read,

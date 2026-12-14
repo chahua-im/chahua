@@ -54,10 +54,13 @@ impl ApnsNotification {
             .set_title_loc_args(&self.title_loc_args)
             .set_loc_key(self.body_loc_key)
             .set_loc_args(&self.body_loc_args)
-            .set_badge(self.badge)
             // Matches the Apple client's text-input Reply notification category.
             .set_category("chahua")
             .set_sound("default");
+        let builder = match self.badge {
+            Some(badge) => builder.set_badge(badge),
+            None => builder,
+        };
         // The second argument is the displayed preview. Generic alerts only carry the sender.
         if self.body_loc_args.len() == 2
             && !self

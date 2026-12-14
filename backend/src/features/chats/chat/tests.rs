@@ -3,7 +3,13 @@ use crate::{constants::MAX_UNREAD_COUNT, features::inbox::unread::UnreadService}
 #[test]
 fn hidden_membership_unreads_and_read_advancement_preserve_visible_messages() {
     use super::*;
-    use crate::features::identity::dto::users::UpdateChatSettings;
+    use crate::features::{
+        identity::dto::users::UpdateChatSettings,
+        inbox::{
+            aggregation::app_badges,
+            unread::progress::{apply_chat_read, mark_chat_as_read},
+        },
+    };
     use diesel::connection::SimpleConnection;
     let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
         return;
@@ -29,13 +35,13 @@ fn hidden_membership_unreads_and_read_advancement_preserve_visible_messages() {
         let unread = UnreadService::new();
         assert_eq!(unread.count_chat_unread(conn, uid, chat, Some(987669300))?, 2);
         assert_eq!(unread.count_chat_unread(conn, other, chat, Some(987669300))?, 1000);
-        let counts = unread.count_users_app_badges(conn, &[uid, other])?;
+        let counts = app_badges(conn, &[uid, other])?;
         assert_eq!(counts[&uid], 1);
         assert_eq!(counts[&other], 1);
         for user in [uid, other] {
             crate::features::identity::user::save_chat_settings(conn, user, UpdateChatSettings {show_unread_message_count: Some(true), ..Default::default()})?;
         }
-        let counts = unread.count_users_app_badges(conn, &[uid, other])?;
+        let counts = app_badges(conn, &[uid, other])?;
         assert_eq!(counts[&uid], 2);
         assert_eq!(counts[&other], 1000);
         assert_eq!(unread.count_user_unread_summary(conn, uid)?.unread_count, 2);

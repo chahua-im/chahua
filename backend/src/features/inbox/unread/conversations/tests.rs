@@ -192,7 +192,7 @@ fn database_collections_preserve_permissions_cursors_and_scope_boundaries() {
         INSERT INTO user_extra (uid, mute_group_chats_by_default, mute_direct_chats_by_default) VALUES (1, FALSE, FALSE);
         CREATE TEMP TABLE groups (id BIGINT PRIMARY KEY, kind TEXT NOT NULL);
         CREATE TEMP TABLE group_membership (chat_id BIGINT, uid INTEGER, archived BOOLEAN, last_read_message_id BIGINT, muted_until TIMESTAMPTZ, PRIMARY KEY(chat_id, uid));
-        CREATE TEMP TABLE messages (id BIGINT PRIMARY KEY, chat_id BIGINT, reply_root_id BIGINT, has_thread BOOLEAN DEFAULT FALSE, is_published BOOLEAN DEFAULT TRUE, deleted_at TIMESTAMPTZ);
+        CREATE TEMP TABLE messages (id BIGINT PRIMARY KEY, chat_id BIGINT, reply_root_id BIGINT, has_thread BOOLEAN DEFAULT FALSE, is_published BOOLEAN DEFAULT TRUE, deleted_at TIMESTAMPTZ, system_kind TEXT);
         CREATE TEMP TABLE thread_user_states (chat_id BIGINT, thread_root_id BIGINT, uid INTEGER, subscribed BOOLEAN, archived BOOLEAN, last_read_message_id BIGINT, PRIMARY KEY(chat_id, thread_root_id, uid));
         CREATE TEMP TABLE message_mentions (chat_id BIGINT, thread_root_id BIGINT, message_id BIGINT, mentioned_uid INTEGER, PRIMARY KEY(message_id, mentioned_uid));
         INSERT INTO groups VALUES (1,'group'),(2,'dm'),(3,'group'),(4,'group');
@@ -205,6 +205,9 @@ fn database_collections_preserve_permissions_cursors_and_scope_boundaries() {
         INSERT INTO messages(id,chat_id,reply_root_id,is_published) VALUES (1003,1,10,FALSE);
         INSERT INTO messages(id,chat_id,reply_root_id,deleted_at) VALUES (1004,1,10,NOW());
         INSERT INTO thread_user_states VALUES (1,10,1,TRUE,FALSE,1000),(2,20,1,TRUE,FALSE,2000),(1,12,1,FALSE,FALSE,0),(3,30,1,TRUE,FALSE,0);
+        ALTER TABLE group_membership ADD COLUMN last_reactions_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+        ALTER TABLE thread_user_states ADD COLUMN last_reactions_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+        CREATE TEMP TABLE message_reactions (chat_id BIGINT, thread_id BIGINT, message_id BIGINT, user_uid INTEGER, message_author_uid INTEGER, created_at TIMESTAMPTZ);
         INSERT INTO message_mentions VALUES (1,NULL,13,1),(1,10,1001,1),(1,10,1002,2),(2,NULL,21,1),(2,20,2001,1);
     ").unwrap();
     let all = vec![
@@ -281,6 +284,22 @@ fn database_collections_preserve_permissions_cursors_and_scope_boundaries() {
     assert!(empty_views.is_empty());
     assert_eq!(badge, Some(3));
     assert_eq!(main_unread, expected_main);
+    // Legacy watch badges count unread messages, not attention-only scopes.
+    conn.batch_execute(
+        "UPDATE group_membership SET last_read_message_id=21 WHERE chat_id=2;
+         INSERT INTO message_reactions VALUES (2,NULL,20,2,1,NOW() + INTERVAL '1 second');",
+    )
+    .unwrap();
+    let (_, badge, main_unread) = service
+        .conversation_summaries_and_badge(&mut conn, 1, &[], true)
+        .unwrap();
+    assert_eq!(badge, Some(2));
+    assert!(main_unread.unwrap().chats.is_empty());
+    conn.batch_execute(
+        "UPDATE group_membership SET last_read_message_id=20 WHERE chat_id=2;
+         DELETE FROM message_reactions;",
+    )
+    .unwrap();
     conn.batch_execute("UPDATE user_extra SET show_unread_message_count=TRUE WHERE uid=1")
         .unwrap();
     let (_, badge, _) = service
@@ -431,8 +450,7 @@ fn database_collections_preserve_permissions_cursors_and_scope_boundaries() {
     assert_eq!(result[0].unread_unmuted_conversation_count, 2);
     // Preference changes affect only the group main scope, not its threads or DMs.
     conn.batch_execute(
-        "ALTER TABLE messages ADD COLUMN system_kind TEXT;
-        INSERT INTO messages(id,chat_id,reply_root_id,system_kind) VALUES
+        "INSERT INTO messages(id,chat_id,reply_root_id,system_kind) VALUES
             (14,1,NULL,'member_joined'), (1005,1,10,'member_joined'), (22,2,NULL,'member_joined');",
     )
     .unwrap();

@@ -1,7 +1,7 @@
 //! Explicit conversation watches share the commit invalidation path with tab summaries.
 //! Independent sticky notifications prevent one consumer from stealing another's refresh.
 use super::{
-    service::{unread_cursor, ChatUnreadCursor},
+    activity::{self, Probe},
     UnreadService,
 };
 use crate::{
@@ -77,8 +77,8 @@ struct ScopeCounts {
     thread_id: i64,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
     last_read_message_id: Option<i64>,
-    #[diesel(sql_type = diesel::sql_types::BigInt)]
-    unread_count: i64,
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    has_thread_state: bool,
     #[diesel(sql_type = diesel::sql_types::BigInt)]
     unread_mentions: i64,
     #[diesel(sql_type = diesel::sql_types::BigInt)]
@@ -88,7 +88,6 @@ struct ScopeCounts {
 /// Resolve membership and unread counters in batches for the watched conversations.
 fn load_states(
     conn: &mut PgConnection,
-    service: &UnreadService,
     uid: i32,
     scopes: &[ConversationRef],
 ) -> QueryResult<Vec<ConversationState>> {
@@ -102,41 +101,18 @@ fn load_states(
         .filter(group_membership::chat_id.eq_any(chat_ids))
         .select((
             group_membership::chat_id,
-            group_membership::last_read_message_id,
             groups::kind,
             crate::features::messages::system_messages::membership_allowed(),
         ))
-        .load::<(i64, Option<i64>, GroupKind, bool)>(conn)?
+        .load::<(i64, GroupKind, bool)>(conn)?
         .into_iter()
-        .map(|(chat_id, cursor, kind, allowed)| (chat_id, (cursor, kind, allowed)))
+        .map(|(chat_id, kind, allowed)| (chat_id, (kind, allowed)))
         .collect();
     let show_membership_messages = if scopes.iter().any(|scope| scope.thread_id.is_none()) {
         crate::features::identity::user::load_chat_settings(conn, uid)?.show_membership_messages
     } else {
         true
     };
-    let cursors = scopes
-        .iter()
-        .filter(|scope| scope.thread_id.is_none())
-        .filter_map(|scope| {
-            let &(cursor, kind, allowed) = memberships.get(&scope.chat_id)?;
-            Some(ChatUnreadCursor {
-                chat_id: scope.chat_id,
-                last_read_message_id: unread_cursor(cursor),
-                hide_membership_messages:
-                    crate::features::messages::system_messages::hides_membership_messages(
-                        show_membership_messages && allowed,
-                        kind,
-                        scope.thread_id,
-                    ),
-            })
-        });
-    let counts: HashMap<_, _> = service
-        .count_chat_unread_cursors(conn, cursors)?
-        .into_iter()
-        .map(|(cursor, count)| (cursor.chat_id, count))
-        .collect();
-
     // Zero represents the main scope; validated thread IDs are positive.
     let eligible: Vec<_> = scopes
         .iter()
@@ -157,12 +133,13 @@ fn load_states(
                 format!(
                     "(SELECT COUNT(*) FROM (
                          SELECT DISTINCT r.message_id
-                         FROM message_reactions r {target}
+                         FROM message_reactions r
+                         JOIN messages target ON target.id = r.message_id
+                           AND target.is_published AND target.deleted_at IS NULL
                          WHERE r.message_author_uid = $3 AND r.chat_id = s.chat_id AND {thread}
                            AND r.created_at > s.since AND r.user_uid <> $3
                          LIMIT $4
-                     ) items)",
-                    target = super::snapshot::REACTION_TARGET,
+                     ) items)"
                 )
             };
             format!(
@@ -181,20 +158,11 @@ fn load_states(
                  AND ts.thread_root_id = s.thread_id AND ts.uid = $3
              WHERE s.thread_id = 0 OR root.id IS NOT NULL
              )
-             SELECT s.chat_id, s.thread_id, s.last_read_message_id, unread.unread_count,
+             SELECT s.chat_id, s.thread_id, s.last_read_message_id, s.has_thread_state,
                     mentions.unread_mentions,
                     CASE WHEN s.thread_id = 0 THEN {main_reactions}
                          ELSE {thread_reactions} END AS unread_reactions
              FROM scopes s
-             CROSS JOIN LATERAL (
-                 SELECT COUNT(*)::bigint AS unread_count FROM (
-                     SELECT 1 FROM messages m
-                     WHERE s.thread_id <> 0 AND s.has_thread_state
-                       AND m.reply_root_id = s.thread_id AND m.deleted_at IS NULL
-                       AND m.is_published = TRUE AND m.id > COALESCE(s.last_read_message_id, 0)
-                     LIMIT $4
-                 ) items
-             ) unread
              CROSS JOIN LATERAL (
                  SELECT COUNT(*)::bigint AS unread_mentions FROM (
                      SELECT 1 FROM message_mentions mm
@@ -215,8 +183,33 @@ fn load_states(
             .bind::<diesel::sql_types::Integer, _>(uid)
             .bind::<diesel::sql_types::BigInt, _>(MAX_UNREAD_COUNT)
             .load::<ScopeCounts>(conn)?;
-        for row in rows {
-            batched.insert((row.chat_id, row.thread_id), row);
+        let probes = rows
+            .iter()
+            .map(|row| {
+                let thread_id = (row.thread_id != 0).then_some(row.thread_id);
+                let &(kind, allowed) = &memberships[&row.chat_id];
+                Probe {
+                    uid,
+                    conversation: ConversationRef {
+                        chat_id: row.chat_id,
+                        thread_id,
+                    },
+                    last_read_message_id: row.last_read_message_id,
+                    reactions_read_at: None,
+                    hide_membership_messages:
+                        crate::features::messages::system_messages::hides_membership_messages(
+                            show_membership_messages && allowed,
+                            kind,
+                            thread_id,
+                        ),
+                    count_messages: thread_id.is_none() || row.has_thread_state,
+                    check_mentions: false,
+                }
+            })
+            .collect::<Vec<_>>();
+        let counts = activity::messages(conn, &probes, MAX_UNREAD_COUNT)?;
+        for (row, count) in rows.into_iter().zip(counts) {
+            batched.insert((row.chat_id, row.thread_id), (row, count));
         }
     }
     Ok(scopes
@@ -226,16 +219,10 @@ fn load_states(
             ConversationState {
                 conversation: scope,
                 accessible: row.is_some(),
-                last_read_message_id: row.and_then(|row| row.last_read_message_id),
-                unread_count: row.map_or(0, |row| {
-                    if scope.thread_id.is_some() {
-                        row.unread_count
-                    } else {
-                        counts.get(&scope.chat_id).copied().unwrap_or(0)
-                    }
-                }),
-                unread_mentions: row.map_or(0, |row| row.unread_mentions),
-                unread_reactions: row.map_or(0, |row| row.unread_reactions),
+                last_read_message_id: row.and_then(|(row, _)| row.last_read_message_id),
+                unread_count: row.map_or(0, |(_, count)| *count),
+                unread_mentions: row.map_or(0, |(row, _)| row.unread_mentions),
+                unread_reactions: row.map_or(0, |(row, _)| row.unread_reactions),
             }
         })
         .collect())
@@ -243,7 +230,7 @@ fn load_states(
 
 pub async fn run(
     db: DbPool,
-    service: Arc<UnreadService>,
+    _service: Arc<UnreadService>,
     uid: i32,
     changed: Arc<Notify>,
     subscription: watch::Receiver<Option<StateWatch>>,
@@ -255,11 +242,15 @@ pub async fn run(
         WatchOutput::Legacy(output),
         move |watch| {
             let db = db.clone();
-            let service = service.clone();
             async move {
                 tokio::task::spawn_blocking(move || {
                     let mut conn = db.get().map_err(|error| error.to_string())?;
-                    load_states(&mut conn, &service, uid, &watch.conversations)
+                    conn.build_transaction()
+                        .read_only()
+                        .repeatable_read()
+                        .run::<_, diesel::result::Error, _>(|conn| {
+                            load_states(conn, uid, &watch.conversations)
+                        })
                         .map_err(|error| error.to_string())
                 })
                 .await
@@ -273,7 +264,7 @@ pub async fn run(
 /// Runs a watch while retaining the installation generation on queued output.
 pub async fn run_tagged(
     db: DbPool,
-    service: Arc<UnreadService>,
+    _service: Arc<UnreadService>,
     uid: i32,
     changed: Arc<Notify>,
     subscription: watch::Receiver<Option<StateWatch>>,
@@ -285,11 +276,15 @@ pub async fn run_tagged(
         WatchOutput::Tagged(output),
         move |watch| {
             let db = db.clone();
-            let service = service.clone();
             async move {
                 tokio::task::spawn_blocking(move || {
                     let mut conn = db.get().map_err(|error| error.to_string())?;
-                    load_states(&mut conn, &service, uid, &watch.conversations)
+                    conn.build_transaction()
+                        .read_only()
+                        .repeatable_read()
+                        .run::<_, diesel::result::Error, _>(|conn| {
+                            load_states(conn, uid, &watch.conversations)
+                        })
                         .map_err(|error| error.to_string())
                 })
                 .await

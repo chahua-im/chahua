@@ -15,7 +15,6 @@ mod worker;
 pub use metrics::PushMetrics;
 pub use payload::{PushMessagePreview, PushMessagePreviewSticker};
 
-use crate::features::inbox::unread::UnreadService;
 use crate::models::PushProvider;
 use crate::services::ws_registry::ConnectionRegistry;
 use delivery::ApnsSender;
@@ -42,7 +41,6 @@ pub struct PushService {
     pub config: Arc<crate::config::PushConfig>,
     apns_sender: Option<ApnsSender>,
     metrics: Arc<PushMetrics>,
-    unread_service: Arc<UnreadService>,
     job_tx: mpsc::Sender<PushJob>,
 }
 
@@ -55,7 +53,6 @@ impl PushService {
         db: Pool<ConnectionManager<PgConnection>>,
         ws_registry: Arc<ConnectionRegistry>,
         metrics: Arc<PushMetrics>,
-        unread_service: Arc<UnreadService>,
         config: Arc<crate::config::PushConfig>,
     ) -> Arc<Self> {
         // Validate the private key parses correctly.
@@ -76,7 +73,6 @@ impl PushService {
             config,
             apns_sender,
             metrics,
-            unread_service,
             job_tx: tx,
         });
 

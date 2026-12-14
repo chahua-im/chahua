@@ -11,7 +11,7 @@ use crate::{
         inbox::{
             dto::conversations::{AdvanceReadResponse, ConversationRef},
             read_receipts,
-            unread::{advance, publication},
+            unread::{advance, progress, publication},
         },
         messages::{dto::MessageResponse, threads},
     },
@@ -95,11 +95,11 @@ pub(in crate::features::messages) fn record_sender_read(
     }
     let (advanced, receipt_advanced) = match thread_id {
         Some(thread_id) => (
-            threads::mark_thread_as_read(conn, chat_id, thread_id, uid, response.id)?,
+            progress::mark_thread_as_read(conn, chat_id, thread_id, uid, response.id)?,
             read_receipts::advance_thread_read_receipt(conn, chat_id, thread_id, uid, response.id)?,
         ),
         None => (
-            chat::mark_chat_as_read(conn, chat_id, uid, response.id)?,
+            progress::mark_chat_as_read(conn, chat_id, uid, response.id)?,
             read_receipts::advance_chat_read_receipt(conn, chat_id, uid, response.id)?,
         ),
     };

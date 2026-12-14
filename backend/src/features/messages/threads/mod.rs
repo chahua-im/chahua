@@ -270,62 +270,6 @@ pub fn get_thread_unread_count(
         .map(|row| row.unread_count.min(MAX_UNREAD_COUNT))
 }
 
-/// Apply an authorized reply read in the caller's transaction.
-pub(crate) fn apply_thread_read(
-    conn: &mut PgConnection,
-    chat_id: i64,
-    thread_root_id: i64,
-    uid: i32,
-    message_id: i64,
-) -> QueryResult<(Option<i64>, bool)> {
-    ensure_thread_user_state(conn, chat_id, thread_root_id, uid, false)?;
-    mark_thread_as_read(conn, chat_id, thread_root_id, uid, message_id)?;
-    let receipt_advanced = crate::features::inbox::read_receipts::advance_thread_read_receipt(
-        conn,
-        chat_id,
-        thread_root_id,
-        uid,
-        message_id,
-    )?;
-    // The UPDATEs did not lock the row on a duplicate or stale request.
-    // Keep the observed cursor stable until the matching revision is read.
-    let last_read_message_id = thread_user_states::table
-        .find((chat_id, thread_root_id, uid))
-        .select(thread_user_states::last_read_message_id)
-        .for_no_key_update()
-        .first(conn)?;
-    Ok((last_read_message_id, receipt_advanced))
-}
-
-/// Update `last_read_message_id` on `thread_user_states` (only advances forward).
-pub fn mark_thread_as_read(
-    conn: &mut PgConnection,
-    chat_id: i64,
-    thread_root_id: i64,
-    uid: i32,
-    message_id: i64,
-) -> Result<bool, diesel::result::Error> {
-    let updated = diesel::update(
-        thread_user_states::table.filter(
-            thread_user_states::chat_id
-                .eq(chat_id)
-                .and(thread_user_states::thread_root_id.eq(thread_root_id))
-                .and(thread_user_states::uid.eq(uid))
-                .and(
-                    thread_user_states::last_read_message_id
-                        .is_null()
-                        .or(thread_user_states::last_read_message_id.lt(message_id)),
-                ),
-        ),
-    )
-    .set(thread_user_states::last_read_message_id.eq(Some(message_id)))
-    .execute(conn)?;
-    // Unread reactions are NOT acknowledged here: the thread reaction cursor
-    // is independent of the message read position and only advances through
-    // the explicit reaction-acknowledge endpoint.
-    Ok(updated > 0)
-}
-
 /// Read `last_read_message_id` from `thread_user_states`.
 pub fn get_thread_last_read_message_id(
     conn: &mut PgConnection,
@@ -682,6 +626,8 @@ pub struct ThreadListRow {
     pub archived: bool,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
     pub last_read_message_id: Option<i64>,
+    #[diesel(sql_type = diesel::sql_types::Timestamptz)]
+    pub last_reactions_read_at: DateTime<Utc>,
 }
 
 // Shared projection for the ordered inbox and the native key batch. Each
@@ -698,7 +644,8 @@ const THREAD_LIST_SELECT: &str = "SELECT
     COALESCE(tm.last_reply_at, ts.subscribed_at) AS last_reply_at,
     ts.subscribed_at,
     ts.archived,
-    ts.last_read_message_id
+    ts.last_read_message_id,
+    ts.last_reactions_read_at
     FROM thread_user_states ts
     LEFT JOIN thread_meta tm ON tm.chat_id = ts.chat_id AND tm.thread_root_id = ts.thread_root_id
     JOIN groups g ON g.id = ts.chat_id

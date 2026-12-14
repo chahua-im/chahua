@@ -1,9 +1,11 @@
+pub(crate) mod aggregation;
 pub mod chat_list;
 pub mod dto;
 pub mod list_sync;
 mod operations;
 pub mod read_receipts;
 pub mod search;
+pub(crate) mod selection;
 pub mod unread;
 
 #[cfg(test)]

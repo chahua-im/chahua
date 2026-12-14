@@ -8,6 +8,12 @@ use crate::{
 };
 
 #[derive(Queryable)]
+pub(crate) struct SelectedChatListRow {
+    pub row: ChatListRow,
+    pub reactions_read_at: DateTime<Utc>,
+}
+
+#[derive(Queryable)]
 pub(crate) struct ChatListRow {
     pub chat_id: i64,
     pub name: String,
@@ -37,9 +43,9 @@ macro_rules! chat_base_query {
     };
 }
 
-macro_rules! chat_projection {
-    ($query:expr) => {
-        $query.select((
+macro_rules! chat_columns {
+    () => {
+        (
             groups::id,
             groups::name,
             media::table
@@ -60,7 +66,13 @@ macro_rules! chat_projection {
             groups::dm_uid2,
             groups::membership_message_visibility,
             system_messages::membership_allowed(),
-        ))
+        )
+    };
+}
+
+macro_rules! chat_projection {
+    ($query:expr) => {
+        $query.select(chat_columns!())
     };
 }
 
@@ -83,13 +95,14 @@ pub(crate) fn load_chat_rows_by_ids(
     uid: i32,
     chat_ids: &[i64],
     hide_membership_messages: bool,
-) -> QueryResult<Vec<ChatListRow>> {
+) -> QueryResult<Vec<SelectedChatListRow>> {
     if chat_ids.is_empty() {
         return Ok(Vec::new());
     }
     let last_id = visible_last_message_id(hide_membership_messages);
-    chat_projection!(chat_base_query!(uid, &last_id))
+    chat_base_query!(uid, &last_id)
         .filter(groups::id.eq_any(chat_ids))
+        .select((chat_columns!(), group_membership::last_reactions_read_at))
         .load(conn)
 }
 

@@ -67,7 +67,7 @@ fn build_push_payload_includes_structured_preview_and_legacy_body() {
         reply_target_uid: None,
     };
 
-    let payload = build_push_payload(&job, 3, "alice: [Sticker] 🙂", 42);
+    let payload = build_push_payload(&job, Some(3), "alice: [Sticker] 🙂", 42);
     assert_eq!(payload.sender_name, "alice");
     assert_eq!(payload.body, "alice: [Sticker] 🙂");
     assert_eq!(payload.message_preview.message_type, MessageType::Sticker);
@@ -79,7 +79,7 @@ fn build_push_payload_includes_structured_preview_and_legacy_body() {
     );
     assert_eq!(payload.data.chat_id, "10");
     assert_eq!(payload.data.message_id, "99");
-    assert_eq!(payload.unread_count, 3);
+    assert_eq!(payload.unread_count, Some(3));
 
     let serialized = serde_json::to_value(&payload).expect("serialize push payload");
     assert_eq!(serialized["type"], "newMessage");
@@ -117,7 +117,7 @@ fn build_push_payload_marks_mention_for_mentioned_recipient() {
     };
 
     // Mentioned recipient -> typed as Mention with context.
-    let mentioned = build_push_payload(&job, 1, "alice: hi @you", 42);
+    let mentioned = build_push_payload(&job, Some(1), "alice: hi @you", 42);
     assert_eq!(mentioned.type_, PushPayloadType::Mention);
     assert_eq!(mentioned.mentioned_uid, Some(42));
     let serialized = serde_json::to_value(&mentioned).expect("serialize");
@@ -125,7 +125,7 @@ fn build_push_payload_marks_mention_for_mentioned_recipient() {
     assert_eq!(serialized["mentionedUid"], 42);
 
     // Non-mentioned recipient -> generic newMessage, no mention context.
-    let other = build_push_payload(&job, 1, "alice: hi @you", 99);
+    let other = build_push_payload(&job, Some(1), "alice: hi @you", 99);
     assert_eq!(other.type_, PushPayloadType::NewMessage);
     assert_eq!(other.mentioned_uid, None);
     let other_serialized = serde_json::to_value(&other).expect("serialize");
@@ -155,7 +155,7 @@ fn build_apns_notification_uses_mention_loc_key_for_mentioned_recipient() {
         reply_target_uid: None,
     };
 
-    let n = build_apns_notification(&job, 1, 42);
+    let n = build_apns_notification(&job, Some(1), 42);
     let aps = |notification: &payload::ApnsNotification| {
         serde_json::to_value(
             notification
@@ -166,7 +166,7 @@ fn build_apns_notification_uses_mention_loc_key_for_mentioned_recipient() {
             .clone()
     };
     assert_eq!(aps(&n)["mutable-content"], 1);
-    let web = build_push_payload(&job, 1, "alice: hi @Everyone", 42);
+    let web = build_push_payload(&job, Some(1), "alice: hi @Everyone", 42);
     for preview in [&web.message_preview, &n.custom_data.message_preview] {
         let json = serde_json::to_value(preview).unwrap();
         assert_eq!(json["allMentionOffsets"], serde_json::json!([3]));
@@ -181,13 +181,13 @@ fn build_apns_notification_uses_mention_loc_key_for_mentioned_recipient() {
     assert_eq!(n.custom_data.mentioned_uid, Some(42));
 
     // Non-mentioned recipient falls back to the standard text-with-preview key.
-    let other = build_apns_notification(&job, 1, 99);
+    let other = build_apns_notification(&job, Some(1), 99);
     assert_eq!(other.body_loc_key, APNS_BODY_LOC_KEY_WITH_PREVIEW);
     assert_eq!(other.custom_data.type_, PushPayloadType::NewMessage);
     assert_eq!(other.custom_data.mentioned_uid, None);
     job.message_preview.all_mention_offsets.clear();
     assert_eq!(
-        aps(&build_apns_notification(&job, 1, 42))["mutable-content"],
+        aps(&build_apns_notification(&job, Some(1), 42))["mutable-content"],
         0
     );
 }
@@ -214,7 +214,7 @@ fn build_push_payload_types_reply_for_reply_target() {
         reply_target_uid: Some(42),
     };
 
-    let reply = build_push_payload(&job, 1, "alice replied to your message: a reply", 42);
+    let reply = build_push_payload(&job, Some(1), "alice replied to your message: a reply", 42);
     assert_eq!(reply.type_, PushPayloadType::Reply);
     assert_eq!(reply.mentioned_uid, None);
     let serialized = serde_json::to_value(&reply).expect("serialize");
@@ -222,7 +222,7 @@ fn build_push_payload_types_reply_for_reply_target() {
     assert!(serialized.get("mentionedUid").is_none());
 
     // Unrelated recipient stays generic.
-    let other = build_push_payload(&job, 1, "alice: a reply", 99);
+    let other = build_push_payload(&job, Some(1), "alice: a reply", 99);
     assert_eq!(other.type_, PushPayloadType::NewMessage);
 }
 
@@ -248,7 +248,7 @@ fn build_push_payload_mention_outranks_reply_for_same_recipient() {
         reply_target_uid: Some(42),
     };
 
-    let payload = build_push_payload(&job, 1, "alice: hi @you", 42);
+    let payload = build_push_payload(&job, Some(1), "alice: hi @you", 42);
     assert_eq!(payload.type_, PushPayloadType::Mention);
     assert_eq!(payload.mentioned_uid, Some(42));
 }
@@ -275,7 +275,7 @@ fn build_apns_notification_uses_reply_loc_key_for_reply_target() {
         reply_target_uid: Some(42),
     };
 
-    let n = build_apns_notification(&job, 1, 42);
+    let n = build_apns_notification(&job, Some(1), 42);
     assert_eq!(n.body_loc_key, APNS_BODY_LOC_KEY_REPLY);
     assert_eq!(
         n.body_loc_args,
@@ -319,7 +319,7 @@ fn build_apns_notification_uses_localized_keys_and_custom_data() {
         reply_target_uid: None,
     };
 
-    let n = build_apns_notification(&job, 7, 42);
+    let n = build_apns_notification(&job, Some(7), 42);
     assert_eq!(n.title_loc_key, APNS_TITLE_LOC_KEY);
     assert_eq!(n.title_loc_args, vec!["General".to_string()]);
     assert_eq!(n.body_loc_key, APNS_BODY_LOC_KEY_WITH_PREVIEW);
@@ -327,11 +327,11 @@ fn build_apns_notification_uses_localized_keys_and_custom_data() {
         n.body_loc_args,
         vec!["alice".to_string(), "Hello".to_string()]
     );
-    assert_eq!(n.badge, 7);
+    assert_eq!(n.badge, Some(7));
     assert_eq!(n.thread_id, "chat_10_thread_77");
     assert_eq!(n.custom_data.chat_id, "10");
     assert_eq!(n.custom_data.thread_root_id, Some("77".to_string()));
-    assert_eq!(n.custom_data.unread_count, 7);
+    assert_eq!(n.custom_data.unread_count, Some(7));
 }
 
 #[test]
@@ -356,11 +356,62 @@ fn build_apns_notification_falls_back_when_preview_missing() {
         reply_target_uid: None,
     };
 
-    let payload = build_apns_notification(&job, 0, 42);
+    let payload = build_apns_notification(&job, Some(0), 42);
     assert_eq!(payload.body_loc_key, APNS_BODY_LOC_KEY_NO_PREVIEW);
     assert_eq!(payload.body_loc_args, vec!["alice".to_string()]);
-    assert_eq!(payload.badge, 0);
+    assert_eq!(payload.badge, Some(0));
     assert_eq!(payload.thread_id, "chat_10");
+}
+
+#[test]
+fn missing_badge_is_omitted_and_zero_clears_both_push_badges() {
+    use a2::NotificationBuilder;
+
+    let job = PushJob {
+        chat_id: 10,
+        sender_uid: 7,
+        sender_username: "alice".into(),
+        chat_name: "General".into(),
+        message_preview: PushMessagePreview {
+            all_mention_offsets: vec![],
+            message: Some("hello".into()),
+            message_type: MessageType::Text,
+            sticker: None,
+            attachments: vec![],
+            is_deleted: false,
+        },
+        body_preview: Some("hello".into()),
+        message_id: 99,
+        thread_root_id: None,
+        mentioned_uids: Default::default(),
+        reply_target_uid: None,
+    };
+
+    for badge in [None, Some(0), Some(3)] {
+        let web =
+            serde_json::to_value(build_push_payload(&job, badge, "alice: hello", 42)).unwrap();
+        let notification = build_apns_notification(&job, badge, 42);
+        let apns = serde_json::to_value(
+            notification
+                .alert_builder()
+                .build("test-device", Default::default()),
+        )
+        .unwrap();
+        let custom = serde_json::to_value(&notification.custom_data).unwrap();
+
+        match badge {
+            Some(value) => {
+                assert_eq!(web["unreadCount"], value);
+                assert_eq!(apns["aps"]["badge"], value);
+                assert_eq!(custom["unreadCount"], value);
+            }
+            None => {
+                assert!(web.get("unreadCount").is_none());
+                assert!(apns["aps"].get("badge").is_none());
+                assert!(custom.get("unreadCount").is_none());
+            }
+        }
+    }
 }
 
 #[test]
@@ -385,7 +436,7 @@ fn build_apns_notification_audio_message() {
         reply_target_uid: None,
     };
 
-    let n = build_apns_notification(&job, 2, 42);
+    let n = build_apns_notification(&job, Some(2), 42);
     assert_eq!(n.body_loc_key, APNS_BODY_LOC_KEY_AUDIO);
     assert_eq!(n.body_loc_args, vec!["bob".to_string()]);
 }
@@ -414,7 +465,7 @@ fn build_apns_notification_sticker_with_emoji() {
         reply_target_uid: None,
     };
 
-    let n = build_apns_notification(&job, 0, 42);
+    let n = build_apns_notification(&job, Some(0), 42);
     assert_eq!(n.body_loc_key, APNS_BODY_LOC_KEY_STICKER_EMOJI);
     assert_eq!(n.body_loc_args, vec!["bob".to_string(), "🎉".to_string()]);
 }
@@ -443,7 +494,7 @@ fn build_apns_notification_image_attachment() {
         reply_target_uid: None,
     };
 
-    let n = build_apns_notification(&job, 1, 42);
+    let n = build_apns_notification(&job, Some(1), 42);
     assert_eq!(n.body_loc_key, "push.message.body.image");
     assert_eq!(n.body_loc_args, vec!["bob".to_string()]);
 }
@@ -472,7 +523,7 @@ fn build_apns_notification_prefers_attachment_key_over_caption_preview() {
         reply_target_uid: None,
     };
 
-    let n = build_apns_notification(&job, 0, 42);
+    let n = build_apns_notification(&job, Some(0), 42);
     assert_eq!(n.body_loc_key, "push.message.body.attachment.with_preview");
     assert_eq!(
         n.body_loc_args,
@@ -504,7 +555,7 @@ fn build_apns_notification_video_attachment() {
         reply_target_uid: None,
     };
 
-    let n = build_apns_notification(&job, 0, 42);
+    let n = build_apns_notification(&job, Some(0), 42);
     assert_eq!(n.body_loc_key, "push.message.body.video");
 }
 
@@ -532,7 +583,7 @@ fn build_apns_notification_file_attachment_uses_generic_key() {
         reply_target_uid: None,
     };
 
-    let n = build_apns_notification(&job, 0, 42);
+    let n = build_apns_notification(&job, Some(0), 42);
     assert_eq!(n.body_loc_key, "push.message.body.attachment");
     assert_eq!(n.body_loc_args, vec!["bob".to_string()]);
 }
@@ -559,7 +610,7 @@ fn build_apns_notification_invite() {
         reply_target_uid: None,
     };
 
-    let n = build_apns_notification(&job, 0, 42);
+    let n = build_apns_notification(&job, Some(0), 42);
     assert_eq!(n.body_loc_key, APNS_BODY_LOC_KEY_INVITE);
     assert_eq!(n.body_loc_args, vec!["bob".to_string()]);
 }
@@ -700,7 +751,6 @@ fn apns_support_requires_sender_configuration() {
         }),
         apns_sender: None,
         metrics: Arc::new(PushMetrics::new(&prometheus::Registry::new())),
-        unread_service: Arc::new(UnreadService::new()),
         job_tx: mpsc::channel(1).0,
     };
 

@@ -9,7 +9,6 @@ use diesel::{
 use crate::{
     errors::AppError,
     features::{
-        chats::chat,
         inbox::dto::{
             chats::AcknowledgeReactionsBody,
             conversations::{
@@ -29,8 +28,11 @@ use crate::{
     services::ws_registry::ConnectionRegistry,
 };
 
-use super::super::read_receipts;
-use super::{publication, service::unread_cursor, snapshot, UnreadService};
+use super::super::{
+    read_receipts,
+    selection::{load_selected, Selection},
+};
+use super::{progress, publication, service::unread_cursor, UnreadService};
 use crate::features::messages::threads::operations as thread_api;
 
 pub enum ReadScope {
@@ -177,12 +179,12 @@ fn run_read<T>(
             let (read_id, receipt_advanced) = match conversation.thread_id {
                 Some(root) => {
                     read_receipts::validate_thread_read_target(conn, chat_id, root, message_id)?;
-                    threads::apply_thread_read(conn, chat_id, root, uid, message_id)?
+                    progress::apply_thread_read(conn, chat_id, root, uid, message_id)?
                 }
                 None => {
                     let current = lock_chat_cursor(conn, chat_id, uid)?;
                     read_receipts::validate_chat_read_target(conn, chat_id, message_id)?;
-                    chat::apply_chat_read(conn, chat_id, uid, message_id, current)?
+                    progress::apply_chat_read(conn, chat_id, uid, message_id, current)?
                 }
             };
             let (response, caught_up) = load(conn, conversation, read_id, None)?;
@@ -407,7 +409,7 @@ pub(crate) fn mark_unread(
                 thread_id: None,
             };
             Some(
-                snapshot::load_selected(conn, uid, &[scope], snapshot::Selection::Unread)?
+                load_selected(conn, uid, &[scope], Selection::Unread)?
                     .pop()
                     .ok_or(diesel::result::Error::NotFound)?,
             )

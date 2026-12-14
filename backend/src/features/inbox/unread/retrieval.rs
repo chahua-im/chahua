@@ -1,7 +1,8 @@
 use diesel::prelude::*;
 
 use super::{
-    snapshot::{load_page, load_selected, Selection},
+    super::selection::{load_selected, Selection},
+    snapshot::load_page,
     states::valid_scopes,
 };
 use crate::{

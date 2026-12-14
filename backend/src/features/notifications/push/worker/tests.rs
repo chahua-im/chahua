@@ -1,4 +1,212 @@
 use super::{counted_failure_persistence_action, CountedFailurePersistenceAction};
+fn push_job(message_id: i64) -> super::PushJob {
+    super::PushJob {
+        chat_id: 1,
+        sender_uid: 1,
+        sender_username: "sender".into(),
+        chat_name: "group".into(),
+        message_preview: super::super::PushMessagePreview {
+            all_mention_offsets: vec![],
+            message: None,
+            message_type: crate::models::MessageType::Text,
+            sticker: None,
+            attachments: vec![],
+            is_deleted: false,
+        },
+        body_preview: None,
+        message_id,
+        thread_root_id: None,
+        mentioned_uids: Default::default(),
+        reply_target_uid: None,
+    }
+}
+
+fn subscription(id: i64, uid: i32) -> super::PushSubscription {
+    super::PushSubscription {
+        id,
+        user_id: uid,
+        provider: super::PushProvider::WebPush,
+        endpoint: Some(format!("https://example.test/{id}")),
+        device_token: None,
+        apns_environment: None,
+        provider_data: serde_json::json!({}),
+        created_at: chrono::DateTime::from_timestamp(0, 0).unwrap().naive_utc(),
+        client_id: None,
+        delivery_failure_count: 0,
+        last_delivery_error: None,
+        last_delivery_error_at: None,
+    }
+}
+
+#[tokio::test]
+async fn queued_jobs_are_drained_without_waiting_and_bounded_in_fifo_order() {
+    use super::{receive_push_batch, PUSH_BATCH_SIZE};
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(PUSH_BATCH_SIZE + 2);
+    assert!(tx.try_send(push_job(0)).is_ok());
+    let batch = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        receive_push_batch(&mut rx),
+    )
+    .await
+    .expect("a partial batch must not wait to fill")
+    .unwrap();
+    assert_eq!(
+        batch.iter().map(|job| job.message_id).collect::<Vec<_>>(),
+        vec![0]
+    );
+
+    for id in 1..=(PUSH_BATCH_SIZE + 2) as i64 {
+        assert!(tx.try_send(push_job(id)).is_ok());
+    }
+    drop(tx);
+    let first = receive_push_batch(&mut rx).await.unwrap();
+    let second = receive_push_batch(&mut rx).await.unwrap();
+    assert_eq!(
+        first.iter().map(|job| job.message_id).collect::<Vec<_>>(),
+        (1..=PUSH_BATCH_SIZE as i64).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        second.iter().map(|job| job.message_id).collect::<Vec<_>>(),
+        vec![PUSH_BATCH_SIZE as i64 + 1, PUSH_BATCH_SIZE as i64 + 2]
+    );
+    assert!(receive_push_batch(&mut rx).await.is_none());
+}
+
+#[test]
+fn batch_badges_only_request_distinct_eligible_subscription_users() {
+    use super::{batch_recipient_uids, BatchJob, PreparedPush};
+
+    let batch = vec![
+        BatchJob {
+            job: push_job(1),
+            prepared: Ok(Some(PreparedPush {
+                subscriptions: vec![
+                    subscription(1, 10),
+                    subscription(2, 10),
+                    subscription(3, 20),
+                ],
+                is_dm: false,
+            })),
+            preparation_time: std::time::Duration::ZERO,
+        },
+        BatchJob {
+            job: push_job(2),
+            prepared: Ok(None),
+            preparation_time: std::time::Duration::ZERO,
+        },
+        BatchJob {
+            job: push_job(3),
+            prepared: Err("preparation failed".into()),
+            preparation_time: std::time::Duration::ZERO,
+        },
+        BatchJob {
+            job: push_job(4),
+            prepared: Ok(Some(PreparedPush {
+                subscriptions: vec![subscription(4, 20), subscription(5, 30)],
+                is_dm: true,
+            })),
+            preparation_time: std::time::Duration::ZERO,
+        },
+    ];
+
+    assert_eq!(batch_recipient_uids(&batch), vec![10, 20, 30]);
+}
+
+#[test]
+fn later_jobs_use_persisted_failure_counts_and_skip_pruned_subscriptions() {
+    use super::super::delivery::DeliveryFailureClass;
+    use super::*;
+
+    let metrics = super::super::metrics::PushMetrics::new(&prometheus::Registry::new());
+    let sub = subscription(1, 10);
+    let mut states = HashMap::new();
+    for expected in [1, 2, 3] {
+        let (previous, _) = delivery_state(&sub, &states).unwrap();
+        let results = vec![DeliveryAttemptResult::Failure {
+            failure: DeliveryFailure {
+                subscription_id: sub.id,
+                user_id: sub.user_id,
+                provider: sub.provider,
+                class: DeliveryFailureClass::ProviderRejected,
+                reason: "rejected".into(),
+                action: DeliveryFailureAction::Counted,
+            },
+            next_failure_count: previous + 1,
+        }];
+        let changes = collect_delivery_changes(&metrics, results);
+        remember_delivery_changes(&mut states, &changes);
+        if expected < 3 {
+            assert_eq!(delivery_state(&sub, &states), Some((expected, true)));
+        } else {
+            assert_eq!(delivery_state(&sub, &states), None);
+        }
+    }
+
+    let other = subscription(2, 20);
+    states.insert(
+        other.id,
+        SubscriptionState::Active {
+            failure_count: 2,
+            has_failure: true,
+        },
+    );
+    let changes = collect_delivery_changes(
+        &metrics,
+        vec![DeliveryAttemptResult::Success {
+            subscription_id: other.id,
+            should_reset_failure_state: true,
+        }],
+    );
+    remember_delivery_changes(&mut states, &changes);
+    assert_eq!(delivery_state(&other, &states), Some((0, false)));
+}
+
+#[test]
+fn failed_delivery_cleanup_rolls_back_all_subscription_changes() {
+    use super::super::delivery::DeliveryFailureClass;
+    use super::*;
+    use diesel::connection::SimpleConnection;
+
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        return;
+    };
+    let mut conn = PgConnection::establish(&url).unwrap();
+    conn.batch_execute(
+        "CREATE TEMP TABLE push_subscriptions (id BIGINT PRIMARY KEY, delivery_failure_count INTEGER NOT NULL CHECK (delivery_failure_count <= 1), last_delivery_error TEXT, last_delivery_error_at TIMESTAMPTZ);
+         INSERT INTO push_subscriptions VALUES (1, 1, 'old', now()), (2, 1, 'old', now());",
+    ).unwrap();
+
+    let changes = DeliveryChanges {
+        reset_ids: vec![1],
+        prune_ids: vec![],
+        counted_failures: vec![(
+            DeliveryFailure {
+                subscription_id: 2,
+                user_id: 7,
+                provider: PushProvider::WebPush,
+                class: DeliveryFailureClass::ProviderRejected,
+                reason: "rejected".into(),
+                action: DeliveryFailureAction::Counted,
+            },
+            2,
+        )],
+    };
+    assert!(apply_delivery_changes(&mut conn, &changes).is_err());
+    let rows = push_subscriptions::table
+        .select((
+            push_subscriptions::id,
+            push_subscriptions::delivery_failure_count,
+            push_subscriptions::last_delivery_error,
+        ))
+        .order(push_subscriptions::id)
+        .load::<(i64, i32, Option<String>)>(&mut conn)
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![(1, 1, Some("old".into())), (2, 1, Some("old".into()))]
+    );
+}
 
 #[test]
 fn delivery_changes_only_require_a_connection_for_persistence() {
@@ -76,7 +284,7 @@ fn database_delivery_cleanup_resets_records_and_prunes() {
             },
         ],
     );
-    apply_delivery_changes(&mut conn, changes).unwrap();
+    apply_delivery_changes(&mut conn, &changes).unwrap();
     let rows = push_subscriptions::table
         .select((
             push_subscriptions::id,

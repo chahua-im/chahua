@@ -245,21 +245,31 @@ async fn load_snapshot(
 ) -> Result<Snapshot, String> {
     tokio::task::spawn_blocking(move || -> Result<Snapshot, String> {
         let mut conn = db.get().map_err(|e| e.to_string())?;
-        // uid uses the existing membership index. Permanent mutes need no timer.
-        let expiry = group_membership::table
-            .filter(group_membership::uid.eq(uid))
-            .filter(group_membership::muted_until.gt(Utc::now()))
-            .filter(
-                group_membership::muted_until
-                    .lt(crate::features::chats::chat::indefinite_mute_until()),
-            )
-            .select(diesel::dsl::min(group_membership::muted_until))
-            .first::<Option<DateTime<Utc>>>(&mut conn)
-            .map_err(|e| e.to_string())?;
-        let (summaries, badge, main_unread) = service
-            .conversation_summaries_and_badge(&mut conn, uid, &watch.views, watch.app_badge)
-            .map_err(|e| e.to_string())?;
-        Ok((summaries, badge, main_unread, expiry))
+        // Keep counters, the route-local snapshot and mute deadline on one
+        // database snapshot even though their batched queries are independent.
+        conn.build_transaction()
+            .read_only()
+            .repeatable_read()
+            .run::<Snapshot, diesel::result::Error, _>(|conn| {
+                // uid uses the existing membership index. Permanent mutes need no timer.
+                let expiry = group_membership::table
+                    .filter(group_membership::uid.eq(uid))
+                    .filter(group_membership::muted_until.gt(Utc::now()))
+                    .filter(
+                        group_membership::muted_until
+                            .lt(crate::features::chats::chat::indefinite_mute_until()),
+                    )
+                    .select(diesel::dsl::min(group_membership::muted_until))
+                    .first::<Option<DateTime<Utc>>>(conn)?;
+                let (summaries, badge, main_unread) = service.conversation_summaries_and_badge(
+                    conn,
+                    uid,
+                    &watch.views,
+                    watch.app_badge,
+                )?;
+                Ok((summaries, badge, main_unread, expiry))
+            })
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?

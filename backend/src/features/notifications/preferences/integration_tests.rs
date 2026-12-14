@@ -14,10 +14,13 @@ fn connection() -> Option<PgConnection> {
             muted_until TIMESTAMPTZ, mute_override BOOLEAN, last_read_message_id BIGINT, role group_role NOT NULL DEFAULT 'member',
             last_reactions_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(chat_id, uid));
         CREATE TEMP TABLE messages (id BIGINT PRIMARY KEY, chat_id BIGINT, reply_root_id BIGINT,
-            deleted_at TIMESTAMPTZ, is_published BOOLEAN DEFAULT TRUE, has_thread BOOLEAN DEFAULT FALSE);
+            deleted_at TIMESTAMPTZ, is_published BOOLEAN DEFAULT TRUE, has_thread BOOLEAN DEFAULT FALSE,
+            system_kind TEXT);
         CREATE TEMP TABLE thread_user_states (chat_id BIGINT, uid INTEGER, thread_root_id BIGINT,
             subscribed BOOLEAN, archived BOOLEAN, last_read_message_id BIGINT, last_reactions_read_at TIMESTAMPTZ);
         CREATE TEMP TABLE message_mentions (chat_id BIGINT, mentioned_uid INTEGER, message_id BIGINT, thread_root_id BIGINT);
+        CREATE TEMP TABLE message_reactions (chat_id BIGINT, thread_id BIGINT, message_id BIGINT,
+            user_uid INTEGER, message_author_uid INTEGER, created_at TIMESTAMPTZ);
         INSERT INTO groups (id,name,kind) VALUES (1,'one','group'),(2,'two','group'),(3,'three','group'),(4,'four','dm'),(5,'five','group');
         INSERT INTO group_membership (chat_id,uid,archived,mute_override) VALUES
             (1,7,FALSE,NULL),(2,7,FALSE,FALSE),(3,7,TRUE,TRUE),(4,7,FALSE,NULL),(5,8,FALSE,TRUE);
@@ -220,7 +223,7 @@ fn account_badges_and_collection_summaries_share_defaults_overrides_and_expiry()
         assert_eq!(account.unread_count, expected);
         assert_eq!(account.archived_unread_count, 1);
         assert_eq!(
-            unread.count_users_app_badges(conn, &[7, 8]).unwrap()[&7],
+            crate::features::inbox::aggregation::app_badges(conn, &[7, 8]).unwrap()[&7],
             expected
         );
         let collection = unread.conversation_summaries(conn, 7, &views).unwrap();

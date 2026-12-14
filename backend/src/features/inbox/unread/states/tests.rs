@@ -56,7 +56,6 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
                 recorded.lock().unwrap().push(query.to_string());
             }
         });
-        let service = UnreadService::new();
         let mut scopes: Vec<_> = (1..=50).map(|n| ConversationRef {
             chat_id: 9876710000 + n, thread_id: None,
         }).collect();
@@ -67,7 +66,7 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
             ConversationRef { chat_id: 9876710002, thread_id: Some(98767100021) },
             ConversationRef { chat_id: 9876710001, thread_id: Some(98767100015) },
         ]);
-        let rows = load_states(conn, &service, uid, &scopes)?;
+        let rows = load_states(conn, uid, &scopes)?;
         assert_eq!(rows.iter().map(|row| row.conversation).collect::<Vec<_>>(), scopes);
         assert_eq!(rows[0].last_read_message_id, None);
         assert_eq!(rows[0].unread_count, 3);
@@ -101,7 +100,7 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
              WHERE chat_id = 9876710001 AND uid = 987671000;"
         )?;
         queries.lock().unwrap().clear();
-        let shown = load_states(conn, &service, uid, &scopes)?;
+        let shown = load_states(conn, uid, &scopes)?;
         assert_eq!(shown[0].unread_reactions, 0);
         assert_eq!(shown[50].unread_reactions, 1);
         assert_eq!(shown[0].unread_count, 4);
@@ -109,7 +108,7 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
         assert_eq!(shown[50].unread_count, 1);
         assert!(queries.lock().unwrap().len() <= 8, "snapshot queries must stay batched");
         queries.lock().unwrap().clear();
-        assert!(load_states(conn, &service, uid, &[])?.is_empty());
+        assert!(load_states(conn, uid, &[])?.is_empty());
         assert!(queries.lock().unwrap().is_empty());
         Ok(())
     });

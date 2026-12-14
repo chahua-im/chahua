@@ -3,7 +3,10 @@ use super::*;
 #[test]
 fn group_membership_policy_controls_queries_realtime_and_read_cursors() {
     use crate::{
-        features::inbox::unread::UnreadService,
+        features::inbox::{
+            aggregation::app_badges,
+            unread::{progress::mark_chat_as_read, UnreadService},
+        },
         models::{GroupRole, MembershipMessageVisibility as Visibility},
         schema::{group_membership, groups},
         services::{
@@ -42,7 +45,7 @@ fn group_membership_policy_controls_queries_realtime_and_read_cursors() {
                 let rows = crate::features::inbox::chat_list::load_chat_page(conn, uid, false, Some(chat_id), None, 10, false)?;
                 assert_eq!(rows[0].last_message.as_ref().unwrap().id, if allowed {chat_id+2} else {chat_id+1});
                 assert_eq!(unread.count_chat_unread(conn, uid, chat_id, None)?, if allowed {2} else {1});
-                assert_eq!(unread.count_users_app_badges(conn, &[uid])?[&uid], 1);
+                assert_eq!(app_badges(conn, &[uid])?[&uid], 1);
             }
             broadcast_policy(conn, &registry, chat_id)?;
             for rx in [&mut admin_rx, &mut member_rx] {
@@ -61,7 +64,7 @@ fn group_membership_policy_controls_queries_realtime_and_read_cursors() {
         crate::features::identity::user::save_chat_settings(conn, member, crate::features::identity::dto::users::UpdateChatSettings { show_membership_messages: Some(false), ..Default::default() })?;
         assert!(load_membership_message_filter(conn, member, chat_id)?);
         // Reading the last visible message advances over the hidden tail; restoring policy never rewinds it.
-        crate::features::chats::chat::mark_chat_as_read(conn, chat_id, member, chat_id + 1)?;
+        mark_chat_as_read(conn, chat_id, member, chat_id + 1)?;
         assert_eq!(crate::features::chats::chat::get_chat_last_read_message_id(conn, chat_id, member)?, Some(chat_id+2));
         crate::features::identity::user::save_chat_settings(conn, member, crate::features::identity::dto::users::UpdateChatSettings { show_membership_messages: Some(true), ..Default::default() })?;
         assert_eq!(unread.count_chat_unread(conn, member, chat_id, Some(chat_id+2))?, 0);

@@ -5,7 +5,7 @@ use diesel::prelude::*;
 use crate::{
     errors::AppError,
     features::{
-        identity::{avatars::AvatarService, user::load_chat_settings},
+        identity::avatars::AvatarService,
         inbox::dto::{conversations::UnreadStatesRequest, list_sync::EntriesResponse},
         media::storage::MediaStore,
     },
@@ -44,13 +44,13 @@ pub(super) fn entries(
                 removed: Vec::new(),
             };
             if !scopes.is_empty() {
-                let settings = load_chat_settings(conn, uid)?;
+                let (_, account) = super::selection::list_account(conn, uid)?;
                 let projected = projection::project(
                     conn,
                     uid,
                     scopes,
                     &HashSet::new(),
-                    settings,
+                    &account,
                     media,
                     avatars,
                 )?;

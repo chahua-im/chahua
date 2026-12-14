@@ -1,7 +1,7 @@
 use chrono::{Duration, Utc};
 
-use super::{summarize_membership_unreads, ChatUnreadCursor, ChatUnreadMembership, UnreadService};
-use crate::constants::MAX_UNREAD_COUNT;
+use super::{summarize_membership_unreads, ChatUnreadMembership, UnreadService};
+use crate::{constants::MAX_UNREAD_COUNT, features::inbox::aggregation::app_badges};
 
 fn membership(
     chat_id: i64,
@@ -26,34 +26,9 @@ fn summary_separates_archives_and_excludes_currently_muted_chats() {
         membership(2, None, false, Some(now + Duration::minutes(1))),
         membership(3, None, true, Some(now + Duration::minutes(1))),
     ];
-    let counts = [
-        (
-            ChatUnreadCursor {
-                hide_membership_messages: false,
-                chat_id: 1,
-                last_read_message_id: 10,
-            },
-            MAX_UNREAD_COUNT,
-        ),
-        (
-            ChatUnreadCursor {
-                hide_membership_messages: false,
-                chat_id: 2,
-                last_read_message_id: i64::MIN,
-            },
-            3,
-        ),
-        (
-            ChatUnreadCursor {
-                hide_membership_messages: false,
-                chat_id: 3,
-                last_read_message_id: i64::MIN,
-            },
-            1,
-        ),
-    ]
-    .into_iter()
-    .collect();
+    let counts = [(1, MAX_UNREAD_COUNT), (2, 3), (3, 1)]
+        .into_iter()
+        .collect();
 
     assert_eq!(
         summarize_membership_unreads(&memberships, &counts),
@@ -113,7 +88,7 @@ fn chat_unread_uses_visible_messages_and_live_mutations() {
         .bind::<diesel::sql_types::BigInt, _>(chat_id)
         .bind::<diesel::sql_types::BigInt, _>(cursor)
         .execute(conn)?;
-        let totals = service.count_users_app_badges(
+        let totals = app_badges(
             conn,
             &[891001, 891002, 891003, 891004, 891005, 891006, 891007],
         )?;
@@ -129,7 +104,7 @@ fn chat_unread_uses_visible_messages_and_live_mutations() {
                 show_unread_message_count: Some(true), ..Default::default()
             })?;
         }
-        let totals = service.count_users_app_badges(conn, &[891001, 891002, 891003, 891004, 891005, 891006, 891007])?;
+        let totals = app_badges(conn, &[891001, 891002, 891003, 891004, 891005, 891006, 891007])?;
         assert_eq!(totals[&891001], 4);
         assert_eq!(totals[&891002], 5);
         assert_eq!(totals[&891003], 0);
@@ -961,7 +936,7 @@ fn reaction_read_cursor_is_chat_level_and_decoupled_from_message_reads() {
         assert!(service.count_chat_unread_reactions_for_memberships(conn, author, &[membership(chat_id + 100, None, false, None)])?.is_empty());
 
         // Ordinary message reads must not clear reactions.
-        crate::features::chats::chat::mark_chat_as_read(conn, chat_id, author, msg_a)?;
+        crate::features::inbox::unread::progress::mark_chat_as_read(conn, chat_id, author, msg_a)?;
         assert_eq!(service.count_chat_unread_reactions(conn, author, chat_id, None)?, 1);
 
         // A reaction arriving after the GET snapshot must survive its ACK.
@@ -1033,7 +1008,7 @@ fn reaction_read_cursor_is_chat_level_and_decoupled_from_message_reads() {
         );
         assert_eq!(service.count_chat_unread_reactions(conn, author, chat_id, None)?, 1);
 
-        crate::features::messages::threads::mark_thread_as_read(
+        crate::features::inbox::unread::progress::mark_thread_as_read(
             conn,
             chat_id,
             thread_root,
@@ -1156,199 +1131,7 @@ fn reaction_snapshots_read_only_the_incremental_time_window() {
     );
 }
 #[test]
-fn revision_cache_uses_configured_schema() {
-    use diesel::connection::SimpleConnection;
-    use diesel::{Connection, PgConnection, RunQueryDsl};
-
-    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
-        return;
-    };
-    let mut conn = PgConnection::establish(&url).unwrap();
-    conn.batch_execute("CREATE SCHEMA unread_cache_schema_regression")
-        .unwrap();
-    struct Cleanup(PgConnection);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = self
-                .0
-                .batch_execute("DROP SCHEMA unread_cache_schema_regression CASCADE");
-        }
-    }
-    let mut cleanup = Cleanup(conn);
-    let conn = &mut cleanup.0;
-    conn.batch_execute(
-        "SET search_path = unread_cache_schema_regression;
-         CREATE TABLE groups (id BIGINT PRIMARY KEY);
-         CREATE TABLE messages (
-             id BIGINT PRIMARY KEY, chat_id BIGINT NOT NULL,
-             reply_root_id BIGINT, is_published BOOLEAN NOT NULL,
-             deleted_at TIMESTAMPTZ, system_kind TEXT, has_thread BOOLEAN NOT NULL DEFAULT FALSE
-         );
-         INSERT INTO groups VALUES (1);",
-    )
-    .unwrap();
-    conn.batch_execute(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/migrations/2026-11-04-044733-0000_add_chat_unread_revisions/up.sql"
-    )))
-    .unwrap();
-    let service = UnreadService::new();
-    let cursor = ChatUnreadCursor {
-        chat_id: 1,
-        last_read_message_id: 0,
-        hide_membership_messages: false,
-    };
-    assert_eq!(
-        service.count_chat_unread_cursors(conn, [cursor]).unwrap()[&cursor],
-        0
-    );
-    let mut writer = PgConnection::establish(&url).unwrap();
-    writer
-        .batch_execute(
-            "SET search_path = unread_cache_schema_regression;
-             INSERT INTO messages
-                 (id, chat_id, is_published) VALUES (1, 1, TRUE);",
-        )
-        .unwrap();
-    assert_eq!(
-        service.count_chat_unread_cursors(conn, [cursor]).unwrap()[&cursor],
-        1
-    );
-    writer
-        .batch_execute("DELETE FROM messages WHERE id = 1")
-        .unwrap();
-    assert_eq!(
-        service.count_chat_unread_cursors(conn, [cursor]).unwrap()[&cursor],
-        0
-    );
-
-    // More than one window, with gaps: cursor arithmetic cannot substitute
-    // for counting live IDs. Both visibility variants must stay independent.
-    writer
-        .batch_execute(&format!(
-            "INSERT INTO messages (id, chat_id, is_published, system_kind)
-         SELECT n * 2, 1, TRUE, CASE WHEN n % 3 = 0 THEN 'member_joined' END
-         FROM generate_series(1, {}) n;
-         INSERT INTO messages (id, chat_id, is_published) VALUES (1, 1, FALSE);",
-            MAX_UNREAD_COUNT * 2
-        ))
-        .unwrap();
-    let verify = |conn: &mut PgConnection| {
-        let cursors: Vec<_> = [false, true]
-            .into_iter()
-            .flat_map(|hidden| {
-                [
-                    0,
-                    1,
-                    2,
-                    MAX_UNREAD_COUNT,
-                    MAX_UNREAD_COUNT * 3,
-                    MAX_UNREAD_COUNT * 4 - 1,
-                    MAX_UNREAD_COUNT * 4,
-                    i64::MAX,
-                ]
-                .into_iter()
-                .map(move |id| ChatUnreadCursor {
-                    last_read_message_id: id,
-                    hide_membership_messages: hidden,
-                    ..cursor
-                })
-            })
-            .collect();
-        let counts = service
-            .count_chat_unread_cursors(conn, cursors.iter().copied())
-            .unwrap();
-        for cursor in cursors {
-            let predicate = if cursor.hide_membership_messages {
-                crate::features::messages::system_messages::NON_MEMBERSHIP_PREDICATE
-            } else {
-                "TRUE"
-            };
-            let expected = diesel::sql_query(format!(
-                "SELECT 1::BIGINT AS chat_id, {}::BIGINT AS last_read_message_id,
-                        COUNT(*)::BIGINT AS unread_count
-                 FROM (SELECT id FROM messages
-                       WHERE chat_id = 1 AND id > {}
-                         AND deleted_at IS NULL AND is_published
-                         AND reply_root_id IS NULL AND {predicate}
-                       ORDER BY id DESC LIMIT {}) live",
-                cursor.last_read_message_id, cursor.last_read_message_id, MAX_UNREAD_COUNT
-            ))
-            .get_result::<super::ChatUnreadCountRow>(conn)
-            .unwrap();
-            assert_eq!(counts[&cursor], expected.unread_count, "{cursor:?}");
-        }
-    };
-    verify(conn);
-    // Delete within the window: older IDs must refill it. A deleted read
-    // cursor remains a valid boundary.
-    writer
-        .batch_execute(&format!(
-            "DELETE FROM messages WHERE id = {};
-         UPDATE messages SET deleted_at = NOW() WHERE id = {}",
-            MAX_UNREAD_COUNT * 4,
-            MAX_UNREAD_COUNT * 3
-        ))
-        .unwrap();
-    verify(conn);
-    // Delayed publication inserts an old ID, not necessarily the newest ID.
-    writer
-        .batch_execute(
-            "UPDATE messages SET is_published = TRUE WHERE id = 1;
-         UPDATE messages SET system_kind = NULL WHERE system_kind IS NOT NULL",
-        )
-        .unwrap();
-    verify(conn);
-    // Crossing below the cap must not retain the old saturated total.
-    writer
-        .batch_execute(&format!(
-            "DELETE FROM messages WHERE id > {}",
-            MAX_UNREAD_COUNT
-        ))
-        .unwrap();
-    verify(conn);
-
-    // Use committed, versioned rows: a transaction would bypass the
-    // shared cache and conceal a per-chat query on every cold miss.
-    conn.batch_execute(
-        "INSERT INTO groups SELECT n FROM generate_series(2, 51) n;
-         INSERT INTO messages (id, chat_id, is_published)
-         SELECT 100000 + n, n, TRUE FROM generate_series(2, 51) n;",
-    )
-    .unwrap();
-    let queries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let recorded = queries.clone();
-    conn.set_instrumentation(move |event: diesel::connection::InstrumentationEvent<'_>| {
-        if matches!(
-            event,
-            diesel::connection::InstrumentationEvent::StartQuery { .. }
-        ) {
-            recorded.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-    });
-    let counts = service
-        .count_chat_unread_cursors(
-            conn,
-            (2..=51).map(|chat_id| ChatUnreadCursor {
-                chat_id,
-                last_read_message_id: if chat_id % 2 == 0 {
-                    100000 + chat_id
-                } else {
-                    0
-                },
-                hide_membership_messages: chat_id % 3 == 0,
-            }),
-        )
-        .unwrap();
-    assert_eq!(counts.len(), 50);
-    for (cursor, count) in counts {
-        assert_eq!(count, cursor.chat_id % 2);
-    }
-    assert!(queries.load(std::sync::atomic::Ordering::Relaxed) <= 3);
-}
-
-#[test]
-fn revision_cache_observes_commits_and_never_publishes_rollback() {
+fn unread_counts_observe_commits_and_rollbacks() {
     use diesel::connection::SimpleConnection;
     use diesel::sql_types::{BigInt, Integer};
     use diesel::{Connection, RunQueryDsl};
@@ -1376,7 +1159,7 @@ fn revision_cache_observes_commits_and_never_publishes_rollback() {
             }
         }
     }
-    diesel::sql_query("INSERT INTO groups (id, name) VALUES ($1, 'revision-cache-test')")
+    diesel::sql_query("INSERT INTO groups (id, name) VALUES ($1, 'unread-transaction-test')")
         .bind::<BigInt, _>(chat)
         .execute(&mut first)
         .unwrap();
@@ -1387,15 +1170,10 @@ fn revision_cache_observes_commits_and_never_publishes_rollback() {
         .execute(&mut first)
         .unwrap();
     let service = UnreadService::new();
-    let cursor = ChatUnreadCursor {
-        chat_id: chat,
-        last_read_message_id: i64::MIN,
-        hide_membership_messages: false,
-    };
     let count = |conn: &mut diesel::PgConnection, cursor| {
-        service.count_chat_unread_cursors(conn, [cursor]).unwrap()[&cursor]
+        service.count_chat_unread(conn, uid, chat, cursor).unwrap()
     };
-    assert_eq!(count(&mut first, cursor), 0);
+    assert_eq!(count(&mut first, None), 0);
     let insert = |conn: &mut diesel::PgConnection, id| {
         diesel::sql_query("INSERT INTO messages (id, message_type, client_generated_id, sender_uid, chat_id, is_published, created_at)
                            VALUES ($1, 'text', $1::text, $2, $3, TRUE, NOW())")
@@ -1403,61 +1181,43 @@ fn revision_cache_observes_commits_and_never_publishes_rollback() {
             .execute(conn).unwrap();
     };
     insert(&mut second, chat + 1);
-    assert_eq!(count(&mut first, cursor), 1);
-    assert_eq!(count(&mut first, cursor), 1);
-    let read_cursor = ChatUnreadCursor {
-        last_read_message_id: chat + 1,
-        ..cursor
-    };
+    assert_eq!(count(&mut first, None), 1);
+    let read_cursor = Some(chat + 1);
     assert_eq!(count(&mut first, read_cursor), 0);
     let result = first.transaction::<(), diesel::result::Error, _>(|conn| {
         insert(conn, chat + 2);
-        assert_eq!(count(conn, cursor), 2);
+        assert_eq!(count(conn, None), 2);
         Err(diesel::result::Error::RollbackTransaction)
     });
     assert!(matches!(
         result,
         Err(diesel::result::Error::RollbackTransaction)
     ));
-    assert_eq!(count(&mut first, cursor), 1);
-    // Raw SQL BEGIN bypasses Diesel's transaction manager bookkeeping.
+    assert_eq!(count(&mut first, None), 1);
+    // Raw SQL transactions must also observe their own writes and rollback.
     first.batch_execute("BEGIN").unwrap();
     insert(&mut first, chat + 2);
-    assert_eq!(count(&mut first, cursor), 2);
+    assert_eq!(count(&mut first, None), 2);
     first.batch_execute("ROLLBACK").unwrap();
-    assert_eq!(count(&mut first, cursor), 1);
+    assert_eq!(count(&mut first, None), 1);
     diesel::sql_query("UPDATE messages SET is_published = FALSE WHERE id = $1")
         .bind::<BigInt, _>(chat + 1)
         .execute(&mut second)
         .unwrap();
-    assert_eq!(count(&mut first, cursor), 0);
+    assert_eq!(count(&mut first, None), 0);
     diesel::sql_query("UPDATE messages SET is_published = TRUE WHERE id = $1")
         .bind::<BigInt, _>(chat + 1)
         .execute(&mut second)
         .unwrap();
-    assert_eq!(count(&mut first, cursor), 1);
-    let hidden = ChatUnreadCursor {
-        hide_membership_messages: true,
-        ..cursor
-    };
-    assert_eq!(count(&mut first, hidden), 1);
-    diesel::sql_query(
-        "UPDATE messages SET message_type = 'system', system_kind = 'member_joined' WHERE id = $1",
-    )
-    .bind::<BigInt, _>(chat + 1)
-    .execute(&mut second)
-    .unwrap();
-    assert_eq!(count(&mut first, cursor), 1);
-    assert_eq!(count(&mut first, hidden), 0);
+    assert_eq!(count(&mut first, None), 1);
     diesel::sql_query("UPDATE messages SET deleted_at = NOW() WHERE id = $1")
         .bind::<BigInt, _>(chat + 1)
         .execute(&mut second)
         .unwrap();
-    assert_eq!(count(&mut first, cursor), 0);
+    assert_eq!(count(&mut first, None), 0);
     diesel::sql_query("UPDATE messages SET deleted_at = NULL WHERE id = $1")
         .bind::<BigInt, _>(chat + 1)
         .execute(&mut second)
         .unwrap();
-    assert_eq!(count(&mut first, cursor), 1);
-    assert_eq!(count(&mut first, hidden), 0);
+    assert_eq!(count(&mut first, None), 1);
 }

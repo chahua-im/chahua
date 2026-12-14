@@ -4,7 +4,7 @@ use diesel::connection::SimpleConnection;
 
 #[test]
 fn snapshot_and_push_badges_count_subscribed_threads_and_attention_once() {
-    use crate::features::inbox::unread::UnreadService;
+    use crate::features::inbox::aggregation::app_badges;
 
     let Some(fixture) = SyncFixture::new() else {
         return;
@@ -58,20 +58,13 @@ fn snapshot_and_push_badges_count_subscribed_threads_and_attention_once() {
     });
     // A reaction-only thread and two replies in a thread under an archived parent.
     assert_eq!((conversations, messages), (5, 4));
-    let unread = UnreadService::new();
-    assert_eq!(
-        unread.count_users_app_badges(&mut conn, &[1]).unwrap()[&1],
-        conversations
-    );
+    assert_eq!(app_badges(&mut conn, &[1]).unwrap()[&1], conversations);
     conn.batch_execute(
         "INSERT INTO user_extra(uid,first_seen_at,last_seen_at,show_unread_message_count)
          VALUES (1,now(),now(),true);",
     )
     .unwrap();
-    assert_eq!(
-        unread.count_users_app_badges(&mut conn, &[1]).unwrap()[&1],
-        messages
-    );
+    assert_eq!(app_badges(&mut conn, &[1]).unwrap()[&1], messages);
     conn.batch_execute(
         "INSERT INTO group_membership(chat_id,uid,archived,mute_override,last_read_message_id)
          VALUES (3,2,false,true,302);
@@ -79,23 +72,17 @@ fn snapshot_and_push_badges_count_subscribed_threads_and_attention_once() {
          VALUES (3,302,2,true,302);",
     )
     .unwrap();
-    let mixed = unread.count_users_app_badges(&mut conn, &[1, 2]).unwrap();
+    let mixed = app_badges(&mut conn, &[1, 2]).unwrap();
     assert_eq!((mixed[&1], mixed[&2]), (4, 1));
     conn.batch_execute("UPDATE thread_user_states SET archived=true WHERE thread_root_id=302")
         .unwrap();
-    assert_eq!(
-        unread.count_users_app_badges(&mut conn, &[1]).unwrap()[&1],
-        2
-    );
+    assert_eq!(app_badges(&mut conn, &[1]).unwrap()[&1], 2);
     conn.batch_execute(
         "UPDATE user_extra SET show_unread_message_count=false WHERE uid=1;
          UPDATE thread_user_states SET subscribed=false WHERE thread_root_id=400",
     )
     .unwrap();
-    assert_eq!(
-        unread.count_users_app_badges(&mut conn, &[1]).unwrap()[&1],
-        3
-    );
+    assert_eq!(app_badges(&mut conn, &[1]).unwrap()[&1], 3);
 }
 
 #[test]

@@ -47,7 +47,7 @@ A present `mainUnread` replaces the entire previous snapshot, including an empty
 
 Clients must not subtract independently delivered row/read-state counts from an app-icon total. The Apple back badge selects the unit from the same `mainUnread` snapshot as the per-chat counts, excludes the current parent chat, and only then sums/caps. Individual backend message counts and aggregate message badges are capped at 1,000; chat counts are not subject to this message-count cap. UI compact labels may apply their existing visual limits (for example `99+`) without changing counting semantics. Zero hides an in-app badge or clears the app-icon badge.
 
-Backend push badges and PWA app-icon values honor the same persisted account preference and eligibility policy. A local-only display toggle is insufficient: background notifications must not switch the icon back to another counting unit.
+Backend push badges and PWA app-icon values honor the same persisted account preference and eligibility policy. Notifications prepared together use the same badge value for each recipient. If the badge is unavailable, the notification omits it and leaves the existing icon unchanged. Only an explicit zero clears the icon.
 
 ## When to advance the read position
 

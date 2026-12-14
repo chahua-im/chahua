@@ -133,9 +133,9 @@ fn visible_order_and_cursors_share_the_same_message_boundary() {
         assert_eq!(archived[0].chat_id, 987665206);
         let selected = load_chat_rows_by_ids(conn, uid, &[987665201, 987665206, 987665207], true)?;
         assert_eq!(selected.len(), 2);
-        let active = selected.iter().find(|row| row.chat_id == 987665201).unwrap();
+        let active = &selected.iter().find(|row| row.row.chat_id == 987665201).unwrap().row;
         assert_eq!(active.last_message.as_ref().unwrap().id, 987665301);
-        assert!(selected.iter().find(|row| row.chat_id == 987665206).unwrap().archived);
+        assert!(selected.iter().find(|row| row.row.chat_id == 987665206).unwrap().row.archived);
         assert!(load_chat_rows_by_ids(conn, uid, &[], true)?.is_empty());
         let unfiltered = load_chat_page(conn, uid, false, None, None, 10, false)?;
         assert_eq!(unfiltered[0].chat_id, 987665203);

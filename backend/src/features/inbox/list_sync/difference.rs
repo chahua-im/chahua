@@ -9,13 +9,13 @@ use uuid::Uuid;
 use crate::{
     errors::AppError,
     features::{
-        identity::{avatars::AvatarService, dto::users::ChatSettings, user::load_chat_settings},
+        identity::{avatars::AvatarService, dto::users::ChatSettings},
         inbox::dto::{
             conversations::ConversationRef,
             list_sync::{ListSyncResetReason as ResetReason, ListSyncResponse},
         },
         media::storage::MediaStore,
-        notifications::preferences::{load_notification_defaults, NotificationDefaults},
+        notifications::preferences::NotificationDefaults,
     },
     metrics::ApiStages,
     schema::{list_sync_account as account, list_sync_meta as meta},
@@ -163,8 +163,8 @@ impl Reader<'_> {
         limit: usize,
     ) -> Result<ListSyncResponse, AppError> {
         let phase = self.stages.start("settings");
-        let settings = load_chat_settings(conn, uid)?;
-        let defaults = load_notification_defaults(conn, uid)?;
+        let (settings, account) = super::super::selection::list_account(conn, uid)?;
+        let defaults = account.defaults;
         let (epoch, shared): (Uuid, i64) = meta::table
             .filter(meta::singleton.eq(true))
             .select((meta::epoch, meta::head))
@@ -263,7 +263,7 @@ impl Reader<'_> {
                 uid,
                 &keys.scopes,
                 &keys.lightweight,
-                settings,
+                &account,
                 self.media,
                 self.avatars,
             )?;

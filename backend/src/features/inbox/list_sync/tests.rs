@@ -1081,6 +1081,97 @@ fn list_sync_entries_returns_only_requested_eligible_pairs_including_archived() 
 }
 
 #[test]
+fn mixed_full_entries_and_lightweight_patches_share_authorized_read_state() {
+    use std::collections::{HashMap, HashSet};
+
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let mut conn = fixture.connect();
+    conn.batch_execute(
+        "BEGIN;
+         INSERT INTO groups(id,name) VALUES (10,'first'),(20,'second'),(30,'private');
+         INSERT INTO group_membership(chat_id,uid,last_read_message_id,last_reactions_read_at)
+         VALUES (10,4305,100,'2020-01-01'),(20,4305,200,'2020-01-02');
+         INSERT INTO messages(id,chat_id,sender_uid,message_type,message,client_generated_id,created_at,has_thread)
+         VALUES (101,10,4306,'text','first root','mixed-101',now(),true),
+                (201,20,4306,'text','second root','mixed-201',now(),true);
+         INSERT INTO messages(id,chat_id,sender_uid,message_type,message,client_generated_id,created_at,reply_root_id)
+         VALUES (102,10,4306,'text','first reply','mixed-102',now(),101),
+                (202,20,4306,'text','second reply','mixed-202',now(),201);
+         UPDATE groups SET last_message_id=CASE id WHEN 10 THEN 101 WHEN 20 THEN 201 END WHERE id IN (10,20);
+         INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,archived,last_read_message_id,last_reactions_read_at)
+         VALUES (10,101,4305,true,false,101,'2020-01-03'),
+                (20,201,4305,true,true,201,'2020-01-04');
+         COMMIT;",
+    )
+    .unwrap();
+    let deps = Dependencies::new();
+    let scopes = vec![
+        scope(10, None),
+        scope(10, Some(101)),
+        scope(20, None),
+        scope(20, Some(201)),
+        scope(10, Some(201)),
+        scope(30, None),
+    ];
+    let baseline = deps
+        .inbox
+        .entries(
+            &mut conn,
+            UID,
+            UnreadStatesRequest {
+                conversations: scopes.clone(),
+            },
+        )
+        .unwrap();
+    let expected: HashMap<_, _> = baseline
+        .chats
+        .into_iter()
+        .map(|entry| entry.read)
+        .chain(baseline.threads.into_iter().map(|entry| entry.read))
+        .map(|read| (read.state.conversation, read.state))
+        .collect();
+    let lightweight = HashSet::from([
+        scope(10, None),
+        scope(20, Some(201)),
+        scope(10, Some(201)),
+        scope(30, None),
+    ]);
+    let (_, account) = super::super::selection::list_account(&mut conn, UID).unwrap();
+    let mixed = super::projection::project(
+        &mut conn,
+        UID,
+        &scopes,
+        &lightweight,
+        &account,
+        &deps.inbox.media,
+        &deps.inbox.avatars,
+    )
+    .unwrap();
+    assert_eq!(mixed.chats.len(), 1);
+    assert_eq!(mixed.threads.len(), 1);
+    assert_eq!(mixed.unread_states.len(), 2);
+    for read in mixed
+        .chats
+        .into_iter()
+        .map(|entry| entry.read)
+        .chain(mixed.threads.into_iter().map(|entry| entry.read))
+        .chain(mixed.unread_states)
+    {
+        assert_eq!(read.state, expected[&read.state.conversation]);
+    }
+    assert_eq!(
+        mixed
+            .removed
+            .into_iter()
+            .map(|row| (row.chat_id, row.thread_id))
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([(10, Some(201)), (30, None)])
+    );
+}
+
+#[test]
 fn list_sync_entries_accepts_one_hundred_distinct_pairs_and_rejects_invalid_selections() {
     let Some(fixture) = SyncFixture::new() else {
         return;

@@ -86,7 +86,8 @@ pub(super) struct PushPayload {
     pub(super) sender_name: String,
     pub(super) message_preview: PushMessagePreview,
     /// Server-owned app badge: unread conversations by default, capped messages when enabled.
-    pub(super) unread_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) unread_count: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) mentioned_uid: Option<i32>,
     pub(super) data: PushPayloadData,
@@ -106,7 +107,8 @@ pub(super) struct ApnsCustomData {
     pub(super) thread_root_id: Option<String>,
     pub(super) sender_name: String,
     pub(super) message_preview: PushMessagePreview,
-    pub(super) unread_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) unread_count: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) mentioned_uid: Option<i32>,
 }
@@ -117,14 +119,14 @@ pub(super) struct ApnsNotification {
     pub(super) title_loc_args: Vec<String>,
     pub(super) body_loc_key: &'static str,
     pub(super) body_loc_args: Vec<String>,
-    pub(super) badge: u32,
+    pub(super) badge: Option<u32>,
     pub(super) thread_id: String,
     pub(super) custom_data: ApnsCustomData,
 }
 
 pub(super) fn build_push_payload(
     job: &PushJob,
-    unread_count: i64,
+    unread_count: Option<i64>,
     body_text: &str,
     recipient_uid: i32,
 ) -> PushPayload {
@@ -149,10 +151,10 @@ pub(super) fn build_push_payload(
 /// The worker selects the badge unit from the recipient's account preference.
 pub(super) fn build_apns_notification(
     job: &PushJob,
-    unread_count: i64,
+    unread_count: Option<i64>,
     recipient_uid: i32,
 ) -> ApnsNotification {
-    let badge = unread_count.clamp(0, u32::MAX as i64) as u32;
+    let badge = unread_count.map(|count| count.clamp(0, u32::MAX as i64) as u32);
     let preview = &job.message_preview;
     let is_mention = job.mentioned_uids.contains(&recipient_uid);
     let payload_type = payload_type_for(job, recipient_uid);

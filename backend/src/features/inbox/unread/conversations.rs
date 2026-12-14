@@ -6,7 +6,10 @@ use diesel::{
     sql_types::{Array, BigInt, Bool, Integer, Nullable},
 };
 
-use super::{ChatUnreadMembership, UnreadService};
+use super::{
+    activity::{self, Probe},
+    UnreadService,
+};
 use crate::{
     constants::MAX_UNREAD_COUNT,
     errors::AppError,
@@ -170,7 +173,7 @@ impl UnreadService {
         // Match list-row mute semantics: main chats use notification preferences, threads use their own archive state.
         let scopes = sql_query(
             "SELECT gm.chat_id, NULL::BIGINT AS thread_id, g.kind = 'dm' AS is_dm,
-                    gm.archived, (COALESCE(gm.muted_until > statement_timestamp(), FALSE)
+                    gm.archived, (COALESCE(gm.muted_until > transaction_timestamp(), FALSE)
                         OR COALESCE(gm.mute_override, CASE WHEN g.kind = 'dm' THEN $3 ELSE $2 END)) AS muted,
                     gm.last_read_message_id,
                     (g.kind = 'dm' OR g.membership_message_visibility = 'members' OR (g.membership_message_visibility = 'admins' AND gm.role = 'admin')) AS membership_allowed
@@ -190,10 +193,13 @@ impl UnreadService {
             .into_iter().filter(|scope| (app_badge && !scope.archived && !scope.muted) || selections.iter().any(|selection| selection.contains(scope))).collect::<Vec<_>>();
 
         let settings = crate::features::identity::user::load_chat_settings(conn, uid)?;
-        let memberships = scopes
+        let probes = scopes
             .iter()
-            .filter(|scope| scope.thread_id.is_none())
-            .map(|scope| ChatUnreadMembership {
+            .map(|scope| Probe {
+                uid,
+                conversation: scope.reference(),
+                last_read_message_id: scope.last_read_message_id,
+                reactions_read_at: None,
                 hide_membership_messages:
                     crate::features::messages::system_messages::hides_membership_messages(
                         settings.show_membership_messages && scope.membership_allowed,
@@ -204,52 +210,20 @@ impl UnreadService {
                         },
                         scope.thread_id,
                     ),
-                chat_id: scope.chat_id,
-                last_read_message_id: scope.last_read_message_id,
-                archived: scope.archived,
-                is_muted: false, // Collection counts describe unread state, including muted conversations.
+                count_messages: true,
+                check_mentions: false,
             })
             .collect::<Vec<_>>();
-        let main_counts = self.count_membership_unreads(conn, &memberships)?;
-        let thread_scopes = scopes
-            .iter()
-            .filter(|scope| scope.thread_id.is_some())
-            .collect::<Vec<_>>();
-        let thread_counts = if thread_scopes.is_empty() {
-            HashMap::new()
-        } else {
-            // Parameterized LATERAL range seeks use idx_messages_thread_reply_stats
-            // (reply_root_id, id DESC); LIMIT bounds work for each selected thread.
-            sql_query(
-                "SELECT s.thread_id AS id, counts.count
-                 FROM unnest($1::BIGINT[], $2::BIGINT[]) s(thread_id, read_id)
-                 CROSS JOIN LATERAL (
-                     SELECT COUNT(*)::BIGINT AS count FROM (
-                         SELECT 1 FROM messages m
-                         WHERE m.reply_root_id = s.thread_id AND m.id > s.read_id
-                           AND m.deleted_at IS NULL AND m.is_published = TRUE
-                         ORDER BY m.id DESC LIMIT $3
-                     ) unread
-                 ) counts",
-            )
-            .bind::<Array<BigInt>, _>(
-                thread_scopes
-                    .iter()
-                    .map(|s| s.thread_id.unwrap())
-                    .collect::<Vec<_>>(),
-            )
-            .bind::<Array<BigInt>, _>(
-                thread_scopes
-                    .iter()
-                    .map(|s| s.last_read_message_id.unwrap_or(0))
-                    .collect::<Vec<_>>(),
-            )
-            .bind::<BigInt, _>(MAX_UNREAD_COUNT)
-            .load::<Count>(conn)?
-            .into_iter()
-            .map(|r| (r.id, r.count))
-            .collect()
-        };
+        let counts = activity::messages(conn, &probes, MAX_UNREAD_COUNT)?;
+        let mut main_counts = HashMap::new();
+        let mut thread_counts = HashMap::new();
+        for (scope, count) in scopes.iter().zip(counts) {
+            if let Some(thread_id) = scope.thread_id {
+                thread_counts.insert(thread_id, count);
+            } else {
+                main_counts.insert(scope.chat_id, count);
+            }
+        }
         let mut attention = HashMap::new();
         for is_thread in [false, true] {
             let addressed = scopes

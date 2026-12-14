@@ -65,7 +65,6 @@ pub fn build_services(
         db.clone(),
         registry.clone(),
         metrics.push.clone(),
-        unread.clone(),
         push_config,
     );
     let background = BackgroundService::start(
