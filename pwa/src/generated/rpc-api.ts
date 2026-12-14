@@ -66,11 +66,15 @@ import type {
   GroupsUpdateNotificationSettingParams,
   GroupsUpdateParams,
   GroupsUpdateSpeakingModeParams,
-  InvitesCreateParams,
+  InvitesApplyParams,
+  InvitesDecideJoinRequestParams,
   InvitesDeleteParams,
   InvitesGetByCodeParams,
   InvitesGetParams,
+  InvitesListJoinRequestsParams,
   InvitesListParams,
+  InvitesMyJoinRequestParams,
+  InvitesPendingChatsParams,
   InvitesRedeemParams,
   InvitesSendParams,
   InvitesUpdateParams,
@@ -79,6 +83,7 @@ import type {
   ListChatsQuery,
   ListFriendRequestsQuery,
   ListGroupsQuery,
+  ListInviteJoinRequestsQuery,
   ListInvitesQuery,
   ListMembersQuery,
   ListMessagesQuery,
@@ -101,6 +106,7 @@ import type {
   MessagesSendForwardParams,
   MessagesSendInThreadParams,
   MessagesSendParams,
+  MyInviteJoinRequestQuery,
   PinsCreateForThreadParams,
   PinsCreateParams,
   PinsDeleteForThreadParams,
@@ -378,7 +384,7 @@ export class RpcApi {
 
   readonly invites = {
     list: (params: InvitesListParams = {}) => this.#call<Shared.ListInvitesResponse>('invites.list', params),
-    create: (params: InvitesCreateParams) => this.#call<Shared.InviteResponse>('invites.create', params),
+    create: (params: Shared.CreateInviteBody) => this.#call<Shared.InviteResponse>('invites.create', params),
     send: (params: InvitesSendParams) => this.#call<Shared.SendInviteMessageResponse>('invites.send', params),
     get: (params: InvitesGetParams) => this.#call<Shared.InviteResponse>('invites.get', params),
     getByCode: (params: InvitesGetByCodeParams) =>
@@ -386,6 +392,15 @@ export class RpcApi {
     update: (params: InvitesUpdateParams) => this.#call<Shared.InviteResponse>('invites.update', params),
     delete: (params: InvitesDeleteParams) => this.#call<null>('invites.delete', params),
     redeem: (params: InvitesRedeemParams) => this.#call<Shared.RedeemInviteResponse>('invites.redeem', params),
+    apply: (params: InvitesApplyParams) => this.#call<Shared.InviteJoinRequestResponse>('invites.apply', params),
+    myJoinRequest: (params: InvitesMyJoinRequestParams) =>
+      this.#call<Shared.MyInviteJoinRequestResponse>('invites.myJoinRequest', params),
+    listJoinRequests: (params: InvitesListJoinRequestsParams) =>
+      this.#call<Shared.ListInviteJoinRequestsResponse>('invites.listJoinRequests', params),
+    pendingChats: (params: InvitesPendingChatsParams = {}) =>
+      this.#call<Shared.PendingInviteChatsResponse>('invites.pendingChats', params),
+    decideJoinRequest: (params: InvitesDecideJoinRequestParams) =>
+      this.#call<Shared.InviteJoinRequestResponse>('invites.decideJoinRequest', params),
   } as const;
 
   readonly friends = {

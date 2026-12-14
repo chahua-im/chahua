@@ -182,6 +182,14 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   GroupSpeakingModeResponse: {
     chatId: 1,
   },
+  InviteJoinRequestResponse: {
+    chatId: 1,
+    id: 1,
+    inviteId: 1,
+  },
+  InviteJoinRequestsChangedPayload: {
+    chatId: 1,
+  },
   InvitePreviewResponse: {
     chat: 'GroupInfoResponse',
     invite: 'InviteResponse',
@@ -209,6 +217,9 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   ListGroupsResponse: {
     groups: ['GroupSelectorItem'],
     nextCursor: 1,
+  },
+  ListInviteJoinRequestsResponse: {
+    requests: ['InviteJoinRequestResponse'],
   },
   ListInvitesResponse: {
     invites: ['InviteResponse'],
@@ -313,6 +324,9 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   MessageSyncRevoked: {
     chatId: 1,
   },
+  MyInviteJoinRequestResponse: {
+    request: 'InviteJoinRequestResponse',
+  },
   NotificationException: {
     chatId: 1,
   },
@@ -327,6 +341,12 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     messageId: 1,
     threadRootId: 1,
+  },
+  PendingInviteChat: {
+    chatId: 1,
+  },
+  PendingInviteChatsResponse: {
+    chats: ['PendingInviteChat'],
   },
   PinResponse: {
     chatId: 1,
@@ -987,6 +1007,33 @@ export const jsonOperations: JsonOperationCodec[] = [
     response: 'InviteResponse',
   },
   {
+    method: 'GET',
+    path: '/invites/join-requests',
+    response: 'ListInviteJoinRequestsResponse',
+  },
+  {
+    method: 'POST',
+    path: '/invites/join-requests',
+    body: 'ApplyInviteBody',
+    response: 'InviteJoinRequestResponse',
+  },
+  {
+    method: 'GET',
+    path: '/invites/join-requests/chats',
+    response: 'PendingInviteChatsResponse',
+  },
+  {
+    method: 'GET',
+    path: '/invites/join-requests/mine',
+    response: 'MyInviteJoinRequestResponse',
+  },
+  {
+    method: 'POST',
+    path: '/invites/join-requests/{request_id}/decision',
+    body: 'DecideInviteJoinRequestBody',
+    response: 'InviteJoinRequestResponse',
+  },
+  {
     method: 'POST',
     path: '/invites/redeem',
     body: 'RedeemInviteBody',
@@ -1229,6 +1276,7 @@ export const jsonOperations: JsonOperationCodec[] = [
   },
 ];
 export const wsPayloadCodecs: Record<string, JsonCodec> = {
+  inviteJoinRequestsChanged: 'InviteJoinRequestsChangedPayload',
   chatMembershipChanged: 'ChatMembershipChangedPayload',
   membershipMessagePolicyChanged: 'MembershipMessagePolicyChanged',
   message: 'MessageResponse',

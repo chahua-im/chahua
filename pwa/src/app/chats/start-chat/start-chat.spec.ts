@@ -4,7 +4,7 @@ import { DiscardChanges } from '../../navigation/discard-changes';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { Subject } from 'rxjs';
 import { GroupRole, ServerWsMessageType, SpeakingMode, type ServerWsMessage } from '../../../generated/models';
-import { Connection } from '../../api/connection';
+import { Connection, ResyncReason } from '../../api/connection';
 import { RpcErrorCode } from '../../api/rpc-error';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { mockRealtime, testChat, testUser, wireChat } from '../../api/testing';
@@ -17,6 +17,7 @@ import { StartChat, StartChatKind } from './start-chat';
 describe('StartChat', () => {
   let peer: RpcTestPeer;
   let store: ChatStore;
+  let resync: Subject<ResyncReason>;
   let events: Subject<ServerWsMessage>;
   const navigate = vi.fn().mockResolvedValue(true);
   const details = {
@@ -28,12 +29,13 @@ describe('StartChat', () => {
   const detailParams = { chatId: wireChat.id };
 
   beforeEach(() => {
+    resync = new Subject();
     events = new Subject();
     navigate.mockClear();
     TestBed.configureTestingModule({
       providers: [
         provideRpcTesting(),
-        { provide: Connection, useValue: mockRealtime({ events$: events }) },
+        { provide: Connection, useValue: mockRealtime({ events$: events, resync$: resync }) },
         { provide: SessionStore, useValue: { user: signal(testUser) } },
         { provide: ConversationNavigation, useValue: { open: navigate } },
       ],
@@ -76,6 +78,24 @@ describe('StartChat', () => {
     return fixture;
   }
 
+  it('refreshes only pending applications on foreground', () => {
+    const fixture = join('join-code');
+    peer.expect('invites.getByCode').flush(preview());
+    resync.next(ResyncReason.Foreground);
+    fixture.detectChanges();
+    peer.expectNone('invites.getByCode');
+    const pending = { ...preview(), canJoin: false, requestStatus: 'pending' };
+    fixture.componentInstance['retryLookup']();
+    fixture.detectChanges();
+    peer.expect('invites.getByCode').flush(pending);
+    resync.next(ResyncReason.Foreground);
+    fixture.detectChanges();
+    peer.expect('invites.getByCode').flush({ ...pending, requestStatus: 'rejected' });
+    resync.next(ResyncReason.Foreground);
+    fixture.detectChanges();
+    peer.expectNone('invites.getByCode');
+  });
+
   it('guards route exits and clears the form only after confirming discard', async () => {
     const register = vi.spyOn(TestBed.inject(PanelNavigation), 'registerLeaveCheck');
     const fixture = TestBed.createComponent(StartChat);
@@ -84,12 +104,12 @@ describe('StartChat', () => {
     const component = fixture.componentInstance;
     const leave = register.mock.calls[0][1];
     const confirm = vi.spyOn(TestBed.inject(DiscardChanges), 'confirm').mockResolvedValue(false);
-    component['values'].set({ name: '未提交群名', code: '' });
+    component['values'].set({ name: '未提交群名', code: '', verificationMessage: '' });
     expect(await leave()).toBe(false);
     expect(component['values']().name).toBe('未提交群名');
     confirm.mockResolvedValue(true);
     expect(await leave()).toBe(true);
-    expect(component['values']()).toEqual({ name: '', code: '' });
+    expect(component['values']()).toEqual({ name: '', code: '', verificationMessage: '' });
     expect(await leave()).toBe(true);
     expect(confirm).toHaveBeenCalledTimes(2);
     fixture.destroy();
@@ -100,7 +120,7 @@ describe('StartChat', () => {
     const fixture = TestBed.createComponent(StartChat);
     fixture.detectChanges();
     const component = fixture.componentInstance;
-    component['values'].set({ name: '新群', code: '' });
+    component['values'].set({ name: '新群', code: '', verificationMessage: '' });
     const confirm = vi.spyOn(TestBed.inject(DiscardChanges), 'confirm');
     navigate.mockImplementationOnce(async () => {
       expect(await component['canLeave']()).toBe(true);
@@ -132,6 +152,124 @@ describe('StartChat', () => {
     expect(fixture.nativeElement.textContent).toContain(details.name);
     expect(fixture.nativeElement.textContent).not.toContain('查看邀请');
     peer.expectNone('invites.redeem');
+  });
+
+  it('submits an application and refreshes the same invitation in place when approved', async () => {
+    const fixture = join('join-code');
+    const component = fixture.componentInstance;
+    const review = { ...preview(), canJoin: false, canApply: true };
+    peer.expect('invites.getByCode', { inviteCode: 'join-code' }).flush(review);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('申请加入');
+    const profile = fixture.nativeElement.querySelector('.invite-profile');
+    const submit = component['submit']();
+    peer.expect('invites.apply', { code: 'join-code' }).flush({ status: 'pending' });
+    await submit;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('审核中');
+    expect(fixture.nativeElement.querySelector('.invite-submit').disabled).toBe(true);
+    peer.expectNone('invites.redeem');
+    expect(navigate).not.toHaveBeenCalled();
+
+    events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: testChat.id } });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.invite-profile')).toBe(profile);
+    (await peer.expectAsync('invites.getByCode', { inviteCode: 'join-code' })).flush({
+      ...review,
+      invite: { ...review.invite, expiresAt: '2020-01-01T00:00:00Z' },
+      alreadyMember: true,
+      canApply: false,
+      requestStatus: 'approved',
+    });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('打开群组');
+    expect(fixture.nativeElement.querySelector('.invite-submit').disabled).toBe(false);
+  });
+
+  it('discards the hidden answer and lets the user open a chat joined another way', async () => {
+    const register = vi.spyOn(TestBed.inject(PanelNavigation), 'registerLeaveCheck');
+    const fixture = join('join-code');
+    fixture.componentRef.setInput('panelPath', '/chats/join/join-code');
+    fixture.detectChanges();
+    const leave = register.mock.calls.at(-1)![1];
+    const component = fixture.componentInstance;
+    const review = { ...preview(), canJoin: false, canApply: true };
+    peer.expect('invites.getByCode').flush(review);
+    fixture.detectChanges();
+    component['fields'].verificationMessage().value.set('未提交的回答');
+    events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: testChat.id } });
+    fixture.detectChanges();
+    peer.expect('invites.getByCode').flush({ ...review, alreadyMember: true, canApply: false });
+    fixture.detectChanges();
+    expect(component['values']().verificationMessage).toBe('');
+    expect(fixture.nativeElement.querySelector('ion-textarea')).toBeNull();
+    const confirm = vi.spyOn(TestBed.inject(DiscardChanges), 'confirm');
+    navigate.mockImplementationOnce(async () => leave());
+    await component['submit']();
+    expect(navigate).toHaveBeenCalledWith(testChat.id);
+    expect(await navigate.mock.results[0].value).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    peer.expectNone('invites.apply');
+    peer.expectNone('invites.redeem');
+  });
+
+  it('ignores a background preview that arrives after an application succeeds', async () => {
+    const fixture = join('join-code');
+    const component = fixture.componentInstance;
+    const available = { ...preview(), canJoin: false, canApply: true };
+    peer.expect('invites.getByCode').flush(available);
+    fixture.detectChanges();
+    component['retryLookup']();
+    fixture.detectChanges();
+    const stale = peer.expect('invites.getByCode');
+    const submit = component['submit']();
+    peer.expect('invites.apply').flush({ status: 'pending' });
+    await submit;
+    stale.flush(available);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('审核中');
+    expect(fixture.nativeElement.querySelector('ion-textarea')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.invite-submit').disabled).toBe(true);
+  });
+
+  it('requires a nonblank answer and keeps the draft when sending fails', async () => {
+    const fixture = join('join-code');
+    const component = fixture.componentInstance;
+    const invite = preview().invite;
+    const question = '在哪里看到群邀请？\n' + '请详细说明'.repeat(18);
+    peer.expect('invites.getByCode', { inviteCode: 'join-code' }).flush({
+      ...preview(),
+      canJoin: false,
+      canApply: true,
+      invite: { ...invite, requiresApproval: true, approvalQuestion: question },
+    });
+    fixture.detectChanges();
+    const button = fixture.nativeElement.querySelector('.invite-submit');
+    const textarea = fixture.nativeElement.querySelector('ion-textarea');
+    expect(fixture.nativeElement.querySelector('.approval-question').textContent).toBe(question);
+    expect(button.disabled).toBe(true);
+    component['fields'].verificationMessage().value.set('   ');
+    await component['submit']();
+    peer.expectNone('invites.apply');
+
+    component['fields'].verificationMessage().value.set('  周末计划群  ');
+    fixture.detectChanges();
+    expect(button.disabled).toBe(false);
+    const first = component['submit']();
+    peer
+      .expect('invites.apply', { code: 'join-code', verificationMessage: '周末计划群' })
+      .error(RpcErrorCode.Unavailable);
+    await first;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('ion-textarea')).toBe(textarea);
+    expect(component['values']().verificationMessage).toBe('  周末计划群  ');
+
+    const retry = component['submit']();
+    peer.expect('invites.apply', { code: 'join-code', verificationMessage: '周末计划群' }).flush({ status: 'pending' });
+    await retry;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('ion-textarea')).toBeNull();
+    expect(component['values']().verificationMessage).toBe('');
   });
 
   it.each(['join-code', 'https://example.com/chats/join/join-code'])(
@@ -228,7 +366,11 @@ describe('StartChat', () => {
 
   it('shows group details with a disabled not-invited button and never attempts to join', async () => {
     const fixture = join('join-code');
-    peer.expect('invites.getByCode').flush({ ...preview(), canJoin: false });
+    peer.expect('invites.getByCode').flush({
+      ...preview(),
+      canJoin: false,
+      invite: { ...preview().invite, inviteType: 'targeted' },
+    });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(details.name);
     const button = fixture.nativeElement.querySelector('.invite-submit');
@@ -253,7 +395,7 @@ describe('StartChat', () => {
     await joining;
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.invite-submit').disabled).toBe(true);
-    expect(fixture.nativeElement.textContent).toContain('未受邀');
+    expect(fixture.nativeElement.textContent).toContain('不符合入群条件');
     expect(navigate).not.toHaveBeenCalled();
   });
 

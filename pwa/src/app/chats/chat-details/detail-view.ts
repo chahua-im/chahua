@@ -3,4 +3,5 @@ export enum DetailView {
   Invites,
   Privacy,
   Management,
+  Review,
 }

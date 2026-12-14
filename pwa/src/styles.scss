@@ -418,7 +418,8 @@ textarea.field {
 }
 
 // Ionic resets line-height inside its scoped textarea; the input and auto-grow mirror must agree.
-app-message-composer .input-wrapper .textarea-wrapper {
+app-message-composer .input-wrapper .textarea-wrapper,
+ion-textarea.approval-question .textarea-wrapper {
   line-height: var(--app-line-body);
 }
 

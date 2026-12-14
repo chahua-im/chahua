@@ -84,6 +84,11 @@
             </p>
           }
           @if (invite) {
+            @if (showReviewStatus(); as reviewStatus) {
+              <p class="invite-meta">{{ 'chats.invites.requestStatus.' + reviewStatus | transloco }}</p>
+            } @else if (invite.invite.requiresApproval && invite.canApply) {
+              <p class="invite-meta">{{ 'chats.invites.reviewRequired' | transloco }}</p>
+            }
             @if (invite.chat.speakingMode !== SpeakingMode.unrestricted) {
               <p class="invite-restriction">{{ 'speaking.modes.' + invite.chat.speakingMode | transloco }}</p>
             }
@@ -109,6 +114,27 @@
       } @else if (error()) {
         <app-load-error compact [message]="'chats.start.failed' | transloco" (retry)="retryLookup()" />
       }
+      @if (preview()?.canApply) {
+        <ion-list [inset]="true" class="invite-verification">
+          @if (approvalQuestion(); as question) {
+            <ion-item lines="none">
+              <div class="approval-question">{{ question }}</div>
+            </ion-item>
+          }
+          <ion-item lines="none">
+            <ion-textarea
+              [label]="approvalQuestion() ? undefined : ('chats.invites.optionalVerificationMessage' | transloco)"
+              labelPlacement="stacked"
+              [placeholder]="
+                (approvalQuestion() ? 'chats.invites.answerPlaceholder' : 'chats.invites.messagePlaceholder')
+                  | transloco
+              "
+              [autoGrow]="true"
+              [maxlength]="200"
+              [formField]="fields.verificationMessage" />
+          </ion-item>
+        </ion-list>
+      }
     }
     @if (kind() === Kind.Create || !previewIssue()) {
       <ion-button
@@ -118,20 +144,7 @@
         [disabled]="busy() || (kind() === Kind.Create ? !values().name.trim() : !previewValid())"
         (click)="submit()">
         <span class="action-content" [class.busy]="pending() === Action.Submit">
-          <span class="action-label">
-            {{
-              (kind() === Kind.Create
-                ? 'chats.start.submitCreate'
-                : preview()?.alreadyMember
-                  ? 'chats.start.submitOpen'
-                  : preview() && !preview()!.canJoin
-                    ? preview()!.invite.usedAt && preview()!.invite.targetUid === uid()
-                      ? 'chats.inviteStatus.used'
-                      : 'chats.start.notInvited'
-                    : 'chats.start.submitJoin'
-              ) | transloco
-            }}
-          </span>
+          <span class="action-label">{{ submitLabel() | transloco }}</span>
           @if (pending() === Action.Submit) {
             <ion-spinner />
           }
@@ -153,6 +166,10 @@
     }
   }
   @if (error() && (kind() !== Kind.Join || preview())) {
-    <p class="ion-padding">{{ 'chats.start.failed' | transloco }}</p>
+    @if (kind() === Kind.Join) {
+      <app-load-error compact [message]="'chats.start.failed' | transloco" (retry)="retryLookup()" />
+    } @else {
+      <p class="ion-padding">{{ 'chats.start.failed' | transloco }}</p>
+    }
   }
 </ion-content>

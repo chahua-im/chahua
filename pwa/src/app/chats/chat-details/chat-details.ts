@@ -23,6 +23,7 @@ import { form, FormField } from '@angular/forms/signals';
 import { Router } from '@angular/router';
 import {
   AlertController,
+  IonBadge,
   IonButton,
   IonButtons,
   IonContent,
@@ -98,6 +99,8 @@ import { SessionStore } from '../../session/session-store';
 import { LoadError } from '../../ui/load-error/load-error';
 import { ChatAttachments } from '../chat-attachments/chat-attachments';
 import { ChatAvatar, conversationAvatar } from '../chat-avatar/chat-avatar';
+import { ChatInviteReviews } from '../join-requests/chat-invite-reviews';
+import { JoinRequestInbox } from '../join-requests/join-request-inbox';
 import { ChatInvites } from '../chat-invites/chat-invites';
 import { ChatListStore } from '../chat-list-store';
 import { ChatMembers } from '../chat-members/chat-members';
@@ -143,6 +146,7 @@ export type DetailPage =
     ContentScrollbars,
     FormField,
     LoadError,
+    IonBadge,
     IonItem,
     IonButton,
     IonButtons,
@@ -170,6 +174,7 @@ export type DetailPage =
     ThreadParticipants,
     ChatThreads,
     ChatInvites,
+    ChatInviteReviews,
     ChatAttachments,
     TranslocoPipe,
     SpeakingModeSelect,
@@ -177,6 +182,7 @@ export type DetailPage =
   host: { class: 'ion-page' },
 })
 export class ChatDetails {
+  protected readonly joinRequests = inject(JoinRequestInbox);
   readonly chatId = input<SnowflakeID>();
   readonly panelPath = input<string>();
   readonly view = input<DetailPage>(DetailView.Info);
@@ -414,7 +420,7 @@ export class ChatDetails {
         (page === DetailView.Privacy &&
           !this.presenceSettingsUid() &&
           (this.relationship() || (this.chat() && !this.person()) || (this.person() && !this.otherUser()))) ||
-        ((page === DetailView.Management || page === DetailView.Invites) &&
+        ((page === DetailView.Management || page === DetailView.Invites || page === DetailView.Review) &&
           this.chat() &&
           (this.chat()!.kind !== GroupKind.group || this.threadId() != null || this.chat()!.myRole != null) &&
           !this.canManage())
@@ -757,12 +763,12 @@ export class ChatDetails {
     if ((await alert.onDidDismiss()).role !== 'confirm' || !this.isCurrent(scope)) return;
     if (
       await this.perform(DetailAction.Leave, async () => {
+        const uid = this.session.user()!.uid;
         await firstValueFrom(
-          isDm
-            ? this.api.friends.remove({ uid: person!.uid })
-            : this.api.groups.removeMember({ chatId, uid: this.session.user()!.uid }),
+          isDm ? this.api.friends.remove({ uid: person!.uid }) : this.api.groups.removeMember({ chatId, uid }),
         );
         if (isDm) this.store.invalidateReadReceiptPrivacy(person!.uid);
+        else if (this.session.user()?.uid === uid) this.joinRequests.removeChat(chatId);
         this.lists.refreshChats();
         if (person) await this.store.relationship(person.uid).refresh();
       })
@@ -775,7 +781,11 @@ export class ChatDetails {
   protected async openPage(page: DetailPage) {
     if (this.busy()) return;
     if (page === DetailView.Privacy && !this.presenceSettingsUid()) return;
-    if ((page === DetailView.Management || page === DetailView.Invites) && !this.canManage()) return;
+    if (
+      (page === DetailView.Management || page === DetailView.Invites || page === DetailView.Review) &&
+      !this.canManage()
+    )
+      return;
     const scope = this.scope();
     if (this.page() === DetailView.Info) {
       const scroll = await this.overview().getScrollElement();

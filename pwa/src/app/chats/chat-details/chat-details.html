@@ -124,7 +124,7 @@
             <ion-button fill="clear" [disabled]="busy()" (click)="openPage(View.Invites)">
               <span>
                 <ion-icon [icon]="icons.linkOutline" />
-                {{ 'chats.details.invite' | transloco }}
+                {{ 'chats.invites.manage' | transloco }}
               </span>
             </ion-button>
           }
@@ -314,7 +314,10 @@
                 {{ 'chats.details.manageGroup' | transloco }}
               }
               @case (View.Invites) {
-                {{ 'chats.details.invite' | transloco }}
+                {{ 'chats.invites.manage' | transloco }}
+              }
+              @case (View.Review) {
+                {{ 'chats.invites.manage' | transloco }}
               }
             }
           </ion-title>
@@ -324,6 +327,29 @@
         </ion-toolbar>
       </ion-header>
       <ion-content appScrollbars color="light">
+        @if (canManage() && (section === View.Invites || section === View.Review)) {
+          <ion-segment
+            [value]="section"
+            (ionChange)="openPage($event.detail.value === View.Review ? View.Review : View.Invites)">
+            <ion-segment-button [value]="View.Invites">
+              <ion-label>{{ 'chats.invites.links' | transloco }}</ion-label>
+            </ion-segment-button>
+            <ion-segment-button [value]="View.Review">
+              <ion-label>
+                {{ 'chats.invites.pendingReview' | transloco }}
+                @if (joinRequests.countFor(chatId); as count) {
+                  <ion-badge>{{ count }}</ion-badge>
+                }
+              </ion-label>
+            </ion-segment-button>
+          </ion-segment>
+          <div [hidden]="section !== View.Invites">
+            <app-chat-invites [chatId]="chatId" [active]="section === View.Invites" />
+          </div>
+          <div [hidden]="section !== View.Review">
+            <app-chat-invite-reviews [chatId]="chatId" [active]="section === View.Review" />
+          </div>
+        }
         @switch (section) {
           @case (AttachmentKind.image) {
             <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.image" />
@@ -545,11 +571,6 @@
                   }
                 }
               </ion-list>
-            }
-          }
-          @case (View.Invites) {
-            @if (canManage()) {
-              <app-chat-invites [chatId]="chatId" />
             }
           }
         }

@@ -9,6 +9,7 @@ import type { InviteType } from './inviteType';
 import type { SnowflakeID } from './snowflakeID';
 
 export interface InviteResponse {
+  approvalQuestion?: string;
   chatId: SnowflakeID;
   code: string;
   createdAt: string;
@@ -18,6 +19,7 @@ export interface InviteResponse {
   inviteType: InviteType;
   requiredChatId?: SnowflakeID;
   requiredChatName?: string;
+  requiresApproval: boolean;
   revokedAt?: string;
   targetName?: string;
   targetUid?: number;

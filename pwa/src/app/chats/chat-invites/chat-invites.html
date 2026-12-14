@@ -7,21 +7,24 @@
     <ion-item>
       <ion-label class="ion-text-wrap">
         <h3>
-          @switch (invite.inviteType) {
-            @case (Type.generic) {
-              {{ 'chats.invites.inviteEveryone' | transloco }}
-            }
-            @case (Type.targeted) {
-              {{ 'chats.invites.inviteUser' | transloco: { name: invite.targetName || invite.targetUid } }}
-            }
-            @case (Type.membership) {
-              {{
-                'chats.invites.inviteMembers'
-                  | transloco: { group: invite.requiredChatName || decodeId(invite.requiredChatId!) }
-              }}
-            }
+          @if (invite.inviteType === Type.targeted) {
+            {{ 'chats.invites.inviteUser' | transloco: { name: invite.targetName || invite.targetUid } }}
+          } @else if (invite.requiredChatId != null) {
+            {{
+              'chats.invites.inviteMembers'
+                | transloco: { group: invite.requiredChatName || decodeId(invite.requiredChatId) }
+            }}
+          } @else {
+            {{ 'chats.invites.typeGeneric' | transloco }}
           }
         </h3>
+        <p>{{ (invite.requiresApproval ? 'chats.invites.reviewRequired' : 'chats.invites.directJoin') | transloco }}</p>
+        @if (invite.approvalQuestion; as question) {
+          <p>
+            <strong>{{ 'chats.invites.approvalQuestion' | transloco }}</strong>
+            {{ question }}
+          </p>
+        }
         <p>
           {{
             invite.expiresAt
@@ -117,17 +120,9 @@
       <ion-list [inset]="true">
         <ion-item [button]="true" [disabled]="busy()" (click)="inviteType.present($event)">
           <ion-label>{{ 'chats.invites.type' | transloco }}</ion-label>
-          <ion-note slot="end">
-            @if (type() === Type.targeted && target(); as person) {
-              {{ person.username || person.uid }}
-            } @else if (type() === Type.membership && requiredGroup(); as group) {
-              {{
-                'chats.invites.membershipGroup' | transloco: { group: group.name || ('conversation.chat' | transloco) }
-              }}
-            } @else {
-              {{ 'chats.invites.typeGeneric' | transloco }}
-            }
-          </ion-note>
+          <span slot="end">
+            {{ (type() === Type.targeted ? 'chats.invites.typeTargeted' : 'chats.invites.typeGeneric') | transloco }}
+          </span>
         </ion-item>
         <ion-popover #inviteType side="bottom" alignment="end" [arrow]="false">
           <ng-template>
@@ -138,12 +133,85 @@
               <ion-item [button]="true" [detail]="false" (click)="change(Type.targeted, inviteType)">
                 <ion-label>{{ 'chats.invites.typeTargeted' | transloco }}</ion-label>
               </ion-item>
-              <ion-item [button]="true" [detail]="false" (click)="change(Type.membership, inviteType)">
-                <ion-label>{{ 'chats.invites.typeMembership' | transloco }}</ion-label>
-              </ion-item>
             </ion-list>
           </ng-template>
         </ion-popover>
+        @if (type() === Type.targeted) {
+          @if (target(); as person) {
+            <ion-item [button]="true" [disabled]="busy()" (click)="picker.set(Picker.User)">
+              <app-chat-avatar
+                slot="start"
+                [size]="32"
+                [entry]="{ avatar: person.avatarUrl, title: person.username }" />
+              <ion-label>
+                {{ person.username || person.uid }}
+                <p>{{ 'chats.invites.targetOnce' | transloco }}</p>
+              </ion-label>
+            </ion-item>
+          }
+        } @else {
+          <ion-item>
+            <ion-select
+              [label]="'chats.invites.requirement' | transloco"
+              [cancelText]="'common.cancel' | transloco"
+              [okText]="'common.confirm' | transloco"
+              [value]="requirement()"
+              [disabled]="busy()"
+              (ionChange)="changeRequirement($event.detail.value)">
+              <ion-select-option [value]="Requirement.None">
+                {{ 'chats.invites.noRequirement' | transloco }}
+              </ion-select-option>
+              <ion-select-option [value]="Requirement.Chat">
+                {{ 'chats.invites.typeMembership' | transloco }}
+              </ion-select-option>
+            </ion-select>
+          </ion-item>
+          @if (requirement() === Requirement.Chat) {
+            <ion-item [button]="true" [disabled]="busy()" (click)="picker.set(Picker.GroupCondition)">
+              <ion-label>{{ requiredGroup()?.name || ('chats.invites.chooseGroup' | transloco) }}</ion-label>
+            </ion-item>
+          }
+          <ion-item>
+            <ion-toggle
+              [checked]="requiresApproval()"
+              [disabled]="busy()"
+              (ionChange)="requiresApproval.set($event.detail.checked)">
+              {{ 'chats.invites.reviewRequired' | transloco }}
+            </ion-toggle>
+          </ion-item>
+          @if (requiresApproval()) {
+            <ion-item>
+              <ion-select
+                [label]="'chats.invites.verificationMode' | transloco"
+                [cancelText]="'common.cancel' | transloco"
+                [okText]="'common.confirm' | transloco"
+                [value]="verification()"
+                [disabled]="busy()"
+                (ionChange)="verification.set($event.detail.value)">
+                <ion-select-option [value]="Verification.Message">
+                  {{ 'chats.invites.verificationMessage' | transloco }}
+                </ion-select-option>
+                <ion-select-option [value]="Verification.Question">
+                  {{ 'chats.invites.requireAnswer' | transloco }}
+                </ion-select-option>
+              </ion-select>
+            </ion-item>
+            @if (asksQuestion()) {
+              <ion-item>
+                <ion-textarea
+                  #questionField
+                  class="approval-question"
+                  [class.ion-text-end]="!multilineQuestion()"
+                  [label]="'chats.invites.approvalQuestion' | transloco"
+                  labelPlacement="start"
+                  [rows]="1"
+                  [autoGrow]="true"
+                  [maxlength]="100"
+                  [formField]="fields.approvalQuestion" />
+              </ion-item>
+            }
+          }
+        }
         <ion-item>
           <ion-select
             [cancelText]="'common.cancel' | transloco"
@@ -190,7 +258,7 @@
             }
           </span>
         </ion-button>
-        @if (type() === Type.targeted || type() === Type.membership) {
+        @if (canSendDirect()) {
           <ion-button [disabled]="!canCreate() || directSendRestricted()" (click)="create(true)">
             <span class="action-content" [class.busy]="progress()?.action === Action.CreateAndSend">
               <span class="action-label">{{ 'chats.invites.generateAndSend' | transloco }}</span>

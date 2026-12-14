@@ -33,6 +33,18 @@
   width: calc(100% - 32px);
 }
 
+.invite-verification {
+  max-width: 32rem;
+  margin-inline: auto;
+  width: calc(100% - 32px);
+
+  .approval-question {
+    padding-block: var(--app-item-spacing);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
 .invite-validity {
   margin-block: 0 24px;
 }

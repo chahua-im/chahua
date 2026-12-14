@@ -1,3 +1,4 @@
+import { JoinRequestInbox } from '../chats/join-requests/join-request-inbox';
 import { NgOptimizedImage } from '@angular/common';
 import {
   afterRenderEffect,
@@ -137,7 +138,11 @@ export class App {
   constructor() {
     const injector = inject(Injector);
     effect(() => {
-      if (this.session.user()) untracked(() => injector.get(MessageOutbox));
+      if (this.session.user())
+        untracked(() => {
+          injector.get(MessageOutbox);
+          injector.get(JoinRequestInbox).start();
+        });
     });
     registerEscape(() => this.escapeKey(), EscapePriority.Navigation);
     inject(DestroyRef).onDestroy(() => clearTimeout(this.slowTimer));

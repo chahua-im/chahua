@@ -65,6 +65,7 @@ export * from './friendshipRemovedPayload';
 export * from './speakingMode';
 export * from './groupInfoResponse';
 export * from './groupPresenceResponse';
+export * from './inviteJoinRequestsChangedPayload';
 export * from './lastSeenBucket';
 export * from './savedChatSnapshot';
 export * from './savedSenderSnapshot';

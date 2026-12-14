@@ -1,0 +1,79 @@
+@if (failed()) {
+  <app-load-error compact [message]="'chats.invites.requestsFailed' | transloco" (retry)="load(failureWasMore())" />
+}
+@if (rows(); as requests) {
+  @if (requests.length) {
+    <ion-list [inset]="true">
+      @for (request of requests; track request.id) {
+        <ion-item>
+          <app-chat-avatar
+            slot="start"
+            [size]="36"
+            [entry]="{ avatar: request.applicantAvatarUrl, title: request.applicantName }" />
+          <ion-label class="ion-text-wrap">
+            <a [routerLink]="['/profile', request.applicantUid]">
+              {{ request.applicantName || ('chats.content.userWithUid' | transloco: { uid: request.applicantUid }) }}
+            </a>
+            <p>{{ request.createdAt | localDate }}</p>
+            @if (request.verificationQuestion; as question) {
+              <p class="verification-text">
+                <strong>{{ 'chats.invites.approvalQuestion' | transloco }}</strong>
+                {{ question }}
+              </p>
+            }
+            @if (request.verificationMessage; as message) {
+              <p class="verification-text">
+                <strong>
+                  {{
+                    (request.verificationQuestion ? 'chats.invites.answer' : 'chats.invites.verificationMessage')
+                      | transloco
+                  }}
+                </strong>
+                {{ message }}
+              </p>
+            }
+          </ion-label>
+          <ion-button
+            slot="end"
+            fill="clear"
+            [disabled]="working().has(request.id)"
+            (click)="decide(request.id, Decision.approve)">
+            <span class="action-content" [class.busy]="working().get(request.id) === Decision.approve">
+              <span class="action-label">{{ 'chats.invites.approve' | transloco }}</span>
+              @if (working().get(request.id) === Decision.approve) {
+                <ion-spinner />
+              }
+            </span>
+          </ion-button>
+          <ion-button
+            slot="end"
+            fill="clear"
+            color="danger"
+            [disabled]="working().has(request.id)"
+            (click)="decide(request.id, Decision.reject)">
+            <span class="action-content" [class.busy]="working().get(request.id) === Decision.reject">
+              <span class="action-label">{{ 'chats.invites.reject' | transloco }}</span>
+              @if (working().get(request.id) === Decision.reject) {
+                <ion-spinner />
+              }
+            </span>
+          </ion-button>
+        </ion-item>
+      }
+    </ion-list>
+  } @else if (!failed()) {
+    <p class="ion-padding ion-text-center">{{ 'chats.invites.noRequests' | transloco }}</p>
+  }
+  @if (cursor()) {
+    <ion-button expand="block" fill="clear" [disabled]="loading()" (click)="load(true)">
+      {{ 'chats.invites.loadMore' | transloco }}
+    </ion-button>
+  }
+} @else if (!failed()) {
+  <div class="loading-status"><ion-spinner /></div>
+}
+<ion-toast
+  [isOpen]="!!notice()"
+  [message]="notice() || '' | transloco"
+  [duration]="3000"
+  (didDismiss)="notice.set(undefined)" />
