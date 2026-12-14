@@ -121,8 +121,6 @@ docker buildx build \
   --build-arg BUILDER_BASE_REPOSITORY="${BUILDER_REPO}" \
   --build-arg BUILDER_BASE_TAG="${BUILDER_TAG}" \
   --build-arg RUNTIME_BASE_IMAGE="${RUNTIME_IMAGE}" \
-  --cache-from "type=registry,ref=${IMAGE_PREFIX}:buildcache" \
-  --cache-to "type=registry,ref=${IMAGE_PREFIX}:buildcache,mode=max" \
   -t "${IMAGE_PREFIX}:${BUILD_NUMBER}" \
   -t "${IMAGE_PREFIX}:${COMMIT_TAG}" \
   --provenance=false \
