@@ -11,7 +11,6 @@ import {
   IonItem,
   IonLabel,
   IonList,
-  IonNote,
   IonRadio,
   IonRadioGroup,
   IonSpinner,
@@ -32,6 +31,11 @@ import { LoadError } from '../../ui/load-error/load-error';
   selector: 'app-friend-verification-settings',
   templateUrl: './friend-verification-settings.html',
   styleUrl: '../settings/settings.scss',
+  styles: `
+    ion-toolbar ion-button {
+      min-height: 44px;
+    }
+  `,
   imports: [
     ModalButton,
     ContentScrollbars,
@@ -45,7 +49,6 @@ import { LoadError } from '../../ui/load-error/load-error';
     IonItem,
     IonLabel,
     IonList,
-    IonNote,
     IonRadio,
     IonRadioGroup,
     IonSpinner,
@@ -68,9 +71,9 @@ export class FriendVerificationSettings {
   protected readonly Mode = FriendAddVerificationMode;
   protected readonly loading = signal(true);
   protected readonly saving = signal(false);
+  protected readonly showSaving = signal(false);
   protected readonly loadError = signal(false);
   protected readonly saveError = signal(false);
-  protected readonly saved = signal(false);
   protected readonly verification = signal({ mode: FriendAddVerificationMode.direct, question: '' });
   private readonly applied = signal({ mode: FriendAddVerificationMode.direct, question: '' });
   protected readonly dirty = computed(() => {
@@ -82,7 +85,7 @@ export class FriendVerificationSettings {
   });
   private discardConfirmation?: Promise<boolean>;
   protected readonly verificationForm = form(this.verification, (fields) => {
-    disabled(fields, () => this.loading() || this.saving() || this.loadError());
+    disabled(fields, () => this.loading() || this.loadError());
     applyWhen(
       fields,
       ({ value }) => value().mode === FriendAddVerificationMode.question,
@@ -145,16 +148,14 @@ export class FriendVerificationSettings {
   protected chooseMode(mode: FriendAddVerificationMode) {
     if (this.saving() || mode === this.verification().mode) return;
     this.verification.update((value) => ({ ...value, mode }));
-    this.saved.set(false);
     this.saveError.set(false);
     if (mode !== FriendAddVerificationMode.question) void this.saveVerification();
   }
 
   protected async saveVerification() {
-    if (this.verificationForm().disabled() || this.verificationForm().invalid()) return;
+    if (this.saving() || this.verificationForm().disabled() || this.verificationForm().invalid()) return;
     this.saving.set(true);
-    this.saved.set(false);
-    this.saveError.set(false);
+    const spinnerTimer = setTimeout(() => this.showSaving.set(true), 150);
     const { mode, question } = this.verification();
     try {
       const settings = await firstValueFrom(
@@ -165,12 +166,15 @@ export class FriendVerificationSettings {
       );
       this.verification.set({ mode: settings.mode, question: settings.question ?? '' });
       this.applied.set(this.verification());
-      this.saved.set(true);
+      this.saveError.set(false);
     } catch {
       this.saveError.set(true);
+      return;
     } finally {
+      clearTimeout(spinnerTimer);
+      this.showSaving.set(false);
       this.saving.set(false);
     }
-    if (this.saved() && mode === FriendAddVerificationMode.question) await this.panels.back();
+    if (mode === FriendAddVerificationMode.question) await this.panels.back();
   }
 }

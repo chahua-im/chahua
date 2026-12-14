@@ -181,7 +181,6 @@
       "forbid": "Reject all friend requests",
       "questionLabel": "Question",
       "questionPlaceholder": "Enter the question the requester must answer",
-      "questionInvalid": "Enter a question between 1 and 100 characters.",
       "saveFailed": "Save failed. Please try again.",
       "apply": "Apply",
       "discardTitle": "Discard unsaved changes?",
