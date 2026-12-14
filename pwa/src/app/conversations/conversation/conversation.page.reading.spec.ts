@@ -8,6 +8,7 @@ import { RpcErrorCode } from '../../api/rpc-error';
 import { ServerWsMessageType, type MessageResponse, type ServerWsMessage } from '../../../generated/models';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { testChat, testMessage, wireChat, wireMessage } from '../../api/testing';
+import { Message } from '../../messages/message/message';
 import { ChatStore } from '../../chats/chat-store';
 import { ChatOpenPosition } from '../../settings/chat-open-position';
 import { ConversationNavigation, ConversationTargetKind } from '../conversation-navigation';
@@ -24,6 +25,10 @@ describe('ConversationPage reading position', () => {
   let incoming: Subject<MessageResponse>;
   let events: Subject<ServerWsMessage>;
   let scroll: HTMLElement;
+  // These tests supply row geometry. Keep Message hosts and their IDs, without rendering bubble contents.
+  beforeEach(() => {
+    TestBed.overrideComponent(Message, { set: { template: '', imports: [] } });
+  });
   const {
     current,
     chatOpenPosition,

@@ -44,21 +44,19 @@ describe('StartChat', () => {
     peer.authenticate();
     store = TestBed.inject(ChatStore);
   });
-  afterEach(() => peer.verify());
+  afterEach(() => {
+    vi.useRealTimers();
+    peer.verify();
+  });
 
-  async function invite(alreadyMember = false) {
-    const fixture = TestBed.createComponent(StartChat);
-    fixture.componentRef.setInput('kind', StartChatKind.Join);
-    fixture.componentRef.setInput('code', 'join-code');
-    fixture.detectChanges();
-    const component = fixture.componentInstance;
+  function invite(alreadyMember = false) {
+    const fixture = join('join-code');
     peer.expect('invites.getByCode', { inviteCode: 'join-code' }).flush({
+      ...preview(),
       alreadyMember,
       canJoin: !alreadyMember,
-      chat: details,
-      invite: { id: '100', chatId: wireChat.id, code: 'join-code', inviteType: 'generic', createdAt: '' },
     });
-    return component;
+    return fixture.componentInstance;
   }
 
   function preview(code = 'join-code') {
@@ -272,41 +270,43 @@ describe('StartChat', () => {
     expect(component['values']().verificationMessage).toBe('');
   });
 
-  it.each(['join-code', 'https://example.com/chats/join/join-code'])(
-    'automatically previews a pasted code or link: %s',
-    async (value) => {
-      const fixture = join();
-      peer.expectNone('invites.getByCode');
-      const input: HTMLInputElement = fixture.nativeElement.querySelector('input');
+  it('debounces pasted invitations and ignores late results after editing or clearing the input', async () => {
+    const fixture = join();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const input: HTMLInputElement = fixture.nativeElement.querySelector('input');
+    const enter = (value: string) => {
       input.value = value;
       input.dispatchEvent(new Event('input'));
       fixture.detectChanges();
-      (await peer.expectAsync('invites.getByCode', { inviteCode: 'join-code' })).flush(preview());
-      fixture.detectChanges();
-      expect(fixture.nativeElement.textContent).toContain(details.name);
-      expect(fixture.nativeElement.textContent).not.toContain('查看邀请');
-      expect(fixture.componentInstance['previewValid']()).toBe(true);
-      peer.expectNone('invites.redeem');
-    },
-  );
-
-  it('discards late previews after editing or clearing the code', async () => {
-    const fixture = join();
-    const component = fixture.componentInstance;
-    component['values'].update((value) => ({ ...value, code: 'old-code' }));
-    fixture.detectChanges();
-    const old = await peer.expectAsync('invites.getByCode', { inviteCode: 'old-code' });
-    component['values'].update((value) => ({ ...value, code: 'new-code' }));
-    fixture.detectChanges();
-    const current = await peer.expectAsync('invites.getByCode', { inviteCode: 'new-code' });
+    };
+    enter('old-code');
+    vi.advanceTimersByTime(299);
+    peer.expectNone('invites.getByCode');
+    vi.advanceTimersByTime(1);
+    const old = peer.expect('invites.getByCode', { inviteCode: 'old-code' });
+    enter('https://example.com/chats/join/join-code');
+    vi.advanceTimersByTime(300);
+    const current = peer.expect('invites.getByCode', { inviteCode: 'join-code' });
     old.flush(preview('old-code'));
-    expect(component['preview']()).toBeUndefined();
-    expect(component['previewValid']()).toBe(false);
-    component['values'].update((value) => ({ ...value, code: '' }));
+    expect(fixture.componentInstance['preview']()).toBeUndefined();
+    current.flush(preview());
     fixture.detectChanges();
-    current.flush(preview('new-code'));
-    expect(component['preview']()).toBeUndefined();
-    expect(component['busy']()).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain(details.name);
+    expect(fixture.componentInstance['previewValid']()).toBe(true);
+
+    // A submit can race the next preview effect after the user edits a valid code.
+    input.value = 'new-code';
+    input.dispatchEvent(new Event('input'));
+    await fixture.componentInstance['submit']();
+    peer.expectNone('invites.redeem');
+    fixture.detectChanges();
+    vi.advanceTimersByTime(300);
+    const pending = peer.expect('invites.getByCode', { inviteCode: 'new-code' });
+    enter('');
+    pending.flush(preview('new-code'));
+    expect(fixture.componentInstance['preview']()).toBeUndefined();
+    expect(fixture.componentInstance['busy']()).toBe(false);
+    peer.expectNone('invites.redeem');
   });
 
   it('allows retrying an automatic preview that failed', () => {
@@ -364,18 +364,22 @@ describe('StartChat', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('shows group details with a disabled not-invited button and never attempts to join', async () => {
+  it.each([
+    { target: {}, label: '未受邀' },
+    { target: { targetUid: testUser.uid, usedAt: '2026-01-01T00:00:00Z' }, label: '邀请已使用' },
+  ])('shows the group but prevents redeeming a targeted invite marked $label', async ({ target, label }) => {
     const fixture = join('join-code');
+    const value = preview();
     peer.expect('invites.getByCode').flush({
-      ...preview(),
+      ...value,
       canJoin: false,
-      invite: { ...preview().invite, inviteType: 'targeted' },
+      invite: { ...value.invite, inviteType: 'targeted', ...target },
     });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(details.name);
     const button = fixture.nativeElement.querySelector('.invite-submit');
     expect(button.disabled).toBe(true);
-    expect(button.textContent).toContain('未受邀');
+    expect(button.textContent).toContain(label);
     await fixture.componentInstance['submit']();
     peer.expectNone('invites.redeem');
     expect(navigate).not.toHaveBeenCalled();
@@ -418,23 +422,6 @@ describe('StartChat', () => {
     expect(fixture.componentInstance['previewValid']()).toBe(true);
   });
 
-  it('keeps a used targeted invite visible while disabling repeat redemption', async () => {
-    const fixture = join('join-code');
-    const value = preview();
-    peer.expect('invites.getByCode').flush({
-      ...value,
-      canJoin: false,
-      invite: { ...value.invite, inviteType: 'targeted', targetUid: testUser.uid, usedAt: '2026-01-01T00:00:00Z' },
-    });
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain(details.name);
-    const button = fixture.nativeElement.querySelector('.invite-submit');
-    expect(button.disabled).toBe(true);
-    expect(button.textContent).toContain('邀请已使用');
-    await fixture.componentInstance['submit']();
-    peer.expectNone('invites.redeem');
-  });
-
   it('discards an automatic preview after signing out', () => {
     const fixture = join('join-code');
     const request = peer.expect('invites.getByCode');
@@ -455,7 +442,7 @@ describe('StartChat', () => {
 
   it('replaces the previous membership restriction on rejoin without another detail request', async () => {
     await restrict();
-    const component = await invite();
+    const component = invite();
     const joining = component['submit']();
     peer.expect('invites.redeem', { code: 'join-code' }).flush({ chat: details });
     await joining;
@@ -467,7 +454,7 @@ describe('StartChat', () => {
 
   it('does not restore the old membership from a detail read pending before rejoin', async () => {
     await restrict();
-    const component = await invite();
+    const component = invite();
     store.invalidate();
     const loading = store.ensureDetails(testChat.id);
     const oldDetails = peer.expect('groups.get', detailParams);
@@ -480,7 +467,7 @@ describe('StartChat', () => {
   });
 
   it('preserves restrictions received after the rejoin request started', async () => {
-    const component = await invite();
+    const component = invite();
     const joining = component['submit']();
     events.next({
       type: ServerWsMessageType.memberSpeakingModeChanged,
@@ -502,7 +489,7 @@ describe('StartChat', () => {
 
   it('does not replace current permissions with an already-member invite preview', async () => {
     await restrict();
-    const component = await invite(true);
+    const component = invite(true);
     await component['submit']();
     expect(store.canSpeak(testChat.id, SpeakingAction.ChatMessage)).toBe(false);
     expect(navigate).toHaveBeenCalledOnce();
@@ -510,7 +497,7 @@ describe('StartChat', () => {
   });
 
   it('discards the joined state and navigation after an account switch', async () => {
-    const component = await invite();
+    const component = invite();
     const joining = component['submit']();
     TestBed.inject(SessionStore).user.set({ ...testUser, uid: 2 });
     peer.expect('invites.redeem', { code: 'join-code' }).flush({ chat: details });

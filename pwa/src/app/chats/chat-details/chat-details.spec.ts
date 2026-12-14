@@ -119,7 +119,7 @@ describe('ChatDetails', () => {
       message,
     });
     fixture.detectChanges();
-    await vi.waitFor(() => peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: false }));
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: false });
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.profile').textContent).toContain('小李');
@@ -537,9 +537,9 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('ion-content > .page-loading')).toBeNull();
     relationship.flush({ peerUid: 2, isFriend: true });
-    await vi.waitFor(() =>
-      peer.expect('friends.getPresenceSettings', { uid: 2 }).flush({ override: FriendPresenceOverride.inherit }),
-    );
+    (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({
+      override: FriendPresenceOverride.inherit,
+    });
     peer.expect('friends.getReadReceiptSettings', { uid: 2 }).flush({ override: FriendReadReceiptOverride.inherit });
     await fixture.whenStable();
     fixture.detectChanges();
@@ -576,9 +576,9 @@ describe('ChatDetails', () => {
     });
     expect(fixture.nativeElement.querySelector('ion-content > .page-loading')).toBeNull();
     peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: true });
-    await vi.waitFor(() =>
-      peer.expect('friends.getPresenceSettings', { uid: 2 }).flush({ override: FriendPresenceOverride.inherit }),
-    );
+    (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({
+      override: FriendPresenceOverride.inherit,
+    });
     peer.expect('friends.getReadReceiptSettings', { uid: 2 }).flush({ override: FriendReadReceiptOverride.inherit });
     await fixture.whenStable();
     fixture.detectChanges();
@@ -592,7 +592,10 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     expect(component['page']()).toBe(DetailView.Privacy);
     expect(fixture.nativeElement.querySelector('ion-list ion-spinner')).not.toBeNull();
-    await vi.waitFor(() => peer.expect('friends.getRelationship', { uid: 2 }).error(RpcErrorCode.Unavailable));
+    const first = await peer.expectAsync('friends.getRelationship', { uid: 2 });
+    const initial = component['relationshipQuery']()!.ensure();
+    first.error(RpcErrorCode.Unavailable);
+    await initial;
     await fixture.whenStable();
     fixture.detectChanges();
     expect(component['page']()).toBe(DetailView.Privacy);
@@ -601,17 +604,20 @@ describe('ChatDetails', () => {
     ) as HTMLElement;
     expect(retry).not.toBeNull();
     retry.click();
-    await vi.waitFor(() => peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: true }));
-    await vi.waitFor(() =>
-      peer.expect('friends.getPresenceSettings', { uid: 2 }).flush({ override: FriendPresenceOverride.share }),
-    );
+    const retrying = await peer.expectAsync('friends.getRelationship', { uid: 2 });
+    const loaded = component['relationshipQuery']()!.ensure();
+    retrying.flush({ peerUid: 2, isFriend: true });
+    await loaded;
+    (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({
+      override: FriendPresenceOverride.share,
+    });
     peer.expect('friends.getReadReceiptSettings', { uid: 2 }).flush({ override: FriendReadReceiptOverride.hide });
     await fixture.whenStable();
     fixture.detectChanges();
     expect(component['page']()).toBe(DetailView.Privacy);
     expect(fixture.nativeElement.querySelectorAll('ion-select')).toHaveLength(2);
     const refresh = component['relationshipQuery']()!.refresh();
-    await vi.waitFor(() => peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: false }));
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: false });
     await refresh;
     await fixture.whenStable();
     fixture.detectChanges();
@@ -623,14 +629,14 @@ describe('ChatDetails', () => {
     const fixture = createDetails();
     fixture.componentRef.setInput('user', { uid: 2, username: '甲', gender: 0 });
     fixture.detectChanges();
-    await vi.waitFor(() => peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: true }));
-    const prior = await vi.waitFor(() => peer.expect('friends.getPresenceSettings', { uid: 2 }));
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: true });
+    const prior = await peer.expectAsync('friends.getPresenceSettings', { uid: 2 });
     const priorReceipt = peer.expect('friends.getReadReceiptSettings', { uid: 2 });
 
     fixture.componentRef.setInput('user', { uid: 3, username: '乙', gender: 0 });
     fixture.detectChanges();
-    await vi.waitFor(() => peer.expect('friends.getRelationship', { uid: 3 }).flush({ peerUid: 3, isFriend: true }));
-    const current = await vi.waitFor(() => peer.expect('friends.getPresenceSettings', { uid: 3 }));
+    (await peer.expectAsync('friends.getRelationship', { uid: 3 })).flush({ peerUid: 3, isFriend: true });
+    const current = await peer.expectAsync('friends.getPresenceSettings', { uid: 3 });
     peer.expect('friends.getReadReceiptSettings', { uid: 3 }).flush({ override: FriendReadReceiptOverride.share });
     priorReceipt.flush({ override: FriendReadReceiptOverride.hide });
     current.flush({ override: FriendPresenceOverride.hide });
@@ -652,8 +658,8 @@ describe('ChatDetails', () => {
     const fixture = createDetails();
     fixture.componentRef.setInput('user', { uid: 2, username: '甲', gender: 0 });
     fixture.detectChanges();
-    await vi.waitFor(() => peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: true }));
-    const prior = await vi.waitFor(() => peer.expect('friends.getPresenceSettings', { uid: 2 }));
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: true });
+    const prior = await peer.expectAsync('friends.getPresenceSettings', { uid: 2 });
     const receipt = peer.expect('friends.getReadReceiptSettings', { uid: 2 });
     const store = TestBed.inject(ChatStore);
     store.publishPrivacyOverride(PrivacyExceptionKind.presence, 2, false);
@@ -999,10 +1005,10 @@ describe('ChatDetails', () => {
       .expect('groups.get', { chatId: wireChat.id })
       .flush({ ...wireChat, kind: GroupKind.dm, peer: { uid: 2, username: '朋友', gender: 0 } });
     await Promise.resolve();
-    await vi.waitFor(() => peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: true }));
-    await vi.waitFor(() =>
-      peer.expect('friends.getPresenceSettings', { uid: 2 }).flush({ override: FriendPresenceOverride.inherit }),
-    );
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: true });
+    (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({
+      override: FriendPresenceOverride.inherit,
+    });
     peer.expect('friends.getReadReceiptSettings', { uid: 2 }).flush({ override: FriendReadReceiptOverride.inherit });
     await Promise.resolve();
     fixture.detectChanges();
@@ -1030,7 +1036,7 @@ describe('ChatDetails', () => {
     await Promise.resolve();
     await Promise.resolve();
     peer.expect('friends.remove', { uid: 2 }).flush(null);
-    await vi.waitFor(() => peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: false }));
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: false });
     await deleting;
     await fixture.whenStable();
     fixture.detectChanges();

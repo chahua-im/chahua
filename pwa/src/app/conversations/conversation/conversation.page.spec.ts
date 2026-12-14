@@ -16,7 +16,7 @@ import {
   ToastController,
 } from '@ionic/angular';
 import { Subject } from 'rxjs';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import WaveSurfer from 'wavesurfer.js';
 import { timeOutline } from 'ionicons/icons';
 import { RpcTestPeer } from '../../api/rpc-testing';
@@ -5152,9 +5152,16 @@ describe('ConversationPage', () => {
     expect(resizes.has(scroll)).toBe(false);
   });
 
-  async function notificationSettled() {
-    await new Promise((resolve) => setTimeout(resolve, 110));
-    for (let i = 0; i < 12; i++) await Promise.resolve();
+  function notificationSettled() {
+    // RPC responses settle through promises. Only mention coalescing needs a timer.
+    return new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+
+  function useVisibilityClock() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
   }
 
   const reactionBoundary = '2026-10-20T00:00:00Z';
@@ -5296,10 +5303,11 @@ describe('ConversationPage', () => {
     vi.mocked(oldRegion.getBoundingClientRect).mockReturnValue(new DOMRect(20, -100, 180, 30));
     snapshot.flush({ messageIds: ['103', '102', '101'], readThrough: reactionBoundary });
     await fixture.whenStable();
+    useVisibilityClock();
     intersections.get(oldRegion)!(0);
     intersections.get(visibleRegion)!(1);
     expect(component['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102'), encodeId('101')]);
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    await vi.advanceTimersByTimeAsync(550);
     expect(component['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('101')]);
     expect(component['canJumpReaction']()).toBe(true);
     peer.expectNone('chats.acknowledgeReactions');
@@ -5311,14 +5319,17 @@ describe('ConversationPage', () => {
     expect(intersections.has(region)).toBe(false);
     snapshot.flush({ messageIds: ['101'], readThrough: reactionBoundary });
     await fixture.whenStable();
+    useVisibilityClock();
     intersections.get(region)!(1);
+    await vi.advanceTimersByTimeAsync(499);
     peer.expectNone('chats.acknowledgeReactions');
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    await vi.advanceTimersByTimeAsync(1);
     expect(component['canJumpReaction']()).toBe(false);
     peer
       .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary })
       .flush({ unreadReactions: 0 });
-    await fixture.whenStable();
+    await vi.advanceTimersByTimeAsync(1);
+    fixture.detectChanges();
   });
 
   it('scrolls to the reaction region, highlights the whole message row and waits for visibility after a FAB jump', async () => {
@@ -5340,8 +5351,9 @@ describe('ConversationPage', () => {
     );
     expect(region.animate).not.toHaveBeenCalled();
     expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    useVisibilityClock();
     intersections.get(region)!(1);
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    await vi.advanceTimersByTimeAsync(550);
     expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
     peer.expectNone('chats.acknowledgeReactions');
   });
@@ -5352,20 +5364,22 @@ describe('ConversationPage', () => {
     snapshot.flush({ messageIds: ['102', '101'], readThrough: reactionBoundary });
     await fixture.whenStable();
     const region = regions.get('101')!;
+    useVisibilityClock();
     intersections.get(region)!(1);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await vi.advanceTimersByTimeAsync(250);
     hidden.mockReturnValue(true);
     component['visibilityChanged']();
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    await vi.advanceTimersByTimeAsync(550);
     expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
     expect(intersections.has(region)).toBe(false);
     peer.expectNone('chats.acknowledgeReactions');
     hidden.mockReturnValue(false);
     component['visibilityChanged']();
     peer.expectNone('chats.listMentions');
-    await fixture.whenStable();
+    await vi.advanceTimersByTimeAsync(1);
+    fixture.detectChanges();
     intersections.get(region)!(1);
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    await vi.advanceTimersByTimeAsync(550);
     expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
   });
 
@@ -5374,6 +5388,7 @@ describe('ConversationPage', () => {
     snapshot.flush({ messageIds: ['102', '101'], readThrough: reactionBoundary });
     await fixture.whenStable();
     const region = regions.get('101')!;
+    useVisibilityClock();
     intersections.get(region)!(1);
     const router = TestBed.inject(Router);
     const url = vi.spyOn(router, 'url', 'get');
@@ -5384,7 +5399,7 @@ describe('ConversationPage', () => {
       fixture.detectChanges();
     };
     cover(true);
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    await vi.advanceTimersByTimeAsync(550);
     expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
     expect(intersections.has(region)).toBe(false);
     peer.expectNone('chats.acknowledgeReactions');
@@ -5393,9 +5408,10 @@ describe('ConversationPage', () => {
       messageIds: [],
       readThrough: '2026-10-20T00:00:01Z',
     });
-    await fixture.whenStable();
+    await vi.advanceTimersByTimeAsync(1);
+    fixture.detectChanges();
     intersections.get(region)!(1);
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    await vi.advanceTimersByTimeAsync(550);
     expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
   });
 
@@ -5418,19 +5434,20 @@ describe('ConversationPage', () => {
     snapshot.flush({ messageIds: ['102', '101'], readThrough: reactionBoundary });
     await fixture.whenStable();
     const region = regions.get('101')!;
+    useVisibilityClock();
     intersections.get(region)!(1);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await vi.advanceTimersByTimeAsync(250);
     reactionNotification(encodeId('101'));
     peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
       messageIds: ['101'],
       readThrough: '2026-10-20T00:00:01Z',
     });
-    await notificationSettled();
-    await fixture.whenStable();
+    await vi.advanceTimersByTimeAsync(1);
+    fixture.detectChanges();
     intersections.get(region)!(1);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await vi.advanceTimersByTimeAsync(300);
     expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await vi.advanceTimersByTimeAsync(250);
     expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
     peer.expectNone('chats.acknowledgeReactions');
   });
@@ -5861,6 +5878,10 @@ describe('ConversationPage', () => {
   });
 
   it('refreshes mention IDs on a mention notification while the conversation is active', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const chatInfo = TestBed.inject(ChatStore);
     vi.spyOn(chatInfo, 'unreadMentions').mockReturnValue(0);
 
@@ -5875,7 +5896,7 @@ describe('ConversationPage', () => {
       },
     });
     await Promise.resolve();
-    await notificationSettled();
+    await vi.advanceTimersByTimeAsync(100);
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: [decodeId(testMessage.id)] });
     await Promise.resolve();
     await Promise.resolve();
@@ -5955,14 +5976,12 @@ describe('ConversationPage', () => {
       .flush({ messageIds: ['101'], readThrough: reactionBoundary });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    await notificationSettled();
     reactionNotification(encodeId('102'));
     peer
       .expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary })
       .flush({ messageIds: ['102'], readThrough: '2026-10-20T00:00:01Z' });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    await notificationSettled();
     expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
   });
 
@@ -5992,7 +6011,6 @@ describe('ConversationPage', () => {
       .flush({ messageIds: ['101'], readThrough: reactionBoundary });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    await notificationSettled();
   });
 
   it('requeries notifications received during a reaction snapshot without acknowledging', async () => {
@@ -6024,7 +6042,6 @@ describe('ConversationPage', () => {
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: [] });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    await notificationSettled();
   });
 
   it('does not acknowledge a snapshot that finishes after the document becomes hidden', async () => {
@@ -6044,7 +6061,6 @@ describe('ConversationPage', () => {
       .flush({ messageIds: [wireMessage.id], readThrough: reactionBoundary });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    await notificationSettled();
     vi.mocked(TestBed.inject(Router).isActive).mockReturnValue(false);
     component.ionViewWillLeave();
     const ack = peer.expect('chats.acknowledgeReactions', (params) => params['chatId'] === wireChat.id);
@@ -6069,7 +6085,6 @@ describe('ConversationPage', () => {
     });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    await notificationSettled();
     expect(component['reactionRemaining']()).toBe(1);
     expect(component['mentionRemaining']()).toBe(1);
   });
@@ -6097,7 +6112,6 @@ describe('ConversationPage', () => {
     });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    await notificationSettled();
     (await peer.expectAsync('pins.listForThread', { chatId: wireChat.id, threadRootId: wireMessage.id })).flush({
       pins: [],
     });
@@ -6105,6 +6119,10 @@ describe('ConversationPage', () => {
   });
 
   it('coalesces mention notifications during a fetch and retains their targets', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const notify = () =>
       events.next({
         type: ServerWsMessageType.notification,
@@ -6118,13 +6136,13 @@ describe('ConversationPage', () => {
       });
     notify();
     notify();
-    await notificationSettled();
+    await vi.advanceTimersByTimeAsync(100);
     const first = peer.expect('chats.listMentions', { chatId: wireChat.id });
     notify();
     first.flush({ messageIds: ['101'] });
-    await notificationSettled();
+    await vi.advanceTimersByTimeAsync(100);
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: ['102', '101'] });
-    await notificationSettled();
+    await vi.advanceTimersByTimeAsync(100);
     expect(component['mentionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
   });
 

@@ -65,18 +65,6 @@ pub(super) fn meets_requirement(
     }
 }
 
-#[cfg(test)]
-pub(super) fn load_preview_invite(
-    conn: &mut PgConnection,
-    uid: i32,
-    code: &str,
-) -> Result<(Invite, PreviewEligibility), AppError> {
-    let invite = load_invite_by_code(conn, code)?;
-    require_active_invite(&invite)?;
-    let eligibility = preview_eligibility(conn, &invite, uid)?;
-    Ok((invite, eligibility))
-}
-
 pub(super) fn checked_code(code: &str) -> Result<&str, AppError> {
     let invite_code = code.trim();
     if invite_code.is_empty() {

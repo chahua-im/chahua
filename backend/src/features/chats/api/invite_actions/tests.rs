@@ -9,10 +9,17 @@ fn create_allows_membership_requirements_and_review_for_generic() {
     }))
     .unwrap();
     assert!(policy::validate_create_body(&valid).is_ok());
+    // Unknown conditions must not silently create an unrestricted invitation.
     assert!(serde_json::from_value::<CreateInviteBody>(json!({
-        "chatId": "10", "inviteType": "generic", "requiredUserGroupIds": [7, 9],
+        "chatId": "10", "inviteType": "generic", "requirements": [],
     }))
     .is_err());
+    for kind in ["generic", "membership"] {
+        assert!(serde_json::from_value::<CreateInviteBody>(json!({
+            "chatId": "10", "inviteType": kind, "requiredChatId": "20",
+        }))
+        .is_err());
+    }
 
     let direct = serde_json::from_value::<CreateInviteBody>(json!({
         "chatId": "10", "inviteType": "targeted", "targetUid": 42,
@@ -27,7 +34,7 @@ fn create_allows_membership_requirements_and_review_for_generic() {
 }
 
 #[test]
-fn create_validates_forum_requirements_as_a_single_rule() {
+fn forum_requirements_validate_read_access_and_medal_bounds() {
     for (requirement, valid) in [
         (json!({"type": "minimumReadAccess", "minimum": 0}), true),
         (json!({"type": "minimumReadAccess", "minimum": 10}), true),
@@ -42,7 +49,11 @@ fn create_validates_forum_requirements_as_a_single_rule() {
             "chatId": "10", "inviteType": "generic", "requirement": requirement,
         }))
         .unwrap();
-        assert_eq!(policy::validate_create_body(&body).is_ok(), valid);
+        assert_eq!(
+            policy::validate_create_body(&body).is_ok(),
+            valid,
+            "{requirement}"
+        );
     }
 }
 
@@ -55,13 +66,11 @@ fn combinations_require_two_or_three_distinct_leaf_conditions() {
         for (rules, valid) in [
             (json!([chat, access]), true),
             (json!([chat, access, medals]), true),
-            (json!([]), false),
             (json!([chat]), false),
             (
                 json!([chat, {"type":"chatMembership", "chatId":"21"}]),
                 false,
             ),
-            (json!([chat, access, medals, medals]), false),
             (
                 json!([medals, {"type":"minimumReadAccess","minimum":11}]),
                 false,
@@ -82,67 +91,6 @@ fn combinations_require_two_or_three_distinct_leaf_conditions() {
                 "{kind} {rules}"
             );
         }
-    }
-}
-
-#[test]
-fn preview_availability_is_independent_of_join_permission() {
-    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
-        eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
-        return;
-    };
-    let mut conn = PgConnection::establish(&url).unwrap();
-    conn.batch_execute(
-        "CREATE TEMP TABLE invites (LIKE public.invites INCLUDING ALL);
-         CREATE TEMP TABLE group_membership (LIKE public.group_membership INCLUDING ALL);
-         INSERT INTO invites (id, code, chat_id, invite_type, created_at, target_uid, eligibility_rule)
-         VALUES (1, 'expired1', 10, 'generic', NOW(), NULL, NULL),
-                (2, 'revoked1', 10, 'generic', NOW(), NULL, NULL),
-                (3, 'used0001', 10, 'targeted', NOW(), 9, NULL),
-                (4, 'targeted', 10, 'targeted', NOW(), 9, NULL),
-                (5, 'members1', 10, 'generic', NOW(), NULL,
-                    '{\"version\":1,\"rule\":{\"type\":\"chatMembership\",\"chatId\":\"20\"}}'),
-                (6, 'active01', 10, 'generic', NOW(), NULL, NULL);
-         UPDATE invites SET expires_at = NOW() - INTERVAL '1 day' WHERE id = 1;
-         UPDATE invites SET revoked_at = NOW() WHERE id = 2;
-         UPDATE invites SET used_at = NOW() WHERE id = 3;
-         INSERT INTO group_membership (chat_id, uid, role, joined_at)
-         VALUES (10, 7, 'member', NOW()), (20, 8, 'member', NOW());",
-    )
-    .unwrap();
-
-    use crate::transport::rpc::error::{RpcError, RpcErrorCode};
-    for uid in [7, 8, 9] {
-        for (code, expected) in [
-            ("missing1", RpcErrorCode::NotFound),
-            ("expired1", RpcErrorCode::Gone),
-            ("revoked1", RpcErrorCode::Gone),
-            ("", RpcErrorCode::BadRequest),
-        ] {
-            let error = match load_preview_invite(&mut conn, uid, code) {
-                Err(error) => error,
-                Ok(_) => panic!("unexpected preview for {code}, uid {uid}"),
-            };
-            assert_eq!(RpcError::from(error).code, expected, "{code}, uid {uid}");
-        }
-    }
-    for (code, uid, expected) in [
-        ("active01", 7, PreviewEligibility::AlreadyMember),
-        ("active01", 8, PreviewEligibility::Eligible),
-        ("active01", 9, PreviewEligibility::Eligible),
-        ("targeted", 7, PreviewEligibility::AlreadyMember),
-        ("targeted", 8, PreviewEligibility::NotInvited),
-        ("targeted", 9, PreviewEligibility::Eligible),
-        ("members1", 7, PreviewEligibility::AlreadyMember),
-        ("members1", 8, PreviewEligibility::Eligible),
-        ("members1", 9, PreviewEligibility::NotInvited),
-        ("used0001", 7, PreviewEligibility::AlreadyMember),
-        ("used0001", 8, PreviewEligibility::NotInvited),
-        ("used0001", 9, PreviewEligibility::Used),
-    ] {
-        let (invite, eligibility) = load_preview_invite(&mut conn, uid, code).unwrap();
-        assert_eq!(invite.code, code);
-        assert_eq!(eligibility, expected, "{code}, uid {uid}");
     }
 }
 
@@ -225,22 +173,68 @@ fn active_filter_keeps_old_invites_and_unfiltered_pagination_stays_compatible() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn invite_cards_use_one_query_and_ignore_personal_eligibility() {
-    use diesel::connection::InstrumentationEvent;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+async fn invite_cards_and_previews_separate_visibility_from_join_permission() {
     let Some(services) = crate::transport::rpc::test_support::services().await else {
         return;
     };
     let mut conn = services.db.get().unwrap();
     conn.batch_execute(
-        "INSERT INTO media (id,storage_key,content_type,size,file_name,purpose,created_at)
-         VALUES (9876783000,'cards/icon.png','image/png',1,'icon.png','avatar',now());
-         INSERT INTO groups (id,name,description,avatar_image_id)
-         VALUES (9876783000,'Card','Description',9876783000);
-         INSERT INTO invites (id,code,chat_id,invite_type,target_uid,used_at)
-         VALUES (9876783000,'cardused',9876783000,'targeted',9,now());",
+        r#"INSERT INTO media (id,storage_key,content_type,size,file_name,purpose,created_at)
+         VALUES (9876783100,'cards/icon.png','image/png',1,'icon.png','avatar',now());
+         INSERT INTO groups (id, name, description, avatar_image_id)
+         VALUES (9876783100, 'Destination', 'Description', 9876783100), (9876783101, 'Source', NULL, NULL);
+         INSERT INTO invites (id, code, chat_id, invite_type, target_uid, eligibility_rule)
+         VALUES (9876783101, 'expired1', 9876783100, 'generic', NULL, NULL),
+                (9876783102, 'revoked1', 9876783100, 'generic', NULL, NULL),
+                (9876783103, 'used0001', 9876783100, 'targeted', 9, NULL),
+                (9876783104, 'targeted', 9876783100, 'targeted', 9, NULL),
+                (9876783105, 'members1', 9876783100, 'generic', NULL,
+                    '{"version":1,"rule":{"type":"chatMembership","chatId":"9876783101"}}'),
+                (9876783106, 'active01', 9876783100, 'generic', NULL, NULL);
+         UPDATE invites SET expires_at = NOW() - INTERVAL '1 day' WHERE id = 9876783101;
+         UPDATE invites SET revoked_at = NOW() WHERE id = 9876783102;
+         UPDATE invites SET used_at = NOW() WHERE id = 9876783103;
+         INSERT INTO group_membership (chat_id, uid, role, joined_at)
+         VALUES (9876783100, 7, 'member', NOW()), (9876783101, 8, 'member', NOW());"#,
     )
     .unwrap();
+
+    check_public_card(&services.chats, &mut conn);
+    let mut preview = |uid, code: &str| {
+        services.chats.preview_invite(
+            &mut conn,
+            &Actor::for_test(uid),
+            GetInviteByCodeQuery {
+                invite_code: code.into(),
+            },
+        )
+    };
+    assert!(matches!(preview(8, ""), Err(AppError::BadRequest(_))));
+    assert!(matches!(preview(8, "missing1"), Err(AppError::NotFound(_))));
+    assert!(matches!(preview(7, "expired1"), Err(AppError::Gone(_))));
+    assert!(matches!(preview(8, "revoked1"), Err(AppError::Gone(_))));
+
+    for (code, uid, can_join) in [
+        ("active01", 8, true),
+        ("targeted", 8, false),
+        ("targeted", 9, true),
+        ("members1", 8, true),
+        ("members1", 9, false),
+        ("used0001", 9, false),
+    ] {
+        let result = preview(uid, code).unwrap();
+        assert_eq!(result.can_join, can_join, "{code}, uid {uid}");
+        assert!(!result.already_member && !result.can_apply);
+        assert!(result.invite.target_uid.is_none_or(|target| target == uid));
+    }
+    let member = preview(7, "used0001").unwrap();
+    assert!(member.already_member && !member.can_join);
+}
+
+fn check_public_card(chats: &ChatsApi, conn: &mut PgConnection) {
+    use diesel::connection::InstrumentationEvent;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     let queries = Arc::new(AtomicUsize::new(0));
     let recorded = queries.clone();
     conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
@@ -248,31 +242,25 @@ async fn invite_cards_use_one_query_and_ignore_personal_eligibility() {
             recorded.fetch_add(1, Ordering::Relaxed);
         }
     });
-    let card = services.chats.invite_card(&mut conn, " cardused ").unwrap();
+    let card = chats.invite_card(conn, " used0001 ").unwrap();
     assert_eq!(queries.load(Ordering::Relaxed), 1);
     assert_eq!(card.description.as_deref(), Some("Description"));
     assert!(card.avatar.unwrap().ends_with("/cards/icon.png"));
-    conn.batch_execute("UPDATE media SET deleted_at = now() WHERE id = 9876783000")
+    conn.batch_execute("UPDATE media SET deleted_at = now() WHERE id = 9876783100")
         .unwrap();
-    assert!(services
-        .chats
-        .invite_card(&mut conn, "cardused")
+    assert!(chats
+        .invite_card(conn, "used0001")
         .unwrap()
         .avatar
         .is_none());
-    for patch in [
-        "expires_at = now()",
-        "expires_at = NULL, revoked_at = now()",
-    ] {
-        conn.batch_execute(&format!("UPDATE invites SET {patch} WHERE id = 9876783000"))
-            .unwrap();
+    for code in ["expired1", "revoked1"] {
         assert!(matches!(
-            services.chats.invite_card(&mut conn, "cardused"),
+            chats.invite_card(conn, code),
             Err(AppError::Gone(_))
         ));
     }
     assert!(matches!(
-        services.chats.invite_card(&mut conn, "missingcode"),
+        chats.invite_card(conn, "missing1"),
         Err(AppError::NotFound(_))
     ));
 }

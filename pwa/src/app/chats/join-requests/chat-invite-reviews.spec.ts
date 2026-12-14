@@ -117,12 +117,13 @@ it('uses one refresh for a decision and its delayed echo, and skips healthy fore
   stale.flush({ requests: [row, { ...row, id: '12', applicantUid: 10 }] });
   await refresh;
   expect(component['rows']()?.map((request) => request.id)).toEqual([encodeId('12')]);
-  resync.next(ResyncReason.Foreground);
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  peer.expectNone('invites.pendingChats');
-  peer.expectNone('invites.listJoinRequests');
   vi.useFakeTimers();
   try {
+    resync.next(ResyncReason.Foreground);
+    await vi.advanceTimersByTimeAsync(3000);
+    peer.expectNone('invites.pendingChats');
+    peer.expectNone('invites.listJoinRequests');
+
     for (let i = 0; i < 100; i++)
       events.next({ type: ServerWsMessageType.inviteJoinRequestsChanged, payload: { chatId } });
     vi.advanceTimersByTime(499);
@@ -130,22 +131,27 @@ it('uses one refresh for a decision and its delayed echo, and skips healthy fore
     vi.advanceTimersByTime(1);
     peer.expect('invites.listJoinRequests').flush({ requests: [] });
     peer.expectNone('invites.pendingChats');
-    vi.advanceTimersByTime(2500);
+    await vi.advanceTimersByTimeAsync(2500);
     peer.expect('invites.pendingChats').flush({ chats: [] });
+    expect(inbox.count()).toBe(0);
+
+    resync.next(ResyncReason.Connected);
+    vi.advanceTimersByTime(500);
+    peer.expect('invites.pendingChats').error(RpcErrorCode.Unavailable);
+    peer.expect('invites.listJoinRequests').error(RpcErrorCode.Unavailable);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(inbox.error()).toBe(true);
+    expect(component['failed']()).toBe(true);
+    resync.next(ResyncReason.Foreground);
+    vi.advanceTimersByTime(500);
+    peer.expect('invites.pendingChats').flush({ chats: [] });
+    peer.expect('invites.listJoinRequests').flush({ requests: [] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(inbox.error()).toBe(false);
+    expect(component['failed']()).toBe(false);
   } finally {
     vi.useRealTimers();
   }
-  expect(inbox.count()).toBe(0);
-  resync.next(ResyncReason.Connected);
-  (await peer.expectAsync('invites.pendingChats')).error(RpcErrorCode.Unavailable);
-  (await peer.expectAsync('invites.listJoinRequests')).error(RpcErrorCode.Unavailable);
-  await fixture.whenStable();
-  resync.next(ResyncReason.Foreground);
-  (await peer.expectAsync('invites.pendingChats')).flush({ chats: [] });
-  (await peer.expectAsync('invites.listJoinRequests')).flush({ requests: [] });
-  await fixture.whenStable();
-  expect(inbox.error()).toBe(false);
-  expect(component['failed']()).toBe(false);
   fixture.destroy();
   peer.verify();
 });

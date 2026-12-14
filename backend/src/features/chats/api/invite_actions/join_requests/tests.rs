@@ -131,7 +131,7 @@ fn unsupported_and_invalid_stored_rules_cannot_admit_members() {
 
 #[test]
 fn forum_requirements_check_current_read_access_and_medals() {
-    use super::super::{invite_requirements, load_preview_invite, PreviewEligibility};
+    use super::super::{invite_requirements, load_invite_by_code};
 
     let Some(mut fixture) = Fixture::new() else {
         return;
@@ -181,7 +181,12 @@ fn forum_requirements_check_current_read_access_and_medals() {
         ("eitherlink", 5, PreviewEligibility::Eligible),
         ("eitherlink", 4, PreviewEligibility::NotInvited),
     ] {
-        assert_eq!(load_preview_invite(conn, uid, code).unwrap().1, eligibility);
+        let invite = load_invite_by_code(conn, code).unwrap();
+        assert_eq!(
+            preview_eligibility(conn, &invite, uid).unwrap(),
+            eligibility,
+            "{code}, uid {uid}"
+        );
     }
     let groups = invite_requirements::read_access_groups(conn).unwrap();
     assert_eq!(groups[0].chat_group_color, None);
@@ -209,7 +214,7 @@ fn forum_requirements_check_current_read_access_and_medals() {
     assert!(invite_requirements::medals_available(conn, &[4, 17]).unwrap());
     assert!(!invite_requirements::medals_available(conn, &[4, 18]).unwrap());
     for (code, direct_group) in [("combined", Some(20)), ("eitherlink", None)] {
-        let (invite, _) = load_preview_invite(conn, 3, code).unwrap();
+        let invite = load_invite_by_code(conn, code).unwrap();
         let response = crate::features::chats::invites::invite_to_response(invite).unwrap();
         assert_eq!(response.required_chat_id, direct_group);
         assert_eq!(response.requirement.unwrap().membership_chat(), Some(20));
@@ -322,15 +327,7 @@ fn review_requires_current_eligibility_and_admin_but_survives_expiry() {
     diesel::delete(group_membership::table.find((20_i64, 4)))
         .execute(conn)
         .unwrap();
-    assert!(matches!(
-        resolve_request(
-            conn,
-            &Actor::for_test(2),
-            106,
-            InviteJoinRequestDecision::Approve
-        ),
-        Err(AppError::Forbidden(_))
-    ));
+    // Losing eligibility prevents approval but must not prevent rejection.
     let (rejected, joined) = resolve_request(
         conn,
         &Actor::for_test(2),

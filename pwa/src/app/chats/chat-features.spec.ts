@@ -21,7 +21,6 @@ import { ChatSearch } from './chat-search/chat-search';
 import { ChatListStore } from './chat-list-store';
 import { ChatStore } from './chat-store';
 import { DirectorySearch } from './directory-search/directory-search';
-import { StartChat, StartChatKind } from './start-chat/start-chat';
 
 describe('Chat feature requests', () => {
   let peer: RpcTestPeer;
@@ -144,7 +143,8 @@ describe('Chat feature requests', () => {
       isFriend: false,
       canDm: false,
     });
-    await vi.waitFor(() => expect(fixture.componentInstance['relationship']()).toBeTruthy());
+    await fixture.whenStable();
+    expect(fixture.componentInstance['relationship']()).toBeTruthy();
     peer.expectNone('friends.getAddInfo');
     peer.expectNone('friends.createRequest');
     const sending = fixture.componentInstance['addFriend']();
@@ -175,7 +175,8 @@ describe('Chat feature requests', () => {
       isFriend: false,
       canDm: false,
     });
-    await vi.waitFor(() => expect(fixture.componentInstance['relationship']()).toBeTruthy());
+    await fixture.whenStable();
+    expect(fixture.componentInstance['relationship']()).toBeTruthy();
     const adding = fixture.componentInstance['addFriend']();
     (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'direct' });
     await adding;
@@ -197,7 +198,8 @@ describe('Chat feature requests', () => {
       canDm: !blocking,
       blocking,
     });
-    await vi.waitFor(() => expect(fixture.componentInstance['relationship']()).toBeTruthy());
+    await fixture.whenStable();
+    expect(fixture.componentInstance['relationship']()).toBeTruthy();
     (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({
       override: FriendPresenceOverride.inherit,
     });
@@ -241,23 +243,6 @@ describe('Chat feature requests', () => {
     expect(fixture.componentInstance['relationship']()?.blocking).toBe(true);
     fixture.destroy();
     release();
-  });
-
-  it('does not redeem an invite after its displayed code has been changed', async () => {
-    const fixture = TestBed.createComponent(StartChat);
-    fixture.componentRef.setInput('kind', StartChatKind.Join);
-    fixture.detectChanges();
-    fixture.componentInstance['values'].update((values) => ({ ...values, code: 'abcdefghij' }));
-    fixture.detectChanges();
-    (await peer.expectAsync('invites.getByCode', { inviteCode: 'abcdefghij' })).flush({
-      chat: { ...wireChat },
-      invite: { code: 'abcdefghij' },
-      alreadyMember: false,
-      canJoin: true,
-    });
-    fixture.componentInstance['values'].update((v) => ({ ...v, code: '0123456789' }));
-    await fixture.componentInstance['submit']();
-    peer.expectNone('invites.redeem');
   });
 
   it('updates group metadata and refreshes the chat cache', async () => {
