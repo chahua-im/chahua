@@ -1,4 +1,4 @@
-use super::Presence;
+use super::PresenceApi;
 use crate::errors::AppError;
 use crate::features::identity::auth_token::VerifiedSession;
 use crate::features::presence::dto::{
@@ -6,10 +6,10 @@ use crate::features::presence::dto::{
 };
 use crate::services::ws_registry::AppPresenceState;
 
-impl Presence {
+impl PresenceApi {
     pub fn get_ws_ticket(&self, session: &VerifiedSession) -> Result<TicketResponse, AppError> {
         let ticket = self.auth_token_service.issue_legacy_session(
-            session.uid,
+            session.uid(),
             &session.client_id,
             session.generation,
         )?;
@@ -22,7 +22,7 @@ impl Presence {
         &self,
         session: &VerifiedSession,
     ) -> Result<Vec<OnlineClientConnectionResponse>, AppError> {
-        let connections = self.registry.online_connections(session.uid);
+        let connections = self.registry.online_connections(session.uid());
         let mut client_ids = connections
             .iter()
             .map(|connection| connection.client_id.as_str())

@@ -156,7 +156,7 @@ impl UnreadService {
     }
 
     /// Counts visible top-level messages newer than this chat cursor.
-    pub fn count_chat_unread(
+    pub(in crate::features) fn count_chat_unread(
         &self,
         conn: &mut PgConnection,
         uid: i32,
@@ -182,7 +182,7 @@ impl UnreadService {
         Ok(activity::messages(conn, &[probe], MAX_UNREAD_COUNT)?[0])
     }
 
-    pub fn count_membership_unreads(
+    pub(in crate::features) fn count_membership_unreads(
         &self,
         conn: &mut PgConnection,
         memberships: &[ChatUnreadMembership],
@@ -196,7 +196,7 @@ impl UnreadService {
             .collect())
     }
 
-    pub fn count_user_unread_summary(
+    pub(in crate::features) fn count_user_unread_summary(
         &self,
         conn: &mut PgConnection,
         uid: i32,
@@ -210,7 +210,7 @@ impl UnreadService {
     /// Unlike `unread_count`, mention counts deliberately include muted (and archived)
     /// chats: a mention is a direct call-out that pierces mute and lights the global
     /// mention badge.
-    pub fn count_chat_unread_mentions_for_memberships(
+    pub(in crate::features) fn count_chat_unread_mentions_for_memberships(
         &self,
         conn: &mut PgConnection,
         uid: i32,
@@ -252,7 +252,7 @@ impl UnreadService {
     /// message_id) skips read history, and the inner LIMIT bounds work before
     /// COUNT. Per-scope caps preserve the capped total without hiding categories.
     /// Keep thread_root_id in ORDER BY even for IS NULL to align index ordering.
-    pub fn count_user_mention_summary(
+    pub(in crate::features) fn count_user_mention_summary(
         &self,
         conn: &mut PgConnection,
         uid: i32,
@@ -321,7 +321,7 @@ impl UnreadService {
     /// `Some(id)` counts thread-scope mentions. Mirrors `list_chat_unread_mentions`.
     /// Used by the per-chat unread endpoint, the chat mark-as-read response, and
     /// the thread mark-as-read response.
-    pub fn count_chat_unread_mentions(
+    pub(in crate::features) fn count_chat_unread_mentions(
         &self,
         conn: &mut PgConnection,
         uid: i32,
@@ -354,7 +354,7 @@ impl UnreadService {
     /// `thread_root_id`: `None` selects main-scope mentions (`thread_root_id IS NULL`);
     /// `Some(id)` selects thread-scope mentions. Mirrors `count_chat_unread_mentions`
     /// but returns ids instead of a count. Served by `message_mentions_unread_idx`.
-    pub fn list_chat_unread_mentions(
+    pub(in crate::features) fn list_chat_unread_mentions(
         &self,
         conn: &mut PgConnection,
         uid: i32,
@@ -399,7 +399,7 @@ impl UnreadService {
     /// Self-reactions never count. Like mentions, this deliberately ignores
     /// mute/archive; unlike mentions it is NOT folded into the global unread
     /// message count — it only feeds list badges.
-    pub fn count_chat_unread_reactions_for_memberships(
+    pub(in crate::features) fn count_chat_unread_reactions_for_memberships(
         &self,
         conn: &mut PgConnection,
         uid: i32,
@@ -436,7 +436,7 @@ impl UnreadService {
     /// `Some(id)` counts reactions on the user's messages in that thread
     /// (cursor: `thread_user_states.last_reactions_read_at`). The read cursor
     /// is read here so callers never handle the timestamp.
-    pub fn count_chat_unread_reactions(
+    pub(in crate::features) fn count_chat_unread_reactions(
         &self,
         conn: &mut PgConnection,
         uid: i32,
@@ -466,7 +466,7 @@ impl UnreadService {
 
     /// Capture the boundary and IDs while holding the same lock as reaction writes.
     /// `after` narrows the snapshot without advancing the user's read cursor.
-    pub fn snapshot_chat_unread_reactions(
+    pub(in crate::features) fn snapshot_chat_unread_reactions(
         &self,
         conn: &mut PgConnection,
         uid: i32,

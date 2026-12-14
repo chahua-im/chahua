@@ -4,10 +4,10 @@ mod service;
 
 pub use service::{ChatUnreadMembership, UnreadService};
 
-pub(crate) mod activity;
-pub mod advance;
-pub(crate) mod progress;
-pub mod publication;
+pub(in crate::features) mod activity;
+pub(in crate::features) mod advance;
+pub(in crate::features) mod progress;
+pub(in crate::features) mod publication;
 pub(super) mod retrieval;
 mod snapshot;
 pub mod watch;

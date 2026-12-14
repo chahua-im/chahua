@@ -1,22 +1,27 @@
 mod all_mentions;
-pub mod audio;
-pub mod core;
+mod api;
+pub(in crate::features) mod audio;
+pub(crate) mod bulk_delete;
+pub(in crate::features) mod core;
 pub mod dto;
-pub mod forward_send;
-pub mod forwarding;
-pub mod message_deletion;
-pub mod message_previews;
-pub mod message_search;
-pub mod message_sync;
-pub mod message_visibility;
-pub mod operations;
-pub mod pins;
-pub mod previews;
-pub mod reactions;
-pub mod search;
-pub mod single_forwarding;
-pub mod system_messages;
-pub mod threads;
+pub(in crate::features) mod forward_send;
+pub(in crate::features) mod forwarding;
+pub(in crate::features) mod message_deletion;
+pub(in crate::features) mod message_previews;
+pub(crate) mod message_search;
+pub(crate) mod message_sync;
+pub(in crate::features) mod message_visibility;
+pub(in crate::features) mod operations;
+pub(in crate::features) mod pins;
+pub(in crate::features) mod previews;
+pub(in crate::features) mod reactions;
+pub(in crate::features) mod search;
+pub(in crate::features) mod single_forwarding;
+pub(in crate::features) mod system_messages;
+pub(in crate::features) mod threads;
+
+pub(crate) use audio::AudioMessages;
+pub(crate) use previews::PreviewPublisher;
 
 use std::sync::Arc;
 
@@ -36,7 +41,7 @@ use crate::utils::ids::IdGen;
 
 const MAX_MESSAGES_LIMIT: i64 = 100;
 
-pub struct Messages {
+pub struct MessagesApi {
     restricted_user_group_ids: Arc<[i32]>,
     id_gen: Arc<IdGen>,
     media: MediaStore,
@@ -50,7 +55,7 @@ pub struct Messages {
     message_search: Option<Arc<MessageSearchService>>,
 }
 
-impl Messages {
+impl MessagesApi {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         restricted_user_group_ids: Arc<[i32]>,

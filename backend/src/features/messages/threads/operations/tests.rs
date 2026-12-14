@@ -34,11 +34,13 @@ fn thread_authorization_rejects_replies_and_checks_membership_first() {
              INSERT INTO messages (id, message_type, client_generated_id, sender_uid, chat_id, created_at, reply_root_id)
                  VALUES (9876720002, 'text', 'thread-auth-reply', 4307, 9876720000, NOW(), 9876720001);"
         )?;
-        assert!(authorize_thread_in_chat(conn, 9876720000, 9876720001, 4307).is_ok());
-        assert!(matches!(authorize_thread_in_chat(conn, 9876720000, 9876720002, 4307), Err(AppError::NotFound(_))));
-        assert!(matches!(authorize_thread_in_chat(conn, 9876720003, 9876720001, 4307), Err(AppError::NotFound(_))));
+        let member = Actor::for_test(4307);
+        let outsider = Actor::for_test(4308);
+        assert!(authorize_thread_in_chat(conn, 9876720000, 9876720001, &member).is_ok());
+        assert!(matches!(authorize_thread_in_chat(conn, 9876720000, 9876720002, &member), Err(AppError::NotFound(_))));
+        assert!(matches!(authorize_thread_in_chat(conn, 9876720003, 9876720001, &member), Err(AppError::NotFound(_))));
         for id in [9876720001, 9876720002, 9876720099] {
-            assert!(matches!(authorize_thread_in_chat(conn, 9876720000, id, 4308), Err(AppError::Forbidden(_))));
+            assert!(matches!(authorize_thread_in_chat(conn, 9876720000, id, &outsider), Err(AppError::Forbidden(_))));
         }
         conn.batch_execute(
             "INSERT INTO thread_user_states (chat_id, thread_root_id, uid, last_read_message_id)
@@ -46,7 +48,8 @@ fn thread_authorization_rejects_replies_and_checks_membership_first() {
              INSERT INTO message_mentions (message_id, mentioned_uid, chat_id, thread_root_id, created_at)
                 VALUES (9876720002, 4307, 9876720000, 9876720001, NOW());"
         )?;
-        let state = load_thread_read_state(conn, &UnreadService::new(), 9876720000, 9876720001, 4307).unwrap();
+        let chat_member = ChatMember::authorize(conn, &member, 9876720000).unwrap();
+        let state = load_thread_read_state(conn, &UnreadService::new(), &chat_member, 9876720001).unwrap();
         assert_eq!((state.unread_count, state.unread_mentions, state.unread_reactions), (1, 1, 0));
         assert_eq!(state.last_read_message_id, Some(9876720001));
         assert_eq!(thread_svc::get_thread_last_read_message_id(conn, 9876720000, 9876720001, 4307)?, Some(9876720001));

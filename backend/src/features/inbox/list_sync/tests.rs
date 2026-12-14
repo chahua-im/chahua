@@ -10,12 +10,13 @@ use super::{
 use crate::{
     errors::AppError,
     features::{
+        authorization::Actor,
         inbox::{
             dto::{
                 chats::ListChatsQuery,
                 conversations::{ConversationRef, UnreadStatesRequest},
             },
-            Inbox,
+            InboxApi,
         },
         messages::{
             dto::{threads::ListThreadsQuery, MessagePreview},
@@ -31,7 +32,7 @@ const UID: i32 = 4305;
 type ListMap = BTreeMap<(String, String), Value>;
 
 struct Dependencies {
-    inbox: Inbox,
+    inbox: InboxApi,
     metrics: Metrics,
 }
 
@@ -39,7 +40,7 @@ impl Dependencies {
     fn new() -> Self {
         let metrics = Metrics::new();
         Self {
-            inbox: Inbox::for_tests(&metrics),
+            inbox: InboxApi::for_tests(&metrics),
             metrics,
         }
     }
@@ -166,7 +167,7 @@ fn assert_legacy_parity(
                 .inbox
                 .list(
                     conn,
-                    uid,
+                    &Actor::for_test(uid),
                     ListChatsQuery {
                         chat_id: Some(id),
                         limit: Some(10),
@@ -1026,7 +1027,7 @@ fn list_sync_entries_returns_only_requested_eligible_pairs_including_archived() 
         .inbox
         .entries(
             &mut conn,
-            UID,
+            &Actor::for_test(UID),
             UnreadStatesRequest {
                 conversations: vec![
                     scope(10, None),
@@ -1119,7 +1120,7 @@ fn mixed_full_entries_and_lightweight_patches_share_authorized_read_state() {
         .inbox
         .entries(
             &mut conn,
-            UID,
+            &Actor::for_test(UID),
             UnreadStatesRequest {
                 conversations: scopes.clone(),
             },
@@ -1179,8 +1180,11 @@ fn list_sync_entries_accepts_one_hundred_distinct_pairs_and_rejects_invalid_sele
     let mut conn = fixture.connect();
     let deps = Dependencies::new();
     let mut select = |conversations| {
-        deps.inbox
-            .entries(&mut conn, UID, UnreadStatesRequest { conversations })
+        deps.inbox.entries(
+            &mut conn,
+            &Actor::for_test(UID),
+            UnreadStatesRequest { conversations },
+        )
     };
     let response = select((1..=100).map(|id| scope(id, None)).collect()).unwrap();
     assert!(response.chats.is_empty() && response.threads.is_empty());

@@ -8,7 +8,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::errors::AppError;
 use crate::features::presence::dto::{OnlineClientConnectionResponse, TicketResponse};
-use crate::features::presence::Presence;
+use crate::features::presence::PresenceApi;
 use crate::transport::http::auth::BearerSession;
 use crate::AppState;
 
@@ -23,7 +23,7 @@ use crate::AppState;
 )]
 async fn get_ws_ticket(
     BearerSession(session): BearerSession,
-    State(presence): State<Arc<Presence>>,
+    State(presence): State<Arc<PresenceApi>>,
 ) -> Result<Json<TicketResponse>, AppError> {
     presence.get_ws_ticket(&session).map(Json)
 }
@@ -40,7 +40,7 @@ async fn get_ws_ticket(
 )]
 async fn get_online_clients(
     BearerSession(session): BearerSession,
-    State(presence): State<Arc<Presence>>,
+    State(presence): State<Arc<PresenceApi>>,
 ) -> Result<Json<Vec<OnlineClientConnectionResponse>>, AppError> {
     // Tracking checks out a connection only if the registry has live clients.
     tokio::task::spawn_blocking(move || presence.get_online_clients(&session))

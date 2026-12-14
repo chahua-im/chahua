@@ -58,7 +58,7 @@ async fn sync_connections_wake_without_legacy_message_frames_and_close_on_remova
         assert!(entry.states_changed.notified().now_or_never().is_none());
     }
 
-    crate::features::chats::chat::publish_membership_changed(&registry, 7, 43);
+    crate::features::chats::publish_membership_changed_for_test(&registry, 7, 43);
     assert!(matches!(
         &*legacy_rx.try_recv().unwrap(),
         ServerWsMessage::ChatMembershipChanged(_)
@@ -177,7 +177,11 @@ async fn chat_membership_event_reaches_only_the_members_devices_without_a_messag
         while rx.try_recv().is_ok() {}
     }
 
-    crate::features::chats::chat::publish_membership_changed(&registry, 7, 9_007_199_254_740_993);
+    crate::features::chats::publish_membership_changed_for_test(
+        &registry,
+        7,
+        9_007_199_254_740_993,
+    );
 
     for rx in [&mut first_rx, &mut second_rx] {
         let event = rx.try_recv().unwrap();
@@ -223,7 +227,7 @@ async fn notification_preferences_reach_only_the_owners_devices_and_refresh_unre
             },
         )),
     );
-    crate::features::notifications::preferences::publish_chat_notification_setting(
+    crate::features::notifications::publish_chat_notification_setting(
         &registry,
         7,
         ChatNotificationSettingResponse {

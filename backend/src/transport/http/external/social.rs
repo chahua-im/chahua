@@ -10,7 +10,7 @@ use super::dto::social::{
 };
 use crate::errors::AppError;
 use crate::features::identity::authentication::Principal;
-use crate::features::social::Social;
+use crate::features::social::SocialApi;
 use crate::transport::http::extractors::DbConn;
 
 /// Report stored relationship facts for arbitrary UID pairs.
@@ -28,7 +28,7 @@ use crate::transport::http::extractors::DbConn;
 )]
 async fn post_relationships(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Json(body): Json<RelationshipQueryRequest>,
 ) -> Result<Json<RelationshipQueryResponse>, AppError> {

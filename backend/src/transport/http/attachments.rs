@@ -9,11 +9,12 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::media::attachments::{
     dto::{AttachmentConfigResponse, UploadUrlRequest, UploadUrlResponse},
-    Attachments,
+    AttachmentsApi,
 };
-use crate::transport::http::{auth::CurrentUid, extractors::DbConn};
+use crate::transport::http::extractors::DbConn;
 
 #[utoipa::path(
     post,
@@ -28,14 +29,14 @@ use crate::transport::http::{auth::CurrentUid, extractors::DbConn};
     security(("bearer_jwt" = []))
 )]
 async fn post_upload_url(
-    CurrentUid(uid): CurrentUid,
-    State(attachments): State<Arc<Attachments>>,
+    actor: Actor,
+    State(attachments): State<Arc<AttachmentsApi>>,
     conn: DbConn,
     Json(payload): Json<UploadUrlRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     conn.run(move |mut conn| async move {
         let response = attachments
-            .create_upload_url(&mut conn, uid, payload)
+            .create_upload_url(&mut conn, &actor, payload)
             .await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
@@ -50,10 +51,10 @@ async fn post_upload_url(
     security(("bearer_jwt" = []))
 )]
 async fn get_config(
-    _: CurrentUid,
-    State(attachments): State<Arc<Attachments>>,
+    actor: Actor,
+    State(attachments): State<Arc<AttachmentsApi>>,
 ) -> Json<AttachmentConfigResponse> {
-    Json(attachments.config())
+    Json(attachments.config(&actor))
 }
 
 pub fn router() -> OpenApiRouter<crate::AppState> {

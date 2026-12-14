@@ -10,11 +10,11 @@ pub async fn list_for_chat(
     services: &RpcServices,
     params: AttachmentsListForChatParams,
 ) -> Result<ListChatAttachmentsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .attachments
-        .list_for_chat(&mut conn, uid, params.chat_id, params.query)
+        .list_for_chat(&mut conn, &actor, params.chat_id, params.query)
 }
 
 pub async fn create_upload_url(
@@ -22,11 +22,11 @@ pub async fn create_upload_url(
     services: &RpcServices,
     params: AttachmentsCreateUploadUrlParams,
 ) -> Result<UploadUrlResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .attachments
-        .create_upload_url(&mut conn, uid, params.body)
+        .create_upload_url(&mut conn, &actor, params.body)
         .await
 }
 
@@ -35,6 +35,6 @@ pub async fn get_config(
     services: &RpcServices,
     _params: AttachmentsGetConfigParams,
 ) -> Result<AttachmentConfigResponse, AppError> {
-    context.uid()?;
-    Ok(services.attachments.config())
+    let actor = context.actor()?;
+    Ok(services.attachments.config(&actor))
 }

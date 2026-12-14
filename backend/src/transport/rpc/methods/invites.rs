@@ -8,9 +8,9 @@ pub async fn list(
     services: &RpcServices,
     params: InvitesListParams,
 ) -> Result<ListInvitesResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.chats.list_invites(&mut conn, uid, params.query)
+    services.chats.list_invites(&mut conn, &actor, params.query)
 }
 
 pub async fn create(
@@ -18,11 +18,11 @@ pub async fn create(
     services: &RpcServices,
     params: InvitesCreateParams,
 ) -> Result<InviteResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .create_invite(&mut conn, uid, params.body)
+        .create_invite(&mut conn, &actor, params.body)
         .await
 }
 
@@ -31,11 +31,11 @@ pub async fn send(
     services: &RpcServices,
     params: InvitesSendParams,
 ) -> Result<SendInviteMessageResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .send_invite_message(&mut conn, uid, params.body, &services.metrics)
+        .send_invite_message(&mut conn, &actor, params.body, &services.metrics)
         .await
 }
 
@@ -44,9 +44,11 @@ pub async fn get(
     services: &RpcServices,
     params: InvitesGetParams,
 ) -> Result<InviteResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.chats.get_invite(&mut conn, uid, params.invite_id)
+    services
+        .chats
+        .get_invite(&mut conn, &actor, params.invite_id)
 }
 
 pub async fn get_by_code(
@@ -54,9 +56,11 @@ pub async fn get_by_code(
     services: &RpcServices,
     params: InvitesGetByCodeParams,
 ) -> Result<InvitePreviewResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.chats.preview_invite(&mut conn, uid, params.query)
+    services
+        .chats
+        .preview_invite(&mut conn, &actor, params.query)
 }
 
 pub async fn update(
@@ -64,11 +68,11 @@ pub async fn update(
     services: &RpcServices,
     params: InvitesUpdateParams,
 ) -> Result<InviteResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .update_invite(&mut conn, uid, params.invite_id, params.body)
+        .update_invite(&mut conn, &actor, params.invite_id, params.body)
 }
 
 pub async fn delete(
@@ -76,11 +80,11 @@ pub async fn delete(
     services: &RpcServices,
     params: InvitesDeleteParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .revoke_invite(&mut conn, uid, params.invite_id)
+        .revoke_invite(&mut conn, &actor, params.invite_id)
 }
 
 pub async fn redeem(
@@ -88,10 +92,10 @@ pub async fn redeem(
     services: &RpcServices,
     params: InvitesRedeemParams,
 ) -> Result<RedeemInviteResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .redeem_invite(&mut conn, uid, params.body, &services.metrics)
+        .redeem_invite(&mut conn, &actor, params.body, &services.metrics)
         .await
 }

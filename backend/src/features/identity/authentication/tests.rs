@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn user_action_mode_requires_delegation_for_service_identity() {
     let principal = Principal::Service {
-        service_token: ServiceTokenPrincipal { id: 5 },
+        service_token: AuthenticatedServiceToken { id: 5 },
     };
 
     assert!(matches!(
@@ -14,7 +14,7 @@ fn user_action_mode_requires_delegation_for_service_identity() {
 
 #[test]
 fn service_action_mode_rejects_user_and_delegation() {
-    let user = Principal::User { uid: 7 };
+    let user = Principal::User(Actor::for_test(7));
     assert!(matches!(
         service_action_token(&user),
         Err(AppError::Forbidden("Service token required"))
@@ -22,7 +22,7 @@ fn service_action_mode_rejects_user_and_delegation() {
 
     let delegated = Principal::ServiceOnBehalfOf {
         uid: 7,
-        service_token: ServiceTokenPrincipal { id: 5 },
+        service_token: AuthenticatedServiceToken { id: 5 },
     };
     assert!(matches!(
         service_action_token(&delegated),

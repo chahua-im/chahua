@@ -405,6 +405,10 @@ async fn database_all_mention_keeps_one_recipient_snapshot_on_retry_and_edit() {
             .unwrap()
     };
     let edit = async |conn: &mut PgConnection, message: &Message, text: &str| {
+        let actor = crate::features::authorization::Actor::for_test(message.sender_uid);
+        let member =
+            crate::features::authorization::ChatMember::authorize(conn, &actor, message.chat_id)
+                .unwrap();
         MessageEditor {
             media: &media,
             avatars: &avatars,
@@ -414,8 +418,7 @@ async fn database_all_mention_keeps_one_recipient_snapshot_on_retry_and_edit() {
             restricted_user_group_ids: &[],
         }
         .edit(
-            message.sender_uid,
-            message.chat_id,
+            &member,
             message.id,
             UpdateMessageBody {
                 message: text.to_owned(),

@@ -5,29 +5,29 @@ use std::sync::Arc;
 use crate::config::{AppConfig, PushConfig};
 use crate::features::{
     authorization::AuthorizationService,
-    chats::Chats,
+    chats::ChatsApi,
     identity::{
         auth_token::AuthTokenService, avatars::AvatarService,
-        token_generation::TokenGenerationService, Identity,
+        token_generation::TokenGenerationService, IdentityApi,
     },
-    inbox::{unread::UnreadService, Inbox},
+    inbox::{unread::UnreadService, InboxApi},
     media::{
-        attachments::Attachments,
+        attachments::AttachmentsApi,
         audio_transcode::{AudioTranscodeService, AudioTranscodeWorker},
         link_previews::LinkPreviewService,
         storage::MediaStore,
     },
     messages::{
-        audio::AudioMessages, message_search::MessageSearchService, message_sync::ReplayService,
-        previews::PreviewPublisher, Messages,
+        message_search::MessageSearchService, message_sync::ReplayService, AudioMessages,
+        MessagesApi, PreviewPublisher,
     },
-    notifications::{push::PushService, Notifications},
+    notifications::{push::PushService, NotificationsApi},
     presence::{
-        client_tracking::ClientTrackingService, snapshot::PresenceSnapshotService, Presence,
+        client_tracking::ClientTrackingService, snapshot::PresenceSnapshotService, PresenceApi,
     },
-    saved_messages::SavedMessages,
-    social::Social,
-    stickers::Stickers,
+    saved_messages::SavedMessagesApi,
+    social::SocialApi,
+    stickers::StickersApi,
 };
 use crate::metrics::Metrics;
 use crate::services::{background::BackgroundService, ws_registry::ConnectionRegistry};
@@ -88,7 +88,7 @@ pub fn build_services(
         metrics.audio_transcode.clone(),
     );
     let services = Services {
-        identity: Arc::new(Identity::new(
+        identity: Arc::new(IdentityApi::new(
             db.clone(),
             auth_tokens.clone(),
             token_generation.clone(),
@@ -99,7 +99,7 @@ pub fn build_services(
             &config.auth,
             config.restricted_user_group_ids.clone(),
         )),
-        social: Arc::new(Social::new(
+        social: Arc::new(SocialApi::new(
             authz.clone(),
             avatars.clone(),
             id_gen.clone(),
@@ -108,7 +108,7 @@ pub fn build_services(
             snapshots.clone(),
             push.clone(),
         )),
-        chats: Arc::new(Chats::new(
+        chats: Arc::new(ChatsApi::new(
             config.restricted_user_group_ids.clone(),
             id_gen.clone(),
             media.clone(),
@@ -118,7 +118,7 @@ pub fn build_services(
             push.clone(),
             background,
         )),
-        messages: Arc::new(Messages::new(
+        messages: Arc::new(MessagesApi::new(
             config.restricted_user_group_ids.clone(),
             id_gen.clone(),
             media.clone(),
@@ -131,7 +131,7 @@ pub fn build_services(
             unread.clone(),
             message_search,
         )),
-        inbox: Arc::new(Inbox::new(
+        inbox: Arc::new(InboxApi::new(
             unread.clone(),
             media.clone(),
             avatars.clone(),
@@ -139,31 +139,31 @@ pub fn build_services(
             registry.clone(),
             &config.auth.jwt_signing_key,
         )),
-        attachments: Arc::new(Attachments::new(
+        attachments: Arc::new(AttachmentsApi::new(
             id_gen.clone(),
             media.clone(),
             avatars.clone(),
             config.media.max_attachment_file_size_bytes,
         )),
-        stickers: Arc::new(Stickers::new(
+        stickers: Arc::new(StickersApi::new(
             db.clone(),
             media.clone(),
             id_gen.clone(),
             registry.clone(),
         )),
-        saved_messages: Arc::new(SavedMessages::new(
+        saved_messages: Arc::new(SavedMessagesApi::new(
             media.clone(),
             avatars.clone(),
             id_gen.clone(),
         )),
-        notifications: Arc::new(Notifications::new(
+        notifications: Arc::new(NotificationsApi::new(
             id_gen,
             push,
             registry.clone(),
             avatars.clone(),
             media.clone(),
         )),
-        presence: Arc::new(Presence::new(
+        presence: Arc::new(PresenceApi::new(
             auth_tokens.clone(),
             registry.clone(),
             tracking.clone(),

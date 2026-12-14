@@ -1,15 +1,9 @@
 use super::*;
-use crate::features::identity::auth_token::TokenVersion;
 use serde_json::{json, Value};
 
 #[test]
 fn handshake_union_schema_matches_both_wire_shapes() {
-    let session = VerifiedSession {
-        uid: 7,
-        client_id: "client-7".into(),
-        generation: 0,
-        version: TokenVersion::V2,
-    };
+    let session = VerifiedSession::for_test(7, "client-7");
     let authenticated =
         serde_json::to_value(SessionOpenResult::authenticated(&session, None, None)).unwrap();
     let anonymous = serde_json::to_value(SessionOpenResult::anonymous()).unwrap();

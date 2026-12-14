@@ -516,7 +516,11 @@ async fn database_single_forward_reuses_flat_and_nested_bundles() {
             .set(messages::deleted_at.eq(Utc::now()))
             .execute(&mut conn)
             .unwrap();
-        let root = load_chat_forwarded_bundle_id(&mut conn, -76210, copy_id, 76200).unwrap();
+        let actor = crate::features::authorization::Actor::for_test(76200);
+        let member =
+            crate::features::authorization::ChatMember::authorize(&mut conn, &actor, -76210)
+                .unwrap();
+        let root = load_chat_forwarded_bundle_id(&mut conn, &member, copy_id).unwrap();
         assert_eq!(root, bundle_id);
         let bundle = load_target_forwarded_bundle_from_root(&mut conn, root, root).unwrap();
         assert_eq!(bundle.item_count, 2);
@@ -533,7 +537,12 @@ async fn database_single_forward_reuses_flat_and_nested_bundles() {
             assert!(bundle.child_bundle_ids.is_empty());
             flat_bundle_id = Some(root);
         }
-        assert!(load_chat_forwarded_bundle_id(&mut conn, -76210, copy_id, 76201).is_err());
+        assert!(crate::features::authorization::ChatMember::authorize(
+            &mut conn,
+            &crate::features::authorization::Actor::for_test(76201),
+            -76210,
+        )
+        .is_err());
         // Re-forwarding a copy retains the root origin even after deletion,
         // and must not add a bundle or increase the nesting depth.
         let PreparedSingleForward::New(repeated) = prepare_single_forward(

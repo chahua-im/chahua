@@ -5,17 +5,12 @@ use prometheus::{
     IntCounterVec, Registry,
 };
 
-use super::{
-    dto::chats::{ChatSearchItem, SearchChatsQuery, SearchChatsResponse},
-    Inbox,
-};
-use crate::errors::AppError;
+use super::dto::chats::ChatSearchItem;
 use crate::features::identity::user::quoted_discuz_schema;
-use crate::metrics::ApiStages;
 use crate::models::GroupKind;
 
-const RESULT_LIMIT: usize = 20;
-const MAX_KEYWORD_CHARS: usize = 100;
+pub(super) const RESULT_LIMIT: usize = 20;
+pub(super) const MAX_KEYWORD_CHARS: usize = 100;
 
 pub struct ChatSearchMetrics {
     outcomes: IntCounterVec,
@@ -53,7 +48,7 @@ impl ChatSearchMetrics {
         }
     }
 
-    fn record(&self, mode: &str, candidates: usize, matches: usize) {
+    pub(super) fn record(&self, mode: &str, candidates: usize, matches: usize) {
         let outcome = match matches {
             0 => "empty",
             1..=RESULT_LIMIT => "complete",
@@ -70,7 +65,7 @@ impl ChatSearchMetrics {
 }
 
 #[derive(QueryableByName)]
-struct SearchRow {
+pub(super) struct SearchRow {
     #[diesel(sql_type = BigInt)]
     chat_id: i64,
     #[diesel(sql_type = crate::schema::sql_types::GroupKind)]
@@ -92,52 +87,7 @@ impl From<SearchRow> for ChatSearchItem {
     }
 }
 
-impl Inbox {
-    /// Return the most recently joined chats or rank matching names across all
-    /// memberships, using the peer's display name instead of a DM placeholder.
-    pub fn search(
-        &self,
-        conn: &mut PgConnection,
-        uid: i32,
-        params: SearchChatsQuery,
-        metrics: &ChatSearchMetrics,
-        stages: ApiStages<'_>,
-    ) -> Result<SearchChatsResponse, AppError> {
-        let keyword = params.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
-        if keyword
-            .is_some_and(|q| q.chars().take(MAX_KEYWORD_CHARS + 1).count() > MAX_KEYWORD_CHARS)
-        {
-            return Err(AppError::BadRequest("Chat search keyword is too long"));
-        }
-        let rows = {
-            let _phase = stages.start("membership_lookup");
-            load_memberships(
-                conn,
-                uid,
-                keyword.is_none().then_some((RESULT_LIMIT + 1) as i64),
-            )?
-        };
-        let candidates = rows.len();
-        let (mode, matches, items) = if let Some(keyword) = keyword {
-            let _phase = stages.start("rank_matches");
-            let (matches, items) = rank_matches(rows, &keyword.to_lowercase());
-            ("search", matches, items)
-        } else {
-            (
-                "list",
-                candidates,
-                rows.into_iter()
-                    .take(RESULT_LIMIT)
-                    .map(Into::into)
-                    .collect(),
-            )
-        };
-        metrics.record(mode, candidates, matches);
-        Ok(SearchChatsResponse { items })
-    }
-}
-
-fn load_memberships(
+pub(super) fn load_memberships(
     conn: &mut PgConnection,
     uid: i32,
     limit: Option<i64>,
@@ -163,7 +113,7 @@ fn load_memberships(
     .load(conn)
 }
 
-fn rank_matches(rows: Vec<SearchRow>, keyword: &str) -> (usize, Vec<ChatSearchItem>) {
+pub(super) fn rank_matches(rows: Vec<SearchRow>, keyword: &str) -> (usize, Vec<ChatSearchItem>) {
     // Keep SQL's newest-joined order within each rank, and retain only possible results.
     let mut ranks: [Vec<_>; 3] = Default::default();
     let mut matches = 0;

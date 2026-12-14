@@ -1,7 +1,14 @@
 use diesel::connection::SimpleConnection;
 
 use super::*;
-use crate::metrics::Metrics;
+use crate::{
+    errors::AppError,
+    features::{
+        authorization::Actor,
+        inbox::{dto::chats::SearchChatsQuery, InboxApi},
+    },
+    metrics::Metrics,
+};
 
 #[test]
 fn chat_search_matches_membership_names_but_never_dm_placeholders() {
@@ -30,10 +37,10 @@ fn chat_search_matches_membership_names_but_never_dm_placeholders() {
                  (49731, 9876762105, false, '2026-01-02Z');"
         )?;
         let metrics = Metrics::new();
-        let inbox = Inbox::for_tests(&metrics);
+        let inbox = InboxApi::for_tests(&metrics);
         let query = |conn: &mut PgConnection, uid, q: Option<&str>| {
             inbox.search(
-                conn, uid, SearchChatsQuery { q: q.map(str::to_owned) },
+                conn, &Actor::for_test(uid), SearchChatsQuery { q: q.map(str::to_owned) },
                 &metrics.chat_search, metrics.api.stages("http", "chats.search"),
             )
         };

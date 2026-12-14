@@ -451,7 +451,7 @@ impl MessageSearchService {
         Ok(())
     }
 
-    pub async fn search_candidates(
+    pub(in crate::features) async fn search_candidates(
         &self,
         query: Option<&str>,
         filter: &MessageSearchFilter,
@@ -503,7 +503,7 @@ impl MessageSearchService {
         })
     }
 
-    pub fn index_messages(&self, message_ids: Vec<i64>) {
+    pub(in crate::features) fn index_messages(&self, message_ids: Vec<i64>) {
         if message_ids.is_empty() {
             return;
         }

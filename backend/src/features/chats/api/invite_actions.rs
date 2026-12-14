@@ -5,13 +5,13 @@ use diesel::prelude::*;
 use diesel::PgConnection;
 use serde_json::json;
 
-use super::dto::invites::{
+use super::super::dto::invites::{
     CreateInviteBody, GetInviteByCodeQuery, InvitePreviewResponse, InviteResponse,
     ListInvitesQuery, ListInvitesResponse, PatchInviteBody, RedeemInviteBody, RedeemInviteResponse,
     SendInviteMessageBody, SendInviteMessageResponse,
 };
 use crate::errors::AppError;
-use crate::features::authorization::Action;
+use crate::features::authorization::{Action, Actor, ChatAdmin};
 use crate::features::identity::authentication::Principal;
 use crate::features::messages::core::{
     authorize_message_send, send_prepared_message, PreparedMessageSend, SendMessageOutcome,
@@ -24,31 +24,52 @@ use crate::models::{
 use crate::schema::{group_membership, invites};
 use crate::utils::transaction::AsyncTransaction;
 
-use super::members::{require_admin_role, MembershipAnnouncement};
-use super::policy::parse_invite_cursor;
-use super::{chat, db, invites as invite_service, policy, Chats, TargetedInviteOutcome};
+use super::super::invites::{load_preview_invite, PreviewEligibility, INVALID_INVITE_CODE_MESSAGE};
+#[cfg(test)]
+use super::super::policy::parse_invite_cursor;
+use super::super::{chat, db, groups, invites as invite_service, policy, TargetedInviteOutcome};
+use super::members::MembershipAnnouncement;
+use super::ChatsApi;
 
 #[cfg(test)]
 mod tests;
-
-const INVALID_INVITE_CODE_MESSAGE: &str = "Invalid invite code";
 
 enum RedeemInviteError {
     App(AppError),
     Db(diesel::result::Error),
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum PreviewEligibility {
-    Eligible,
-    AlreadyMember,
-    NotInvited,
-    Used,
-}
-
 enum RedeemInviteOutcome {
     Joined(i64, crate::models::GroupKind),
     AlreadyMember,
+}
+
+/// An invitation bound to an administrator of its source chat.
+struct AdminInvite<'a> {
+    invite: Invite,
+    admin: ChatAdmin<'a>,
+}
+
+impl<'a> AdminInvite<'a> {
+    fn load(conn: &mut PgConnection, actor: &'a Actor, invite_id: i64) -> Result<Self, AppError> {
+        let invite = db::load_invite_by_id(conn, invite_id)?;
+        let admin = ChatAdmin::authorize(conn, actor, invite.chat_id)?;
+        Ok(Self { invite, admin })
+    }
+
+    fn chat_id(&self) -> i64 {
+        self.admin.chat_id()
+    }
+
+    fn id(&self) -> i64 {
+        debug_assert_eq!(self.invite.chat_id, self.admin.chat_id());
+        self.invite.id
+    }
+
+    fn into_invite(self) -> Invite {
+        debug_assert_eq!(self.invite.chat_id, self.admin.chat_id());
+        self.invite
+    }
 }
 
 impl From<diesel::result::Error> for RedeemInviteError {
@@ -63,123 +84,21 @@ impl From<AppError> for RedeemInviteError {
     }
 }
 
-/// Computes redemption rights separately from visibility of an active invite.
-fn preview_eligibility(
-    conn: &mut PgConnection,
-    invite: &Invite,
-    uid: i32,
-) -> Result<PreviewEligibility, AppError> {
-    if db::is_member(conn, invite.chat_id, uid)? {
-        return Ok(PreviewEligibility::AlreadyMember);
-    }
-
-    match invite.invite_type {
-        InviteType::Generic => Ok(PreviewEligibility::Eligible),
-        InviteType::Targeted => {
-            if invite.target_uid != Some(uid) {
-                Ok(PreviewEligibility::NotInvited)
-            } else if invite.used_at.is_some() {
-                Ok(PreviewEligibility::Used)
-            } else {
-                Ok(PreviewEligibility::Eligible)
-            }
-        }
-        InviteType::Membership => {
-            let required_chat_id = invite
-                .required_chat_id
-                .ok_or(AppError::Internal("Invalid membership invite"))?;
-            if db::is_member(conn, required_chat_id, uid)? {
-                Ok(PreviewEligibility::Eligible)
-            } else {
-                Ok(PreviewEligibility::NotInvited)
-            }
-        }
-    }
-}
-
-fn load_preview_invite(
-    conn: &mut PgConnection,
-    uid: i32,
-    code: &str,
-) -> Result<(Invite, PreviewEligibility), AppError> {
-    let invite_code = code.trim();
-    if invite_code.is_empty() {
-        return Err(AppError::BadRequest(INVALID_INVITE_CODE_MESSAGE));
-    }
-
-    let invite = invites::table
-        .filter(invites::code.eq(invite_code))
-        .select(Invite::as_select())
-        .first::<Invite>(conn)
-        .optional()?
-        .ok_or(AppError::NotFound("Invite not found"))?;
-
-    if !invite_service::validate_invite_is_active(&invite, Utc::now()) {
-        return Err(AppError::Gone("Invite is no longer active"));
-    }
-
-    let eligibility = preview_eligibility(conn, &invite, uid)?;
-
-    Ok((invite, eligibility))
-}
-
-/// Resolves display names in batches for this page only, excluding the lookahead row.
 fn load_invite_page(
-    uid: i32,
+    actor: &Actor,
     query: ListInvitesQuery,
     conn: &mut PgConnection,
 ) -> Result<ListInvitesResponse, AppError> {
     let limit = policy::invite_limit(query.limit);
     let now = Utc::now();
-    if let Some(group_id) = query.group_id {
-        require_admin_role(conn, group_id, uid)?;
-    }
-    let after = query
-        .after
-        .as_deref()
-        .map(parse_invite_cursor)
-        .transpose()?;
-    let mut rows = db::load_invites(
-        conn,
-        uid,
-        query.group_id,
-        query.active_only.unwrap_or(false),
-        after,
-        limit,
-        now,
-    )?;
-    let has_more = rows.len() > limit as usize;
-    rows.truncate(limit as usize);
-    let next_cursor = if has_more {
-        rows.last()
-            .map(|row| format!("{}|{}", row.created_at.to_rfc3339(), row.id))
-    } else {
-        None
+    let admin = match query.group_id {
+        Some(group_id) => Some(ChatAdmin::authorize(conn, actor, group_id)?),
+        None => None,
     };
-    let target_uids: Vec<_> = rows.iter().filter_map(|row| row.target_uid).collect();
-    let profiles = crate::features::identity::user::lookup_user_profiles(conn, &target_uids)?;
-    let required_ids: Vec<_> = rows.iter().filter_map(|row| row.required_chat_id).collect();
-    let names = db::required_chat_names(conn, required_ids)?;
-    Ok(ListInvitesResponse {
-        invites: rows
-            .into_iter()
-            .map(|row| {
-                let mut response = invite_service::invite_to_response(row);
-                response.target_name = response
-                    .target_uid
-                    .and_then(|uid| profiles.get(&uid))
-                    .and_then(|profile| profile.username.clone());
-                response.required_chat_name = response
-                    .required_chat_id
-                    .and_then(|id| names.get(&id).cloned());
-                response
-            })
-            .collect(),
-        next_cursor,
-    })
+    invite_service::load_invite_page(conn, actor, admin.as_ref(), query, limit, now)
 }
 
-impl Chats {
+impl ChatsApi {
     /// A service token may reuse an active targeted invite. Existing members need no invite.
     pub async fn ensure_targeted_invite(
         &self,
@@ -222,19 +141,19 @@ impl Chats {
     pub async fn create_invite(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         body: CreateInviteBody,
     ) -> Result<InviteResponse, AppError> {
         policy::validate_create_body(&body)?;
 
-        require_admin_role(conn, body.chat_id, uid)?;
+        let admin = ChatAdmin::authorize(conn, actor, body.chat_id)?;
         let invite = invite_service::create_invite(
             conn,
             &self.id_gen,
             invite_service::NewInviteInput {
-                chat_id: body.chat_id,
+                chat_id: admin.chat_id(),
                 invite_type: body.invite_type,
-                creator_uid: Some(uid),
+                creator_uid: Some(admin.uid()),
                 target_uid: body.target_uid,
                 required_chat_id: body.required_chat_id,
                 expires_at: body.expires_at,
@@ -250,11 +169,13 @@ impl Chats {
     pub async fn send_invite_message(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         body: SendInviteMessageBody,
         metrics: &Arc<Metrics>,
     ) -> Result<SendInviteMessageResponse, AppError> {
-        require_admin_role(conn, body.source_chat_id, uid)?;
+        let source_admin = ChatAdmin::authorize(conn, actor, body.source_chat_id)?;
+        let uid = source_admin.uid();
+        let source_chat_id = source_admin.chat_id();
         let (invite, send_result) = {
             let mut transaction = AsyncTransaction::begin(conn)?;
             let conn = transaction.connection();
@@ -269,13 +190,13 @@ impl Chats {
 
                 let now = Utc::now();
                 let invite = if let Some(invite_id) = body.invite_id {
-                    let invite = db::load_invite_by_id(conn, invite_id)?;
-                    require_admin_role(conn, invite.chat_id, uid)?;
-                    if invite.chat_id != body.source_chat_id {
+                    let invite = AdminInvite::load(conn, actor, invite_id)?;
+                    if invite.chat_id() != source_chat_id {
                         return Err(AppError::BadRequest(
                             "Invite does not belong to source chat",
                         ));
                     }
+                    let invite = invite.into_invite();
                     if !invite_service::validate_invite_is_active(&invite, now) {
                         return Err(AppError::BadRequest("Invite is no longer active"));
                     }
@@ -284,7 +205,7 @@ impl Chats {
                     invite_service::create_generic_invite(
                         conn,
                         &self.id_gen,
-                        body.source_chat_id,
+                        source_chat_id,
                         uid,
                         body.expires_at,
                     )
@@ -340,32 +261,31 @@ impl Chats {
     pub fn list_invites(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         query: ListInvitesQuery,
     ) -> Result<ListInvitesResponse, AppError> {
-        load_invite_page(uid, query, conn)
+        load_invite_page(actor, query, conn)
     }
 
     pub fn get_invite(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         invite_id: i64,
     ) -> Result<InviteResponse, AppError> {
-        let invite = db::load_invite_by_id(conn, invite_id)?;
-        require_admin_role(conn, invite.chat_id, uid)?;
-
-        Ok(invite_service::invite_to_response(invite))
+        let invite = AdminInvite::load(conn, actor, invite_id)?;
+        Ok(invite_service::invite_to_response(invite.into_invite()))
     }
 
     pub fn preview_invite(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         query: GetInviteByCodeQuery,
     ) -> Result<InvitePreviewResponse, AppError> {
+        let uid = actor.uid();
         let (invite, eligibility) = load_preview_invite(conn, uid, &query.invite_code)?;
-        let chat = self.load_group_info(conn, invite.chat_id, uid)?;
+        let chat = groups::load_group_info(conn, &self.media, &self.avatars, invite.chat_id, uid)?;
 
         Ok(InvitePreviewResponse {
             invite: invite_service::invite_to_response(invite),
@@ -378,18 +298,17 @@ impl Chats {
     pub fn update_invite(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         invite_id: i64,
         body: PatchInviteBody,
     ) -> Result<InviteResponse, AppError> {
-        let invite = db::load_invite_by_id(conn, invite_id)?;
-        require_admin_role(conn, invite.chat_id, uid)?;
+        let invite = AdminInvite::load(conn, actor, invite_id)?;
 
         let next_expires_at = body
             .expires_at
             .ok_or(AppError::BadRequest("expires_at is required"))?;
 
-        let updated = diesel::update(invites::table.filter(invites::id.eq(invite_id)))
+        let updated = diesel::update(invites::table.filter(invites::id.eq(invite.id())))
             .set(invites::expires_at.eq(next_expires_at))
             .returning(Invite::as_returning())
             .get_result::<Invite>(conn)?;
@@ -400,13 +319,12 @@ impl Chats {
     pub fn revoke_invite(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         invite_id: i64,
     ) -> Result<(), AppError> {
-        let invite = db::load_invite_by_id(conn, invite_id)?;
-        require_admin_role(conn, invite.chat_id, uid)?;
+        let invite = AdminInvite::load(conn, actor, invite_id)?;
 
-        diesel::update(invites::table.filter(invites::id.eq(invite_id)))
+        diesel::update(invites::table.filter(invites::id.eq(invite.id())))
             .set(invites::revoked_at.eq(Utc::now()))
             .execute(conn)?;
 
@@ -418,10 +336,11 @@ impl Chats {
     pub async fn redeem_invite(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         body: RedeemInviteBody,
         metrics: &Arc<Metrics>,
     ) -> Result<RedeemInviteResponse, AppError> {
+        let uid = actor.uid();
         let code = body.code.trim();
         if code.is_empty() {
             return Err(AppError::BadRequest(INVALID_INVITE_CODE_MESSAGE));
@@ -521,7 +440,7 @@ impl Chats {
         )
         .await;
         chat::publish_membership_changed(&self.ws_registry, uid, chat_id);
-        let chat = self.load_group_info(conn, chat_id, uid)?;
+        let chat = groups::load_group_info(conn, &self.media, &self.avatars, chat_id, uid)?;
         Ok(RedeemInviteResponse { chat })
     }
 }

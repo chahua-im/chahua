@@ -59,7 +59,10 @@ impl AudioMessages {
     /// Processes one pending audio row on the worker's blocking thread. No DB
     /// connection is held while transcoding. A failed conversion still publishes
     /// the original; a successful swap deletes the source only after commit.
-    pub async fn process_message(&self, message_id: i64) -> Result<(), AppError> {
+    pub(in crate::features) async fn process_message(
+        &self,
+        message_id: i64,
+    ) -> Result<(), AppError> {
         let started_at = Instant::now();
         let (message, current_attachment) = {
             let conn = &mut self.db.get()?;

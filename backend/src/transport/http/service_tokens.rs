@@ -10,12 +10,13 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::identity::dto::service_tokens::{
     CreateServiceTokenRequest, CreateServiceTokenResponse, ListServiceTokensResponse,
     RotateServiceTokenResponse,
 };
-use crate::features::identity::Identity;
-use crate::transport::http::{auth::CurrentUid, extractors::DbConn};
+use crate::features::identity::IdentityApi;
+use crate::transport::http::extractors::DbConn;
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 struct ServiceTokenPath {
@@ -35,13 +36,15 @@ struct ServiceTokenPath {
     security(("bearer_jwt" = []))
 )]
 async fn post_service_token(
-    CurrentUid(uid): CurrentUid,
-    State(identity): State<Arc<Identity>>,
+    actor: Actor,
+    State(identity): State<Arc<IdentityApi>>,
     conn: DbConn,
     Json(body): Json<CreateServiceTokenRequest>,
 ) -> Result<(StatusCode, Json<CreateServiceTokenResponse>), AppError> {
     conn.run(move |mut conn| async move {
-        let response = identity.create_service_token(&mut conn, uid, body).await?;
+        let response = identity
+            .create_service_token(&mut conn, &actor, body)
+            .await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
     .await
@@ -57,12 +60,14 @@ async fn post_service_token(
     security(("bearer_jwt" = []))
 )]
 async fn get_service_tokens(
-    CurrentUid(uid): CurrentUid,
-    State(identity): State<Arc<Identity>>,
+    actor: Actor,
+    State(identity): State<Arc<IdentityApi>>,
     conn: DbConn,
 ) -> Result<Json<ListServiceTokensResponse>, AppError> {
-    conn.run(move |mut conn| async move { identity.list_service_tokens(&mut conn, uid).map(Json) })
-        .await
+    conn.run(
+        move |mut conn| async move { identity.list_service_tokens(&mut conn, &actor).map(Json) },
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -76,13 +81,13 @@ async fn get_service_tokens(
     security(("bearer_jwt" = []))
 )]
 async fn delete_service_token(
-    CurrentUid(uid): CurrentUid,
-    State(identity): State<Arc<Identity>>,
+    actor: Actor,
+    State(identity): State<Arc<IdentityApi>>,
     Path(ServiceTokenPath { id }): Path<ServiceTokenPath>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        identity.revoke_service_token(&mut conn, uid, id)?;
+        identity.revoke_service_token(&mut conn, &actor, id)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -99,14 +104,16 @@ async fn delete_service_token(
     security(("bearer_jwt" = []))
 )]
 async fn post_rotate_service_token(
-    CurrentUid(uid): CurrentUid,
-    State(identity): State<Arc<Identity>>,
+    actor: Actor,
+    State(identity): State<Arc<IdentityApi>>,
     Path(ServiceTokenPath { id }): Path<ServiceTokenPath>,
     conn: DbConn,
 ) -> Result<Json<RotateServiceTokenResponse>, AppError> {
-    conn.run(
-        move |mut conn| async move { identity.rotate_service_token(&mut conn, uid, id).map(Json) },
-    )
+    conn.run(move |mut conn| async move {
+        identity
+            .rotate_service_token(&mut conn, &actor, id)
+            .map(Json)
+    })
     .await
 }
 

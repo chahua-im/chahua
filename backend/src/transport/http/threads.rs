@@ -1,4 +1,5 @@
-use crate::features::messages::Messages;
+use crate::features::authorization::Actor;
+use crate::features::messages::MessagesApi;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -18,7 +19,7 @@ use crate::{
             UnreadThreadCountResponse,
         },
     },
-    transport::http::{auth::CurrentUid, extractors::DbConn},
+    transport::http::extractors::DbConn,
 };
 
 /// GET /threads — List threads the user is subscribed to.
@@ -38,13 +39,15 @@ use crate::{
     security(("bearer_jwt" = [])),
 )]
 async fn get_threads(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     conn: DbConn,
     Query(query): Query<ListThreadsQuery>,
 ) -> Result<Json<ListThreadsResponse>, AppError> {
-    conn.run(move |mut conn| async move { Ok(Json(messages.get_threads(uid, query, &mut conn)?)) })
-        .await
+    conn.run(
+        move |mut conn| async move { Ok(Json(messages.get_threads(&actor, query, &mut conn)?)) },
+    )
+    .await
 }
 
 #[derive(serde::Deserialize)]
@@ -70,8 +73,8 @@ pub(super) struct ChatThreadsPath {
     security(("bearer_jwt" = [])),
 )]
 pub(super) async fn get_chat_threads(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ChatThreadsPath { chat_id }): Path<ChatThreadsPath>,
     conn: DbConn,
     Query(query): Query<ListChatThreadsQuery>,
@@ -79,7 +82,7 @@ pub(super) async fn get_chat_threads(
     conn.run(move |mut conn| async move {
         Ok(Json(
             messages
-                .get_chat_threads(uid, chat_id, query, &mut conn)
+                .get_chat_threads(&actor, chat_id, query, &mut conn)
                 .await?,
         ))
     })
@@ -105,8 +108,8 @@ pub(super) async fn get_chat_threads(
     security(("bearer_jwt" = [])),
 )]
 async fn get_thread_participants(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ThreadSubscribePath {
         chat_id,
         thread_root_id,
@@ -116,7 +119,7 @@ async fn get_thread_participants(
 ) -> Result<Json<ListThreadParticipantsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(messages.get_thread_participants(
-            uid,
+            &actor,
             chat_id,
             thread_root_id,
             query,
@@ -151,15 +154,15 @@ pub struct ThreadRootIdPath {
     security(("bearer_jwt" = [])),
 )]
 async fn mark_thread_read(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ThreadRootIdPath { thread_root_id }): Path<ThreadRootIdPath>,
     conn: DbConn,
     Json(body): Json<MarkThreadReadBody>,
 ) -> Result<Json<ReadStateResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(messages.mark_thread_read(
-            uid,
+            &actor,
             thread_root_id,
             body,
             &mut conn,
@@ -186,14 +189,14 @@ async fn mark_thread_read(
     security(("bearer_jwt" = [])),
 )]
 async fn get_thread_read_state(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ThreadRootIdPath { thread_root_id }): Path<ThreadRootIdPath>,
     conn: DbConn,
 ) -> Result<Json<ReadStateResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(messages.get_thread_read_state(
-            uid,
+            &actor,
             thread_root_id,
             &mut conn,
         )?))
@@ -216,13 +219,13 @@ async fn get_thread_read_state(
     security(("bearer_jwt" = [])),
 )]
 async fn get_unread_thread_count(
-    State(messages): State<Arc<Messages>>,
-    CurrentUid(uid): CurrentUid,
+    State(messages): State<Arc<MessagesApi>>,
+    actor: Actor,
     conn: DbConn,
 ) -> Result<Json<UnreadThreadCountResponse>, AppError> {
-    conn.run(
-        move |mut conn| async move { Ok(Json(messages.get_unread_thread_count(uid, &mut conn)?)) },
-    )
+    conn.run(move |mut conn| async move {
+        Ok(Json(messages.get_unread_thread_count(&actor, &mut conn)?))
+    })
     .await
 }
 
@@ -253,8 +256,8 @@ pub struct ThreadSubscribePath {
     security(("bearer_jwt" = [])),
 )]
 async fn mark_thread_read_in_chat(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ThreadSubscribePath {
         chat_id,
         thread_root_id,
@@ -264,7 +267,7 @@ async fn mark_thread_read_in_chat(
 ) -> Result<Json<ReadStateResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(messages.mark_thread_read_in_chat(
-            uid,
+            &actor,
             chat_id,
             thread_root_id,
             body,
@@ -293,8 +296,8 @@ async fn mark_thread_read_in_chat(
     security(("bearer_jwt" = [])),
 )]
 async fn get_thread_read_state_in_chat(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ThreadSubscribePath {
         chat_id,
         thread_root_id,
@@ -303,7 +306,7 @@ async fn get_thread_read_state_in_chat(
 ) -> Result<Json<ReadStateResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(messages.get_thread_read_state_in_chat(
-            uid,
+            &actor,
             chat_id,
             thread_root_id,
             &mut conn,
@@ -327,8 +330,8 @@ async fn get_thread_read_state_in_chat(
     security(("bearer_jwt" = [])),
 )]
 async fn subscribe_thread(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ThreadSubscribePath {
         chat_id,
         thread_root_id,
@@ -336,7 +339,7 @@ async fn subscribe_thread(
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        messages.subscribe_thread(uid, chat_id, thread_root_id, &mut conn)?;
+        messages.subscribe_thread(&actor, chat_id, thread_root_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -357,8 +360,8 @@ async fn subscribe_thread(
     security(("bearer_jwt" = [])),
 )]
 async fn unsubscribe_thread(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ThreadSubscribePath {
         chat_id,
         thread_root_id,
@@ -366,7 +369,7 @@ async fn unsubscribe_thread(
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        messages.unsubscribe_thread(uid, chat_id, thread_root_id, &mut conn)?;
+        messages.unsubscribe_thread(&actor, chat_id, thread_root_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -394,8 +397,8 @@ pub struct ThreadSubscriptionStatusPath {
     security(("bearer_jwt" = [])),
 )]
 async fn get_subscription_status(
-    State(messages): State<Arc<Messages>>,
-    CurrentUid(uid): CurrentUid,
+    State(messages): State<Arc<MessagesApi>>,
+    actor: Actor,
     Path(ThreadSubscriptionStatusPath {
         chat_id,
         thread_root_id,
@@ -404,7 +407,7 @@ async fn get_subscription_status(
 ) -> Result<Json<ThreadSubscriptionStatusResponse>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(Json(messages.get_subscription_status(
-            uid,
+            &actor,
             chat_id,
             thread_root_id,
             &mut conn,
@@ -428,8 +431,8 @@ async fn get_subscription_status(
     security(("bearer_jwt" = [])),
 )]
 async fn archive_thread(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ThreadSubscribePath {
         chat_id,
         thread_root_id,
@@ -437,7 +440,7 @@ async fn archive_thread(
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        messages.archive_thread(uid, chat_id, thread_root_id, &mut conn)?;
+        messages.archive_thread(&actor, chat_id, thread_root_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -458,8 +461,8 @@ async fn archive_thread(
     security(("bearer_jwt" = [])),
 )]
 async fn unarchive_thread(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ThreadSubscribePath {
         chat_id,
         thread_root_id,
@@ -467,7 +470,7 @@ async fn unarchive_thread(
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        messages.unarchive_thread(uid, chat_id, thread_root_id, &mut conn)?;
+        messages.unarchive_thread(&actor, chat_id, thread_root_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

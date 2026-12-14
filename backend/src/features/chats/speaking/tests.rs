@@ -162,9 +162,9 @@ fn database_send_authorization_covers_every_group_and_personal_mode() {
         [false, false, false],
     ];
     for (group_index, group_mode) in MODES.into_iter().enumerate() {
-        update_group_mode(&mut conn, 1, 1, group_mode).unwrap();
+        update_group_mode(&mut conn, 1, &Actor::for_test(1), group_mode).unwrap();
         for (member_index, member_mode) in MODES.into_iter().enumerate() {
-            update_member_mode(&mut conn, 1, 1, 2, member_mode).unwrap();
+            update_member_mode(&mut conn, 1, &Actor::for_test(1), 2, member_mode).unwrap();
             for (action_index, root) in [None, Some(100), Some(101)].into_iter().enumerate() {
                 let result = send(&mut conn, root, 2);
                 if expected[group_index][action_index] && expected[member_index][action_index] {
@@ -185,7 +185,7 @@ fn database_existing_thread_checks_reject_invalid_roots() {
     let Some(mut conn) = fixture() else {
         return;
     };
-    update_group_mode(&mut conn, 1, 1, SpeakingMode::RepliesOnly).unwrap();
+    update_group_mode(&mut conn, 1, &Actor::for_test(1), SpeakingMode::RepliesOnly).unwrap();
     assert!(matches!(
         send(&mut conn, Some(100), 2),
         Err(AppError::SpeakingRestricted(_))
@@ -232,7 +232,7 @@ fn database_edit_permissions_follow_message_location() {
         [false, false, false],
     ];
     for (mode_index, mode) in MODES.into_iter().enumerate() {
-        update_member_mode(&mut conn, 1, 1, 2, mode).unwrap();
+        update_member_mode(&mut conn, 1, &Actor::for_test(1), 2, mode).unwrap();
         for (message_index, message) in messages.iter().enumerate() {
             let result = conn.transaction::<_, AppError, _>(|conn| {
                 lock_chat(conn, 1, false)?;
@@ -254,36 +254,43 @@ fn database_admin_controls_promotion_demotion_and_membership_reset() {
         return;
     };
     assert!(matches!(
-        update_group_mode(&mut conn, 1, 2, SpeakingMode::ReadOnly),
+        update_group_mode(&mut conn, 1, &Actor::for_test(2), SpeakingMode::ReadOnly),
         Err(AppError::Forbidden(_))
     ));
     assert!(matches!(
-        update_group_mode(&mut conn, 1, 999, SpeakingMode::ReadOnly),
+        update_group_mode(&mut conn, 1, &Actor::for_test(999), SpeakingMode::ReadOnly),
         Err(AppError::Forbidden(_))
     ));
     assert!(matches!(
-        update_member_mode(&mut conn, 1, 2, 3, SpeakingMode::ReadOnly),
+        update_member_mode(&mut conn, 1, &Actor::for_test(2), 3, SpeakingMode::ReadOnly),
         Err(AppError::Forbidden(_))
     ));
     assert!(matches!(
-        update_member_mode(&mut conn, 1, 1, 999, SpeakingMode::ReadOnly),
+        update_member_mode(
+            &mut conn,
+            1,
+            &Actor::for_test(1),
+            999,
+            SpeakingMode::ReadOnly
+        ),
         Err(AppError::NotFound(_))
     ));
     for admin in [1, 4] {
         for mode in MODES {
             assert!(matches!(
-                update_member_mode(&mut conn, 1, 1, admin, mode),
+                update_member_mode(&mut conn, 1, &Actor::for_test(1), admin, mode),
                 Err(AppError::BadRequest(_))
             ));
         }
     }
     assert!(matches!(
-        update_member_role(&mut conn, 1, 1, 1, GroupRole::Member),
+        update_member_role(&mut conn, 1, &Actor::for_test(1), 1, GroupRole::Member),
         Err(AppError::BadRequest(_))
     ));
-    update_group_mode(&mut conn, 1, 1, SpeakingMode::ThreadsOnly).unwrap();
-    update_member_mode(&mut conn, 1, 1, 2, SpeakingMode::ReadOnly).unwrap();
-    let promoted = update_member_role(&mut conn, 1, 1, 2, GroupRole::Admin).unwrap();
+    update_group_mode(&mut conn, 1, &Actor::for_test(1), SpeakingMode::ThreadsOnly).unwrap();
+    update_member_mode(&mut conn, 1, &Actor::for_test(1), 2, SpeakingMode::ReadOnly).unwrap();
+    let promoted =
+        update_member_role(&mut conn, 1, &Actor::for_test(1), 2, GroupRole::Admin).unwrap();
     assert_eq!(promoted.speaking_mode, SpeakingMode::Unrestricted);
     assert_eq!(
         effective_mode(
@@ -294,7 +301,8 @@ fn database_admin_controls_promotion_demotion_and_membership_reset() {
         SpeakingMode::Unrestricted
     );
     assert!(send(&mut conn, None, 2).is_ok());
-    let demoted = update_member_role(&mut conn, 1, 1, 2, GroupRole::Member).unwrap();
+    let demoted =
+        update_member_role(&mut conn, 1, &Actor::for_test(1), 2, GroupRole::Member).unwrap();
     assert_eq!(demoted.speaking_mode, SpeakingMode::Unrestricted);
     assert_eq!(
         effective_mode(
@@ -304,7 +312,7 @@ fn database_admin_controls_promotion_demotion_and_membership_reset() {
         ),
         SpeakingMode::ThreadsOnly
     );
-    update_member_mode(&mut conn, 1, 1, 2, SpeakingMode::ReadOnly).unwrap();
+    update_member_mode(&mut conn, 1, &Actor::for_test(1), 2, SpeakingMode::ReadOnly).unwrap();
     diesel::delete(gm::table.find((1_i64, 2_i32)))
         .execute(&mut conn)
         .unwrap();
@@ -317,7 +325,14 @@ fn database_admin_controls_promotion_demotion_and_membership_reset() {
     ));
     // Another member's state is unaffected, and the setters are idempotent.
     for _ in 0..2 {
-        let state = update_member_mode(&mut conn, 1, 1, 2, SpeakingMode::RepliesOnly).unwrap();
+        let state = update_member_mode(
+            &mut conn,
+            1,
+            &Actor::for_test(1),
+            2,
+            SpeakingMode::RepliesOnly,
+        )
+        .unwrap();
         assert_eq!(state.effective_speaking_mode, SpeakingMode::RepliesOnly);
         assert!(send(&mut conn, Some(100), 3).is_ok());
     }
@@ -329,11 +344,11 @@ fn database_constraints_and_dm_exclusion() {
         return;
     };
     assert!(matches!(
-        update_group_mode(&mut conn, 3, 1, SpeakingMode::ReadOnly),
+        update_group_mode(&mut conn, 3, &Actor::for_test(1), SpeakingMode::ReadOnly),
         Err(AppError::BadRequest(_))
     ));
     assert!(matches!(
-        update_member_mode(&mut conn, 3, 1, 2, SpeakingMode::ReadOnly),
+        update_member_mode(&mut conn, 3, &Actor::for_test(1), 2, SpeakingMode::ReadOnly),
         Err(AppError::BadRequest(_))
     ));
     let mut message = crate::schema::messages::table
@@ -426,7 +441,7 @@ async fn database_broadcasts_reach_members_or_only_the_target_and_admins() {
     for receiver in &mut receivers {
         while receiver.try_recv().is_ok() {}
     }
-    update_member_mode(&mut conn, 1, 1, 2, SpeakingMode::ReadOnly).unwrap();
+    update_member_mode(&mut conn, 1, &Actor::for_test(1), 2, SpeakingMode::ReadOnly).unwrap();
     broadcast_member_mode(&mut conn, &registry, 1, 2).unwrap();
     for (index, receiver) in receivers.iter_mut().enumerate() {
         if [0, 1, 2, 4].contains(&index) {
@@ -440,7 +455,7 @@ async fn database_broadcasts_reach_members_or_only_the_target_and_admins() {
             assert!(receiver.try_recv().is_err());
         }
     }
-    update_group_mode(&mut conn, 1, 1, SpeakingMode::ThreadsOnly).unwrap();
+    update_group_mode(&mut conn, 1, &Actor::for_test(1), SpeakingMode::ThreadsOnly).unwrap();
     broadcast_group_mode(&mut conn, &registry, 1).unwrap();
     for (index, receiver) in receivers.iter_mut().enumerate() {
         if index == 5 {
@@ -464,8 +479,14 @@ async fn database_delayed_broadcasts_reload_group_member_and_role_state() {
     while receiver.try_recv().is_ok() {}
 
     // A commits first, B commits and broadcasts, then A's delayed broadcast runs.
-    update_group_mode(&mut conn, 1, 1, SpeakingMode::ReadOnly).unwrap();
-    update_group_mode(&mut conn, 1, 4, SpeakingMode::Unrestricted).unwrap();
+    update_group_mode(&mut conn, 1, &Actor::for_test(1), SpeakingMode::ReadOnly).unwrap();
+    update_group_mode(
+        &mut conn,
+        1,
+        &Actor::for_test(4),
+        SpeakingMode::Unrestricted,
+    )
+    .unwrap();
     for _ in 0..2 {
         broadcast_group_mode(&mut conn, &registry, 1).unwrap();
         assert!(matches!(&*receiver.try_recv().unwrap(),
@@ -473,9 +494,16 @@ async fn database_delayed_broadcasts_reload_group_member_and_role_state() {
                 if state.speaking_mode == SpeakingMode::Unrestricted));
     }
 
-    update_member_mode(&mut conn, 1, 1, 2, SpeakingMode::ReadOnly).unwrap();
-    update_member_mode(&mut conn, 1, 4, 2, SpeakingMode::RepliesOnly).unwrap();
-    update_group_mode(&mut conn, 1, 4, SpeakingMode::ThreadsOnly).unwrap();
+    update_member_mode(&mut conn, 1, &Actor::for_test(1), 2, SpeakingMode::ReadOnly).unwrap();
+    update_member_mode(
+        &mut conn,
+        1,
+        &Actor::for_test(4),
+        2,
+        SpeakingMode::RepliesOnly,
+    )
+    .unwrap();
+    update_group_mode(&mut conn, 1, &Actor::for_test(4), SpeakingMode::ThreadsOnly).unwrap();
     for _ in 0..2 {
         broadcast_member_mode(&mut conn, &registry, 1, 2).unwrap();
         assert!(matches!(&*receiver.try_recv().unwrap(),
@@ -486,7 +514,7 @@ async fn database_delayed_broadcasts_reload_group_member_and_role_state() {
     }
 
     // Promotion overtakes an outstanding personal-restriction broadcast.
-    update_member_role(&mut conn, 1, 1, 2, GroupRole::Admin).unwrap();
+    update_member_role(&mut conn, 1, &Actor::for_test(1), 2, GroupRole::Admin).unwrap();
     broadcast_member_mode(&mut conn, &registry, 1, 2).unwrap();
     assert!(matches!(&*receiver.try_recv().unwrap(),
         ServerWsMessage::MemberSpeakingModeChanged(state)

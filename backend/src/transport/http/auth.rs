@@ -2,32 +2,19 @@ use axum::{
     extract::FromRequestParts,
     http::{header::AUTHORIZATION, request::Parts, HeaderMap, StatusCode},
 };
-use std::fmt;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::identity::auth_token::VerifiedSession;
-use crate::features::identity::authentication::{
-    verify_session, AuthContext, Principal, ServiceTokenPrincipal,
-};
-use crate::features::identity::service_tokens;
+use crate::features::identity::authentication::{verify_session, Principal};
+use crate::features::identity::service_tokens::{self, AuthenticatedServiceToken};
 
 pub const X_ON_BEHALF_OF: &str = "x-on-behalf-of";
 pub const X_CLIENT_ID: &str = "x-client-id";
 pub const X_APP_VERSION: &str = "x-app-version";
 
-#[derive(Clone, Copy, Debug)]
-pub struct CurrentUid(pub i32);
-#[derive(Clone, Debug)]
-pub struct ClientId(pub String);
-
 #[derive(Clone, Debug)]
 pub struct BearerSession(pub VerifiedSession);
-
-impl fmt::Display for CurrentUid {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
 
 fn auth_error_rejection(error: AppError) -> (StatusCode, &'static str) {
     match error {
@@ -69,22 +56,20 @@ fn verified_session(
     .map_err(auth_error_rejection)
 }
 
-pub fn extract_auth_context(
-    headers: &HeaderMap,
-    state: &crate::AppState,
-) -> Result<AuthContext, (StatusCode, &'static str)> {
-    let token = required_bearer_token(headers)?;
-    let session = verified_session(token, state)?;
-    Ok(AuthContext {
-        uid: session.uid,
-        client_id: session.client_id,
-    })
+/// Activity tracking and the handler share one verification, including rejection.
+#[derive(Clone)]
+pub(super) struct HeaderSession(pub Result<VerifiedSession, (StatusCode, &'static str)>);
+
+impl HeaderSession {
+    pub(super) fn verify(headers: &HeaderMap, state: &crate::AppState) -> Self {
+        Self(required_bearer_token(headers).and_then(|token| verified_session(token, state)))
+    }
 }
 
 /// What the `Authorization` header authenticated, before delegation is applied.
 enum Credential {
-    User(AuthContext),
-    ServiceToken(ServiceTokenPrincipal),
+    User(Actor),
+    ServiceToken(AuthenticatedServiceToken),
 }
 
 fn authenticate_credential(token: &str, state: &crate::AppState) -> Result<Credential, AppError> {
@@ -93,16 +78,11 @@ fn authenticate_credential(token: &str, state: &crate::AppState) -> Result<Crede
         let service_token = state
             .identity
             .authenticate_service_token(&mut conn, token)?;
-        return Ok(Credential::ServiceToken(ServiceTokenPrincipal::from(
-            service_token,
-        )));
+        return Ok(Credential::ServiceToken(service_token));
     }
 
     let session = verified_session(token, state).map_err(AppError::from)?;
-    Ok(Credential::User(AuthContext {
-        uid: session.uid,
-        client_id: session.client_id,
-    }))
+    Ok(Credential::User(Actor::from_session(&session)))
 }
 
 /// Apply the `X-On-Behalf-Of` header to an authenticated credential.
@@ -114,7 +94,7 @@ fn apply_delegation(
         (Credential::User(_), Some(_)) => {
             Err(AppError::Forbidden("On-behalf-of requires a service token"))
         }
-        (Credential::User(ctx), None) => Ok(Principal::User { uid: ctx.uid }),
+        (Credential::User(actor), None) => Ok(Principal::User(actor)),
         (Credential::ServiceToken(service_token), Some(uid)) => {
             Ok(Principal::ServiceOnBehalfOf { uid, service_token })
         }
@@ -170,6 +150,9 @@ impl FromRequestParts<crate::AppState> for BearerSession {
         parts: &mut Parts,
         state: &crate::AppState,
     ) -> Result<Self, Self::Rejection> {
+        if let Some(HeaderSession(session)) = parts.extensions.remove() {
+            return session.map(BearerSession);
+        }
         let token = required_bearer_token(&parts.headers)?.to_owned();
         let state = state.clone();
         tokio::task::spawn_blocking(move || verified_session(&token, &state).map(BearerSession))
@@ -181,7 +164,7 @@ impl FromRequestParts<crate::AppState> for BearerSession {
     }
 }
 
-impl FromRequestParts<crate::AppState> for CurrentUid {
+impl FromRequestParts<crate::AppState> for Actor {
     type Rejection = (StatusCode, &'static str);
 
     async fn from_request_parts(
@@ -190,7 +173,7 @@ impl FromRequestParts<crate::AppState> for CurrentUid {
     ) -> Result<Self, Self::Rejection> {
         BearerSession::from_request_parts(parts, state)
             .await
-            .map(|BearerSession(session)| CurrentUid(session.uid))
+            .map(|BearerSession(session)| Actor::from_session(&session))
     }
 }
 
@@ -201,6 +184,12 @@ impl FromRequestParts<crate::AppState> for Principal {
         parts: &mut Parts,
         state: &crate::AppState,
     ) -> Result<Self, Self::Rejection> {
+        if let Some(HeaderSession(session)) = parts.extensions.remove() {
+            return apply_delegation(
+                Credential::User(Actor::from_session(&session?)),
+                on_behalf_of_uid(&parts.headers)?,
+            );
+        }
         let token = required_bearer_token(&parts.headers)
             .map_err(AppError::from)?
             .to_owned();
@@ -214,19 +203,6 @@ impl FromRequestParts<crate::AppState> for Principal {
             tracing::error!(?error, "principal authentication worker failed");
             AppError::Internal("Authentication worker failed")
         })?
-    }
-}
-
-impl FromRequestParts<crate::AppState> for ClientId {
-    type Rejection = (StatusCode, &'static str);
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &crate::AppState,
-    ) -> Result<Self, Self::Rejection> {
-        BearerSession::from_request_parts(parts, state)
-            .await
-            .map(|BearerSession(session)| ClientId(session.client_id))
     }
 }
 

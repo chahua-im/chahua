@@ -4,17 +4,20 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
     errors::AppError,
-    features::inbox::{
-        dto::{
-            conversations::{
-                AdvanceReadRequest, AdvanceReadResponse, UnreadSnapshotRequest,
-                UnreadSnapshotResponse, UnreadStatesRequest, UnreadStatesResponse,
+    features::{
+        authorization::Actor,
+        inbox::{
+            dto::{
+                conversations::{
+                    AdvanceReadRequest, AdvanceReadResponse, UnreadSnapshotRequest,
+                    UnreadSnapshotResponse, UnreadStatesRequest, UnreadStatesResponse,
+                },
+                list_sync::EntriesResponse,
             },
-            list_sync::EntriesResponse,
+            InboxApi,
         },
-        Inbox,
     },
-    transport::http::{auth::CurrentUid, extractors::DbConn},
+    transport::http::extractors::DbConn,
     AppState,
 };
 
@@ -40,7 +43,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
     security(("bearer_jwt" = [])),
 )]
 async fn get_entries(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<UnreadStatesRequest>,
 ) -> Result<Json<EntriesResponse>, AppError> {
@@ -48,7 +51,7 @@ async fn get_entries(
     // itself; DbConn::run would nest two futures executors on this worker.
     tokio::task::spawn_blocking(move || {
         let mut conn = state.db.get()?;
-        state.inbox.entries(&mut conn, uid, request).map(Json)
+        state.inbox.entries(&mut conn, &actor, request).map(Json)
     })
     .await
     .map_err(|error| {
@@ -73,13 +76,15 @@ async fn get_entries(
     security(("bearer_jwt" = [])),
 )]
 async fn advance_read(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     conn: DbConn,
     Json(request): Json<AdvanceReadRequest>,
 ) -> Result<Json<AdvanceReadResponse>, AppError> {
-    conn.run(move |mut conn| async move { inbox.advance_read(&mut conn, uid, request).map(Json) })
-        .await
+    conn.run(
+        move |mut conn| async move { inbox.advance_read(&mut conn, &actor, request).map(Json) },
+    )
+    .await
 }
 
 /// Page through the current user's unread contributions at a consistent revision.
@@ -96,13 +101,13 @@ async fn advance_read(
     security(("bearer_jwt" = [])),
 )]
 async fn get_unread_snapshot(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     conn: DbConn,
     Json(request): Json<UnreadSnapshotRequest>,
 ) -> Result<Json<UnreadSnapshotResponse>, AppError> {
     conn.run(
-        move |mut conn| async move { inbox.unread_snapshot(&mut conn, uid, request).map(Json) },
+        move |mut conn| async move { inbox.unread_snapshot(&mut conn, &actor, request).map(Json) },
     )
     .await
 }
@@ -121,11 +126,13 @@ async fn get_unread_snapshot(
     security(("bearer_jwt" = [])),
 )]
 async fn get_unread_states(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     conn: DbConn,
     Json(request): Json<UnreadStatesRequest>,
 ) -> Result<Json<UnreadStatesResponse>, AppError> {
-    conn.run(move |mut conn| async move { inbox.unread_states(&mut conn, uid, request).map(Json) })
-        .await
+    conn.run(
+        move |mut conn| async move { inbox.unread_states(&mut conn, &actor, request).map(Json) },
+    )
+    .await
 }

@@ -12,9 +12,11 @@ pub async fn list(
     services: &RpcServices,
     params: ThreadsListParams,
 ) -> Result<ListThreadsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.messages.get_threads(uid, params.query, &mut conn)
+    services
+        .messages
+        .get_threads(&actor, params.query, &mut conn)
 }
 
 pub async fn get_unread_count(
@@ -22,9 +24,9 @@ pub async fn get_unread_count(
     services: &RpcServices,
     _params: ThreadsGetUnreadCountParams,
 ) -> Result<UnreadThreadCountResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.messages.get_unread_thread_count(uid, &mut conn)
+    services.messages.get_unread_thread_count(&actor, &mut conn)
 }
 
 pub async fn list_for_chat(
@@ -32,11 +34,11 @@ pub async fn list_for_chat(
     services: &RpcServices,
     params: ThreadsListForChatParams,
 ) -> Result<ListChatThreadsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .get_chat_threads(uid, params.chat_id, params.query, &mut conn)
+        .get_chat_threads(&actor, params.chat_id, params.query, &mut conn)
         .await
 }
 
@@ -45,10 +47,10 @@ pub async fn list_participants(
     services: &RpcServices,
     params: ThreadsListParticipantsParams,
 ) -> Result<ListThreadParticipantsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services.messages.get_thread_participants(
-        uid,
+        &actor,
         params.chat_id,
         params.thread_root_id,
         params.query,
@@ -61,10 +63,10 @@ pub async fn mark_as_read(
     services: &RpcServices,
     params: ThreadsMarkAsReadParams,
 ) -> Result<ReadStateResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services.messages.mark_thread_read_in_chat(
-        uid,
+        &actor,
         params.chat_id,
         params.thread_root_id,
         params.body,
@@ -77,10 +79,10 @@ pub async fn get_read_state(
     services: &RpcServices,
     params: ThreadsGetReadStateParams,
 ) -> Result<ReadStateResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services.messages.get_thread_read_state_in_chat(
-        uid,
+        &actor,
         params.chat_id,
         params.thread_root_id,
         &mut conn,
@@ -92,11 +94,14 @@ pub async fn get_subscription_status(
     services: &RpcServices,
     params: ThreadsGetSubscriptionStatusParams,
 ) -> Result<ThreadSubscriptionStatusResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services
-        .messages
-        .get_subscription_status(uid, params.chat_id, params.thread_root_id, &mut conn)
+    services.messages.get_subscription_status(
+        &actor,
+        params.chat_id,
+        params.thread_root_id,
+        &mut conn,
+    )
 }
 
 pub async fn subscribe(
@@ -104,11 +109,11 @@ pub async fn subscribe(
     services: &RpcServices,
     params: ThreadsSubscribeParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .subscribe_thread(uid, params.chat_id, params.thread_root_id, &mut conn)
+        .subscribe_thread(&actor, params.chat_id, params.thread_root_id, &mut conn)
 }
 
 pub async fn unsubscribe(
@@ -116,11 +121,11 @@ pub async fn unsubscribe(
     services: &RpcServices,
     params: ThreadsUnsubscribeParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .unsubscribe_thread(uid, params.chat_id, params.thread_root_id, &mut conn)
+        .unsubscribe_thread(&actor, params.chat_id, params.thread_root_id, &mut conn)
 }
 
 pub async fn archive(
@@ -128,11 +133,11 @@ pub async fn archive(
     services: &RpcServices,
     params: ThreadsArchiveParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .archive_thread(uid, params.chat_id, params.thread_root_id, &mut conn)
+        .archive_thread(&actor, params.chat_id, params.thread_root_id, &mut conn)
 }
 
 pub async fn unarchive(
@@ -140,11 +145,11 @@ pub async fn unarchive(
     services: &RpcServices,
     params: ThreadsUnarchiveParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .unarchive_thread(uid, params.chat_id, params.thread_root_id, &mut conn)
+        .unarchive_thread(&actor, params.chat_id, params.thread_root_id, &mut conn)
 }
 
 pub async fn list_topic_forward_sources(
@@ -152,11 +157,11 @@ pub async fn list_topic_forward_sources(
     services: &RpcServices,
     params: crate::transport::rpc::dto::threads::ThreadsListForwardSourcesParams,
 ) -> Result<crate::transport::rpc::dto::threads::ThreadsListForwardSourcesResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     let messages = services
         .messages
-        .list_topic_forward_sources(uid, params.chat_id, params.thread_root_id, &mut conn)
+        .list_topic_forward_sources(&actor, params.chat_id, params.thread_root_id, &mut conn)
         .await?;
     Ok(crate::transport::rpc::dto::threads::ThreadsListForwardSourcesResponse { messages })
 }

@@ -18,9 +18,11 @@ use super::{
         build_pack_summaries, build_pack_summaries_with_previews, build_sticker_summaries,
         created_sticker_summary, load_sticker_rows_for_pack,
     },
-    StickerUpload, Stickers,
+    StickerUpload,
 };
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
+use crate::features::media::storage::MediaStore;
 use crate::features::stickers::dto::{
     CreateStickerFromMessageBody, CreateStickerPackBody, FavoriteStickerListResponse,
     StickerDetailResponse, StickerPackDetailResponse, StickerPackDiscoveryItem,
@@ -35,19 +37,43 @@ use crate::schema::{
     media, sticker_pack_stickers, sticker_packs, stickers, user_favorite_stickers,
 };
 use crate::services::ws_registry::ConnectionRegistry;
+use crate::state::DbPool;
 use crate::utils::ids;
+use crate::utils::ids::IdGen;
 use crate::{
     features::stickers::dto::StickerPackOrderUpdatePayload, services::events::ServerWsMessage,
 };
 
-impl Stickers {
+pub struct StickersApi {
+    pool: DbPool,
+    media: MediaStore,
+    id_gen: Arc<IdGen>,
+    ws_registry: Arc<ConnectionRegistry>,
+}
+
+impl StickersApi {
+    pub fn new(
+        pool: DbPool,
+        media: MediaStore,
+        id_gen: Arc<IdGen>,
+        ws_registry: Arc<ConnectionRegistry>,
+    ) -> Self {
+        Self {
+            pool,
+            media,
+            id_gen,
+            ws_registry,
+        }
+    }
+
     /// Read rankings and previews from one snapshot so pagination and counts agree.
     pub fn get_packs(
         &self,
-        uid: i32,
+        actor: &Actor,
         query: StickerPackDiscoveryQuery,
         conn: &mut PgConnection,
     ) -> Result<StickerPackDiscoveryResponse, AppError> {
+        let uid = actor.uid();
         conn.build_transaction()
             .read_only()
             .repeatable_read()
@@ -96,10 +122,11 @@ impl Stickers {
 
     pub async fn post_pack(
         &self,
-        uid: i32,
+        actor: &Actor,
         body: CreateStickerPackBody,
         conn: &mut PgConnection,
     ) -> Result<StickerPackSummary, AppError> {
+        let uid = actor.uid();
         let name = normalize_required_name(&body.name)?;
         let now = Utc::now();
         let pack_id = ids::next_id(&self.id_gen).await.map_err(|e| {
@@ -129,11 +156,12 @@ impl Stickers {
 
     pub fn patch_pack(
         &self,
-        uid: i32,
+        actor: &Actor,
         pack_id: i64,
         body: UpdateStickerPackBody,
         conn: &mut PgConnection,
     ) -> Result<StickerPackSummary, AppError> {
+        let uid = actor.uid();
         let name = body
             .name
             .as_deref()
@@ -161,20 +189,22 @@ impl Stickers {
 
     pub fn delete_pack(
         &self,
-        uid: i32,
+        actor: &Actor,
         pack_id: i64,
         conn: &mut PgConnection,
     ) -> Result<(), AppError> {
+        let uid = actor.uid();
         broadcast_orders(&self.ws_registry, catalog::delete_pack(conn, uid, pack_id)?);
         Ok(())
     }
 
     pub fn get_pack(
         &self,
-        uid: i32,
+        actor: &Actor,
         pack_id: i64,
         conn: &mut PgConnection,
     ) -> Result<StickerPackDetailResponse, AppError> {
+        let uid = actor.uid();
         conn.build_transaction()
             .read_only()
             .repeatable_read()
@@ -192,9 +222,10 @@ impl Stickers {
 
     pub fn get_my_subscribed_packs(
         &self,
-        uid: i32,
+        actor: &Actor,
         conn: &mut PgConnection,
     ) -> Result<StickerPackListResponse, AppError> {
+        let uid = actor.uid();
         conn.build_transaction()
             .read_only()
             .repeatable_read()
@@ -208,9 +239,10 @@ impl Stickers {
 
     pub fn get_my_owned_packs(
         &self,
-        uid: i32,
+        actor: &Actor,
         conn: &mut PgConnection,
     ) -> Result<StickerPackListResponse, AppError> {
+        let uid = actor.uid();
         let packs = sticker_packs::table
             .filter(sticker_packs::owner_uid.eq(uid))
             .order(sticker_packs::created_at.desc())
@@ -223,10 +255,11 @@ impl Stickers {
 
     pub fn put_subscription(
         &self,
-        uid: i32,
+        actor: &Actor,
         pack_id: i64,
         conn: &mut PgConnection,
     ) -> Result<(), AppError> {
+        let uid = actor.uid();
         let order = catalog::subscribe(conn, uid, pack_id)?;
         broadcast_orders(&self.ws_registry, vec![catalog::OrderUpdate { uid, order }]);
         Ok(())
@@ -234,17 +267,23 @@ impl Stickers {
 
     pub fn delete_subscription(
         &self,
-        uid: i32,
+        actor: &Actor,
         pack_id: i64,
         conn: &mut PgConnection,
     ) -> Result<(), AppError> {
+        let uid = actor.uid();
         let order = catalog::unsubscribe(conn, uid, pack_id)?;
         broadcast_orders(&self.ws_registry, vec![catalog::OrderUpdate { uid, order }]);
         Ok(())
     }
 
     /// Release the preflight connection before the adapter reads the multipart body.
-    pub async fn check_upload_pack_owner(&self, uid: i32, pack_id: i64) -> Result<(), AppError> {
+    pub async fn check_upload_pack_owner(
+        &self,
+        actor: &Actor,
+        pack_id: i64,
+    ) -> Result<(), AppError> {
+        let uid = actor.uid();
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             let mut conn = pool.get()?;
@@ -259,10 +298,11 @@ impl Stickers {
 
     pub async fn post_pack_sticker(
         &self,
-        uid: i32,
+        actor: &Actor,
         pack_id: i64,
         upload: StickerUpload,
     ) -> Result<StickerSummary, AppError> {
+        let uid = actor.uid();
         let emoji = validate_sticker_emoji(
             upload
                 .emoji
@@ -299,10 +339,11 @@ impl Stickers {
 
     pub async fn post_pack_sticker_from_message(
         &self,
-        uid: i32,
+        actor: &Actor,
         pack_id: i64,
         body: CreateStickerFromMessageBody,
     ) -> Result<StickerSummary, AppError> {
+        let uid = actor.uid();
         let (sticker, media_row) =
             create_sticker_from_message(&self.pool, &self.media, &self.id_gen, uid, pack_id, body)
                 .await?;
@@ -311,11 +352,12 @@ impl Stickers {
 
     pub fn put_pack_sticker(
         &self,
-        uid: i32,
+        actor: &Actor,
         pack_id: i64,
         sticker_id: i64,
         conn: &mut PgConnection,
     ) -> Result<(), AppError> {
+        let uid = actor.uid();
         require_pack_owner(conn, pack_id, uid)?;
         stickers::table
             .filter(stickers::id.eq(sticker_id))
@@ -336,11 +378,12 @@ impl Stickers {
 
     pub fn delete_pack_sticker(
         &self,
-        uid: i32,
+        actor: &Actor,
         pack_id: i64,
         sticker_id: i64,
         conn: &mut PgConnection,
     ) -> Result<(), AppError> {
+        let uid = actor.uid();
         require_pack_owner(conn, pack_id, uid)?;
         diesel::delete(
             sticker_pack_stickers::table
@@ -353,10 +396,11 @@ impl Stickers {
 
     pub fn get_sticker(
         &self,
-        uid: i32,
+        actor: &Actor,
         sticker_id: i64,
         conn: &mut PgConnection,
     ) -> Result<StickerDetailResponse, AppError> {
+        let uid = actor.uid();
         conn.build_transaction()
             .read_only()
             .repeatable_read()
@@ -380,10 +424,11 @@ impl Stickers {
 
     pub fn put_favorite(
         &self,
-        uid: i32,
+        actor: &Actor,
         sticker_id: i64,
         conn: &mut PgConnection,
     ) -> Result<(), AppError> {
+        let uid = actor.uid();
         stickers::table
             .filter(stickers::id.eq(sticker_id))
             .select(Sticker::as_select())
@@ -403,10 +448,11 @@ impl Stickers {
 
     pub fn delete_favorite(
         &self,
-        uid: i32,
+        actor: &Actor,
         sticker_id: i64,
         conn: &mut PgConnection,
     ) -> Result<(), AppError> {
+        let uid = actor.uid();
         diesel::delete(
             user_favorite_stickers::table
                 .filter(user_favorite_stickers::uid.eq(uid))
@@ -418,9 +464,10 @@ impl Stickers {
 
     pub fn get_my_favorites(
         &self,
-        uid: i32,
+        actor: &Actor,
         conn: &mut PgConnection,
     ) -> Result<FavoriteStickerListResponse, AppError> {
+        let uid = actor.uid();
         let rows = user_favorite_stickers::table
             .inner_join(stickers::table.inner_join(media::table))
             .filter(user_favorite_stickers::uid.eq(uid))

@@ -14,14 +14,16 @@ use crate::models::{GroupKind, NewUserExtra};
 use crate::schema::{group_membership, groups, media, user_extra};
 use crate::services::ws_registry::ConnectionRegistry;
 
-pub const MAX_TEMPORARY_MUTE_SECONDS: i64 = 7 * 24 * 60 * 60;
+const MAX_TEMPORARY_MUTE_SECONDS: i64 = 7 * 24 * 60 * 60;
 
 // Keep an account's commit + snapshot broadcast in order within this server.
 // Otherwise a slower handler could broadcast an older absolute snapshot after
 // another device's successful write. Fixed stripes avoid retaining per-user locks.
 static UPDATE_LOCKS: [std::sync::Mutex<()>; 64] = [const { std::sync::Mutex::new(()) }; 64];
 
-pub fn lock_notification_update(uid: i32) -> std::sync::MutexGuard<'static, ()> {
+pub(in crate::features) fn lock_notification_update(
+    uid: i32,
+) -> std::sync::MutexGuard<'static, ()> {
     UPDATE_LOCKS[uid as usize % UPDATE_LOCKS.len()]
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -45,7 +47,7 @@ impl From<NotificationDefaults> for NotificationSettingsResponse {
     }
 }
 
-pub fn load_notification_defaults(
+pub(in crate::features) fn load_notification_defaults(
     conn: &mut PgConnection,
     uid: i32,
 ) -> QueryResult<NotificationDefaults> {
@@ -60,7 +62,7 @@ pub fn load_notification_defaults(
         .map(|value| value.unwrap_or_default())
 }
 
-pub fn load_notification_defaults_for_users(
+pub(in crate::features) fn load_notification_defaults_for_users(
     conn: &mut PgConnection,
     uids: &[i32],
 ) -> QueryResult<HashMap<i32, NotificationDefaults>> {
@@ -81,7 +83,7 @@ pub fn load_notification_defaults_for_users(
         .collect())
 }
 
-pub fn update_notification_defaults(
+pub(in crate::features) fn update_notification_defaults(
     conn: &mut PgConnection,
     uid: i32,
     patch: &UpdateNotificationSettingsRequest,
@@ -139,7 +141,7 @@ impl TryFrom<UpdateNotificationSettingRequest> for ChatNotificationCommand {
     }
 }
 
-pub fn load_chat_notification_setting(
+pub(in crate::features) fn load_chat_notification_setting(
     conn: &mut PgConnection,
     chat_id: i64,
     uid: i32,
@@ -172,7 +174,7 @@ pub fn load_chat_notification_setting(
 }
 
 /// Archiving changes list membership, never the user's notification preference.
-pub fn set_chat_archived(
+pub(in crate::features) fn set_chat_archived(
     conn: &mut PgConnection,
     chat_id: i64,
     uid: i32,
@@ -190,7 +192,7 @@ pub fn set_chat_archived(
     Ok(())
 }
 
-pub fn publish_chat_notification_setting(
+pub(crate) fn publish_chat_notification_setting(
     registry: &ConnectionRegistry,
     uid: i32,
     setting: ChatNotificationSettingResponse,
@@ -236,7 +238,7 @@ pub struct ExceptionPage {
 }
 
 /// Clear only explicit exceptions. Inherited temporary mutes and archive flags stay intact.
-pub fn clear_notification_exceptions(
+pub(in crate::features) fn clear_notification_exceptions(
     conn: &mut PgConnection,
     uid: i32,
     kind: GroupKind,
@@ -262,7 +264,7 @@ pub fn clear_notification_exceptions(
     .get_results(conn)
 }
 
-pub fn list_notification_exceptions(
+pub(in crate::features) fn list_notification_exceptions(
     conn: &mut PgConnection,
     uid: i32,
     kind: GroupKind,
@@ -415,7 +417,7 @@ impl ChatNotificationCommand {
 
 /// Apply a notification command to an authorized membership in one UPDATE.
 /// Temporary modern mutes preserve the override in SQL, including concurrent edits.
-pub fn update_chat_notification_setting(
+pub(in crate::features) fn update_chat_notification_setting(
     conn: &mut PgConnection,
     chat_id: i64,
     uid: i32,

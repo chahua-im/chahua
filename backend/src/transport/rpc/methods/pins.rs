@@ -14,9 +14,12 @@ pub async fn list(
     params: PinsListParams,
 ) -> Result<ListPinsResponse, AppError> {
     let PinsListParams { chat_id } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.messages.list_pins(uid, chat_id, &mut conn).await
+    services
+        .messages
+        .list_pins(&actor, chat_id, &mut conn)
+        .await
 }
 
 pub async fn create(
@@ -25,11 +28,11 @@ pub async fn create(
     params: PinsCreateParams,
 ) -> Result<PinResponse, AppError> {
     let PinsCreateParams { chat_id, body } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .create_pin(uid, chat_id, body, &mut conn, &services.metrics)
+        .create_pin(&actor, chat_id, body, &mut conn, &services.metrics)
         .await
 }
 
@@ -39,11 +42,11 @@ pub async fn delete(
     params: PinsDeleteParams,
 ) -> Result<(), AppError> {
     let PinsDeleteParams { chat_id, pin_id } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .delete_pin(uid, chat_id, pin_id, &mut conn, &services.metrics)
+        .delete_pin(&actor, chat_id, pin_id, &mut conn, &services.metrics)
         .await
 }
 
@@ -56,11 +59,11 @@ pub async fn list_for_thread(
         chat_id,
         thread_root_id,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .list_thread_pins(uid, chat_id, thread_root_id, &mut conn)
+        .list_thread_pins(&actor, chat_id, thread_root_id, &mut conn)
         .await
 }
 
@@ -74,12 +77,12 @@ pub async fn create_for_thread(
         thread_root_id,
         body,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
         .create_thread_pin(
-            uid,
+            &actor,
             chat_id,
             thread_root_id,
             body,
@@ -99,12 +102,12 @@ pub async fn delete_for_thread(
         thread_root_id,
         pin_id,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
         .delete_thread_pin(
-            uid,
+            &actor,
             chat_id,
             thread_root_id,
             pin_id,

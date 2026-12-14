@@ -3,8 +3,9 @@ use diesel::prelude::*;
 use diesel::PgConnection;
 use uuid::Uuid;
 
-use super::dto::invites::InviteResponse;
+use super::dto::invites::{InviteResponse, ListInvitesQuery, ListInvitesResponse};
 use crate::errors::AppError;
+use crate::features::authorization::{Actor, ChatAdmin};
 use crate::models::{GroupKind, Invite, InviteType, NewInvite};
 use crate::schema::{groups, invites};
 use crate::utils::ids;
@@ -12,6 +13,129 @@ use crate::utils::ids::IdGen;
 
 const INVITE_CODE_LEN: usize = 10;
 const INVITE_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+pub(super) const INVALID_INVITE_CODE_MESSAGE: &str = "Invalid invite code";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum PreviewEligibility {
+    Eligible,
+    AlreadyMember,
+    NotInvited,
+    Used,
+}
+
+/// Computes redemption rights separately from visibility of an active invite.
+fn preview_eligibility(
+    conn: &mut PgConnection,
+    invite: &Invite,
+    uid: i32,
+) -> Result<PreviewEligibility, AppError> {
+    if super::db::is_member(conn, invite.chat_id, uid)? {
+        return Ok(PreviewEligibility::AlreadyMember);
+    }
+
+    match invite.invite_type {
+        InviteType::Generic => Ok(PreviewEligibility::Eligible),
+        InviteType::Targeted => {
+            if invite.target_uid != Some(uid) {
+                Ok(PreviewEligibility::NotInvited)
+            } else if invite.used_at.is_some() {
+                Ok(PreviewEligibility::Used)
+            } else {
+                Ok(PreviewEligibility::Eligible)
+            }
+        }
+        InviteType::Membership => {
+            let required_chat_id = invite
+                .required_chat_id
+                .ok_or(AppError::Internal("Invalid membership invite"))?;
+            if super::db::is_member(conn, required_chat_id, uid)? {
+                Ok(PreviewEligibility::Eligible)
+            } else {
+                Ok(PreviewEligibility::NotInvited)
+            }
+        }
+    }
+}
+
+pub(super) fn load_preview_invite(
+    conn: &mut PgConnection,
+    uid: i32,
+    code: &str,
+) -> Result<(Invite, PreviewEligibility), AppError> {
+    let invite_code = code.trim();
+    if invite_code.is_empty() {
+        return Err(AppError::BadRequest(INVALID_INVITE_CODE_MESSAGE));
+    }
+
+    let invite = invites::table
+        .filter(invites::code.eq(invite_code))
+        .select(Invite::as_select())
+        .first::<Invite>(conn)
+        .optional()?
+        .ok_or(AppError::NotFound("Invite not found"))?;
+
+    if !validate_invite_is_active(&invite, Utc::now()) {
+        return Err(AppError::Gone("Invite is no longer active"));
+    }
+
+    let eligibility = preview_eligibility(conn, &invite, uid)?;
+
+    Ok((invite, eligibility))
+}
+
+/// Resolves display names in batches for this page only, excluding the lookahead row.
+pub(super) fn load_invite_page(
+    conn: &mut PgConnection,
+    actor: &Actor,
+    admin: Option<&ChatAdmin<'_>>,
+    query: ListInvitesQuery,
+    limit: i64,
+    now: DateTime<Utc>,
+) -> Result<ListInvitesResponse, AppError> {
+    let after = query
+        .after
+        .as_deref()
+        .map(super::policy::parse_invite_cursor)
+        .transpose()?;
+    let mut rows = super::db::load_invites(
+        conn,
+        admin.map_or_else(|| actor.uid(), ChatAdmin::uid),
+        admin.map(ChatAdmin::chat_id),
+        query.active_only.unwrap_or(false),
+        after,
+        limit,
+        now,
+    )?;
+    let has_more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next_cursor = if has_more {
+        rows.last()
+            .map(|row| format!("{}|{}", row.created_at.to_rfc3339(), row.id))
+    } else {
+        None
+    };
+    let target_uids: Vec<_> = rows.iter().filter_map(|row| row.target_uid).collect();
+    let profiles = crate::features::identity::user::lookup_user_profiles(conn, &target_uids)?;
+    let required_ids: Vec<_> = rows.iter().filter_map(|row| row.required_chat_id).collect();
+    let names = super::db::required_chat_names(conn, required_ids)?;
+    Ok(ListInvitesResponse {
+        invites: rows
+            .into_iter()
+            .map(|row| {
+                let mut response = invite_to_response(row);
+                response.target_name = response
+                    .target_uid
+                    .and_then(|uid| profiles.get(&uid))
+                    .and_then(|profile| profile.username.clone());
+                response.required_chat_name = response
+                    .required_chat_id
+                    .and_then(|id| names.get(&id).cloned());
+                response
+            })
+            .collect(),
+        next_cursor,
+    })
+}
 
 pub fn invite_to_response(invite: Invite) -> InviteResponse {
     InviteResponse {

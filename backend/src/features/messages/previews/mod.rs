@@ -45,7 +45,7 @@ impl PreviewPublisher {
 
     /// Commit only the targeted edit. A successful commit transfers ownership of
     /// uploaded images even if hydration or the final broadcast subsequently fails.
-    pub async fn publish(
+    pub(in crate::features) async fn publish(
         self: &Arc<Self>,
         job: LinkPreviewJob,
         completed: Vec<StoredLinkPreview>,

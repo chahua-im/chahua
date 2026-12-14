@@ -803,13 +803,13 @@ impl SessionShared {
             ));
         }
         let (entry, registry_events) = services.ws_registry.register_with_capabilities(
-            session.uid,
+            session.uid(),
             session.client_id.clone(),
             capabilities,
         );
         let sync_driver = entry.message_sync.as_ref().map(|subscription| {
             Arc::new(Mutex::new(SyncDriver::new(
-                session.uid,
+                session.uid(),
                 services.replay.clone(),
                 subscription.clone(),
             )))
@@ -824,7 +824,7 @@ impl SessionShared {
         if !state.accepting || state.bound.is_some() {
             services
                 .ws_registry
-                .remove_connection(session.uid, entry.conn_id);
+                .remove_connection(session.uid(), entry.conn_id);
             return Err(RpcError::with_message(
                 RpcErrorCode::Conflict,
                 "Session already authenticated",
@@ -934,7 +934,7 @@ impl SessionShared {
                 return;
             };
             let activation = Activation {
-                uid: bound.session.uid,
+                uid: bound.session.uid(),
                 entry: bound.entry.clone(),
                 registry_events: bound.registry_events.take(),
                 presence_receiver: bound.presence_receiver.take(),
@@ -1096,7 +1096,7 @@ impl SessionShared {
         if let Some(bound) = bound {
             services
                 .ws_registry
-                .remove_connection(bound.session.uid, bound.entry.conn_id);
+                .remove_connection(bound.session.uid(), bound.entry.conn_id);
         }
     }
 }
@@ -1344,7 +1344,7 @@ async fn record_bind_activity(
 ) -> Result<(), RpcError> {
     let tracking = services.client_tracking.clone();
     let client_id = session.client_id.clone();
-    let uid = session.uid;
+    let uid = session.uid();
     tokio::task::spawn_blocking(move || {
         tracking
             .record_activity(uid, &client_id, app_version.as_deref())
@@ -1362,7 +1362,7 @@ fn record_active_rpc_activity(
     services: &RpcServices,
     session: &VerifiedSession,
 ) {
-    let uid = session.uid;
+    let uid = session.uid();
     if activity_tasks.is_empty() {
         let tracking = services.client_tracking.clone();
         let client_id = session.client_id.clone();

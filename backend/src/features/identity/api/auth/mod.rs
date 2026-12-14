@@ -1,19 +1,13 @@
 use diesel::PgConnection;
 
-use super::auth_token::{TokenVersion, VerifiedSession};
-use super::authentication::{is_valid_client_id, Principal};
-use super::dto::auth::{AuthTokenResponse, DevSessionRequest};
-use super::Identity;
+use super::{DevSessionIssued, IdentityApi};
 use crate::errors::AppError;
 use crate::features::authorization::Action;
+use crate::features::identity::auth_token::{TokenVersion, VerifiedSession};
+use crate::features::identity::authentication::{is_valid_client_id, Principal};
+use crate::features::identity::dto::auth::{AuthTokenResponse, DevSessionRequest};
 
-/// The issuer's known identity can be bound directly without verifying its own JWT.
-pub struct DevSessionIssued {
-    pub response: AuthTokenResponse,
-    pub session: VerifiedSession,
-}
-
-impl Identity {
+impl IdentityApi {
     /// Refresh a verified session as v2 without changing its client binding or generation.
     pub fn refresh(&self, session: &VerifiedSession) -> Result<AuthTokenResponse, AppError> {
         let token =

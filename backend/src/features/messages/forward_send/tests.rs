@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     features::{
+        authorization::ChatMember,
         identity::authentication::Principal,
         inbox::dto::conversations::{ConversationRef, ReadChange},
         messages::dto::{CreateMessageBody, ForwardMessageBody},
@@ -88,7 +89,7 @@ async fn database_forward_comments_stop_at_an_intervening_unread_reply() {
     let forward = || request(&[-91402], &operation);
     let sent = services
         .messages
-        .send_forward(&mut conn, 1, forward(), &services.metrics)
+        .send_forward(&mut conn, &Actor::for_test(1), forward(), &services.metrics)
         .await
         .unwrap();
     assert_eq!(
@@ -131,7 +132,7 @@ async fn database_forward_comments_stop_at_an_intervening_unread_reply() {
     let comment = services
         .messages
         .send_in_thread(
-            1,
+            &Actor::for_test(1),
             -91500,
             -91501,
             reply("Caught-up comment"),
@@ -149,7 +150,7 @@ async fn database_forward_comments_stop_at_an_intervening_unread_reply() {
     services
         .messages
         .send_in_thread(
-            2,
+            &Actor::for_test(2),
             -91500,
             -91501,
             reply("Intervening unread reply"),
@@ -162,7 +163,7 @@ async fn database_forward_comments_stop_at_an_intervening_unread_reply() {
     services
         .messages
         .send_in_thread(
-            1,
+            &Actor::for_test(1),
             -91500,
             -91501,
             reply("Separate comment"),
@@ -175,12 +176,12 @@ async fn database_forward_comments_stop_at_an_intervening_unread_reply() {
     let bundle = request(&[-91402, -91401], &Uuid::new_v4().to_string());
     services
         .messages
-        .send_forward(&mut conn, 1, bundle, &services.metrics)
+        .send_forward(&mut conn, &Actor::for_test(1), bundle, &services.metrics)
         .await
         .unwrap();
     let replayed = services
         .messages
-        .send_forward(&mut conn, 1, forward(), &services.metrics)
+        .send_forward(&mut conn, &Actor::for_test(1), forward(), &services.metrics)
         .await
         .unwrap();
     assert_eq!(replayed.message_id, sent.message_id);
@@ -229,7 +230,7 @@ async fn database_legacy_forward_preserves_main_unread_but_an_ordinary_sticker_a
     services
         .messages
         .forward_one(
-            1,
+            &Actor::for_test(1),
             -91500,
             -91402,
             ForwardMessageBody {
@@ -248,7 +249,7 @@ async fn database_legacy_forward_preserves_main_unread_but_an_ordinary_sticker_a
     let sticker = services
         .messages
         .send(
-            Principal::User { uid: 1 },
+            Principal::User(Actor::for_test(1)),
             -91500,
             CreateMessageBody {
                 message: None,
@@ -275,7 +276,9 @@ async fn database_send_captures_current_content_and_replays_after_recall() {
     };
     let mut conn = services.db.get().unwrap();
     seed(&mut conn);
-    let sources = load_topic_sources(&mut conn, 1, -91400, -91403).unwrap();
+    let actor = Actor::for_test(1);
+    let member = ChatMember::authorize(&mut conn, &actor, -91400).unwrap();
+    let sources = load_topic_sources(&mut conn, &member, -91403).unwrap();
     let ids: Vec<_> = sources.iter().map(|m| m.id).collect();
     assert_eq!(ids, [-91403, -91402]);
     assert_eq!(sources[1].message.as_deref(), Some("before"));
@@ -290,7 +293,7 @@ async fn database_send_captures_current_content_and_replays_after_recall() {
     let single = request(&[-91402], &Uuid::new_v4().to_string());
     let message = services
         .messages
-        .send_forward(&mut conn, 1, single, &services.metrics)
+        .send_forward(&mut conn, &Actor::for_test(1), single, &services.metrics)
         .await
         .unwrap()
         .message
@@ -303,7 +306,7 @@ async fn database_send_captures_current_content_and_replays_after_recall() {
     let merged = || request(&ids, &operation);
     let sent = services
         .messages
-        .send_forward(&mut conn, 1, merged(), &services.metrics)
+        .send_forward(&mut conn, &Actor::for_test(1), merged(), &services.metrics)
         .await
         .unwrap();
     let preview = sent.message.unwrap().forwarded_preview.unwrap();
@@ -315,7 +318,7 @@ async fn database_send_captures_current_content_and_replays_after_recall() {
     .unwrap();
     let records = services
         .messages
-        .list_forwarded_messages(3, -91500, sent.message_id, &mut conn)
+        .list_forwarded_messages(&Actor::for_test(3), -91500, sent.message_id, &mut conn)
         .unwrap();
     use crate::features::messages::dto::ForwardedReplyResponse;
     assert!(
@@ -332,7 +335,7 @@ async fn database_send_captures_current_content_and_replays_after_recall() {
     assert!(matches!(
         services
             .messages
-            .send_forward(&mut conn, 1, fresh, &services.metrics)
+            .send_forward(&mut conn, &Actor::for_test(1), fresh, &services.metrics)
             .await,
         Err(AppError::Gone(_))
     ));
@@ -343,13 +346,13 @@ async fn database_send_captures_current_content_and_replays_after_recall() {
     assert!(matches!(
         services
             .messages
-            .send_forward(&mut conn, 2, merged(), &services.metrics)
+            .send_forward(&mut conn, &Actor::for_test(2), merged(), &services.metrics)
             .await,
         Err(AppError::Conflict(_))
     ));
     let replay = services
         .messages
-        .send_forward(&mut conn, 1, merged(), &services.metrics)
+        .send_forward(&mut conn, &Actor::for_test(1), merged(), &services.metrics)
         .await
         .unwrap();
     assert_eq!(replay.message_id, sent.message_id);
@@ -373,7 +376,7 @@ async fn database_single_forward_keeps_invitation_quotes_as_static_placeholders(
     let params = request(&[-91402], &Uuid::new_v4().to_string());
     let sent = services
         .messages
-        .send_forward(&mut conn, 1, params, &services.metrics)
+        .send_forward(&mut conn, &Actor::for_test(1), params, &services.metrics)
         .await
         .unwrap();
     let placeholder = ForwardPlaceholder::GroupInvite.as_str();
@@ -425,7 +428,9 @@ async fn database_send_rechecks_source_membership_after_topic_selection() {
     };
     let mut conn = services.db.get().unwrap();
     seed(&mut conn);
-    let sources = load_topic_sources(&mut conn, 1, -91400, -91403).unwrap();
+    let actor = Actor::for_test(1);
+    let member = ChatMember::authorize(&mut conn, &actor, -91400).unwrap();
+    let sources = load_topic_sources(&mut conn, &member, -91403).unwrap();
     let selected = || request(&[sources[0].id], &Uuid::new_v4().to_string());
     let same_chat = || {
         let mut params = selected();
@@ -435,21 +440,26 @@ async fn database_send_rechecks_source_membership_after_topic_selection() {
     };
     let posted = services
         .messages
-        .send_forward(&mut conn, 1, same_chat(), &services.metrics)
+        .send_forward(
+            &mut conn,
+            &Actor::for_test(1),
+            same_chat(),
+            &services.metrics,
+        )
         .await
         .unwrap();
     assert_eq!(posted.message.unwrap().reply_root_id, Some(sources[0].id));
     conn.batch_execute("DELETE FROM group_membership WHERE chat_id=-91400 AND uid=1")
         .unwrap();
     assert!(matches!(
-        load_topic_sources(&mut conn, 1, -91400, -91403),
+        ChatMember::authorize(&mut conn, &Actor::for_test(1), -91400),
         Err(AppError::Forbidden(_))
     ));
     for params in [selected(), same_chat()] {
         assert!(matches!(
             services
                 .messages
-                .send_forward(&mut conn, 1, params, &services.metrics)
+                .send_forward(&mut conn, &Actor::for_test(1), params, &services.metrics)
                 .await,
             Err(AppError::Gone("Forward source chat unavailable"))
         ));
@@ -479,7 +489,7 @@ async fn database_placeholder_consent_uses_the_audio_state_at_send() {
         .insert(-91403, ForwardPlaceholder::NestedForward);
     let Err(AppError::ForwardPlaceholderRequired(consent)) = services
         .messages
-        .send_forward(&mut conn, 1, partial, &services.metrics)
+        .send_forward(&mut conn, &Actor::for_test(1), partial, &services.metrics)
         .await
     else {
         panic!("confirming the nested card must not authorize replacing the audio");
@@ -498,7 +508,7 @@ async fn database_placeholder_consent_uses_the_audio_state_at_send() {
         .unwrap();
     let posted = services
         .messages
-        .send_forward(&mut conn, 1, confirmed, &services.metrics)
+        .send_forward(&mut conn, &Actor::for_test(1), confirmed, &services.metrics)
         .await
         .unwrap()
         .message
@@ -539,7 +549,12 @@ async fn database_failed_insert_rolls_back_bundle_and_allows_retry() {
         CREATE TRIGGER reject_forward BEFORE INSERT ON pg_temp.messages FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_forward();").unwrap();
     assert!(services
         .messages
-        .send_forward(&mut conn, 1, request(&ids, &operation), &services.metrics)
+        .send_forward(
+            &mut conn,
+            &Actor::for_test(1),
+            request(&ids, &operation),
+            &services.metrics
+        )
         .await
         .is_err());
     assert_eq!(bundle_count(&mut conn), before);
@@ -548,7 +563,12 @@ async fn database_failed_insert_rolls_back_bundle_and_allows_retry() {
         .unwrap();
     let retry = services
         .messages
-        .send_forward(&mut conn, 1, request(&ids, &operation), &services.metrics)
+        .send_forward(
+            &mut conn,
+            &Actor::for_test(1),
+            request(&ids, &operation),
+            &services.metrics,
+        )
         .await
         .unwrap();
     assert!(retry.message.is_some());

@@ -8,7 +8,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::errors::AppError;
 use crate::features::identity::dto::auth::{AuthTokenResponse, DevSessionRequest};
-use crate::features::identity::Identity;
+use crate::features::identity::IdentityApi;
 use crate::transport::http::auth::{BearerSession, X_CLIENT_ID};
 use crate::AppState;
 
@@ -24,7 +24,7 @@ use crate::AppState;
 )]
 async fn post_refresh(
     BearerSession(session): BearerSession,
-    State(identity): State<Arc<Identity>>,
+    State(identity): State<Arc<IdentityApi>>,
 ) -> Result<Json<AuthTokenResponse>, AppError> {
     identity.refresh(&session).map(Json)
 }
@@ -41,7 +41,7 @@ async fn post_refresh(
     )
 )]
 async fn post_dev_session(
-    State(identity): State<Arc<Identity>>,
+    State(identity): State<Arc<IdentityApi>>,
     headers: HeaderMap,
     Json(request): Json<DevSessionRequest>,
 ) -> Result<Json<AuthTokenResponse>, AppError> {

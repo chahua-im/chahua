@@ -1,4 +1,4 @@
-use crate::{features::messages::Messages, metrics::Metrics};
+use crate::{features::messages::MessagesApi, metrics::Metrics};
 use axum::{
     extract::{Query, State},
     Json,
@@ -8,8 +8,11 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::{
     errors::AppError,
-    features::messages::dto::{FilteredSearchMessagesQuery, SearchMessagesResponse},
-    transport::http::{auth::CurrentUid, extractors::DbConn},
+    features::{
+        authorization::Actor,
+        messages::dto::{FilteredSearchMessagesQuery, SearchMessagesResponse},
+    },
+    transport::http::extractors::DbConn,
     AppState,
 };
 
@@ -30,15 +33,15 @@ use crate::{
     security(("bearer_jwt" = [])),
 )]
 async fn search_messages(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     State(metrics): State<Arc<Metrics>>,
     conn: DbConn,
     Query(params): Query<FilteredSearchMessagesQuery>,
 ) -> Result<Json<SearchMessagesResponse>, AppError> {
     conn.run(move |mut conn| async move {
         messages
-            .search_messages(uid, params, &mut conn, &metrics)
+            .search_messages(&actor, params, &mut conn, &metrics)
             .await
             .map(Json)
     })

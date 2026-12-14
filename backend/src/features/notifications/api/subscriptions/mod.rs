@@ -2,12 +2,13 @@ use chrono::Utc;
 use diesel::prelude::*;
 use diesel::PgConnection;
 
-use super::dto::push::{
+use super::NotificationsApi;
+use crate::errors::AppError;
+use crate::features::identity::auth_token::VerifiedSession;
+use crate::features::notifications::dto::push::{
     ApiPushProvider, SubscribeBody, SubscriptionStatusQuery, SubscriptionStatusResponse,
     UnsubscribeBody, VapidPublicKeyResponse,
 };
-use super::Notifications;
-use crate::errors::AppError;
 use crate::models::{
     ApnsSubscriptionData, NewPushSubscription, PushEnvironment, PushProvider,
     WebPushSubscriptionData,
@@ -70,7 +71,7 @@ impl SubscribeBody {
     }
 }
 
-impl Notifications {
+impl NotificationsApi {
     pub fn vapid_public_key(&self) -> VapidPublicKeyResponse {
         VapidPublicKeyResponse {
             public_key: self.push.config.vapid_public_key.clone(),
@@ -81,8 +82,7 @@ impl Notifications {
     pub async fn subscribe(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
-        client_id: String,
+        session: &VerifiedSession,
         body: SubscribeBody,
     ) -> Result<(), AppError> {
         let validated = body.validate()?;
@@ -99,14 +99,14 @@ impl Notifications {
 
         let new_sub = NewPushSubscription {
             id: sub_id,
-            user_id: uid,
+            user_id: session.uid(),
             provider: validated.provider,
             endpoint: validated.endpoint,
             device_token: validated.device_token,
             apns_environment: validated.apns_environment,
             provider_data: validated.provider_data,
             created_at: Utc::now().naive_utc(),
-            client_id: Some(client_id),
+            client_id: Some(session.client_id.clone()),
             delivery_failure_count: 0,
             last_delivery_error: None,
             last_delivery_error_at: None,
@@ -209,18 +209,17 @@ fn save_subscription(conn: &mut PgConnection, new_sub: &NewPushSubscription) -> 
     })
 }
 
-impl Notifications {
+impl NotificationsApi {
     pub fn unsubscribe(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
-        client_id: &str,
+        session: &VerifiedSession,
         body: UnsubscribeBody,
     ) -> Result<(), AppError> {
         let provider: PushProvider = body.provider.into();
         let mut query = push_subscriptions::table
-            .filter(push_subscriptions::dsl::user_id.eq(uid))
-            .filter(push_subscriptions::dsl::client_id.eq(Some(client_id)))
+            .filter(push_subscriptions::dsl::user_id.eq(session.uid()))
+            .filter(push_subscriptions::dsl::client_id.eq(Some(session.client_id.as_str())))
             .filter(push_subscriptions::dsl::provider.eq(provider))
             .into_boxed();
 
@@ -260,16 +259,15 @@ impl Notifications {
     pub fn subscription_status(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
-        client_id: &str,
+        session: &VerifiedSession,
         query: SubscriptionStatusQuery,
     ) -> Result<SubscriptionStatusResponse, AppError> {
         let provider: PushProvider = query.provider.into();
 
         let subscriptions = || {
             push_subscriptions::table
-                .filter(push_subscriptions::dsl::user_id.eq(uid))
-                .filter(push_subscriptions::dsl::client_id.eq(Some(client_id)))
+                .filter(push_subscriptions::dsl::user_id.eq(session.uid()))
+                .filter(push_subscriptions::dsl::client_id.eq(Some(session.client_id.as_str())))
                 .filter(push_subscriptions::dsl::provider.eq(provider))
         };
         let has_active_subscription =

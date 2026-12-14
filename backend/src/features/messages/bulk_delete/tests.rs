@@ -63,7 +63,12 @@ fn database_member_cleanup_merges_batches_and_preserves_scope() {
         ServerWsMessage::PresenceUpdate(_)
     ));
 
-    process_bulk_delete(88100, 1, DeleteScope::Last24Hours, &pool, &registry, &None).unwrap();
+    let deletion = |scope| BulkDeleteJob {
+        chat_id: 88100,
+        target_uid: 1,
+        scope,
+    };
+    process_bulk_delete(deletion(DeleteScope::Last24Hours), &pool, &registry, &None).unwrap();
     let mut deleted_ids = BTreeSet::new();
     let mut batch_sizes = Vec::new();
     let mut complete = false;
@@ -162,7 +167,7 @@ fn database_member_cleanup_merges_batches_and_preserves_scope() {
         );
     }
 
-    process_bulk_delete(88100, 1, DeleteScope::All, &pool, &registry, &None).unwrap();
+    process_bulk_delete(deletion(DeleteScope::All), &pool, &registry, &None).unwrap();
     let mut final_ids = BTreeSet::new();
     let mut completed = false;
     while let Ok(event) = events.try_recv() {
@@ -243,6 +248,6 @@ fn database_member_cleanup_merges_batches_and_preserves_scope() {
             0
         );
     }
-    process_bulk_delete(88100, 1, DeleteScope::All, &pool, &registry, &None).unwrap();
+    process_bulk_delete(deletion(DeleteScope::All), &pool, &registry, &None).unwrap();
     assert!(events.try_recv().is_err(), "an empty cleanup has no events");
 }

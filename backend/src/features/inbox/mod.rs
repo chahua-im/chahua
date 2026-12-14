@@ -1,11 +1,11 @@
-pub(crate) mod aggregation;
-pub mod chat_list;
+pub(in crate::features) mod aggregation;
+mod api;
+pub(in crate::features) mod chat_list;
 pub mod dto;
 pub mod list_sync;
-mod operations;
-pub mod read_receipts;
+pub(in crate::features) mod read_receipts;
 pub mod search;
-pub(crate) mod selection;
+pub(in crate::features) mod selection;
 pub mod unread;
 
 #[cfg(test)]
@@ -22,7 +22,7 @@ use crate::features::{
 use crate::services::{sync_cursor::CursorKey, ws_registry::ConnectionRegistry};
 use unread::UnreadService;
 
-pub struct Inbox {
+pub struct InboxApi {
     unread: Arc<UnreadService>,
     media: MediaStore,
     avatars: Arc<AvatarService>,
@@ -31,7 +31,7 @@ pub struct Inbox {
     cursor_key: CursorKey,
 }
 
-impl Inbox {
+impl InboxApi {
     pub fn new(
         unread: Arc<UnreadService>,
         media: MediaStore,

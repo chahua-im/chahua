@@ -1,4 +1,4 @@
-use crate::{features::messages::Messages, metrics::Metrics};
+use crate::{features::messages::MessagesApi, metrics::Metrics};
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -11,6 +11,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::{
     errors::AppError,
     features::{
+        authorization::Actor,
         identity::authentication::Principal,
         messages::dto::{
             BulkDeleteMessagesBody, BulkDeletedPayload, CreateMessageBody, ForwardMessageBody,
@@ -19,7 +20,7 @@ use crate::{
             SearchMessagesResponse, UpdateMessageBody,
         },
     },
-    transport::http::{auth::CurrentUid, extractors::DbConn},
+    transport::http::extractors::DbConn,
 };
 
 use super::ChatIdPath;
@@ -62,14 +63,14 @@ pub struct ForwardedBundleMessagesPath {
     security(("bearer_jwt" = [])),
 )]
 async fn get_messages(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
     Query(q): Query<ListMessagesQuery>,
 ) -> Result<Json<ListMessagesResponse>, AppError> {
     conn.run(
-        move |mut conn| async move { messages.list(uid, chat_id, q, &mut conn).await.map(Json) },
+        move |mut conn| async move { messages.list(&actor, chat_id, q, &mut conn).await.map(Json) },
     )
     .await
 }
@@ -91,8 +92,8 @@ async fn get_messages(
     security(("bearer_jwt" = [])),
 )]
 async fn search_messages(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     State(metrics): State<Arc<Metrics>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
@@ -100,7 +101,7 @@ async fn search_messages(
 ) -> Result<Json<SearchMessagesResponse>, AppError> {
     conn.run(move |mut conn| async move {
         messages
-            .search_messages(uid, params.into_filtered(chat_id), &mut conn, &metrics)
+            .search_messages(&actor, params.into_filtered(chat_id), &mut conn, &metrics)
             .await
             .map(Json)
     })
@@ -122,8 +123,8 @@ async fn search_messages(
     security(("bearer_jwt" = [])),
 )]
 async fn get_message(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(MessageIdPath {
         chat_id,
         message_id,
@@ -132,7 +133,7 @@ async fn get_message(
 ) -> Result<Json<MessageResponse>, AppError> {
     conn.run(move |mut conn| async move {
         messages
-            .get(uid, chat_id, message_id, &mut conn)
+            .get(&actor, chat_id, message_id, &mut conn)
             .await
             .map(Json)
     })
@@ -157,7 +158,7 @@ async fn get_message(
 )]
 async fn post_message(
     principal: Principal,
-    State(messages): State<Arc<Messages>>,
+    State(messages): State<Arc<MessagesApi>>,
     State(metrics): State<Arc<Metrics>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
@@ -188,8 +189,8 @@ async fn post_message(
     security(("bearer_jwt" = [])),
 )]
 async fn forward_messages(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     State(metrics): State<Arc<Metrics>>,
     Path(ChatIdPath {
         chat_id: dest_chat_id,
@@ -199,7 +200,7 @@ async fn forward_messages(
 ) -> Result<impl IntoResponse, AppError> {
     conn.run(move |mut conn| async move {
         let response = messages
-            .forward(uid, dest_chat_id, body, &mut conn, &metrics)
+            .forward(&actor, dest_chat_id, body, &mut conn, &metrics)
             .await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
@@ -223,8 +224,8 @@ async fn forward_messages(
     security(("bearer_jwt" = [])),
 )]
 async fn forward_message(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     State(metrics): State<Arc<Metrics>>,
     Path(MessageIdPath {
         chat_id,
@@ -235,7 +236,7 @@ async fn forward_message(
 ) -> Result<impl IntoResponse, AppError> {
     conn.run(move |mut conn| async move {
         let response = messages
-            .forward_one(uid, chat_id, message_id, body, &mut conn, &metrics)
+            .forward_one(&actor, chat_id, message_id, body, &mut conn, &metrics)
             .await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
@@ -257,8 +258,8 @@ async fn forward_message(
     security(("bearer_jwt" = [])),
 )]
 async fn get_forwarded_messages(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(MessageIdPath {
         chat_id,
         message_id,
@@ -267,7 +268,7 @@ async fn get_forwarded_messages(
 ) -> Result<Json<ForwardedMessagesResponse>, AppError> {
     conn.run(move |mut conn| async move {
         messages
-            .list_forwarded_messages(uid, chat_id, message_id, &mut conn)
+            .list_forwarded_messages(&actor, chat_id, message_id, &mut conn)
             .map(Json)
     })
     .await
@@ -289,8 +290,8 @@ async fn get_forwarded_messages(
     security(("bearer_jwt" = [])),
 )]
 async fn get_forwarded_bundle_messages(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ForwardedBundleMessagesPath {
         chat_id,
         message_id,
@@ -300,7 +301,7 @@ async fn get_forwarded_bundle_messages(
 ) -> Result<Json<ForwardedMessagesResponse>, AppError> {
     conn.run(move |mut conn| async move {
         messages
-            .list_forwarded_bundle_messages(uid, chat_id, message_id, bundle_id, &mut conn)
+            .list_forwarded_bundle_messages(&actor, chat_id, message_id, bundle_id, &mut conn)
             .map(Json)
     })
     .await
@@ -323,8 +324,8 @@ async fn get_forwarded_bundle_messages(
     security(("bearer_jwt" = [])),
 )]
 pub(super) async fn post_thread_message(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     State(metrics): State<Arc<Metrics>>,
     Path(ThreadIdPath { chat_id, thread_id }): Path<ThreadIdPath>,
     conn: DbConn,
@@ -332,7 +333,7 @@ pub(super) async fn post_thread_message(
 ) -> Result<impl IntoResponse, AppError> {
     conn.run(move |mut conn| async move {
         let response = messages
-            .send_in_thread(uid, chat_id, thread_id, body, true, &mut conn, &metrics)
+            .send_in_thread(&actor, chat_id, thread_id, body, true, &mut conn, &metrics)
             .await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
@@ -355,8 +356,8 @@ pub(super) async fn post_thread_message(
     security(("bearer_jwt" = [])),
 )]
 async fn patch_message(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(MessageIdPath {
         chat_id,
         message_id,
@@ -366,7 +367,7 @@ async fn patch_message(
 ) -> Result<Json<MessageResponse>, AppError> {
     conn.run(move |mut conn| async move {
         messages
-            .edit(uid, chat_id, message_id, body, &mut conn)
+            .edit(&actor, chat_id, message_id, body, &mut conn)
             .await
             .map(Json)
     })
@@ -389,8 +390,8 @@ async fn patch_message(
     security(("bearer_jwt" = [])),
 )]
 async fn delete_message(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(MessageIdPath {
         chat_id,
         message_id,
@@ -398,7 +399,9 @@ async fn delete_message(
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        messages.delete(uid, chat_id, message_id, &mut conn).await?;
+        messages
+            .delete(&actor, chat_id, message_id, &mut conn)
+            .await?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -420,15 +423,15 @@ async fn delete_message(
     security(("bearer_jwt" = [])),
 )]
 async fn bulk_delete_messages(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
     Json(body): Json<BulkDeleteMessagesBody>,
 ) -> Result<Json<BulkDeletedPayload>, AppError> {
     conn.run(move |mut conn| async move {
         messages
-            .delete_many(uid, chat_id, body, &mut conn)
+            .delete_many(&actor, chat_id, body, &mut conn)
             .await
             .map(Json)
     })

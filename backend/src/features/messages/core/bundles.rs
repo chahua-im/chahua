@@ -13,6 +13,7 @@ use super::{
 use crate::{
     errors::AppError,
     features::{
+        authorization::ChatMember,
         identity::{
             avatars::AvatarService,
             user::{lookup_user_profiles, UserProfile},
@@ -32,7 +33,7 @@ use crate::{
         stickers::dto::StickerSummary,
     },
     models::{ForwardedBundle, MessageType},
-    schema::{forwarded_bundles, group_membership, messages as messages_schema},
+    schema::{forwarded_bundles, messages as messages_schema},
 };
 
 pub const FORWARDED_PREVIEW_LIMIT: usize = 3;
@@ -109,25 +110,13 @@ pub fn deserialize_forwarded_bundle_payload(
     Ok((total, items))
 }
 
-/// Check chat membership and the visibility of the forwarding message before opening its bundle.
+/// Check the visibility of the forwarding message in the authorized chat.
 pub fn load_chat_forwarded_bundle_id(
     conn: &mut PgConnection,
-    chat_id: i64,
+    member: &ChatMember<'_>,
     message_id: i64,
-    uid: i32,
 ) -> Result<i64, AppError> {
-    let is_member = diesel::select(diesel::dsl::exists(
-        group_membership::table.filter(
-            group_membership::chat_id
-                .eq(chat_id)
-                .and(group_membership::uid.eq(uid)),
-        ),
-    ))
-    .get_result::<bool>(conn)?;
-    if !is_member {
-        return Err(AppError::Forbidden("Not a member of this chat"));
-    }
-
+    let chat_id = member.chat_id();
     let (message_type, bundle_id) = messages_schema::table
         .filter(
             messages_schema::id

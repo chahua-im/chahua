@@ -20,9 +20,9 @@ pub async fn list(
     services: &RpcServices,
     params: GroupsListParams,
 ) -> Result<ListGroupsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.chats.list_groups(&mut conn, uid, params.query)
+    services.chats.list_groups(&mut conn, &actor, params.query)
 }
 
 pub async fn create(
@@ -30,11 +30,11 @@ pub async fn create(
     services: &RpcServices,
     params: GroupsCreateParams,
 ) -> Result<CreateChatResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .create_group(&mut conn, uid, params.body)
+        .create_group(&mut conn, &actor, params.body)
         .await
 }
 
@@ -43,9 +43,9 @@ pub async fn get(
     services: &RpcServices,
     params: GroupsGetParams,
 ) -> Result<GroupInfoResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.chats.get_group(&mut conn, uid, params.chat_id)
+    services.chats.get_group(&mut conn, &actor, params.chat_id)
 }
 
 pub async fn update(
@@ -53,11 +53,11 @@ pub async fn update(
     services: &RpcServices,
     params: GroupsUpdateParams,
 ) -> Result<GroupInfoResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .update_group(&mut conn, uid, params.chat_id, params.body)
+        .update_group(&mut conn, &actor, params.chat_id, params.body)
 }
 
 pub async fn create_avatar_upload_url(
@@ -65,11 +65,11 @@ pub async fn create_avatar_upload_url(
     services: &RpcServices,
     params: GroupsCreateAvatarUploadUrlParams,
 ) -> Result<AvatarUploadUrlResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .create_avatar_upload_url(&mut conn, uid, params.chat_id, params.body)
+        .create_avatar_upload_url(&mut conn, &actor, params.chat_id, params.body)
         .await
 }
 
@@ -78,11 +78,11 @@ pub async fn mute(
     services: &RpcServices,
     params: GroupsMuteParams,
 ) -> Result<MuteResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .mute(&mut conn, uid, params.chat_id, params.body)
+        .mute(&mut conn, &actor, params.chat_id, params.body)
 }
 
 pub async fn unmute(
@@ -90,9 +90,9 @@ pub async fn unmute(
     services: &RpcServices,
     params: GroupsUnmuteParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.chats.unmute(&mut conn, uid, params.chat_id)
+    services.chats.unmute(&mut conn, &actor, params.chat_id)
 }
 
 pub async fn update_notification_setting(
@@ -100,11 +100,11 @@ pub async fn update_notification_setting(
     services: &RpcServices,
     params: GroupsUpdateNotificationSettingParams,
 ) -> Result<ChatNotificationSettingResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .update_notification_setting(&mut conn, uid, params.chat_id, params.body)
+        .update_notification_setting(&mut conn, &actor, params.chat_id, params.body)
 }
 
 pub async fn update_speaking_mode(
@@ -112,11 +112,11 @@ pub async fn update_speaking_mode(
     services: &RpcServices,
     params: GroupsUpdateSpeakingModeParams,
 ) -> Result<GroupSpeakingModeResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .update_speaking_mode(&mut conn, uid, params.chat_id, params.body)
+        .update_speaking_mode(&mut conn, &actor, params.chat_id, params.body)
 }
 
 pub async fn list_members(
@@ -124,11 +124,11 @@ pub async fn list_members(
     services: &RpcServices,
     params: GroupsListMembersParams,
 ) -> Result<ListMembersResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .list_members(&mut conn, uid, params.chat_id, params.query)
+        .list_members(&mut conn, &actor, params.chat_id, params.query)
 }
 
 pub async fn add_member(
@@ -136,13 +136,13 @@ pub async fn add_member(
     services: &RpcServices,
     params: GroupsAddMemberParams,
 ) -> Result<MemberResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
         .add_member(
             &mut conn,
-            uid,
+            &actor,
             params.chat_id,
             params.body,
             &services.metrics,
@@ -155,13 +155,13 @@ pub async fn remove_member(
     services: &RpcServices,
     params: GroupsRemoveMemberParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
         .remove_member(
             &mut conn,
-            uid,
+            &actor,
             params.chat_id,
             params.uid,
             params.query,
@@ -175,11 +175,11 @@ pub async fn update_member(
     services: &RpcServices,
     params: GroupsUpdateMemberParams,
 ) -> Result<MemberResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .chats
-        .update_member(&mut conn, uid, params.chat_id, params.uid, params.body)
+        .update_member(&mut conn, &actor, params.chat_id, params.uid, params.body)
 }
 
 pub async fn update_member_speaking_mode(
@@ -187,11 +187,11 @@ pub async fn update_member_speaking_mode(
     services: &RpcServices,
     params: GroupsUpdateMemberSpeakingModeParams,
 ) -> Result<MemberSpeakingModeResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services.chats.update_member_speaking_mode(
         &mut conn,
-        uid,
+        &actor,
         params.chat_id,
         params.uid,
         params.body,

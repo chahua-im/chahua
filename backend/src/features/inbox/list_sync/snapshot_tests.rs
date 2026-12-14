@@ -193,7 +193,7 @@ fn list_sync_entries_keeps_membership_and_revisions_in_one_snapshot() {
         deps.inbox
             .entries(
                 conn,
-                UID,
+                &Actor::for_test(UID),
                 UnreadStatesRequest {
                     conversations: vec![scope(1, None)],
                 },

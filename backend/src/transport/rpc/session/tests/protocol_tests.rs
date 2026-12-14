@@ -8,6 +8,60 @@ async fn exchange(input: &RpcSessionInput, output: &mut RpcSessionOutput, reques
 }
 
 #[tokio::test]
+async fn attachment_access_follows_membership_on_each_call_in_one_session() {
+    use diesel::connection::SimpleConnection;
+
+    let Some(services) = crate::transport::rpc::test_support::services().await else {
+        return;
+    };
+    services.db.get().unwrap().batch_execute(
+        "INSERT INTO groups(id, name) VALUES (78101, 'attachment access');
+         INSERT INTO group_membership(chat_id, uid) VALUES (78101, 1), (78101, 2);
+         INSERT INTO messages(id, chat_id, sender_uid, message_type, message, client_generated_id, created_at, has_attachments)
+         VALUES (78102, 78101, 2, 'text', 'photo', 'attachment-access', now(), true);
+         INSERT INTO attachments(id, kind, external_reference, size, created_at)
+         VALUES (78103, 'image/jpeg', 'attachment-access.jpg', 10, now());
+         INSERT INTO message_attachments(message_id, attachment_id, position) VALUES (78102, 78103, 0);",
+    ).unwrap();
+    let token = services
+        .auth_token_service
+        .issue_session(1, "attachment-access", 0)
+        .unwrap();
+    let (input, mut output, task) = open_authenticated(services.clone(), token).await;
+    let request = |id: u32| {
+        json!({
+            "jsonrpc": "2.0", "id": id, "method": "attachments.listForChat",
+            "params": {"chatId": "78101", "kind": "image"}
+        })
+    };
+
+    let visible = exchange(&input, &mut output, request(1)).await;
+    assert_eq!(
+        visible["result"]["attachments"][0]["id"], "78103",
+        "{visible}"
+    );
+
+    services
+        .db
+        .get()
+        .unwrap()
+        .batch_execute("DELETE FROM group_membership WHERE chat_id = 78101 AND uid = 1")
+        .unwrap();
+    let denied = exchange(&input, &mut output, request(2)).await;
+    assert_eq!(denied["error"]["code"], 1003, "{denied}");
+
+    services
+        .db
+        .get()
+        .unwrap()
+        .batch_execute("INSERT INTO group_membership(chat_id, uid) VALUES (78101, 1)")
+        .unwrap();
+    let restored = exchange(&input, &mut output, request(3)).await;
+    assert_eq!(restored["result"], visible["result"]);
+    close_session(input, output, task).await;
+}
+
+#[tokio::test]
 async fn anonymous_sync_opt_ins_are_not_enabled() {
     let Some(services) = crate::transport::rpc::test_support::services().await else {
         return;

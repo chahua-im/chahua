@@ -1,4 +1,4 @@
-use crate::features::saved_messages::SavedMessages;
+use crate::features::{authorization::Actor, saved_messages::SavedMessagesApi};
 use axum::{
     extract::{Path, Query, State},
     Json,
@@ -10,7 +10,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::{
     errors::AppError,
     features::saved_messages::dto::{ListSavedMessagesQuery, ListSavedMessagesResponse},
-    transport::http::{auth::CurrentUid, extractors::DbConn},
+    transport::http::extractors::DbConn,
     AppState,
 };
 
@@ -33,15 +33,15 @@ struct ChatIdPath {
     security(("bearer_jwt" = [])),
 )]
 async fn list_chat_saved_messages(
-    State(saved_messages): State<Arc<SavedMessages>>,
-    CurrentUid(uid): CurrentUid,
+    State(saved_messages): State<Arc<SavedMessagesApi>>,
+    actor: Actor,
     conn: DbConn,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     Query(query): Query<ListSavedMessagesQuery>,
 ) -> Result<Json<ListSavedMessagesResponse>, AppError> {
     conn.run(move |mut conn| async move {
         saved_messages
-            .list_chat_saved_messages(uid, chat_id, query, &mut conn)
+            .list_chat_saved_messages(&actor, chat_id, query, &mut conn)
             .map(Json)
     })
     .await

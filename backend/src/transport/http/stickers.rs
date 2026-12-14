@@ -1,4 +1,4 @@
-use crate::features::stickers::Stickers;
+use crate::features::stickers::StickersApi;
 use axum::{
     extract::{Json, Multipart, Path, Query, State},
     http::StatusCode,
@@ -9,54 +9,55 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::stickers::dto::{
     CreateStickerPackBody, FavoriteStickerListResponse, PostStickerMultipart,
     StickerDetailResponse, StickerPackDetailResponse, StickerPackDiscoveryQuery,
     StickerPackDiscoveryResponse, StickerPackListResponse, StickerPackSummary, StickerSummary,
     UpdateStickerPackBody,
 };
-use crate::transport::http::{auth::CurrentUid, extractors::DbConn};
+use crate::transport::http::extractors::DbConn;
 use crate::AppState;
 
-use crate::features::stickers::{catalog::creation::MAX_STICKER_UPLOAD_BYTES, StickerUpload};
+use crate::features::stickers::{StickerUpload, MAX_STICKER_UPLOAD_BYTES};
 
 #[utoipa::path(get, path = "/packs", tag = "stickers", params(StickerPackDiscoveryQuery), responses((status = 200, description = "Public nonempty sticker packs", body = StickerPackDiscoveryResponse), (status = 400, description = "Invalid search or pagination parameters")), security(("bearer_jwt" = [])))]
 async fn get_packs(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     conn: DbConn,
     Query(query): Query<StickerPackDiscoveryQuery>,
 ) -> Result<AxumJson<StickerPackDiscoveryResponse>, AppError> {
     conn.run(
-        move |mut conn| async move { Ok(AxumJson(stickers.get_packs(uid, query, &mut conn)?)) },
+        move |mut conn| async move { Ok(AxumJson(stickers.get_packs(&actor, query, &mut conn)?)) },
     )
     .await
 }
 
 #[utoipa::path(post, path = "/packs", tag = "stickers", request_body = CreateStickerPackBody, responses((status = 200, description = "Sticker pack created", body = StickerPackSummary)), security(("bearer_jwt" = [])))]
 async fn post_pack(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     conn: DbConn,
     Json(body): Json<CreateStickerPackBody>,
 ) -> Result<AxumJson<StickerPackSummary>, AppError> {
     conn.run(move |mut conn| async move {
-        Ok(AxumJson(stickers.post_pack(uid, body, &mut conn).await?))
+        Ok(AxumJson(stickers.post_pack(&actor, body, &mut conn).await?))
     })
     .await
 }
 
 #[utoipa::path(patch, path = "/packs/{pack_id}", tag = "stickers", request_body = UpdateStickerPackBody, params(("pack_id" = String, Path, description = "Sticker pack ID")), responses((status = 200, description = "Sticker pack updated", body = StickerPackSummary)), security(("bearer_jwt" = [])))]
 async fn patch_pack(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path(pack_id): Path<i64>,
     conn: DbConn,
     Json(body): Json<UpdateStickerPackBody>,
 ) -> Result<AxumJson<StickerPackSummary>, AppError> {
     conn.run(move |mut conn| async move {
         Ok(AxumJson(
-            stickers.patch_pack(uid, pack_id, body, &mut conn)?,
+            stickers.patch_pack(&actor, pack_id, body, &mut conn)?,
         ))
     })
     .await
@@ -64,13 +65,13 @@ async fn patch_pack(
 
 #[utoipa::path(delete, path = "/packs/{pack_id}", tag = "stickers", params(("pack_id" = String, Path, description = "Sticker pack ID")), responses((status = 204, description = "Sticker pack deleted")), security(("bearer_jwt" = [])))]
 async fn delete_pack(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path(pack_id): Path<i64>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        stickers.delete_pack(uid, pack_id, &mut conn)?;
+        stickers.delete_pack(&actor, pack_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -78,50 +79,52 @@ async fn delete_pack(
 
 #[utoipa::path(get, path = "/packs/{pack_id}", tag = "stickers", params(("pack_id" = String, Path, description = "Sticker pack ID")), responses((status = 200, description = "Sticker pack details", body = StickerPackDetailResponse), (status = 404, description = "Sticker pack not found or private")), security(("bearer_jwt" = [])))]
 async fn get_pack(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path(pack_id): Path<i64>,
     conn: DbConn,
 ) -> Result<AxumJson<StickerPackDetailResponse>, AppError> {
     conn.run(
-        move |mut conn| async move { Ok(AxumJson(stickers.get_pack(uid, pack_id, &mut conn)?)) },
+        move |mut conn| async move { Ok(AxumJson(stickers.get_pack(&actor, pack_id, &mut conn)?)) },
     )
     .await
 }
 
 #[utoipa::path(get, path = "/packs/mine/subscribed", tag = "stickers", responses((status = 200, description = "Subscribed sticker packs", body = StickerPackListResponse)), security(("bearer_jwt" = [])))]
 async fn get_my_subscribed_packs(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     conn: DbConn,
 ) -> Result<AxumJson<StickerPackListResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        Ok(AxumJson(stickers.get_my_subscribed_packs(uid, &mut conn)?))
+        Ok(AxumJson(
+            stickers.get_my_subscribed_packs(&actor, &mut conn)?,
+        ))
     })
     .await
 }
 
 #[utoipa::path(get, path = "/packs/mine/owned", tag = "stickers", responses((status = 200, description = "Owned sticker packs", body = StickerPackListResponse)), security(("bearer_jwt" = [])))]
 async fn get_my_owned_packs(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     conn: DbConn,
 ) -> Result<AxumJson<StickerPackListResponse>, AppError> {
-    conn.run(
-        move |mut conn| async move { Ok(AxumJson(stickers.get_my_owned_packs(uid, &mut conn)?)) },
-    )
+    conn.run(move |mut conn| async move {
+        Ok(AxumJson(stickers.get_my_owned_packs(&actor, &mut conn)?))
+    })
     .await
 }
 
 #[utoipa::path(put, path = "/packs/{pack_id}/subscription", tag = "stickers", params(("pack_id" = String, Path, description = "Sticker pack ID")), responses((status = 204, description = "Subscribed to sticker pack"), (status = 404, description = "Sticker pack not found or private")), security(("bearer_jwt" = [])))]
 async fn put_subscription(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path(pack_id): Path<i64>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        stickers.put_subscription(uid, pack_id, &mut conn)?;
+        stickers.put_subscription(&actor, pack_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -129,13 +132,13 @@ async fn put_subscription(
 
 #[utoipa::path(delete, path = "/packs/{pack_id}/subscription", tag = "stickers", params(("pack_id" = String, Path, description = "Sticker pack ID")), responses((status = 204, description = "Unsubscribed from sticker pack")), security(("bearer_jwt" = [])))]
 async fn delete_subscription(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path(pack_id): Path<i64>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        stickers.delete_subscription(uid, pack_id, &mut conn)?;
+        stickers.delete_subscription(&actor, pack_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -143,12 +146,12 @@ async fn delete_subscription(
 
 #[utoipa::path(post, path = "/packs/{pack_id}/stickers", tag = "stickers", params(("pack_id" = String, Path, description = "Sticker pack ID")), request_body(content = PostStickerMultipart, content_type = "multipart/form-data"), responses((status = 201, description = "Sticker created", body = StickerSummary)), security(("bearer_jwt" = [])))]
 async fn post_pack_sticker(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path(pack_id): Path<i64>,
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, AppError> {
-    stickers.check_upload_pack_owner(uid, pack_id).await?;
+    stickers.check_upload_pack_owner(&actor, pack_id).await?;
     let mut upload = StickerUpload {
         emoji: None,
         name: None,
@@ -202,19 +205,19 @@ async fn post_pack_sticker(
             _ => {}
         }
     }
-    let summary = stickers.post_pack_sticker(uid, pack_id, upload).await?;
+    let summary = stickers.post_pack_sticker(&actor, pack_id, upload).await?;
     Ok((StatusCode::CREATED, AxumJson(summary)))
 }
 
 #[utoipa::path(put, path = "/packs/{pack_id}/stickers/{sticker_id}", tag = "stickers", params(("pack_id" = String, Path, description = "Sticker pack ID"), ("sticker_id" = String, Path, description = "Sticker ID")), responses((status = 204, description = "Sticker added to pack")), security(("bearer_jwt" = [])))]
 async fn put_pack_sticker(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path((pack_id, sticker_id)): Path<(i64, i64)>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        stickers.put_pack_sticker(uid, pack_id, sticker_id, &mut conn)?;
+        stickers.put_pack_sticker(&actor, pack_id, sticker_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -222,13 +225,13 @@ async fn put_pack_sticker(
 
 #[utoipa::path(delete, path = "/packs/{pack_id}/stickers/{sticker_id}", tag = "stickers", params(("pack_id" = String, Path, description = "Sticker pack ID"), ("sticker_id" = String, Path, description = "Sticker ID")), responses((status = 204, description = "Sticker removed from pack")), security(("bearer_jwt" = [])))]
 async fn delete_pack_sticker(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path((pack_id, sticker_id)): Path<(i64, i64)>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        stickers.delete_pack_sticker(uid, pack_id, sticker_id, &mut conn)?;
+        stickers.delete_pack_sticker(&actor, pack_id, sticker_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -236,26 +239,28 @@ async fn delete_pack_sticker(
 
 #[utoipa::path(get, path = "/{sticker_id}", tag = "stickers", params(("sticker_id" = String, Path, description = "Sticker ID")), responses((status = 200, description = "Sticker details", body = StickerDetailResponse)), security(("bearer_jwt" = [])))]
 async fn get_sticker(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path(sticker_id): Path<i64>,
     conn: DbConn,
 ) -> Result<AxumJson<StickerDetailResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        Ok(AxumJson(stickers.get_sticker(uid, sticker_id, &mut conn)?))
+        Ok(AxumJson(
+            stickers.get_sticker(&actor, sticker_id, &mut conn)?,
+        ))
     })
     .await
 }
 
 #[utoipa::path(put, path = "/{sticker_id}/favorite", tag = "stickers", params(("sticker_id" = String, Path, description = "Sticker ID")), responses((status = 204, description = "Sticker favorited")), security(("bearer_jwt" = [])))]
 async fn put_favorite(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path(sticker_id): Path<i64>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        stickers.put_favorite(uid, sticker_id, &mut conn)?;
+        stickers.put_favorite(&actor, sticker_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -263,13 +268,13 @@ async fn put_favorite(
 
 #[utoipa::path(delete, path = "/{sticker_id}/favorite", tag = "stickers", params(("sticker_id" = String, Path, description = "Sticker ID")), responses((status = 204, description = "Sticker unfavorited")), security(("bearer_jwt" = [])))]
 async fn delete_favorite(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     Path(sticker_id): Path<i64>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        stickers.delete_favorite(uid, sticker_id, &mut conn)?;
+        stickers.delete_favorite(&actor, sticker_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -277,12 +282,12 @@ async fn delete_favorite(
 
 #[utoipa::path(get, path = "/mine/favorites", tag = "stickers", responses((status = 200, description = "Favorite stickers", body = FavoriteStickerListResponse)), security(("bearer_jwt" = [])))]
 async fn get_my_favorites(
-    State(stickers): State<Arc<Stickers>>,
-    CurrentUid(uid): CurrentUid,
+    State(stickers): State<Arc<StickersApi>>,
+    actor: Actor,
     conn: DbConn,
 ) -> Result<AxumJson<FavoriteStickerListResponse>, AppError> {
     conn.run(
-        move |mut conn| async move { Ok(AxumJson(stickers.get_my_favorites(uid, &mut conn)?)) },
+        move |mut conn| async move { Ok(AxumJson(stickers.get_my_favorites(&actor, &mut conn)?)) },
     )
     .await
 }

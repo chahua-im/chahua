@@ -14,6 +14,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::{
     errors::AppError,
     features::{
+        authorization::Actor,
         identity::authentication::Principal,
         inbox::{
             dto::{
@@ -27,11 +28,11 @@ use crate::{
                 list_sync::{ListSyncQuery, ListSyncResponse},
                 read_receipts::ReadReceiptResponse,
             },
-            Inbox,
+            InboxApi,
         },
     },
     metrics::Metrics,
-    transport::http::{auth::CurrentUid, extractors::DbConn},
+    transport::http::extractors::DbConn,
     AppState,
 };
 
@@ -72,7 +73,7 @@ pub struct ChatIdPath {
     security(("bearer_jwt" = [])),
 )]
 async fn get_chats(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<ListChatsQuery>,
 ) -> Result<Json<ListChatsResponse>, AppError> {
@@ -86,7 +87,7 @@ async fn get_chats(
         let pool = stages.start("pool_acquire");
         let mut conn = state.db.get()?;
         drop(pool);
-        state.inbox.list(&mut conn, uid, query, stages)
+        state.inbox.list(&mut conn, &actor, query, stages)
     })
     .await
     .map_err(|error| {
@@ -110,8 +111,8 @@ async fn get_chats(
     security(("bearer_jwt" = [])),
 )]
 async fn search_chats(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     State(metrics): State<Arc<Metrics>>,
     conn: DbConn,
     Query(params): Query<SearchChatsQuery>,
@@ -120,7 +121,7 @@ async fn search_chats(
         inbox
             .search(
                 &mut conn,
-                uid,
+                &actor,
                 params,
                 &metrics.chat_search,
                 metrics.api.stages("http", "chats.search"),
@@ -143,7 +144,7 @@ async fn search_chats(
     security(("bearer_jwt" = [])),
 )]
 async fn get_difference(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<ListSyncQuery>,
 ) -> Result<Json<ListSyncResponse>, AppError> {
@@ -157,7 +158,7 @@ async fn get_difference(
         let pool = stages.start("pool_acquire");
         let mut conn = state.db.get()?;
         drop(pool);
-        state.inbox.difference(&mut conn, uid, query, stages)
+        state.inbox.difference(&mut conn, &actor, query, stages)
     })
     .await
     .map_err(|error| {
@@ -186,14 +187,14 @@ async fn get_difference(
     security(("bearer_jwt" = [])),
 )]
 async fn mark_as_read(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     State(state): State<AppState>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     Json(body): Json<MarkAsReadBody>,
 ) -> Result<Json<ReadStateResponse>, AppError> {
     let response = tokio::task::spawn_blocking(move || -> Result<_, AppError> {
         let mut conn = state.db.get()?;
-        state.inbox.mark_as_read(&mut conn, uid, chat_id, body)
+        state.inbox.mark_as_read(&mut conn, &actor, chat_id, body)
     })
     .await
     .map_err(|error| {
@@ -221,15 +222,17 @@ async fn mark_as_read(
     security(("bearer_jwt" = [])),
 )]
 async fn get_chat_read_receipt(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     Query(query): Query<ReadReceiptQuery>,
     conn: DbConn,
 ) -> Result<Json<ReadReceiptResponse>, AppError> {
-    conn.run(
-        move |mut conn| async move { inbox.read_receipt(&mut conn, uid, chat_id, query).map(Json) },
-    )
+    conn.run(move |mut conn| async move {
+        inbox
+            .read_receipt(&mut conn, &actor, chat_id, query)
+            .map(Json)
+    })
     .await
 }
 
@@ -248,7 +251,7 @@ async fn get_chat_read_receipt(
     security(("bearer_jwt" = [])),
 )]
 async fn mark_as_unread(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     State(state): State<AppState>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     body: Option<Json<MarkAsUnreadBody>>,
@@ -256,7 +259,7 @@ async fn mark_as_unread(
     let body = body.map(|Json(body)| body);
     let response = tokio::task::spawn_blocking(move || -> Result<_, AppError> {
         let mut conn = state.db.get()?;
-        state.inbox.mark_as_unread(&mut conn, uid, chat_id, body)
+        state.inbox.mark_as_unread(&mut conn, &actor, chat_id, body)
     })
     .await
     .map_err(|error| {
@@ -285,13 +288,13 @@ async fn mark_as_unread(
     security(("bearer_jwt" = [])),
 )]
 async fn get_chat_unread_count(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     State(state): State<AppState>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
 ) -> Result<Json<ReadStateResponse>, AppError> {
     let response = tokio::task::spawn_blocking(move || -> Result<_, AppError> {
         let mut conn = state.db.get()?;
-        state.inbox.unread_count(&mut conn, uid, chat_id)
+        state.inbox.unread_count(&mut conn, &actor, chat_id)
     })
     .await
     .map_err(|error| {
@@ -322,15 +325,15 @@ async fn get_chat_unread_count(
     security(("bearer_jwt" = [])),
 )]
 async fn get_chat_mentions(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
     Query(query): Query<UnreadMentionsQuery>,
 ) -> Result<Json<UnreadMentionIdsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         inbox
-            .list_mentions(&mut conn, uid, chat_id, query)
+            .list_mentions(&mut conn, &actor, chat_id, query)
             .map(Json)
     })
     .await
@@ -361,15 +364,15 @@ async fn get_chat_mentions(
     security(("bearer_jwt" = [])),
 )]
 async fn get_chat_reactions(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
     Query(query): Query<UnreadReactionsQuery>,
 ) -> Result<Json<UnreadReactionIdsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         inbox
-            .list_unread_reactions(&mut conn, uid, chat_id, query)
+            .list_unread_reactions(&mut conn, &actor, chat_id, query)
             .map(Json)
     })
     .await
@@ -396,15 +399,15 @@ async fn get_chat_reactions(
     security(("bearer_jwt" = [])),
 )]
 async fn acknowledge_chat_reactions(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
     Json(body): Json<AcknowledgeReactionsBody>,
 ) -> Result<Json<UnreadReactionsAckResponse>, AppError> {
     conn.run(move |mut conn| async move {
         inbox
-            .acknowledge_reactions(&mut conn, uid, chat_id, body)
+            .acknowledge_reactions(&mut conn, &actor, chat_id, body)
             .map(Json)
     })
     .await
@@ -452,13 +455,13 @@ async fn get_unread_count(
     security(("bearer_jwt" = [])),
 )]
 async fn archive_chat(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
 ) -> Result<axum::http::StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        inbox.set_archived(&mut conn, uid, chat_id, true)?;
+        inbox.set_archived(&mut conn, &actor, chat_id, true)?;
         Ok(axum::http::StatusCode::NO_CONTENT)
     })
     .await
@@ -478,13 +481,13 @@ async fn archive_chat(
     security(("bearer_jwt" = [])),
 )]
 async fn unarchive_chat(
-    CurrentUid(uid): CurrentUid,
-    State(inbox): State<Arc<Inbox>>,
+    actor: Actor,
+    State(inbox): State<Arc<InboxApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
 ) -> Result<axum::http::StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        inbox.set_archived(&mut conn, uid, chat_id, false)?;
+        inbox.set_archived(&mut conn, &actor, chat_id, false)?;
         Ok(axum::http::StatusCode::NO_CONTENT)
     })
     .await

@@ -23,12 +23,9 @@ pub async fn get_subscription_status(
 ) -> Result<SubscriptionStatusResponse, AppError> {
     let session = context.verified_session()?;
     let mut conn = services.db.get()?;
-    services.notifications.subscription_status(
-        &mut conn,
-        session.uid,
-        &session.client_id,
-        params.query,
-    )
+    services
+        .notifications
+        .subscription_status(&mut conn, session, params.query)
 }
 
 pub async fn subscribe(
@@ -40,12 +37,7 @@ pub async fn subscribe(
     let mut conn = services.db.get()?;
     services
         .notifications
-        .subscribe(
-            &mut conn,
-            session.uid,
-            session.client_id.clone(),
-            params.body,
-        )
+        .subscribe(&mut conn, session, params.body)
         .await
 }
 
@@ -58,5 +50,5 @@ pub async fn unsubscribe(
     let mut conn = services.db.get()?;
     services
         .notifications
-        .unsubscribe(&mut conn, session.uid, &session.client_id, params.body)
+        .unsubscribe(&mut conn, session, params.body)
 }

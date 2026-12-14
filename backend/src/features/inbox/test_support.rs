@@ -1,7 +1,7 @@
 use super::*;
 use crate::{config::MediaConfig, metrics::Metrics};
 
-impl Inbox {
+impl InboxApi {
     pub(super) fn for_tests(metrics: &Metrics) -> Self {
         let media = MediaStore::new(
             aws_sdk_s3::Client::from_conf(

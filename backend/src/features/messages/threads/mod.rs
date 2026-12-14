@@ -1,4 +1,5 @@
-pub mod operations;
+mod api;
+pub(in crate::features) mod operations;
 
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
@@ -350,9 +351,9 @@ pub fn get_thread_subscriber_uids(
 
 /// Seek thread roots using the partial (chat_id, id) browse index.
 /// Deleted roots remain visible while they have surviving replies, as in the inbox.
-pub fn get_chat_threads(
+pub(in crate::features) fn get_chat_threads(
     conn: &mut PgConnection,
-    chat_id: i64,
+    member: &crate::features::authorization::ChatMember<'_>,
     cursor: Option<i64>,
     order: crate::features::messages::dto::threads::ThreadOrder,
     limit: i64,
@@ -360,7 +361,7 @@ pub fn get_chat_threads(
     use crate::features::messages::dto::threads::ThreadOrder;
 
     let mut query = messages::table
-        .filter(messages::chat_id.eq(chat_id))
+        .filter(messages::chat_id.eq(member.chat_id()))
         .filter(messages::reply_root_id.is_null())
         .filter(messages::has_thread.eq(true))
         .filter(messages::is_published.eq(true))

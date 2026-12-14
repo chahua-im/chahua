@@ -1,11 +1,11 @@
 use diesel::PgConnection;
 
 use super::dto::blocks::{BlockRequestBody, BlockResponse, ListBlocksResponse};
-use super::{relationships, Social};
+use super::{relationships, SocialApi};
 use crate::errors::AppError;
 use crate::features::identity::{authentication::Principal, users::build_member_summary_map};
 
-impl Social {
+impl SocialApi {
     pub fn get_blocks(
         &self,
         conn: &mut PgConnection,

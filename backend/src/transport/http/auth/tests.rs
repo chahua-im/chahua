@@ -24,28 +24,15 @@ fn required_bearer_token_rejects_missing_authorization() {
 
 #[test]
 fn apply_delegation_keeps_direct_jwt_user_identity() {
-    let principal = apply_delegation(
-        Credential::User(AuthContext {
-            uid: 7,
-            client_id: "client-7".to_string(),
-        }),
-        None,
-    )
-    .unwrap();
+    let principal = apply_delegation(Credential::User(Actor::for_test(7)), None).unwrap();
 
-    assert!(matches!(&principal, Principal::User { uid: 7 }));
+    assert!(matches!(&principal, Principal::User(_)));
     assert_eq!(principal.uid(), Some(7));
 }
 
 #[test]
 fn apply_delegation_rejects_jwt_user_delegation() {
-    let result = apply_delegation(
-        Credential::User(AuthContext {
-            uid: 7,
-            client_id: "client-7".to_string(),
-        }),
-        Some(9),
-    );
+    let result = apply_delegation(Credential::User(Actor::for_test(7)), Some(9));
 
     assert!(matches!(
         result,
@@ -56,7 +43,7 @@ fn apply_delegation_rejects_jwt_user_delegation() {
 #[test]
 fn apply_delegation_models_service_delegation() {
     let principal = apply_delegation(
-        Credential::ServiceToken(ServiceTokenPrincipal { id: 5 }),
+        Credential::ServiceToken(AuthenticatedServiceToken::for_test(5)),
         Some(9),
     )
     .unwrap();
@@ -65,7 +52,7 @@ fn apply_delegation_models_service_delegation() {
         &principal,
         Principal::ServiceOnBehalfOf {
             uid: 9,
-            service_token: ServiceTokenPrincipal { id: 5 },
+            service_token: _,
         }
     ));
     assert_eq!(principal.uid(), Some(9));
@@ -74,16 +61,14 @@ fn apply_delegation_models_service_delegation() {
 #[test]
 fn apply_delegation_models_service_identity() {
     let principal = apply_delegation(
-        Credential::ServiceToken(ServiceTokenPrincipal { id: 5 }),
+        Credential::ServiceToken(AuthenticatedServiceToken::for_test(5)),
         None,
     )
     .unwrap();
 
     assert!(matches!(
         &principal,
-        Principal::Service {
-            service_token: ServiceTokenPrincipal { id: 5 },
-        }
+        Principal::Service { service_token: _ }
     ));
     assert_eq!(principal.uid(), None);
 }

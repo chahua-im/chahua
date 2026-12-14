@@ -57,6 +57,7 @@ fn thread_browse_keysets_filter_and_deduplicate_authors() {
     let result = conn.transaction::<(), diesel::result::Error, _>(|conn| {
         conn.batch_execute(
             "INSERT INTO groups(id, name) VALUES (9876730000, 'thread-browse'), (9876740000, 'other');
+             INSERT INTO group_membership(chat_id, uid) VALUES (9876730000, 1);
              INSERT INTO messages(id, chat_id, sender_uid, message_type, client_generated_id,
                                   created_at, has_thread, is_published, deleted_at)
              SELECT 9876730000 + n, 9876730000, 1, 'text', 'browse-root-' || n,
@@ -77,21 +78,23 @@ fn thread_browse_keysets_filter_and_deduplicate_authors() {
              INSERT INTO thread_user_states(chat_id, thread_root_id, uid, subscribed)
              VALUES (9876730000, 9876730001, 108, TRUE);"
         )?;
+        let actor = crate::features::authorization::Actor::for_test(1);
+        let member = crate::features::authorization::ChatMember::authorize(conn, &actor, 9876730000).unwrap();
         let ids = |rows: Vec<Message>| rows.into_iter().map(|m| m.id).collect::<Vec<_>>();
         assert_eq!(
-            ids(get_chat_threads(conn, 9876730000, None, ThreadOrder::Newest, 2)?),
+            ids(get_chat_threads(conn, &member, None, ThreadOrder::Newest, 2)?),
             vec![9876730003, 9876730002]
         );
         assert_eq!(
-            ids(get_chat_threads(conn, 9876730000, Some(9876730002), ThreadOrder::Newest, 2)?),
+            ids(get_chat_threads(conn, &member, Some(9876730002), ThreadOrder::Newest, 2)?),
             vec![9876730001]
         );
         assert_eq!(
-            ids(get_chat_threads(conn, 9876730000, None, ThreadOrder::Oldest, 2)?),
+            ids(get_chat_threads(conn, &member, None, ThreadOrder::Oldest, 2)?),
             vec![9876730001, 9876730002]
         );
         assert_eq!(
-            ids(get_chat_threads(conn, 9876730000, Some(9876730002), ThreadOrder::Oldest, 2)?),
+            ids(get_chat_threads(conn, &member, Some(9876730002), ThreadOrder::Oldest, 2)?),
             vec![9876730003]
         );
         assert_eq!(

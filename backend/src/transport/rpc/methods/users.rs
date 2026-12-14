@@ -18,9 +18,9 @@ pub async fn get(
     services: &RpcServices,
     params: UsersGetParams,
 ) -> Result<MemberSummary, AppError> {
-    context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.identity.get_user(&mut conn, params.uid)
+    services.identity.get_user(&mut conn, &actor, params.uid)
 }
 
 pub async fn get_me(
@@ -28,9 +28,9 @@ pub async fn get_me(
     services: &RpcServices,
     _params: UsersGetMeParams,
 ) -> Result<MeResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.identity.get_me(&mut conn, uid)
+    services.identity.get_me(&mut conn, &actor)
 }
 
 pub async fn update_sticker_pack_order(
@@ -38,11 +38,11 @@ pub async fn update_sticker_pack_order(
     services: &RpcServices,
     params: UsersUpdateStickerPackOrderParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .identity
-        .update_sticker_pack_order(&mut conn, uid, params.body)
+        .update_sticker_pack_order(&mut conn, &actor, params.body)
 }
 
 pub async fn update_chat_settings(
@@ -50,11 +50,11 @@ pub async fn update_chat_settings(
     services: &RpcServices,
     params: UsersUpdateChatSettingsParams,
 ) -> Result<ChatSettings, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .identity
-        .update_chat_settings(&mut conn, uid, params.body)
+        .update_chat_settings(&mut conn, &actor, params.body)
 }
 
 pub async fn search(
@@ -62,9 +62,11 @@ pub async fn search(
     services: &RpcServices,
     params: UsersSearchParams,
 ) -> Result<SearchUsersResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.identity.search_users(&mut conn, uid, params.query)
+    services
+        .identity
+        .search_users(&mut conn, &actor, params.query)
 }
 
 pub async fn get_notification_settings(
@@ -72,9 +74,9 @@ pub async fn get_notification_settings(
     services: &RpcServices,
     _params: UsersGetNotificationSettingsParams,
 ) -> Result<NotificationSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.notifications.get_settings(&mut conn, uid)
+    services.notifications.get_settings(&mut conn, &actor)
 }
 
 pub async fn update_notification_settings(
@@ -82,11 +84,11 @@ pub async fn update_notification_settings(
     services: &RpcServices,
     params: UsersUpdateNotificationSettingsParams,
 ) -> Result<NotificationSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .notifications
-        .update_settings(&mut conn, uid, params.body)
+        .update_settings(&mut conn, &actor, params.body)
 }
 
 pub async fn list_notification_exceptions(
@@ -94,11 +96,11 @@ pub async fn list_notification_exceptions(
     services: &RpcServices,
     params: UsersListNotificationExceptionsParams,
 ) -> Result<NotificationExceptionsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .notifications
-        .list_exceptions(&mut conn, uid, params.query)
+        .list_exceptions(&mut conn, &actor, params.query)
 }
 
 pub async fn clear_notification_exceptions(
@@ -106,9 +108,9 @@ pub async fn clear_notification_exceptions(
     services: &RpcServices,
     params: UsersClearNotificationExceptionsParams,
 ) -> Result<NotificationExceptionsCleared, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .notifications
-        .clear_exceptions(&mut conn, uid, params.query)
+        .clear_exceptions(&mut conn, &actor, params.query)
 }

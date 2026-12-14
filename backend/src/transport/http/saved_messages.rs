@@ -1,4 +1,4 @@
-use crate::features::saved_messages::SavedMessages;
+use crate::features::{authorization::Actor, saved_messages::SavedMessagesApi};
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -16,7 +16,7 @@ use crate::{
             ListSavedMessagesQuery, ListSavedMessagesResponse, SavedMessageResponse,
         },
     },
-    transport::http::{auth::CurrentUid, extractors::DbConn},
+    transport::http::extractors::DbConn,
     AppState,
 };
 
@@ -51,14 +51,14 @@ struct SavedForwardedBundleMessagesPath {
     security(("bearer_jwt" = [])),
 )]
 async fn list_saved_messages(
-    State(saved_messages): State<Arc<SavedMessages>>,
-    CurrentUid(uid): CurrentUid,
+    State(saved_messages): State<Arc<SavedMessagesApi>>,
+    actor: Actor,
     conn: DbConn,
     Query(query): Query<ListSavedMessagesQuery>,
 ) -> Result<Json<ListSavedMessagesResponse>, AppError> {
     conn.run(move |mut conn| async move {
         saved_messages
-            .list_saved_messages(uid, query, &mut conn)
+            .list_saved_messages(&actor, query, &mut conn)
             .map(Json)
     })
     .await
@@ -77,14 +77,14 @@ async fn list_saved_messages(
     security(("bearer_jwt" = [])),
 )]
 async fn put_saved_message(
-    State(saved_messages): State<Arc<SavedMessages>>,
-    CurrentUid(uid): CurrentUid,
+    State(saved_messages): State<Arc<SavedMessagesApi>>,
+    actor: Actor,
     conn: DbConn,
     Path(MessageIdPath { message_id }): Path<MessageIdPath>,
 ) -> Result<Json<SavedMessageResponse>, AppError> {
     conn.run(move |mut conn| async move {
         saved_messages
-            .put_saved_message(uid, message_id, &mut conn)
+            .put_saved_message(&actor, message_id, &mut conn)
             .await
             .map(Json)
     })
@@ -104,13 +104,13 @@ async fn put_saved_message(
     security(("bearer_jwt" = [])),
 )]
 async fn delete_saved_message_by_original(
-    State(saved_messages): State<Arc<SavedMessages>>,
-    CurrentUid(uid): CurrentUid,
+    State(saved_messages): State<Arc<SavedMessagesApi>>,
+    actor: Actor,
     conn: DbConn,
     Path(MessageIdPath { message_id }): Path<MessageIdPath>,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        saved_messages.delete_saved_message_by_original(uid, message_id, &mut conn)?;
+        saved_messages.delete_saved_message_by_original(&actor, message_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -129,13 +129,13 @@ async fn delete_saved_message_by_original(
     security(("bearer_jwt" = [])),
 )]
 async fn delete_saved_message_by_id(
-    State(saved_messages): State<Arc<SavedMessages>>,
-    CurrentUid(uid): CurrentUid,
+    State(saved_messages): State<Arc<SavedMessagesApi>>,
+    actor: Actor,
     conn: DbConn,
     Path(SavedMessageIdPath { saved_message_id }): Path<SavedMessageIdPath>,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        saved_messages.delete_saved_message_by_id(uid, saved_message_id, &mut conn)?;
+        saved_messages.delete_saved_message_by_id(&actor, saved_message_id, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -154,14 +154,14 @@ async fn delete_saved_message_by_id(
     security(("bearer_jwt" = [])),
 )]
 async fn get_saved_forwarded_messages(
-    State(saved_messages): State<Arc<SavedMessages>>,
-    CurrentUid(uid): CurrentUid,
+    State(saved_messages): State<Arc<SavedMessagesApi>>,
+    actor: Actor,
     Path(SavedMessageIdPath { saved_message_id }): Path<SavedMessageIdPath>,
     conn: DbConn,
 ) -> Result<Json<ForwardedMessagesResponse>, AppError> {
     conn.run(move |mut conn| async move {
         saved_messages
-            .get_saved_forwarded_messages(uid, saved_message_id, &mut conn)
+            .get_saved_forwarded_messages(&actor, saved_message_id, &mut conn)
             .map(Json)
     })
     .await
@@ -181,8 +181,8 @@ async fn get_saved_forwarded_messages(
     security(("bearer_jwt" = [])),
 )]
 async fn get_saved_forwarded_bundle_messages(
-    State(saved_messages): State<Arc<SavedMessages>>,
-    CurrentUid(uid): CurrentUid,
+    State(saved_messages): State<Arc<SavedMessagesApi>>,
+    actor: Actor,
     Path(SavedForwardedBundleMessagesPath {
         saved_message_id,
         bundle_id,
@@ -191,7 +191,7 @@ async fn get_saved_forwarded_bundle_messages(
 ) -> Result<Json<ForwardedMessagesResponse>, AppError> {
     conn.run(move |mut conn| async move {
         saved_messages
-            .get_saved_forwarded_bundle_messages(uid, saved_message_id, bundle_id, &mut conn)
+            .get_saved_forwarded_bundle_messages(&actor, saved_message_id, bundle_id, &mut conn)
             .map(Json)
     })
     .await

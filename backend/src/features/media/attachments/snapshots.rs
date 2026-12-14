@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// Resolves all distinct attachment IDs for a snapshot, including deleted rows.
-pub fn load_attachment_responses(
+pub(in crate::features) fn load_attachment_responses(
     conn: &mut PgConnection,
     media: &MediaStore,
     ids: impl IntoIterator<Item = i64>,

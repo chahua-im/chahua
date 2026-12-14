@@ -8,18 +8,20 @@ use diesel::r2d2::{ConnectionManager, Pool};
 use diesel::PgConnection;
 
 use crate::features::{
-    chats::Chats,
-    identity::{auth_token::AuthTokenService, token_generation::TokenGenerationService, Identity},
-    inbox::{unread::UnreadService, Inbox},
-    media::attachments::Attachments,
-    messages::{message_sync::ReplayService, Messages},
-    notifications::Notifications,
-    presence::{
-        client_tracking::ClientTrackingService, snapshot::PresenceSnapshotService, Presence,
+    chats::ChatsApi,
+    identity::{
+        auth_token::AuthTokenService, token_generation::TokenGenerationService, IdentityApi,
     },
-    saved_messages::SavedMessages,
-    social::Social,
-    stickers::Stickers,
+    inbox::{unread::UnreadService, InboxApi},
+    media::attachments::AttachmentsApi,
+    messages::{message_sync::ReplayService, MessagesApi},
+    notifications::NotificationsApi,
+    presence::{
+        client_tracking::ClientTrackingService, snapshot::PresenceSnapshotService, PresenceApi,
+    },
+    saved_messages::SavedMessagesApi,
+    social::SocialApi,
+    stickers::StickersApi,
 };
 use crate::metrics::Metrics;
 use crate::services::ws_registry::ConnectionRegistry;
@@ -29,16 +31,16 @@ pub type DbPool = Pool<ConnectionManager<PgConnection>>;
 pub struct Services {
     pub db: DbPool,
     pub metrics: Arc<Metrics>,
-    pub identity: Arc<Identity>,
-    pub social: Arc<Social>,
-    pub chats: Arc<Chats>,
-    pub messages: Arc<Messages>,
-    pub inbox: Arc<Inbox>,
-    pub attachments: Arc<Attachments>,
-    pub stickers: Arc<Stickers>,
-    pub saved_messages: Arc<SavedMessages>,
-    pub notifications: Arc<Notifications>,
-    pub presence: Arc<Presence>,
+    pub identity: Arc<IdentityApi>,
+    pub social: Arc<SocialApi>,
+    pub chats: Arc<ChatsApi>,
+    pub messages: Arc<MessagesApi>,
+    pub inbox: Arc<InboxApi>,
+    pub attachments: Arc<AttachmentsApi>,
+    pub stickers: Arc<StickersApi>,
+    pub saved_messages: Arc<SavedMessagesApi>,
+    pub notifications: Arc<NotificationsApi>,
+    pub presence: Arc<PresenceApi>,
 
     // Long-lived sessions also drive authentication, watches and sync directly.
     pub auth_token_service: Arc<AuthTokenService>,
@@ -73,13 +75,13 @@ macro_rules! substate {
 
 substate!(db: DbPool);
 substate!(metrics: Arc<Metrics>);
-substate!(identity: Arc<Identity>);
-substate!(social: Arc<Social>);
-substate!(chats: Arc<Chats>);
-substate!(messages: Arc<Messages>);
-substate!(inbox: Arc<Inbox>);
-substate!(attachments: Arc<Attachments>);
-substate!(stickers: Arc<Stickers>);
-substate!(saved_messages: Arc<SavedMessages>);
-substate!(notifications: Arc<Notifications>);
-substate!(presence: Arc<Presence>);
+substate!(identity: Arc<IdentityApi>);
+substate!(social: Arc<SocialApi>);
+substate!(chats: Arc<ChatsApi>);
+substate!(messages: Arc<MessagesApi>);
+substate!(inbox: Arc<InboxApi>);
+substate!(attachments: Arc<AttachmentsApi>);
+substate!(stickers: Arc<StickersApi>);
+substate!(saved_messages: Arc<SavedMessagesApi>);
+substate!(notifications: Arc<NotificationsApi>);
+substate!(presence: Arc<PresenceApi>);

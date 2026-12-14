@@ -1,4 +1,5 @@
-use crate::features::messages::Messages;
+use crate::features::authorization::{ChatAdmin, ChatMember};
+use crate::features::messages::MessagesApi;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -8,7 +9,6 @@ use diesel::sql_types::{Bool, Nullable};
 use uuid::Uuid;
 
 use crate::errors::AppError;
-use crate::features::chats::members::{check_membership, require_admin_role};
 use crate::features::messages::core::{
     attach_metadata, PreparedMessageSend, SendMessageOutcome, SendPreparedMessageDeps,
 };
@@ -16,15 +16,18 @@ use crate::metrics::Metrics;
 use crate::models::{
     GroupKind, Message, MessageType, NewPinnedMessage, PinnedMessage, SystemMessageKind,
 };
-use crate::schema::{group_membership, groups, messages, pinned_messages};
+use crate::schema::{group_membership, messages, pinned_messages};
 use crate::utils::ids;
 use crate::{
     features::messages::dto::{
-        pins::{CreatePinBody, ListPinsResponse, PinResponse, PinUpdatePayload},
+        pins::{ListPinsResponse, PinResponse, PinUpdatePayload},
         MessageResponse,
     },
     services::events::ServerWsMessage,
 };
+
+#[path = "pins/api.rs"]
+mod api;
 
 const MAX_PINS_PER_SCOPE: i64 = 50;
 
@@ -69,24 +72,18 @@ fn message_belongs_to_thread(
 /// Who may pin/unpin: DM participants may manage shared pins themselves;
 /// group chats stay admin-only. DM members are all `Member` (no admin exists),
 /// so this replaces the previous unconditional admin requirement.
-fn require_pin_permission(
-    conn: &mut PgConnection,
-    chat_id: i64,
-    uid: i32,
-) -> Result<GroupKind, AppError> {
-    let (kind, dm_uid1, dm_uid2) = groups::table
-        .find(chat_id)
-        .select((groups::kind, groups::dm_uid1, groups::dm_uid2))
-        .first::<(GroupKind, Option<i32>, Option<i32>)>(conn)?;
-    if kind == GroupKind::Dm {
-        check_membership(conn, chat_id, uid)?;
-        crate::features::social::relationships::require_dm_chat_writable(
-            conn, uid, dm_uid1, dm_uid2,
-        )?;
-    } else {
-        require_admin_role(conn, chat_id, uid)?;
+enum PinPermission<'a> {
+    Member(ChatMember<'a>),
+    Admin(ChatAdmin<'a>),
+}
+
+impl PinPermission<'_> {
+    fn member(&self) -> &ChatMember<'_> {
+        match self {
+            Self::Member(member) => member,
+            Self::Admin(admin) => admin.member(),
+        }
     }
-    Ok(kind)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -104,100 +101,15 @@ struct PinSystemMessage {
     message_id: i64,
 }
 
-impl Messages {
-    pub async fn list_pins(
-        &self,
-        uid: i32,
-        chat_id: i64,
-        conn: &mut PgConnection,
-    ) -> Result<ListPinsResponse, AppError> {
-        self.list_pins_in_scope(uid, chat_id, PinScope::Chat, conn)
-            .await
-    }
-
-    pub async fn create_pin(
-        &self,
-        uid: i32,
-        chat_id: i64,
-        body: CreatePinBody,
-        conn: &mut PgConnection,
-        metrics: &Arc<Metrics>,
-    ) -> Result<PinResponse, AppError> {
-        self.create_pin_in_scope(uid, chat_id, PinScope::Chat, body.message_id, conn, metrics)
-            .await
-    }
-
-    pub async fn delete_pin(
-        &self,
-        uid: i32,
-        chat_id: i64,
-        pin_id: i64,
-        conn: &mut PgConnection,
-        metrics: &Arc<Metrics>,
-    ) -> Result<(), AppError> {
-        self.delete_pin_in_scope(uid, chat_id, PinScope::Chat, pin_id, conn, metrics)
-            .await
-    }
-
-    pub async fn list_thread_pins(
-        &self,
-        uid: i32,
-        chat_id: i64,
-        thread_root_id: i64,
-        conn: &mut PgConnection,
-    ) -> Result<ListPinsResponse, AppError> {
-        self.list_pins_in_scope(uid, chat_id, PinScope::Thread { thread_root_id }, conn)
-            .await
-    }
-
-    pub async fn create_thread_pin(
-        &self,
-        uid: i32,
-        chat_id: i64,
-        thread_root_id: i64,
-        body: CreatePinBody,
-        conn: &mut PgConnection,
-        metrics: &Arc<Metrics>,
-    ) -> Result<PinResponse, AppError> {
-        self.create_pin_in_scope(
-            uid,
-            chat_id,
-            PinScope::Thread { thread_root_id },
-            body.message_id,
-            conn,
-            metrics,
-        )
-        .await
-    }
-
-    pub async fn delete_thread_pin(
-        &self,
-        uid: i32,
-        chat_id: i64,
-        thread_root_id: i64,
-        pin_id: i64,
-        conn: &mut PgConnection,
-        metrics: &Arc<Metrics>,
-    ) -> Result<(), AppError> {
-        self.delete_pin_in_scope(
-            uid,
-            chat_id,
-            PinScope::Thread { thread_root_id },
-            pin_id,
-            conn,
-            metrics,
-        )
-        .await
-    }
-
+impl MessagesApi {
     async fn list_pins_in_scope(
         &self,
-        uid: i32,
-        chat_id: i64,
+        member: &ChatMember<'_>,
         scope: PinScope,
         conn: &mut PgConnection,
     ) -> Result<ListPinsResponse, AppError> {
-        check_membership(conn, chat_id, uid)?;
+        let uid = member.uid();
+        let chat_id = member.chat_id();
 
         let now = Utc::now();
         let pins: Vec<PinnedMessage> = pinned_messages::table
@@ -252,14 +164,16 @@ impl Messages {
 
     async fn create_pin_in_scope(
         &self,
-        uid: i32,
-        chat_id: i64,
+        permission: &PinPermission<'_>,
+        chat_kind: GroupKind,
         scope: PinScope,
         message_id: i64,
         conn: &mut PgConnection,
         metrics: &Arc<Metrics>,
     ) -> Result<PinResponse, AppError> {
-        let chat_kind = require_pin_permission(conn, chat_id, uid)?;
+        let member = permission.member();
+        let uid = member.uid();
+        let chat_id = member.chat_id();
 
         // Verify message exists in this chat and is not deleted
         let msg: Message = messages::table
@@ -400,14 +314,16 @@ impl Messages {
 
     async fn delete_pin_in_scope(
         &self,
-        uid: i32,
-        chat_id: i64,
+        permission: &PinPermission<'_>,
+        chat_kind: GroupKind,
         scope: PinScope,
         pin_id: i64,
         conn: &mut PgConnection,
         metrics: &Arc<Metrics>,
     ) -> Result<(), AppError> {
-        let chat_kind = require_pin_permission(conn, chat_id, uid)?;
+        let member = permission.member();
+        let uid = member.uid();
+        let chat_id = member.chat_id();
 
         let pin: PinnedMessage = pinned_messages::table
             .filter(

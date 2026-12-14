@@ -159,12 +159,7 @@ async fn closed_transport_stops_generation_checks_before_the_first_interval() {
     let shared = SessionShared::new(state.clone());
     state.close();
     let (guard_tx, mut guard_rx) = mpsc::unbounded_channel();
-    let session = Arc::new(VerifiedSession {
-        uid: 1,
-        client_id: "closed-generation-check".into(),
-        generation: 0,
-        version: crate::features::identity::auth_token::TokenVersion::V2,
-    });
+    let session = Arc::new(VerifiedSession::for_test(1, "closed-generation-check"));
 
     timeout(
         Duration::from_millis(100),

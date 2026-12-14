@@ -14,9 +14,9 @@ pub async fn get_presence_settings(
     services: &RpcServices,
     _: PrivacyGetPresenceSettingsParams,
 ) -> Result<PresenceSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.social.get_my_presence_settings(&mut conn, uid)
+    services.social.get_my_presence_settings(&mut conn, &actor)
 }
 
 pub async fn update_presence_settings(
@@ -24,11 +24,11 @@ pub async fn update_presence_settings(
     services: &RpcServices,
     params: PrivacyUpdatePresenceSettingsParams,
 ) -> Result<PresenceSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .social
-        .update_my_presence_settings(&mut conn, uid, params.body)
+        .update_my_presence_settings(&mut conn, &actor, params.body)
 }
 
 pub async fn get_read_receipt_settings(
@@ -36,9 +36,11 @@ pub async fn get_read_receipt_settings(
     services: &RpcServices,
     _: PrivacyGetReadReceiptSettingsParams,
 ) -> Result<ReadReceiptSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.social.get_my_read_receipt_settings(&mut conn, uid)
+    services
+        .social
+        .get_my_read_receipt_settings(&mut conn, &actor)
 }
 
 pub async fn update_read_receipt_settings(
@@ -46,11 +48,11 @@ pub async fn update_read_receipt_settings(
     services: &RpcServices,
     params: PrivacyUpdateReadReceiptSettingsParams,
 ) -> Result<ReadReceiptSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .social
-        .update_my_read_receipt_settings(&mut conn, uid, params.body)
+        .update_my_read_receipt_settings(&mut conn, &actor, params.body)
 }
 
 pub async fn list_exceptions(
@@ -58,11 +60,11 @@ pub async fn list_exceptions(
     services: &RpcServices,
     params: PrivacyListExceptionsParams,
 ) -> Result<PrivacyExceptionsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .social
-        .get_privacy_exceptions(&mut conn, uid, params.query.kind)
+        .get_privacy_exceptions(&mut conn, &actor, params.query.kind)
 }
 
 pub async fn clear_exceptions(
@@ -70,9 +72,9 @@ pub async fn clear_exceptions(
     services: &RpcServices,
     params: PrivacyClearExceptionsParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .social
-        .clear_privacy_exceptions(&mut conn, uid, params.query.kind)
+        .clear_privacy_exceptions(&mut conn, &actor, params.query.kind)
 }

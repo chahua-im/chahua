@@ -12,7 +12,7 @@ use crate::{
     models::{GroupKind, GroupRole, MembershipMessageVisibility, SpeakingMode},
 };
 
-pub fn quoted_discuz_schema(conn: &mut PgConnection) -> String {
+pub(in crate::features) fn quoted_discuz_schema(conn: &mut PgConnection) -> String {
     let schema = crate::metrics::queries::connection_discuz_schema(conn);
     debug_assert!(crate::config::validate_discuz_schema(&schema).is_ok());
     format!("\"{schema}\"")
@@ -24,7 +24,10 @@ struct GroupIdRow {
     groupid: i32,
 }
 
-pub fn lookup_discuz_group_id(conn: &mut PgConnection, uid: i32) -> QueryResult<Option<i32>> {
+pub(in crate::features) fn lookup_discuz_group_id(
+    conn: &mut PgConnection,
+    uid: i32,
+) -> QueryResult<Option<i32>> {
     let schema = quoted_discuz_schema(conn);
     sql_query(format!(
         "SELECT groupid FROM {schema}.common_member WHERE uid = $1"
@@ -35,7 +38,7 @@ pub fn lookup_discuz_group_id(conn: &mut PgConnection, uid: i32) -> QueryResult<
     .map(|row| row.map(|row| row.groupid))
 }
 
-pub fn load_chat_settings(
+pub(in crate::features) fn load_chat_settings(
     conn: &mut PgConnection,
     uid: i32,
 ) -> QueryResult<crate::features::identity::dto::users::ChatSettings> {
@@ -56,7 +59,7 @@ pub fn load_chat_settings(
 }
 
 /// Read the account preference, group policy and current role in one query.
-pub fn load_chat_settings_for_chat(
+pub(in crate::features) fn load_chat_settings_for_chat(
     conn: &mut PgConnection,
     uid: i32,
     chat_id: i64,
@@ -75,7 +78,7 @@ pub struct ChatViewer {
 
 /// Load viewer preferences and membership in one snapshot so replay can detect
 /// lost access without treating an absent settings row as revoked membership.
-pub fn load_chat_viewer(
+pub(in crate::features) fn load_chat_viewer(
     conn: &mut PgConnection,
     uid: i32,
     chat_id: i64,
@@ -124,7 +127,7 @@ pub fn load_chat_viewer(
 }
 
 /// Patch only supplied preferences and return both saved values in the same transaction.
-pub fn save_chat_settings(
+pub(in crate::features) fn save_chat_settings(
     conn: &mut PgConnection,
     uid: i32,
     settings: crate::features::identity::dto::users::UpdateChatSettings,
@@ -156,7 +159,7 @@ pub struct UserProfile {
     pub user_group: Option<UserGroupTagInfo>,
 }
 
-pub fn normalize_discuz_username(username: &str) -> String {
+fn normalize_discuz_username(username: &str) -> String {
     username.trim_end().to_string()
 }
 
@@ -248,7 +251,7 @@ struct DiscuzUserSearchRow {
     is_excluded: bool,
 }
 
-pub fn parse_user_search_query(
+pub(in crate::features) fn parse_user_search_query(
     raw_query: Option<&str>,
     mode: UserSearchMode,
 ) -> Option<ParsedUserSearch> {
@@ -267,7 +270,7 @@ pub fn parse_user_search_query(
     })
 }
 
-pub fn lookup_usernames(
+pub(in crate::features) fn lookup_usernames(
     conn: &mut PgConnection,
     uids: &[i32],
 ) -> QueryResult<HashMap<i32, String>> {
@@ -313,7 +316,7 @@ fn username_prefix_range(raw_prefix: &str) -> Option<(String, Option<String>)> {
 }
 
 /// Page matching members by UID before joining the profile and group details.
-pub fn search_group_members(
+pub(in crate::features) fn search_group_members(
     conn: &mut PgConnection,
     chat_id: i64,
     after: Option<i32>,
@@ -417,7 +420,7 @@ fn matched_prefix_uids_sql(schema: &str, bounded: bool) -> String {
 
 /// Rank an exact UID first, then unique prefix matches. Mark existing members
 /// of the optional chat without removing them from the result.
-pub fn search_users_with_profiles(
+pub(in crate::features) fn search_users_with_profiles(
     conn: &mut PgConnection,
     username_prefix: &str,
     allow_prefix_search: bool,
@@ -500,7 +503,7 @@ pub fn search_users_with_profiles(
 }
 
 /// Fetch profiles and group labels in one query, omitting unknown UIDs.
-pub fn lookup_user_profiles(
+pub(in crate::features) fn lookup_user_profiles(
     conn: &mut diesel::PgConnection,
     uids: &[i32],
 ) -> QueryResult<HashMap<i32, UserProfile>> {

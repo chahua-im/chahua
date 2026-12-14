@@ -200,7 +200,7 @@ fn load_existing_saved_message(
         .map_err(Into::into)
 }
 
-pub fn load_saved_forwarded_bundle_id(
+pub(super) fn load_saved_forwarded_bundle_id(
     conn: &mut PgConnection,
     uid: i32,
     saved_message_id: i64,
@@ -412,7 +412,7 @@ fn load_locatable_chat_ids(
 }
 
 /// Capture the original content once, returning the winning snapshot on concurrent saves.
-pub async fn save_message_snapshot(
+pub(super) async fn save_message_snapshot(
     conn: &mut PgConnection,
     media: &MediaStore,
     avatars: &AvatarService,
@@ -484,7 +484,7 @@ pub async fn save_message_snapshot(
     load_saved_message_response(conn, row, true, media)
 }
 
-pub fn delete_saved_message_by_original(
+pub(super) fn delete_saved_message_by_original(
     conn: &mut PgConnection,
     uid: i32,
     message_id: i64,
@@ -501,7 +501,7 @@ pub fn delete_saved_message_by_original(
     Ok(())
 }
 
-pub fn delete_saved_message_by_id(
+pub(super) fn delete_saved_message_by_id(
     conn: &mut PgConnection,
     uid: i32,
     saved_message_id: i64,
@@ -518,7 +518,7 @@ pub fn delete_saved_message_by_id(
     Ok(())
 }
 
-pub fn list_saved_messages(
+pub(super) fn list_saved_messages(
     conn: &mut PgConnection,
     media: &MediaStore,
     uid: i32,

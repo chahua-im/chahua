@@ -4,21 +4,21 @@ use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel::PgConnection;
 
-use super::dto::service_tokens::{
+use super::IdentityApi;
+use crate::errors::AppError;
+use crate::features::authorization::{Action, Actor, Resource};
+use crate::features::identity::dto::service_tokens::{
     CreateServiceTokenRequest, CreateServiceTokenResponse, ListServiceTokensResponse,
     RotateServiceTokenResponse, ServiceTokenResponse,
 };
-use super::service_tokens as service_token_service;
-use super::Identity;
-use crate::errors::AppError;
-use crate::features::authorization::{Action, Resource};
+use crate::features::identity::service_tokens as service_token_service;
 use crate::models::{NewPolicyAssignment, NewServiceToken, PolicySubjectType, ServiceToken};
 use crate::schema::{policies, policy_assignments, service_tokens};
 use crate::utils::ids::{self, IdGen};
 
 const MAX_SERVICE_TOKEN_NAME_LEN: usize = 120;
 
-impl Identity {
+impl IdentityApi {
     pub fn generate_service_credential(
         &self,
     ) -> Result<service_token_service::GeneratedCredential, AppError> {
@@ -38,9 +38,10 @@ impl Identity {
     pub async fn create_service_token(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         body: CreateServiceTokenRequest,
     ) -> Result<CreateServiceTokenResponse, AppError> {
+        let uid = actor.uid();
         self.require_manage_permission(conn, uid)?;
 
         let name = normalize_name(&body.name)?;
@@ -103,9 +104,9 @@ impl Identity {
     pub fn list_service_tokens(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
     ) -> Result<ListServiceTokensResponse, AppError> {
-        self.require_manage_permission(conn, uid)?;
+        self.require_manage_permission(conn, actor.uid())?;
 
         let rows = service_tokens::table
             .order((service_tokens::created_at.desc(), service_tokens::id.desc()))
@@ -128,9 +129,10 @@ impl Identity {
     pub fn revoke_service_token(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         id: i64,
     ) -> Result<(), AppError> {
+        let uid = actor.uid();
         self.require_manage_permission(conn, uid)?;
 
         let now = Utc::now();
@@ -158,9 +160,10 @@ impl Identity {
     pub fn rotate_service_token(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         id: i64,
     ) -> Result<RotateServiceTokenResponse, AppError> {
+        let uid = actor.uid();
         self.require_manage_permission(conn, uid)?;
 
         let row = service_tokens::table

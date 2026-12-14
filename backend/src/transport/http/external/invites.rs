@@ -12,7 +12,7 @@ use super::dto::invites::{
     ExternalInviteMembershipResponse, ExternalInviteStatus,
 };
 use crate::errors::AppError;
-use crate::features::chats::{Chats, TargetedInviteOutcome};
+use crate::features::chats::{ChatsApi, TargetedInviteOutcome};
 use crate::features::identity::authentication::Principal;
 use crate::models::{Group, GroupMembership};
 use crate::transport::http::extractors::DbConn;
@@ -30,7 +30,7 @@ use crate::transport::http::extractors::DbConn;
 )]
 async fn post_external_invite(
     principal: Principal,
-    State(chats): State<Arc<Chats>>,
+    State(chats): State<Arc<ChatsApi>>,
     conn: DbConn,
     Json(body): Json<ExternalCreateInviteRequest>,
 ) -> Result<(StatusCode, Json<ExternalCreateInviteResponse>), AppError> {

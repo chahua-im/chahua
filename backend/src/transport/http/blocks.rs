@@ -11,7 +11,7 @@ use utoipa_axum::routes;
 use crate::errors::AppError;
 use crate::features::identity::authentication::Principal;
 use crate::features::social::dto::blocks::{BlockRequestBody, ListBlocksResponse};
-use crate::features::social::Social;
+use crate::features::social::SocialApi;
 use crate::transport::http::extractors::DbConn;
 use crate::AppState;
 
@@ -30,7 +30,7 @@ struct BlockPath {
 )]
 async fn get_blocks(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
 ) -> Result<Json<ListBlocksResponse>, AppError> {
     conn.run(move |mut conn| async move { social.get_blocks(&mut conn, principal).map(Json) })
@@ -48,7 +48,7 @@ async fn get_blocks(
 )]
 async fn block_user(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Json(body): Json<BlockRequestBody>,
 ) -> Result<StatusCode, AppError> {
@@ -72,7 +72,7 @@ async fn block_user(
 )]
 async fn unblock_user(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Path(BlockPath { uid: other }): Path<BlockPath>,
 ) -> Result<StatusCode, AppError> {

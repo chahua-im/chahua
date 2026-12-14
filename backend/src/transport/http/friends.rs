@@ -9,6 +9,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::identity::authentication::Principal;
 use crate::features::social::dto::friends::{
     CreateFriendRequestBody, FriendAddInfoResponse, FriendPresenceSettingsResponse,
@@ -19,9 +20,9 @@ use crate::features::social::dto::friends::{
     UpdateFriendPresenceSettingsBody, UpdateFriendReadReceiptSettingsBody,
     UpdateFriendSettingsBody, UpdatePresenceSettingsBody, UpdateReadReceiptSettingsBody,
 };
-use crate::features::social::{CreateFriendRequestResult, FriendRequestDecision, Social};
+use crate::features::social::{CreateFriendRequestResult, FriendRequestDecision, SocialApi};
 use crate::metrics::Metrics;
-use crate::transport::http::{auth::CurrentUid, extractors::DbConn};
+use crate::transport::http::extractors::DbConn;
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -44,7 +45,7 @@ struct RequestIdPath {
 )]
 async fn get_friends(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
 ) -> Result<Json<ListFriendsResponse>, AppError> {
     conn.run(move |mut conn| async move { social.get_friends(&mut conn, principal).map(Json) })
@@ -65,7 +66,7 @@ async fn get_friends(
 )]
 async fn get_friend_relationship(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Path(FriendPath { uid: peer_uid }): Path<FriendPath>,
 ) -> Result<Json<FriendRelationshipResponse>, AppError> {
@@ -89,7 +90,7 @@ async fn get_friend_relationship(
 )]
 async fn delete_friend(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Path(FriendPath { uid: other }): Path<FriendPath>,
 ) -> Result<StatusCode, AppError> {
@@ -115,7 +116,7 @@ async fn delete_friend(
 )]
 async fn create_friend_request(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     State(metrics): State<Arc<Metrics>>,
     conn: DbConn,
     Json(body): Json<CreateFriendRequestBody>,
@@ -146,7 +147,7 @@ async fn create_friend_request(
 )]
 async fn count_pending_incoming_requests(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
 ) -> Result<Json<PendingFriendRequestCountResponse>, AppError> {
     conn.run(move |mut conn| async move {
@@ -170,7 +171,7 @@ async fn count_pending_incoming_requests(
 )]
 async fn list_friend_request_history(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Query(query): Query<ListFriendRequestsQuery>,
 ) -> Result<Json<ListFriendRequestHistoryResponse>, AppError> {
@@ -195,7 +196,7 @@ async fn list_friend_request_history(
 )]
 async fn accept_friend_request(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     State(metrics): State<Arc<Metrics>>,
     conn: DbConn,
     Path(RequestIdPath { request_id }): Path<RequestIdPath>,
@@ -231,7 +232,7 @@ async fn accept_friend_request(
 )]
 async fn reject_friend_request(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     State(metrics): State<Arc<Metrics>>,
     conn: DbConn,
     Path(RequestIdPath { request_id }): Path<RequestIdPath>,
@@ -264,7 +265,7 @@ async fn reject_friend_request(
 )]
 async fn archive_friend_request(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Path(RequestIdPath { request_id }): Path<RequestIdPath>,
 ) -> Result<StatusCode, AppError> {
@@ -283,12 +284,14 @@ async fn archive_friend_request(
     security(("bearer_jwt" = []))
 )]
 async fn get_my_friend_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
 ) -> Result<Json<FriendSettingsResponse>, AppError> {
-    conn.run(move |mut conn| async move { social.get_my_friend_settings(&mut conn, uid).map(Json) })
-        .await
+    conn.run(
+        move |mut conn| async move { social.get_my_friend_settings(&mut conn, &actor).map(Json) },
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -300,14 +303,14 @@ async fn get_my_friend_settings(
     security(("bearer_jwt" = []))
 )]
 async fn update_my_friend_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Json(body): Json<UpdateFriendSettingsBody>,
 ) -> Result<Json<FriendSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
-            .update_my_friend_settings(&mut conn, uid, body)
+            .update_my_friend_settings(&mut conn, &actor, body)
             .map(Json)
     })
     .await
@@ -326,7 +329,7 @@ async fn update_my_friend_settings(
 )]
 async fn get_user_friend_add_info(
     principal: Principal,
-    State(social): State<Arc<Social>>,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Path(FriendPath { uid }): Path<FriendPath>,
 ) -> Result<Json<FriendAddInfoResponse>, AppError> {
@@ -347,12 +350,12 @@ async fn get_user_friend_add_info(
     security(("bearer_jwt" = []))
 )]
 async fn get_my_presence_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
 ) -> Result<Json<PresenceSettingsResponse>, AppError> {
     conn.run(
-        move |mut conn| async move { social.get_my_presence_settings(&mut conn, uid).map(Json) },
+        move |mut conn| async move { social.get_my_presence_settings(&mut conn, &actor).map(Json) },
     )
     .await
 }
@@ -367,14 +370,14 @@ async fn get_my_presence_settings(
     security(("bearer_jwt" = []))
 )]
 async fn update_my_presence_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Json(body): Json<UpdatePresenceSettingsBody>,
 ) -> Result<Json<PresenceSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
-            .update_my_presence_settings(&mut conn, uid, body)
+            .update_my_presence_settings(&mut conn, &actor, body)
             .map(Json)
     })
     .await
@@ -389,13 +392,13 @@ async fn update_my_presence_settings(
     security(("bearer_jwt" = []))
 )]
 async fn get_my_read_receipt_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
 ) -> Result<Json<ReadReceiptSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
-            .get_my_read_receipt_settings(&mut conn, uid)
+            .get_my_read_receipt_settings(&mut conn, &actor)
             .map(Json)
     })
     .await
@@ -411,14 +414,14 @@ async fn get_my_read_receipt_settings(
     security(("bearer_jwt" = []))
 )]
 async fn update_my_read_receipt_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Json(body): Json<UpdateReadReceiptSettingsBody>,
 ) -> Result<Json<ReadReceiptSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
-            .update_my_read_receipt_settings(&mut conn, uid, body)
+            .update_my_read_receipt_settings(&mut conn, &actor, body)
             .map(Json)
     })
     .await
@@ -437,14 +440,14 @@ async fn update_my_read_receipt_settings(
     security(("bearer_jwt" = []))
 )]
 async fn get_friend_presence_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Path(FriendPath { uid: peer_uid }): Path<FriendPath>,
 ) -> Result<Json<FriendPresenceSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
-            .get_friend_presence_settings(&mut conn, uid, peer_uid)
+            .get_friend_presence_settings(&mut conn, &actor, peer_uid)
             .map(Json)
     })
     .await
@@ -464,15 +467,15 @@ async fn get_friend_presence_settings(
     security(("bearer_jwt" = []))
 )]
 async fn update_friend_presence_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Path(FriendPath { uid: peer_uid }): Path<FriendPath>,
     Json(body): Json<UpdateFriendPresenceSettingsBody>,
 ) -> Result<Json<FriendPresenceSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
-            .update_friend_presence_settings(&mut conn, uid, peer_uid, body)
+            .update_friend_presence_settings(&mut conn, &actor, peer_uid, body)
             .map(Json)
     })
     .await
@@ -491,14 +494,14 @@ async fn update_friend_presence_settings(
     security(("bearer_jwt" = []))
 )]
 async fn get_friend_read_receipt_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Path(FriendPath { uid: peer_uid }): Path<FriendPath>,
 ) -> Result<Json<FriendReadReceiptSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
-            .get_friend_read_receipt_settings(&mut conn, uid, peer_uid)
+            .get_friend_read_receipt_settings(&mut conn, &actor, peer_uid)
             .map(Json)
     })
     .await
@@ -518,15 +521,15 @@ async fn get_friend_read_receipt_settings(
     security(("bearer_jwt" = []))
 )]
 async fn update_friend_read_receipt_settings(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Path(FriendPath { uid: peer_uid }): Path<FriendPath>,
     Json(body): Json<UpdateFriendReadReceiptSettingsBody>,
 ) -> Result<Json<FriendReadReceiptSettingsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
-            .update_friend_read_receipt_settings(&mut conn, uid, peer_uid, body)
+            .update_friend_read_receipt_settings(&mut conn, &actor, peer_uid, body)
             .map(Json)
     })
     .await
@@ -559,14 +562,14 @@ pub fn router() -> OpenApiRouter<AppState> {
     security(("bearer_jwt" = []))
 )]
 async fn get_privacy_exceptions(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Query(query): Query<PrivacyExceptionsQuery>,
 ) -> Result<Json<PrivacyExceptionsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         social
-            .get_privacy_exceptions(&mut conn, uid, query.kind)
+            .get_privacy_exceptions(&mut conn, &actor, query.kind)
             .map(Json)
     })
     .await
@@ -579,13 +582,13 @@ async fn get_privacy_exceptions(
     security(("bearer_jwt" = []))
 )]
 async fn clear_privacy_exceptions(
-    CurrentUid(uid): CurrentUid,
-    State(social): State<Arc<Social>>,
+    actor: Actor,
+    State(social): State<Arc<SocialApi>>,
     conn: DbConn,
     Query(query): Query<PrivacyExceptionsQuery>,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        social.clear_privacy_exceptions(&mut conn, uid, query.kind)?;
+        social.clear_privacy_exceptions(&mut conn, &actor, query.kind)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

@@ -145,9 +145,9 @@ pub async fn get_settings(
     services: &RpcServices,
     _: FriendsGetSettingsParams,
 ) -> Result<FriendSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.social.get_my_friend_settings(&mut conn, uid)
+    services.social.get_my_friend_settings(&mut conn, &actor)
 }
 
 pub async fn update_settings(
@@ -155,11 +155,11 @@ pub async fn update_settings(
     services: &RpcServices,
     params: FriendsUpdateSettingsParams,
 ) -> Result<FriendSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .social
-        .update_my_friend_settings(&mut conn, uid, params.body)
+        .update_my_friend_settings(&mut conn, &actor, params.body)
 }
 
 pub async fn get_add_info(
@@ -179,11 +179,11 @@ pub async fn get_presence_settings(
     services: &RpcServices,
     params: FriendsGetPresenceSettingsParams,
 ) -> Result<FriendPresenceSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .social
-        .get_friend_presence_settings(&mut conn, uid, params.uid)
+        .get_friend_presence_settings(&mut conn, &actor, params.uid)
 }
 
 pub async fn update_presence_settings(
@@ -191,11 +191,11 @@ pub async fn update_presence_settings(
     services: &RpcServices,
     params: FriendsUpdatePresenceSettingsParams,
 ) -> Result<FriendPresenceSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .social
-        .update_friend_presence_settings(&mut conn, uid, params.uid, params.body)
+        .update_friend_presence_settings(&mut conn, &actor, params.uid, params.body)
 }
 
 pub async fn get_read_receipt_settings(
@@ -203,11 +203,11 @@ pub async fn get_read_receipt_settings(
     services: &RpcServices,
     params: FriendsGetReadReceiptSettingsParams,
 ) -> Result<FriendReadReceiptSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .social
-        .get_friend_read_receipt_settings(&mut conn, uid, params.uid)
+        .get_friend_read_receipt_settings(&mut conn, &actor, params.uid)
 }
 
 pub async fn update_read_receipt_settings(
@@ -215,9 +215,9 @@ pub async fn update_read_receipt_settings(
     services: &RpcServices,
     params: FriendsUpdateReadReceiptSettingsParams,
 ) -> Result<FriendReadReceiptSettingsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .social
-        .update_friend_read_receipt_settings(&mut conn, uid, params.uid, params.body)
+        .update_friend_read_receipt_settings(&mut conn, &actor, params.uid, params.body)
 }

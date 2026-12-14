@@ -4,34 +4,22 @@ use super::auth_token::{AuthTokenService, VerifiedSession};
 use super::service_tokens::AuthenticatedServiceToken;
 use super::{token_generation::TokenGenerationService, user};
 use crate::errors::AppError;
-use crate::features::authorization::{self as authz, AuthorizationService};
+use crate::features::authorization::{self as authz, Actor, AuthorizationService};
 use crate::state::DbPool;
 
-#[derive(Clone, Debug)]
-pub struct AuthContext {
-    pub uid: i32,
-    pub client_id: String,
-}
-
-#[allow(dead_code)]
-#[derive(Clone, Debug)]
-pub struct ServiceTokenPrincipal {
-    pub id: i64,
-}
-
 /// The entity a request executes on behalf of, after applying delegation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Principal {
     /// A user acting directly.
-    User { uid: i32 },
+    User(Actor),
     /// A service token acting for `uid`, named by the `X-On-Behalf-Of` header.
     ServiceOnBehalfOf {
         uid: i32,
-        service_token: ServiceTokenPrincipal,
+        service_token: AuthenticatedServiceToken,
     },
     /// A service token acting on its own authority; no user behind the request.
     Service {
-        service_token: ServiceTokenPrincipal,
+        service_token: AuthenticatedServiceToken,
     },
 }
 
@@ -41,7 +29,8 @@ impl Principal {
     #[allow(dead_code)]
     pub fn uid(&self) -> Option<i32> {
         match self {
-            Self::User { uid } | Self::ServiceOnBehalfOf { uid, .. } => Some(*uid),
+            Self::User(actor) => Some(actor.uid()),
+            Self::ServiceOnBehalfOf { uid, .. } => Some(*uid),
             Self::Service { .. } => None,
         }
     }
@@ -73,7 +62,7 @@ impl Principal {
         conn: &mut PgConnection,
         authz_service: &AuthorizationService,
         action: authz::Action,
-    ) -> Result<&ServiceTokenPrincipal, AppError> {
+    ) -> Result<&AuthenticatedServiceToken, AppError> {
         let service_token = service_action_token(self)?;
         authorize_token(conn, authz_service, service_token, action)?;
         Ok(service_token)
@@ -84,13 +73,13 @@ enum UserActionMode<'a> {
     Direct(i32),
     Delegated {
         uid: i32,
-        service_token: &'a ServiceTokenPrincipal,
+        service_token: &'a AuthenticatedServiceToken,
     },
 }
 
 fn user_action_mode(principal: &Principal) -> Result<UserActionMode<'_>, AppError> {
     match principal {
-        Principal::User { uid } => Ok(UserActionMode::Direct(*uid)),
+        Principal::User(actor) => Ok(UserActionMode::Direct(actor.uid())),
         Principal::Service { .. } => Err(AppError::BadRequest("X-On-Behalf-Of header is required")),
         Principal::ServiceOnBehalfOf { uid, service_token } => Ok(UserActionMode::Delegated {
             uid: *uid,
@@ -99,9 +88,9 @@ fn user_action_mode(principal: &Principal) -> Result<UserActionMode<'_>, AppErro
     }
 }
 
-fn service_action_token(principal: &Principal) -> Result<&ServiceTokenPrincipal, AppError> {
+fn service_action_token(principal: &Principal) -> Result<&AuthenticatedServiceToken, AppError> {
     match principal {
-        Principal::User { .. } => Err(AppError::Forbidden("Service token required")),
+        Principal::User(_) => Err(AppError::Forbidden("Service token required")),
         Principal::ServiceOnBehalfOf { .. } => Err(AppError::BadRequest(
             "X-On-Behalf-Of is not supported by this endpoint",
         )),
@@ -112,7 +101,7 @@ fn service_action_token(principal: &Principal) -> Result<&ServiceTokenPrincipal,
 fn authorize_token(
     conn: &mut PgConnection,
     authz_service: &AuthorizationService,
-    service_token: &ServiceTokenPrincipal,
+    service_token: &AuthenticatedServiceToken,
     action: authz::Action,
 ) -> Result<(), AppError> {
     authz_service.require_service_token_permission(
@@ -186,12 +175,6 @@ pub fn check_session_generation(
 ) -> Result<(), AppError> {
     check_session_generation_cause(session, token_generation, db)
         .map_err(SessionGenerationFailure::into_app_error)
-}
-
-impl From<AuthenticatedServiceToken> for ServiceTokenPrincipal {
-    fn from(value: AuthenticatedServiceToken) -> Self {
-        Self { id: value.id }
-    }
 }
 
 pub fn is_valid_client_id(value: &str) -> bool {

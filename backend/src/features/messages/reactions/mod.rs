@@ -1,4 +1,5 @@
-pub mod operations;
+mod api;
+mod operations;
 
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;

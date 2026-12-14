@@ -13,6 +13,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::identity::{auth_token::VerifiedSession, authentication::Principal};
 use crate::state::Services;
 
@@ -53,11 +54,11 @@ impl RpcCallContext {
             .ok_or(AppError::Unauthorized("Authentication required"))
     }
 
-    pub fn uid(&self) -> Result<i32, AppError> {
-        Ok(self.verified_session()?.uid)
+    pub fn actor(&self) -> Result<Actor, AppError> {
+        Ok(Actor::from_session(self.verified_session()?))
     }
 
     pub fn principal(&self) -> Result<Principal, AppError> {
-        Ok(Principal::User { uid: self.uid()? })
+        Ok(Principal::User(self.actor()?))
     }
 }

@@ -217,12 +217,14 @@ async fn edits_retain_linked_tombstones_but_never_reattach_deleted_uploads() {
              INSERT INTO message_attachments(message_id, attachment_id, position)
              VALUES (9876750001, 9876750011, 0);",
         )?;
+        let actor = crate::features::authorization::Actor::for_test(AUTHOR);
+        let member = crate::features::authorization::ChatMember::authorize(conn, &actor, CHAT)?;
         let edit = |conn: &mut diesel::PgConnection, ids: Vec<String>| {
             futures::executor::block_on(MessageEditor {
                     restricted_user_group_ids: &[], media: &service.media, avatars: &service.avatars,
                     ws_registry: &registry, message_search: &None, link_previews: &previews,
                 }.edit(
-                AUTHOR, CHAT, CHAT + 1,
+                &member, CHAT + 1,
                 UpdateMessageBody { message: "edited caption".into(), attachment_ids: ids, metadata: None },
                 conn,
             ))

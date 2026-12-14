@@ -19,7 +19,7 @@ const SECRET_BYTES: usize = 32;
 const LAST_USED_WRITE_INTERVAL_MINUTES: i64 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedCredential<'a> {
+pub(super) struct ParsedCredential<'a> {
     pub token: &'a str,
     pub secret: &'a str,
 }
@@ -31,13 +31,19 @@ pub struct GeneratedCredential {
     pub secret_hash: String,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct AuthenticatedServiceToken {
-    pub id: i64,
+    pub(super) id: i64,
 }
 
-pub fn generate_credential(hash_key: &[u8]) -> Result<GeneratedCredential, AppError> {
+#[cfg(test)]
+impl AuthenticatedServiceToken {
+    pub fn for_test(id: i64) -> Self {
+        Self { id }
+    }
+}
+
+pub(super) fn generate_credential(hash_key: &[u8]) -> Result<GeneratedCredential, AppError> {
     let token = random_hex(TOKEN_BYTES);
     let secret = generate_secret();
     let credential = format!("{TOKEN_PREFIX}{token}_{secret}");
@@ -50,11 +56,11 @@ pub fn generate_credential(hash_key: &[u8]) -> Result<GeneratedCredential, AppEr
     })
 }
 
-pub fn generate_secret() -> String {
+pub(super) fn generate_secret() -> String {
     random_hex(SECRET_BYTES)
 }
 
-pub fn parse_credential(credential: &str) -> Option<ParsedCredential<'_>> {
+pub(super) fn parse_credential(credential: &str) -> Option<ParsedCredential<'_>> {
     let rest = credential.strip_prefix(TOKEN_PREFIX)?;
     let (token, secret) = rest.split_once('_')?;
 
@@ -70,7 +76,7 @@ pub fn parse_credential(credential: &str) -> Option<ParsedCredential<'_>> {
 
 /// Check that the token is active and its secret matches before recording use.
 #[allow(dead_code)]
-pub fn authenticate(
+pub(super) fn authenticate(
     conn: &mut PgConnection,
     hash_key: &[u8],
     credential: &str,
@@ -98,7 +104,7 @@ pub fn authenticate(
     Ok(AuthenticatedServiceToken { id: row.id })
 }
 
-pub fn hash_secret(hash_key: &[u8], token: &str, secret: &str) -> Result<String, AppError> {
+pub(super) fn hash_secret(hash_key: &[u8], token: &str, secret: &str) -> Result<String, AppError> {
     let mut mac = HmacSha256::new_from_slice(hash_key)
         .map_err(|_| AppError::Internal("Failed to hash service token"))?;
     mac.update(b"wetty-chat-service-token:v1:");

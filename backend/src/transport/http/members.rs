@@ -8,13 +8,14 @@ use axum::{
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::chats::dto::members::{
     AddMemberBody, ListMembersQuery, ListMembersResponse, MemberResponse, RemoveMemberQuery,
     UpdateMemberBody,
 };
-use crate::features::chats::Chats;
+use crate::features::chats::ChatsApi;
 use crate::metrics::Metrics;
-use crate::transport::http::{auth::CurrentUid, extractors::DbConn};
+use crate::transport::http::extractors::DbConn;
 
 #[derive(serde::Deserialize)]
 pub struct ChatIdPath {
@@ -45,15 +46,17 @@ pub struct MemberPath {
     security(("bearer_jwt" = [])),
 )]
 async fn get_members(
-    CurrentUid(uid): CurrentUid,
-    State(chats): State<Arc<Chats>>,
+    actor: Actor,
+    State(chats): State<Arc<ChatsApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
     Query(query): Query<ListMembersQuery>,
 ) -> Result<Json<ListMembersResponse>, AppError> {
-    conn.run(
-        move |mut conn| async move { chats.list_members(&mut conn, uid, chat_id, query).map(Json) },
-    )
+    conn.run(move |mut conn| async move {
+        chats
+            .list_members(&mut conn, &actor, chat_id, query)
+            .map(Json)
+    })
     .await
 }
 
@@ -72,8 +75,8 @@ async fn get_members(
     security(("bearer_jwt" = [])),
 )]
 async fn post_add_member(
-    CurrentUid(uid): CurrentUid,
-    State(chats): State<Arc<Chats>>,
+    actor: Actor,
+    State(chats): State<Arc<ChatsApi>>,
     State(metrics): State<Arc<Metrics>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
@@ -81,7 +84,7 @@ async fn post_add_member(
 ) -> Result<(StatusCode, Json<MemberResponse>), AppError> {
     conn.run(move |mut conn| async move {
         let response = chats
-            .add_member(&mut conn, uid, chat_id, body, &metrics)
+            .add_member(&mut conn, &actor, chat_id, body, &metrics)
             .await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
@@ -105,19 +108,19 @@ async fn post_add_member(
     security(("bearer_jwt" = [])),
 )]
 async fn delete_remove_member(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     Path(MemberPath {
         chat_id,
         uid: target_uid,
     }): Path<MemberPath>,
     Query(query): Query<RemoveMemberQuery>,
-    State(chats): State<Arc<Chats>>,
+    State(chats): State<Arc<ChatsApi>>,
     State(metrics): State<Arc<Metrics>>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
         chats
-            .remove_member(&mut conn, uid, chat_id, target_uid, query, &metrics)
+            .remove_member(&mut conn, &actor, chat_id, target_uid, query, &metrics)
             .await?;
         Ok(StatusCode::NO_CONTENT)
     })
@@ -140,8 +143,8 @@ async fn delete_remove_member(
     security(("bearer_jwt" = [])),
 )]
 async fn patch_member(
-    CurrentUid(requester_uid): CurrentUid,
-    State(chats): State<Arc<Chats>>,
+    actor: Actor,
+    State(chats): State<Arc<ChatsApi>>,
     Path(MemberPath {
         chat_id,
         uid: target_uid,
@@ -151,7 +154,7 @@ async fn patch_member(
 ) -> Result<Json<MemberResponse>, AppError> {
     conn.run(move |mut conn| async move {
         chats
-            .update_member(&mut conn, requester_uid, chat_id, target_uid, body)
+            .update_member(&mut conn, &actor, chat_id, target_uid, body)
             .map(Json)
     })
     .await
@@ -175,8 +178,8 @@ async fn patch_member(
     security(("bearer_jwt" = [])),
 )]
 async fn put_member_speaking_mode(
-    CurrentUid(uid): CurrentUid,
-    State(chats): State<Arc<Chats>>,
+    actor: Actor,
+    State(chats): State<Arc<ChatsApi>>,
     Path(MemberPath {
         chat_id,
         uid: target_uid,
@@ -186,7 +189,7 @@ async fn put_member_speaking_mode(
 ) -> Result<Json<crate::features::chats::dto::speaking::MemberSpeakingModeResponse>, AppError> {
     conn.run(move |mut conn| async move {
         chats
-            .update_member_speaking_mode(&mut conn, uid, chat_id, target_uid, body)
+            .update_member_speaking_mode(&mut conn, &actor, chat_id, target_uid, body)
             .map(Json)
     })
     .await

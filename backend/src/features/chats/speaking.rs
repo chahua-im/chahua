@@ -3,6 +3,7 @@ use diesel::prelude::*;
 
 use super::dto::speaking::{GroupSpeakingModeResponse, MemberSpeakingModeResponse};
 use crate::errors::AppError;
+use crate::features::authorization::{Actor, ChatAdmin};
 use crate::models::{GroupKind, GroupMembership, GroupRole, Message, SpeakingMode};
 use crate::schema::{group_membership as gm, groups};
 use crate::services::events::ServerWsMessage;
@@ -95,14 +96,14 @@ pub fn require_edit(
     Ok((kind, role))
 }
 
-fn require_group_admin(
+fn require_group_admin<'a>(
     conn: &mut PgConnection,
     chat_id: i64,
-    uid: i32,
-) -> Result<SpeakingMode, AppError> {
+    actor: &'a Actor,
+) -> Result<(ChatAdmin<'a>, SpeakingMode), AppError> {
     let (kind, mode, role) = groups::table
         .inner_join(gm::table)
-        .filter(groups::id.eq(chat_id).and(gm::uid.eq(uid)))
+        .filter(groups::id.eq(chat_id).and(gm::uid.eq(actor.uid())))
         .select((groups::kind, groups::speaking_mode, gm::role))
         .first::<(GroupKind, SpeakingMode, GroupRole)>(conn)
         .optional()?
@@ -112,22 +113,21 @@ fn require_group_admin(
             "Speaking restrictions are not supported in DM chats",
         ));
     }
-    if role != GroupRole::Admin {
-        return Err(AppError::Forbidden("Admin role required"));
-    }
-    Ok(mode)
+    let admin = ChatAdmin::from_role(actor, chat_id, role)?;
+    Ok((admin, mode))
 }
 
 /// Serializes a group-wide restriction change with sends and moderator actions.
 pub fn update_group_mode(
     conn: &mut PgConnection,
     chat_id: i64,
-    requester_uid: i32,
+    actor: &Actor,
     mode: SpeakingMode,
 ) -> Result<GroupSpeakingModeResponse, AppError> {
     conn.transaction(|conn| {
         lock_chat(conn, chat_id, true)?;
-        require_group_admin(conn, chat_id, requester_uid)?;
+        let (admin, _) = require_group_admin(conn, chat_id, actor)?;
+        let chat_id = admin.chat_id();
         diesel::update(groups::table.find(chat_id))
             .set(groups::speaking_mode.eq(mode))
             .execute(conn)?;
@@ -142,13 +142,14 @@ pub fn update_group_mode(
 pub fn update_member_mode(
     conn: &mut PgConnection,
     chat_id: i64,
-    requester_uid: i32,
+    actor: &Actor,
     target_uid: i32,
     mode: SpeakingMode,
 ) -> Result<MemberSpeakingModeResponse, AppError> {
     conn.transaction(|conn| {
         lock_chat(conn, chat_id, true)?;
-        let group_mode = require_group_admin(conn, chat_id, requester_uid)?;
+        let (admin, group_mode) = require_group_admin(conn, chat_id, actor)?;
+        let chat_id = admin.chat_id();
         let role = gm::table
             .find((chat_id, target_uid))
             .select(gm::role)
@@ -172,14 +173,15 @@ pub fn update_member_mode(
 pub fn update_member_role(
     conn: &mut PgConnection,
     chat_id: i64,
-    requester_uid: i32,
+    actor: &Actor,
     target_uid: i32,
     role: GroupRole,
 ) -> Result<GroupMembership, AppError> {
     conn.transaction(|conn| {
         lock_chat(conn, chat_id, true)?;
-        require_group_admin(conn, chat_id, requester_uid)?;
-        if requester_uid == target_uid {
+        let (admin, _) = require_group_admin(conn, chat_id, actor)?;
+        let chat_id = admin.chat_id();
+        if admin.uid() == target_uid {
             return Err(AppError::BadRequest("Cannot change your own role"));
         }
         let member = gm::table

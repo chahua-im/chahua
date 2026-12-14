@@ -1,4 +1,5 @@
-use crate::features::messages::Messages;
+use crate::features::authorization::Actor;
+use crate::features::messages::MessagesApi;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -8,9 +9,8 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::{
-    errors::AppError,
-    features::messages::dto::ReactionDetailResponse,
-    transport::http::{auth::CurrentUid, extractors::DbConn},
+    errors::AppError, features::messages::dto::ReactionDetailResponse,
+    transport::http::extractors::DbConn,
 };
 
 #[utoipa::path(
@@ -27,14 +27,14 @@ use crate::{
     security(("bearer_jwt" = [])),
 )]
 async fn get_reaction_details(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path((chat_id, message_id)): Path<(i64, i64)>,
     conn: DbConn,
 ) -> Result<Json<ReactionDetailResponse>, AppError> {
     conn.run(move |mut conn| async move {
         messages
-            .get_reaction_details(uid, chat_id, message_id, &mut conn)
+            .get_reaction_details(&actor, chat_id, message_id, &mut conn)
             .map(Json)
     })
     .await
@@ -55,13 +55,13 @@ async fn get_reaction_details(
     security(("bearer_jwt" = [])),
 )]
 async fn put_reaction(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path((chat_id, message_id, emoji)): Path<(i64, i64, String)>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        messages.put_reaction(uid, chat_id, message_id, emoji, &mut conn)?;
+        messages.put_reaction(&actor, chat_id, message_id, emoji, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -82,13 +82,13 @@ async fn put_reaction(
     security(("bearer_jwt" = [])),
 )]
 async fn delete_reaction(
-    CurrentUid(uid): CurrentUid,
-    State(messages): State<Arc<Messages>>,
+    actor: Actor,
+    State(messages): State<Arc<MessagesApi>>,
     Path((chat_id, message_id, emoji)): Path<(i64, i64, String)>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        messages.delete_reaction(uid, chat_id, message_id, emoji, &mut conn)?;
+        messages.delete_reaction(&actor, chat_id, message_id, emoji, &mut conn)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

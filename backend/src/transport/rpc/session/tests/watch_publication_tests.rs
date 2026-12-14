@@ -10,7 +10,7 @@ use tokio::{
 
 use crate::{
     features::{
-        identity::auth_token::{TokenVersion, VerifiedSession},
+        identity::auth_token::VerifiedSession,
         inbox::dto::conversations::{ConversationRef, ConversationUnreadErrorPayload},
     },
     services::events::ServerWsMessage,
@@ -29,12 +29,7 @@ async fn bound_shared(
     shared
         .bind(
             services,
-            VerifiedSession {
-                uid: 1,
-                client_id: "watch-publication-test".into(),
-                generation: 0,
-                version: TokenVersion::V2,
-            },
+            VerifiedSession::for_test(1, "watch-publication-test"),
             ConnectionCapabilities::default(),
         )
         .await

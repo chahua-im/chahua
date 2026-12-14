@@ -152,7 +152,7 @@ async fn handle_auth_and_socket(mut socket: WebSocket, state: AppState, headers:
         }
     };
 
-    let uid = session.uid;
+    let uid = session.uid();
     let client_id = session.client_id;
     let registry = state.ws_registry.clone();
     let capabilities = ConnectionCapabilities {

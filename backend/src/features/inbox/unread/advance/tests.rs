@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
     features::{
+        authorization::Actor,
         inbox::{
             dto::chats::{MarkAsReadBody, MarkAsUnreadBody},
-            Inbox,
+            InboxApi,
         },
         messages::dto::threads::MarkThreadReadBody,
     },
@@ -48,7 +49,7 @@ fn compact_chat_advance_keeps_unread_boundary_and_receipt_separate() {
          COMMIT;",
     )
     .unwrap();
-    let inbox = Inbox::for_tests(&Metrics::new());
+    let inbox = InboxApi::for_tests(&Metrics::new());
     let (_, mut events) = inbox.ws_registry.register_with_capabilities(
         1,
         "test".into(),
@@ -61,7 +62,7 @@ fn compact_chat_advance_keeps_unread_boundary_and_receipt_separate() {
     let advance = |conn: &mut PgConnection, uid, message_id| {
         inbox.advance_read(
             conn,
-            uid,
+            &Actor::for_test(uid),
             AdvanceReadRequest {
                 chat_id: 10,
                 thread_id: None,
@@ -96,7 +97,12 @@ fn compact_chat_advance_keeps_unread_boundary_and_receipt_separate() {
             if matches!(&event.change, ReadChange::Advanced { progress, .. } if *progress == partial)
     ));
     let legacy = inbox
-        .mark_as_read(&mut conn, 1, 10, MarkAsReadBody { message_id: 100 })
+        .mark_as_read(
+            &mut conn,
+            &Actor::for_test(1),
+            10,
+            MarkAsReadBody { message_id: 100 },
+        )
         .unwrap();
     assert_eq!(
         (legacy.last_read_message_id, legacy.unread_count),
@@ -157,11 +163,11 @@ fn thread_root_read_is_read_only_and_reports_the_actual_tail() {
          COMMIT;",
     )
     .unwrap();
-    let inbox = Inbox::for_tests(&Metrics::new());
+    let inbox = InboxApi::for_tests(&Metrics::new());
     let advance = |conn: &mut PgConnection, uid, chat_id, thread_id, message_id| {
         inbox.advance_read(
             conn,
-            uid,
+            &Actor::for_test(uid),
             AdvanceReadRequest {
                 chat_id,
                 thread_id: Some(thread_id),
@@ -272,9 +278,14 @@ fn mark_as_unread_validates_explicit_targets_and_never_advances() {
          COMMIT;",
     )
     .unwrap();
-    let inbox = Inbox::for_tests(&Metrics::new());
+    let inbox = InboxApi::for_tests(&Metrics::new());
     let mark = |conn: &mut PgConnection, uid, message_id| {
-        inbox.mark_as_unread(conn, uid, 10, Some(MarkAsUnreadBody { message_id }))
+        inbox.mark_as_unread(
+            conn,
+            &Actor::for_test(uid),
+            10,
+            Some(MarkAsUnreadBody { message_id }),
+        )
     };
 
     let initial = head(&mut conn);
@@ -345,7 +356,7 @@ fn rewind_and_reaction_ack_publish_authoritative_state_only_for_changes() {
          COMMIT;",
     )
     .unwrap();
-    let inbox = Inbox::for_tests(&Metrics::new());
+    let inbox = InboxApi::for_tests(&Metrics::new());
     let (_, mut events) = inbox.ws_registry.register_with_capabilities(
         1,
         "test".into(),
@@ -355,7 +366,11 @@ fn rewind_and_reaction_ack_publish_authoritative_state_only_for_changes() {
         },
     );
     while events.try_recv().is_ok() {}
-    let rewind = |conn: &mut PgConnection| inbox.mark_as_unread(conn, 1, 10, None).unwrap();
+    let rewind = |conn: &mut PgConnection| {
+        inbox
+            .mark_as_unread(conn, &Actor::for_test(1), 10, None)
+            .unwrap()
+    };
     let initial = head(&mut conn);
     let legacy = rewind(&mut conn);
     assert_eq!(
@@ -403,7 +418,7 @@ fn rewind_and_reaction_ack_publish_authoritative_state_only_for_changes() {
         inbox
             .acknowledge_reactions(
                 conn,
-                1,
+                &Actor::for_test(1),
                 10,
                 AcknowledgeReactionsBody {
                     thread_id: None,

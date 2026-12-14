@@ -1,5 +1,48 @@
 use super::{new_discuz_group_cache, AuthorizationService, Resource};
 
+#[test]
+fn admin_access_is_scoped_to_one_actor_chat_and_operation() {
+    use super::{Actor, ChatAdmin, ChatMember};
+    use crate::errors::AppError;
+    use diesel::{connection::SimpleConnection, Connection, PgConnection};
+
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
+        return;
+    };
+    let mut conn = PgConnection::establish(&url).unwrap();
+    conn.begin_test_transaction().unwrap();
+    conn.batch_execute(
+        "INSERT INTO groups(id, name) VALUES (78201, 'managed'), (78202, 'ordinary');
+         INSERT INTO group_membership(chat_id, uid, role)
+         VALUES (78201, 1, 'admin'), (78202, 1, 'member')",
+    )
+    .unwrap();
+    let actor = Actor::for_test(1);
+    let admin = ChatAdmin::authorize(&mut conn, &actor, 78201).unwrap();
+    assert!(matches!(
+        ChatAdmin::authorize(&mut conn, &actor, 78202),
+        Err(AppError::Forbidden("Admin role required"))
+    ));
+    assert!(matches!(
+        ChatAdmin::authorize(&mut conn, &Actor::for_test(2), 78201),
+        Err(AppError::Forbidden("Not a member of this chat"))
+    ));
+
+    conn.batch_execute(
+        "UPDATE group_membership SET role = 'member' WHERE chat_id = 78201 AND uid = 1",
+    )
+    .unwrap();
+    assert_eq!(admin.member().chat_id(), 78201);
+    assert_eq!(admin.member().uid(), 1);
+    assert!(matches!(
+        ChatAdmin::authorize(&mut conn, &actor, 78201),
+        Err(AppError::Forbidden("Admin role required"))
+    ));
+    let member = ChatMember::authorize(&mut conn, &actor, 78201).unwrap();
+    assert_eq!(member.chat_id(), 78201);
+}
+
 fn empty_service() -> AuthorizationService {
     AuthorizationService {
         cache: Default::default(),

@@ -16,11 +16,11 @@ pub async fn list(
         chat_id,
         message_id,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .get_reaction_details(uid, chat_id, message_id, &mut conn)
+        .get_reaction_details(&actor, chat_id, message_id, &mut conn)
 }
 
 pub async fn add(
@@ -33,11 +33,11 @@ pub async fn add(
         message_id,
         emoji,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .put_reaction(uid, chat_id, message_id, emoji, &mut conn)
+        .put_reaction(&actor, chat_id, message_id, emoji, &mut conn)
 }
 
 pub async fn remove(
@@ -50,9 +50,9 @@ pub async fn remove(
         message_id,
         emoji,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .delete_reaction(uid, chat_id, message_id, emoji, &mut conn)
+        .delete_reaction(&actor, chat_id, message_id, emoji, &mut conn)
 }

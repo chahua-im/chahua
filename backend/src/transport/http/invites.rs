@@ -9,14 +9,15 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::chats::dto::invites::{
     CreateInviteBody, GetInviteByCodeQuery, InvitePreviewResponse, InviteResponse,
     ListInvitesQuery, ListInvitesResponse, PatchInviteBody, RedeemInviteBody, RedeemInviteResponse,
     SendInviteMessageBody, SendInviteMessageResponse,
 };
-use crate::features::chats::Chats;
+use crate::features::chats::ChatsApi;
 use crate::metrics::Metrics;
-use crate::transport::http::{auth::CurrentUid, extractors::DbConn};
+use crate::transport::http::extractors::DbConn;
 
 #[derive(Deserialize)]
 struct InviteIdPath {
@@ -34,13 +35,13 @@ struct InviteIdPath {
     security(("bearer_jwt" = []))
 )]
 async fn post_invite(
-    CurrentUid(uid): CurrentUid,
-    State(chats): State<Arc<Chats>>,
+    actor: Actor,
+    State(chats): State<Arc<ChatsApi>>,
     conn: DbConn,
     Json(body): Json<CreateInviteBody>,
 ) -> Result<(StatusCode, Json<InviteResponse>), AppError> {
     conn.run(move |mut conn| async move {
-        let response = chats.create_invite(&mut conn, uid, body).await?;
+        let response = chats.create_invite(&mut conn, &actor, body).await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
     .await
@@ -57,15 +58,15 @@ async fn post_invite(
     security(("bearer_jwt" = []))
 )]
 async fn post_send_invite_message(
-    CurrentUid(uid): CurrentUid,
-    State(chats): State<Arc<Chats>>,
+    actor: Actor,
+    State(chats): State<Arc<ChatsApi>>,
     State(metrics): State<Arc<Metrics>>,
     conn: DbConn,
     Json(body): Json<SendInviteMessageBody>,
 ) -> Result<(StatusCode, Json<SendInviteMessageResponse>), AppError> {
     conn.run(move |mut conn| async move {
         let response = chats
-            .send_invite_message(&mut conn, uid, body, &metrics)
+            .send_invite_message(&mut conn, &actor, body, &metrics)
             .await?;
         Ok((StatusCode::CREATED, Json(response)))
     })
@@ -83,12 +84,12 @@ async fn post_send_invite_message(
     security(("bearer_jwt" = []))
 )]
 async fn get_invites(
-    CurrentUid(uid): CurrentUid,
-    State(chats): State<Arc<Chats>>,
+    actor: Actor,
+    State(chats): State<Arc<ChatsApi>>,
     conn: DbConn,
     Query(query): Query<ListInvitesQuery>,
 ) -> Result<Json<ListInvitesResponse>, AppError> {
-    conn.run(move |mut conn| async move { chats.list_invites(&mut conn, uid, query).map(Json) })
+    conn.run(move |mut conn| async move { chats.list_invites(&mut conn, &actor, query).map(Json) })
         .await
 }
 
@@ -105,13 +106,15 @@ async fn get_invites(
     security(("bearer_jwt" = []))
 )]
 async fn get_invite(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     Path(InviteIdPath { invite_id }): Path<InviteIdPath>,
-    State(chats): State<Arc<Chats>>,
+    State(chats): State<Arc<ChatsApi>>,
     conn: DbConn,
 ) -> Result<Json<InviteResponse>, AppError> {
-    conn.run(move |mut conn| async move { chats.get_invite(&mut conn, uid, invite_id).map(Json) })
-        .await
+    conn.run(
+        move |mut conn| async move { chats.get_invite(&mut conn, &actor, invite_id).map(Json) },
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -128,13 +131,15 @@ async fn get_invite(
     security(("bearer_jwt" = []))
 )]
 async fn get_invite_by_code(
-    CurrentUid(uid): CurrentUid,
-    State(chats): State<Arc<Chats>>,
+    actor: Actor,
+    State(chats): State<Arc<ChatsApi>>,
     conn: DbConn,
     Query(query): Query<GetInviteByCodeQuery>,
 ) -> Result<Json<InvitePreviewResponse>, AppError> {
-    conn.run(move |mut conn| async move { chats.preview_invite(&mut conn, uid, query).map(Json) })
-        .await
+    conn.run(
+        move |mut conn| async move { chats.preview_invite(&mut conn, &actor, query).map(Json) },
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -151,15 +156,15 @@ async fn get_invite_by_code(
     security(("bearer_jwt" = []))
 )]
 async fn patch_invite(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     Path(InviteIdPath { invite_id }): Path<InviteIdPath>,
-    State(chats): State<Arc<Chats>>,
+    State(chats): State<Arc<ChatsApi>>,
     conn: DbConn,
     Json(body): Json<PatchInviteBody>,
 ) -> Result<Json<InviteResponse>, AppError> {
     conn.run(move |mut conn| async move {
         chats
-            .update_invite(&mut conn, uid, invite_id, body)
+            .update_invite(&mut conn, &actor, invite_id, body)
             .map(Json)
     })
     .await
@@ -178,13 +183,13 @@ async fn patch_invite(
     security(("bearer_jwt" = []))
 )]
 async fn delete_invite(
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     Path(InviteIdPath { invite_id }): Path<InviteIdPath>,
-    State(chats): State<Arc<Chats>>,
+    State(chats): State<Arc<ChatsApi>>,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
-        chats.revoke_invite(&mut conn, uid, invite_id)?;
+        chats.revoke_invite(&mut conn, &actor, invite_id)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -206,15 +211,15 @@ async fn delete_invite(
     security(("bearer_jwt" = []))
 )]
 async fn post_redeem_invite(
-    CurrentUid(uid): CurrentUid,
-    State(chats): State<Arc<Chats>>,
+    actor: Actor,
+    State(chats): State<Arc<ChatsApi>>,
     State(metrics): State<Arc<Metrics>>,
     conn: DbConn,
     Json(body): Json<RedeemInviteBody>,
 ) -> Result<Json<RedeemInviteResponse>, AppError> {
     conn.run(move |mut conn| async move {
         chats
-            .redeem_invite(&mut conn, uid, body, &metrics)
+            .redeem_invite(&mut conn, &actor, body, &metrics)
             .await
             .map(Json)
     })

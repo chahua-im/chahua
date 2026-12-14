@@ -25,10 +25,26 @@ pub enum TokenVersion {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedSession {
-    pub uid: i32,
+    pub(super) uid: i32,
     pub client_id: String,
     pub generation: i32,
     pub version: TokenVersion,
+}
+
+impl VerifiedSession {
+    pub fn uid(&self) -> i32 {
+        self.uid
+    }
+
+    #[cfg(test)]
+    pub fn for_test(uid: i32, client_id: &str) -> Self {
+        Self {
+            uid,
+            client_id: client_id.into(),
+            generation: 0,
+            version: TokenVersion::V2,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

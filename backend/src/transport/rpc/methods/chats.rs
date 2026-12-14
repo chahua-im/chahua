@@ -17,9 +17,9 @@ pub(super) async fn advance_read(
     services: &RpcServices,
     request: AdvanceReadRequest,
 ) -> Result<AdvanceReadResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.inbox.advance_read(&mut conn, uid, request)
+    services.inbox.advance_read(&mut conn, &actor, request)
 }
 
 pub(super) async fn get_unread_snapshot(
@@ -27,9 +27,9 @@ pub(super) async fn get_unread_snapshot(
     services: &RpcServices,
     request: UnreadSnapshotRequest,
 ) -> Result<UnreadSnapshotResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.inbox.unread_snapshot(&mut conn, uid, request)
+    services.inbox.unread_snapshot(&mut conn, &actor, request)
 }
 
 pub(super) async fn get_unread_states(
@@ -37,9 +37,9 @@ pub(super) async fn get_unread_states(
     services: &RpcServices,
     request: UnreadStatesRequest,
 ) -> Result<UnreadStatesResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.inbox.unread_states(&mut conn, uid, request)
+    services.inbox.unread_states(&mut conn, &actor, request)
 }
 
 pub(super) async fn get_entries(
@@ -47,9 +47,9 @@ pub(super) async fn get_entries(
     services: &RpcServices,
     request: UnreadStatesRequest,
 ) -> Result<EntriesResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.inbox.entries(&mut conn, uid, request)
+    services.inbox.entries(&mut conn, &actor, request)
 }
 
 pub async fn list(
@@ -57,12 +57,12 @@ pub async fn list(
     services: &RpcServices,
     params: ChatsListParams,
 ) -> Result<ListChatsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let stages = services.metrics.api.stages("rpc", "chats.list");
     let pool = stages.start("pool_acquire");
     let mut conn = services.db.get()?;
     drop(pool);
-    services.inbox.list(&mut conn, uid, params.query, stages)
+    services.inbox.list(&mut conn, &actor, params.query, stages)
 }
 
 pub async fn search(
@@ -70,14 +70,14 @@ pub async fn search(
     services: &RpcServices,
     params: SearchChatsQuery,
 ) -> Result<SearchChatsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let stages = services.metrics.api.stages("rpc", "chats.search");
     let pool = stages.start("pool_acquire");
     let mut conn = services.db.get()?;
     drop(pool);
     services.inbox.search(
         &mut conn,
-        uid,
+        &actor,
         params,
         &services.metrics.chat_search,
         stages,
@@ -99,11 +99,11 @@ pub async fn archive(
     services: &RpcServices,
     params: ChatsArchiveParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .inbox
-        .set_archived(&mut conn, uid, params.chat_id, true)
+        .set_archived(&mut conn, &actor, params.chat_id, true)
 }
 
 pub async fn unarchive(
@@ -111,11 +111,11 @@ pub async fn unarchive(
     services: &RpcServices,
     params: ChatsUnarchiveParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .inbox
-        .set_archived(&mut conn, uid, params.chat_id, false)
+        .set_archived(&mut conn, &actor, params.chat_id, false)
 }
 
 pub async fn mark_as_read(
@@ -123,11 +123,11 @@ pub async fn mark_as_read(
     services: &RpcServices,
     params: ChatsMarkAsReadParams,
 ) -> Result<ReadStateResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .inbox
-        .mark_as_read(&mut conn, uid, params.chat_id, params.body)
+        .mark_as_read(&mut conn, &actor, params.chat_id, params.body)
 }
 
 pub async fn mark_as_unread(
@@ -135,11 +135,11 @@ pub async fn mark_as_unread(
     services: &RpcServices,
     params: ChatsMarkAsUnreadParams,
 ) -> Result<ReadStateResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .inbox
-        .mark_as_unread(&mut conn, uid, params.chat_id, Some(params.body))
+        .mark_as_unread(&mut conn, &actor, params.chat_id, Some(params.body))
 }
 
 pub async fn get_unread_count(
@@ -147,9 +147,11 @@ pub async fn get_unread_count(
     services: &RpcServices,
     params: ChatsGetUnreadCountParams,
 ) -> Result<ReadStateResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.inbox.unread_count(&mut conn, uid, params.chat_id)
+    services
+        .inbox
+        .unread_count(&mut conn, &actor, params.chat_id)
 }
 
 pub async fn get_read_receipt(
@@ -157,11 +159,11 @@ pub async fn get_read_receipt(
     services: &RpcServices,
     params: ChatsGetReadReceiptParams,
 ) -> Result<ReadReceiptResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .inbox
-        .read_receipt(&mut conn, uid, params.chat_id, params.query)
+        .read_receipt(&mut conn, &actor, params.chat_id, params.query)
 }
 
 pub async fn list_mentions(
@@ -169,11 +171,11 @@ pub async fn list_mentions(
     services: &RpcServices,
     params: ChatsListMentionsParams,
 ) -> Result<UnreadMentionIdsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .inbox
-        .list_mentions(&mut conn, uid, params.chat_id, params.query)
+        .list_mentions(&mut conn, &actor, params.chat_id, params.query)
 }
 
 pub async fn list_unread_reactions(
@@ -181,11 +183,11 @@ pub async fn list_unread_reactions(
     services: &RpcServices,
     params: ChatsListUnreadReactionsParams,
 ) -> Result<UnreadReactionIdsResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .inbox
-        .list_unread_reactions(&mut conn, uid, params.chat_id, params.query)
+        .list_unread_reactions(&mut conn, &actor, params.chat_id, params.query)
 }
 
 pub async fn acknowledge_reactions(
@@ -193,9 +195,9 @@ pub async fn acknowledge_reactions(
     services: &RpcServices,
     params: ChatsAcknowledgeReactionsParams,
 ) -> Result<UnreadReactionsAckResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .inbox
-        .acknowledge_reactions(&mut conn, uid, params.chat_id, params.body)
+        .acknowledge_reactions(&mut conn, &actor, params.chat_id, params.body)
 }

@@ -11,9 +11,7 @@ use tracing::{error, warn};
 
 use crate::errors::AppError;
 use crate::features::identity::service_tokens;
-use crate::transport::http::auth::{
-    bearer_token, extract_auth_context, X_APP_VERSION, X_ON_BEHALF_OF,
-};
+use crate::transport::http::auth::{bearer_token, HeaderSession, X_APP_VERSION, X_ON_BEHALF_OF};
 use crate::AppState;
 
 const WS_UPGRADE_PATHS: [&str; 2] = ["/ws", "/ws/"];
@@ -36,7 +34,10 @@ pub async fn track_client_activity(
             })
             .await
             {
-                Ok((request, Ok(()))) => request,
+                Ok((mut request, Ok(session))) => {
+                    request.extensions_mut().insert(session);
+                    request
+                }
                 Ok((_, Err(error))) => return error.into_response(),
                 Err(error) => {
                     error!(?error, "client activity worker failed");
@@ -52,15 +53,19 @@ pub async fn track_client_activity(
 
 /// Missing or malformed credentials are ignored, but a binding failure
 /// must reject the request or close the newly upgraded legacy socket.
-fn record_header_activity(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
-    let Ok(auth) = extract_auth_context(headers, state) else {
-        return Ok(());
-    };
-    state.client_tracking.record_activity(
-        auth.uid,
-        &auth.client_id,
-        app_version_from_headers(headers),
-    )
+fn record_header_activity(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<HeaderSession, AppError> {
+    let session = HeaderSession::verify(headers, state);
+    if let Ok(auth) = &session.0 {
+        state.client_tracking.record_activity(
+            auth.uid(),
+            &auth.client_id,
+            app_version_from_headers(headers),
+        )?;
+    }
+    Ok(session)
 }
 
 fn should_record_client_activity(headers: &HeaderMap) -> bool {

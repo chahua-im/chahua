@@ -7,7 +7,7 @@ use utoipa_axum::routes;
 
 use super::dto::sessions::SessionGenerationResponse;
 use crate::errors::AppError;
-use crate::features::identity::{authentication::Principal, Identity};
+use crate::features::identity::{authentication::Principal, IdentityApi};
 use crate::transport::http::extractors::DbConn;
 
 #[utoipa::path(
@@ -20,7 +20,7 @@ use crate::transport::http::extractors::DbConn;
 )]
 async fn get_session_generation(
     principal: Principal,
-    State(identity): State<Arc<Identity>>,
+    State(identity): State<Arc<IdentityApi>>,
     conn: DbConn,
     Path(uid): Path<i32>,
 ) -> Result<Json<SessionGenerationResponse>, AppError> {
@@ -41,7 +41,7 @@ async fn get_session_generation(
 )]
 async fn post_revoke_sessions(
     principal: Principal,
-    State(identity): State<Arc<Identity>>,
+    State(identity): State<Arc<IdentityApi>>,
     conn: DbConn,
     Path(uid): Path<i32>,
 ) -> Result<Json<SessionGenerationResponse>, AppError> {

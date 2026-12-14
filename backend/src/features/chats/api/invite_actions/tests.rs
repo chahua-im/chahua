@@ -96,7 +96,7 @@ fn active_filter_keeps_old_invites_and_unfiltered_pagination_stays_compatible() 
          UPDATE invites SET expires_at = NULL, used_at = NOW(), invite_type = 'targeted', target_uid = 1 WHERE id = 121;"
     ).unwrap();
     let active = load_invite_page(
-        1,
+        &Actor::for_test(1),
         ListInvitesQuery {
             group_id: None,
             limit: Some(30),
@@ -120,7 +120,7 @@ fn active_filter_keeps_old_invites_and_unfiltered_pagination_stays_compatible() 
     let mut after = None;
     loop {
         let page = load_invite_page(
-            1,
+            &Actor::for_test(1),
             ListInvitesQuery {
                 group_id: None,
                 limit: Some(30),

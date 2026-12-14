@@ -59,7 +59,7 @@ impl SessionOpenResult {
         Self::Authenticated {
             protocol_version: 1,
             authenticated: true,
-            uid: session.uid,
+            uid: session.uid(),
             client_id: session.client_id.clone(),
             message_sync,
             unread_sync,

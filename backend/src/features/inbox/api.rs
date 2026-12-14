@@ -6,9 +6,10 @@ use super::{
     dto::{
         chats::{
             AcknowledgeReactionsBody, ChatListItem, ListChatsQuery, ListChatsResponse,
-            MarkAsReadBody, MarkAsUnreadBody, ReadReceiptQuery, UnreadCountResponse,
-            UnreadMentionIdsResponse, UnreadMentionsQuery, UnreadReactionIdsResponse,
-            UnreadReactionsAckResponse, UnreadReactionsQuery,
+            MarkAsReadBody, MarkAsUnreadBody, ReadReceiptQuery, SearchChatsQuery,
+            SearchChatsResponse, UnreadCountResponse, UnreadMentionIdsResponse,
+            UnreadMentionsQuery, UnreadReactionIdsResponse, UnreadReactionsAckResponse,
+            UnreadReactionsQuery,
         },
         conversations::{
             AdvanceReadRequest, AdvanceReadResponse, ConversationRef, ReadStateResponse,
@@ -19,17 +20,18 @@ use super::{
         read_receipts::ReadReceiptResponse,
     },
     list_sync, read_receipts,
+    search::{self, ChatSearchMetrics},
     unread::{
         advance::{self, ReadScope},
         retrieval, ChatUnreadMembership,
     },
-    Inbox,
+    InboxApi,
 };
 use crate::{
     errors::AppError,
     features::{
-        authorization::Action as AuthzAction,
-        chats::{chat, dto::groups::MembershipMessagePolicy, members::check_membership},
+        authorization::{Action as AuthzAction, Actor, ChatMember},
+        chats::{chat, dto::groups::MembershipMessagePolicy},
         identity::{
             authentication::Principal, dto::users::ChatSettings, user::load_chat_settings,
             users::build_member_summary_map,
@@ -52,12 +54,56 @@ use crate::{
 
 const MAX_CHATS_LIMIT: i64 = 100;
 
-impl Inbox {
+impl InboxApi {
+    /// Return recent memberships or rank matching names, using DM peer names.
+    pub fn search(
+        &self,
+        conn: &mut PgConnection,
+        actor: &Actor,
+        params: SearchChatsQuery,
+        metrics: &ChatSearchMetrics,
+        stages: ApiStages<'_>,
+    ) -> Result<SearchChatsResponse, AppError> {
+        let keyword = params.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+        if keyword.is_some_and(|q| {
+            q.chars().take(search::MAX_KEYWORD_CHARS + 1).count() > search::MAX_KEYWORD_CHARS
+        }) {
+            return Err(AppError::BadRequest("Chat search keyword is too long"));
+        }
+        let rows = {
+            let _phase = stages.start("membership_lookup");
+            search::load_memberships(
+                conn,
+                actor.uid(),
+                keyword
+                    .is_none()
+                    .then_some((search::RESULT_LIMIT + 1) as i64),
+            )?
+        };
+        let candidates = rows.len();
+        let (mode, matches, items) = if let Some(keyword) = keyword {
+            let _phase = stages.start("rank_matches");
+            let (matches, items) = search::rank_matches(rows, &keyword.to_lowercase());
+            ("search", matches, items)
+        } else {
+            (
+                "list",
+                candidates,
+                rows.into_iter()
+                    .take(search::RESULT_LIMIT)
+                    .map(Into::into)
+                    .collect(),
+            )
+        };
+        metrics.record(mode, candidates, matches);
+        Ok(SearchChatsResponse { items })
+    }
+
     /// Project one list sync page and its signed checkpoint in the same read snapshot.
     pub fn difference(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         query: ListSyncQuery,
         stages: ApiStages<'_>,
     ) -> Result<ListSyncResponse, AppError> {
@@ -67,53 +113,54 @@ impl Inbox {
             avatars: &self.avatars,
             stages,
         }
-        .difference(conn, uid, query.cursor.as_deref())
+        .difference(conn, actor.uid(), query.cursor.as_deref())
     }
 
     pub fn entries(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         request: UnreadStatesRequest,
     ) -> Result<EntriesResponse, AppError> {
-        list_sync::entries(conn, uid, request, &self.media, &self.avatars)
+        list_sync::entries(conn, actor.uid(), request, &self.media, &self.avatars)
     }
 
     pub fn unread_snapshot(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         request: UnreadSnapshotRequest,
     ) -> Result<UnreadSnapshotResponse, AppError> {
-        retrieval::snapshot(conn, uid, request)
+        retrieval::snapshot(conn, actor.uid(), request)
     }
 
     pub fn unread_states(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         request: UnreadStatesRequest,
     ) -> Result<UnreadStatesResponse, AppError> {
-        retrieval::states(conn, uid, request)
+        retrieval::states(conn, actor.uid(), request)
     }
 
     pub fn advance_read(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         request: AdvanceReadRequest,
     ) -> Result<AdvanceReadResponse, AppError> {
-        advance::advance_read(uid, request, conn, &self.ws_registry)
+        advance::advance_read(actor.uid(), request, conn, &self.ws_registry)
     }
 
     /// Page by the last visible message, enriching only the rows returned to the caller.
     pub fn list(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         query: ListChatsQuery,
         stages: ApiStages<'_>,
     ) -> Result<ListChatsResponse, AppError> {
+        let uid = actor.uid();
         let limit = validate_limit(query.limit, MAX_CHATS_LIMIT);
         let archived = query.archived.unwrap_or(false);
         let phase = stages.start("settings");
@@ -300,12 +347,12 @@ impl Inbox {
     pub fn mark_as_read(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         chat_id: i64,
         body: MarkAsReadBody,
     ) -> Result<ReadStateResponse, AppError> {
         advance::advance_legacy(
-            uid,
+            actor.uid(),
             ReadScope::Conversation(ConversationRef {
                 chat_id,
                 thread_id: None,
@@ -321,11 +368,12 @@ impl Inbox {
     pub fn read_receipt(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         chat_id: i64,
         query: ReadReceiptQuery,
     ) -> Result<ReadReceiptResponse, AppError> {
-        check_membership(conn, chat_id, uid)?;
+        let member = ChatMember::authorize(conn, actor, chat_id)?;
+        let (uid, chat_id) = (member.uid(), member.chat_id());
 
         if let Some(thread_root_id) = query.thread_id {
             let is_thread_root: bool = diesel::select(diesel::dsl::exists(
@@ -352,12 +400,12 @@ impl Inbox {
     pub fn mark_as_unread(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         chat_id: i64,
         body: Option<MarkAsUnreadBody>,
     ) -> Result<ReadStateResponse, AppError> {
         advance::mark_unread(
-            uid,
+            actor.uid(),
             chat_id,
             body.and_then(|body| body.message_id),
             conn,
@@ -370,10 +418,11 @@ impl Inbox {
     pub fn unread_count(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         chat_id: i64,
     ) -> Result<ReadStateResponse, AppError> {
-        check_membership(conn, chat_id, uid)?;
+        let member = ChatMember::authorize(conn, actor, chat_id)?;
+        let (uid, chat_id) = (member.uid(), member.chat_id());
 
         use crate::schema::group_membership::dsl as gm_dsl;
         let last_read_message_id: Option<i64> = group_membership::table
@@ -407,11 +456,12 @@ impl Inbox {
     pub fn list_mentions(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         chat_id: i64,
         query: UnreadMentionsQuery,
     ) -> Result<UnreadMentionIdsResponse, AppError> {
-        check_membership(conn, chat_id, uid)?;
+        let member = ChatMember::authorize(conn, actor, chat_id)?;
+        let (uid, chat_id) = (member.uid(), member.chat_id());
 
         let limit = validate_limit(query.max, crate::constants::MAX_UNREAD_COUNT);
 
@@ -444,11 +494,12 @@ impl Inbox {
     pub fn list_unread_reactions(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         chat_id: i64,
         query: UnreadReactionsQuery,
     ) -> Result<UnreadReactionIdsResponse, AppError> {
-        check_membership(conn, chat_id, uid)?;
+        let member = ChatMember::authorize(conn, actor, chat_id)?;
+        let (uid, chat_id) = (member.uid(), member.chat_id());
 
         let limit = validate_limit(query.max, crate::constants::MAX_UNREAD_COUNT);
         let snapshot = self.unread.snapshot_chat_unread_reactions(
@@ -465,12 +516,12 @@ impl Inbox {
     pub fn acknowledge_reactions(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         chat_id: i64,
         body: AcknowledgeReactionsBody,
     ) -> Result<UnreadReactionsAckResponse, AppError> {
         let unread_reactions = advance::acknowledge_reactions(
-            uid,
+            actor.uid(),
             chat_id,
             body,
             conn,
@@ -508,11 +559,12 @@ impl Inbox {
     pub fn set_archived(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         chat_id: i64,
         archived: bool,
     ) -> Result<(), AppError> {
-        check_membership(conn, chat_id, uid)?;
+        let member = ChatMember::authorize(conn, actor, chat_id)?;
+        let (uid, chat_id) = (member.uid(), member.chat_id());
         let _update = lock_notification_update(uid);
 
         let setting = conn.transaction::<_, AppError, _>(|conn| {

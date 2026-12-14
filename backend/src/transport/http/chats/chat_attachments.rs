@@ -7,11 +7,12 @@ use axum::{
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::media::attachments::{
     dto::{ChatAttachmentKindFilter, ListChatAttachmentsQuery, ListChatAttachmentsResponse},
-    Attachments,
+    AttachmentsApi,
 };
-use crate::transport::http::{auth::CurrentUid, extractors::DbConn};
+use crate::transport::http::extractors::DbConn;
 
 use super::ChatIdPath;
 
@@ -33,15 +34,15 @@ use super::ChatIdPath;
     security(("bearer_jwt" = [])),
 )]
 async fn get_chat_attachments(
-    CurrentUid(uid): CurrentUid,
-    State(attachments): State<Arc<Attachments>>,
+    actor: Actor,
+    State(attachments): State<Arc<AttachmentsApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
     Query(query): Query<ListChatAttachmentsQuery>,
 ) -> Result<Json<ListChatAttachmentsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         attachments
-            .list_for_chat(&mut conn, uid, chat_id, query)
+            .list_for_chat(&mut conn, &actor, chat_id, query)
             .map(Json)
     })
     .await

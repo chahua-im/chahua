@@ -2,13 +2,9 @@ use std::sync::Arc;
 
 use diesel::PgConnection;
 
-use super::dto::notification_preferences::{ClearExceptionsQuery, ExceptionsQuery};
-use super::preferences::{
-    clear_notification_exceptions, list_notification_exceptions, load_notification_defaults,
-    lock_notification_update, update_notification_defaults,
-};
-use super::Notifications;
+use super::NotificationsApi;
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::chats::dto::groups::{
     ChatNotificationSettingResponse, NotificationException, NotificationExceptionsCleared,
     NotificationExceptionsResponse,
@@ -17,26 +13,34 @@ use crate::features::identity::dto::users::{
     NotificationSettingsResponse, UpdateNotificationSettingsRequest,
 };
 use crate::features::identity::users::build_member_summary_map;
+use crate::features::notifications::dto::notification_preferences::{
+    ClearExceptionsQuery, ExceptionsQuery,
+};
+use crate::features::notifications::preferences::{
+    clear_notification_exceptions, list_notification_exceptions, load_notification_defaults,
+    lock_notification_update, update_notification_defaults,
+};
 use crate::models::GroupKind;
 use crate::services::events::ServerWsMessage;
 use crate::utils::pagination::validate_limit;
 
-impl Notifications {
+impl NotificationsApi {
     pub fn get_settings(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
     ) -> Result<NotificationSettingsResponse, AppError> {
-        Ok(load_notification_defaults(conn, uid)?.into())
+        Ok(load_notification_defaults(conn, actor.uid())?.into())
     }
 
     /// Keep the account lock through publication so concurrent writes cannot publish out of order.
     pub fn update_settings(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         body: UpdateNotificationSettingsRequest,
     ) -> Result<NotificationSettingsResponse, AppError> {
+        let uid = actor.uid();
         let _update = lock_notification_update(uid);
         let saved: NotificationSettingsResponse =
             update_notification_defaults(conn, uid, &body)?.into();
@@ -51,9 +55,10 @@ impl Notifications {
     pub fn list_exceptions(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         query: ExceptionsQuery,
     ) -> Result<NotificationExceptionsResponse, AppError> {
+        let uid = actor.uid();
         let page = list_notification_exceptions(
             conn,
             uid,
@@ -113,9 +118,10 @@ impl Notifications {
     pub fn clear_exceptions(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         query: ClearExceptionsQuery,
     ) -> Result<NotificationExceptionsCleared, AppError> {
+        let uid = actor.uid();
         let _update = lock_notification_update(uid);
         let chat_ids = clear_notification_exceptions(conn, uid, query.kind)?;
         let cleared = NotificationExceptionsCleared {

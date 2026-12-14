@@ -112,9 +112,11 @@ fn search_chat_resolution_checks_membership_and_thread_ownership() {
                 VALUES (9876730002, 'text', 'search-auth-reply', 4317, 9876730000, NOW(), 9876730001);"
         )?;
 
+        let member = Actor::for_test(4317);
+        let outsider = Actor::for_test(4318);
         let global = FilteredSearchMessagesQuery::default();
-        assert_eq!(resolve_search_chats(conn, 4317, &global).unwrap(), [9876730000, 9876730003]);
-        assert!(resolve_search_chats(conn, 4318, &global).unwrap().is_empty());
+        assert_eq!(resolve_search_chats(conn, &member, &global).unwrap(), [9876730000, 9876730003]);
+        assert!(resolve_search_chats(conn, &outsider, &global).unwrap().is_empty());
 
         let scoped = |chat_id, thread_id| FilteredSearchMessagesQuery {
             chat_id: Some(chat_id),
@@ -123,18 +125,18 @@ fn search_chat_resolution_checks_membership_and_thread_ownership() {
         };
         for thread_id in [None, Some(9876730001)] {
             assert!(matches!(
-                resolve_search_chats(conn, 4317, &scoped(9876730004, thread_id)),
+                resolve_search_chats(conn, &member, &scoped(9876730004, thread_id)),
                 Err(AppError::Forbidden(_))
             ));
         }
         for (chat_id, thread_id) in [(9876730000, 9876730002), (9876730003, 9876730001)] {
             assert!(matches!(
-                resolve_search_chats(conn, 4317, &scoped(chat_id, Some(thread_id))),
+                resolve_search_chats(conn, &member, &scoped(chat_id, Some(thread_id))),
                 Err(AppError::NotFound(_))
             ));
         }
-        assert_eq!(resolve_search_chats(conn, 4317, &scoped(9876730000, Some(0))).unwrap(), [9876730000]);
-        assert_eq!(resolve_search_chats(conn, 4317, &scoped(9876730000, Some(9876730001))).unwrap(), [9876730000]);
+        assert_eq!(resolve_search_chats(conn, &member, &scoped(9876730000, Some(0))).unwrap(), [9876730000]);
+        assert_eq!(resolve_search_chats(conn, &member, &scoped(9876730000, Some(9876730001))).unwrap(), [9876730000]);
         Err(diesel::result::Error::RollbackTransaction)
     });
     assert!(matches!(

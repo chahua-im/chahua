@@ -1,4 +1,5 @@
-use crate::features::messages::Messages;
+use crate::features::authorization::Actor;
+use crate::features::messages::MessagesApi;
 use crate::metrics::Metrics;
 use axum::{
     extract::{Path, State},
@@ -11,7 +12,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::errors::AppError;
 use crate::features::messages::dto::pins::{CreatePinBody, ListPinsResponse, PinResponse};
-use crate::transport::http::{auth::CurrentUid, extractors::DbConn};
+use crate::transport::http::extractors::DbConn;
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -51,13 +52,13 @@ struct ThreadPinIdPath {
     security(("bearer_jwt" = [])),
 )]
 async fn list_pins(
-    State(messages): State<Arc<Messages>>,
+    State(messages): State<Arc<MessagesApi>>,
     Path(path): Path<ChatIdPath>,
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     conn: DbConn,
 ) -> Result<Json<ListPinsResponse>, AppError> {
     conn.run(move |mut conn| async move {
-        let response = messages.list_pins(uid, path.chat_id, &mut conn).await?;
+        let response = messages.list_pins(&actor, path.chat_id, &mut conn).await?;
         Ok(Json(response))
     })
     .await
@@ -78,15 +79,15 @@ async fn list_pins(
 )]
 async fn create_pin(
     State(metrics): State<Arc<Metrics>>,
-    State(messages): State<Arc<Messages>>,
+    State(messages): State<Arc<MessagesApi>>,
     Path(path): Path<ChatIdPath>,
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     conn: DbConn,
     Json(body): Json<CreatePinBody>,
 ) -> Result<(StatusCode, Json<PinResponse>), AppError> {
     conn.run(move |mut conn| async move {
         let pin_response = messages
-            .create_pin(uid, path.chat_id, body, &mut conn, &metrics)
+            .create_pin(&actor, path.chat_id, body, &mut conn, &metrics)
             .await?;
         Ok((StatusCode::CREATED, Json(pin_response)))
     })
@@ -108,14 +109,14 @@ async fn create_pin(
 )]
 async fn delete_pin(
     State(metrics): State<Arc<Metrics>>,
-    State(messages): State<Arc<Messages>>,
+    State(messages): State<Arc<MessagesApi>>,
     Path(path): Path<PinIdPath>,
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
         messages
-            .delete_pin(uid, path.chat_id, path.pin_id, &mut conn, &metrics)
+            .delete_pin(&actor, path.chat_id, path.pin_id, &mut conn, &metrics)
             .await?;
         Ok(StatusCode::NO_CONTENT)
     })
@@ -136,14 +137,14 @@ async fn delete_pin(
     security(("bearer_jwt" = [])),
 )]
 async fn list_thread_pins(
-    State(messages): State<Arc<Messages>>,
+    State(messages): State<Arc<MessagesApi>>,
     Path(path): Path<ThreadPinsPath>,
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     conn: DbConn,
 ) -> Result<Json<ListPinsResponse>, AppError> {
     conn.run(move |mut conn| async move {
         let response = messages
-            .list_thread_pins(uid, path.chat_id, path.thread_root_id, &mut conn)
+            .list_thread_pins(&actor, path.chat_id, path.thread_root_id, &mut conn)
             .await?;
         Ok(Json(response))
     })
@@ -166,16 +167,16 @@ async fn list_thread_pins(
 )]
 async fn create_thread_pin(
     State(metrics): State<Arc<Metrics>>,
-    State(messages): State<Arc<Messages>>,
+    State(messages): State<Arc<MessagesApi>>,
     Path(path): Path<ThreadPinsPath>,
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     conn: DbConn,
     Json(body): Json<CreatePinBody>,
 ) -> Result<(StatusCode, Json<PinResponse>), AppError> {
     conn.run(move |mut conn| async move {
         let pin_response = messages
             .create_thread_pin(
-                uid,
+                &actor,
                 path.chat_id,
                 path.thread_root_id,
                 body,
@@ -204,15 +205,15 @@ async fn create_thread_pin(
 )]
 async fn delete_thread_pin(
     State(metrics): State<Arc<Metrics>>,
-    State(messages): State<Arc<Messages>>,
+    State(messages): State<Arc<MessagesApi>>,
     Path(path): Path<ThreadPinIdPath>,
-    CurrentUid(uid): CurrentUid,
+    actor: Actor,
     conn: DbConn,
 ) -> Result<StatusCode, AppError> {
     conn.run(move |mut conn| async move {
         messages
             .delete_thread_pin(
-                uid,
+                &actor,
                 path.chat_id,
                 path.thread_root_id,
                 path.pin_id,

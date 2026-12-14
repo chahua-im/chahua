@@ -8,16 +8,14 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::identity::dto::auth::AuthTokenResponse;
 use crate::features::identity::dto::users::{
     ChatSettings, MeResponse, SearchUsersQuery, SearchUsersResponse, UpdateChatSettings,
     UpdateStickerPackOrderRequest,
 };
-use crate::features::identity::Identity;
-use crate::transport::http::{
-    auth::{BearerSession, CurrentUid},
-    extractors::DbConn,
-};
+use crate::features::identity::IdentityApi;
+use crate::transport::http::{auth::BearerSession, extractors::DbConn};
 
 #[utoipa::path(
     put,
@@ -30,14 +28,14 @@ use crate::transport::http::{
     security(("bearer_jwt" = []))
 )]
 async fn put_stickerpack_order(
-    CurrentUid(uid): CurrentUid,
-    State(identity): State<Arc<Identity>>,
+    actor: Actor,
+    State(identity): State<Arc<IdentityApi>>,
     conn: DbConn,
     Json(req): Json<UpdateStickerPackOrderRequest>,
 ) -> Result<Json<()>, AppError> {
     conn.run(move |mut conn| async move {
         identity
-            .update_sticker_pack_order(&mut conn, uid, req)
+            .update_sticker_pack_order(&mut conn, &actor, req)
             .map(Json)
     })
     .await
@@ -54,11 +52,11 @@ async fn put_stickerpack_order(
     security(("bearer_jwt" = []))
 )]
 async fn get_me(
-    CurrentUid(uid): CurrentUid,
-    State(identity): State<Arc<Identity>>,
+    actor: Actor,
+    State(identity): State<Arc<IdentityApi>>,
     conn: DbConn,
 ) -> Result<Json<MeResponse>, AppError> {
-    conn.run(move |mut conn| async move { identity.get_me(&mut conn, uid).map(Json) })
+    conn.run(move |mut conn| async move { identity.get_me(&mut conn, &actor).map(Json) })
         .await
 }
 
@@ -70,14 +68,14 @@ async fn get_me(
     security(("bearer_jwt" = []))
 )]
 async fn put_chat_settings(
-    CurrentUid(uid): CurrentUid,
-    State(identity): State<Arc<Identity>>,
+    actor: Actor,
+    State(identity): State<Arc<IdentityApi>>,
     conn: DbConn,
     Json(settings): Json<UpdateChatSettings>,
 ) -> Result<Json<ChatSettings>, AppError> {
     conn.run(move |mut conn| async move {
         identity
-            .update_chat_settings(&mut conn, uid, settings)
+            .update_chat_settings(&mut conn, &actor, settings)
             .map(Json)
     })
     .await
@@ -95,13 +93,15 @@ async fn put_chat_settings(
     security(("bearer_jwt" = []))
 )]
 async fn get_user_search(
-    CurrentUid(uid): CurrentUid,
-    State(identity): State<Arc<Identity>>,
+    actor: Actor,
+    State(identity): State<Arc<IdentityApi>>,
     conn: DbConn,
     Query(query): Query<SearchUsersQuery>,
 ) -> Result<Json<SearchUsersResponse>, AppError> {
-    conn.run(move |mut conn| async move { identity.search_users(&mut conn, uid, query).map(Json) })
-        .await
+    conn.run(
+        move |mut conn| async move { identity.search_users(&mut conn, &actor, query).map(Json) },
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -114,7 +114,7 @@ async fn get_user_search(
     security(("bearer_jwt" = []))
 )]
 async fn get_auth_token(
-    State(identity): State<Arc<Identity>>,
+    State(identity): State<Arc<IdentityApi>>,
     BearerSession(session): BearerSession,
 ) -> Result<Json<AuthTokenResponse>, AppError> {
     identity.legacy_auth_token(&session).map(Json)

@@ -12,9 +12,10 @@ use super::dto::friends::{
 };
 use super::relationships::{self, Resolution};
 use super::{
-    missing_user_summary, policy, CreateFriendRequestResult, FriendRequestDecision, Social,
+    missing_user_summary, policy, CreateFriendRequestResult, FriendRequestDecision, SocialApi,
 };
 use crate::errors::AppError;
+use crate::features::authorization::Actor;
 use crate::features::identity::{
     authentication::Principal, dto::users::MemberSummary, user::lookup_user_profiles,
     users::build_member_summary_map,
@@ -36,7 +37,7 @@ use crate::{
     services::events::ServerWsMessage,
 };
 
-impl Social {
+impl SocialApi {
     pub fn get_friends(
         &self,
         conn: &mut PgConnection,
@@ -365,8 +366,9 @@ impl Social {
     pub fn get_my_friend_settings(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
     ) -> Result<FriendSettingsResponse, AppError> {
+        let uid = actor.uid();
         let (mode, question) = relationships::get_friend_settings(conn, uid)?;
         Ok(FriendSettingsResponse { mode, question })
     }
@@ -374,9 +376,10 @@ impl Social {
     pub fn update_my_friend_settings(
         &self,
         conn: &mut PgConnection,
-        uid: i32,
+        actor: &Actor,
         body: UpdateFriendSettingsBody,
     ) -> Result<FriendSettingsResponse, AppError> {
+        let uid = actor.uid();
         policy::validate_friend_verification_question(body.question.as_deref())?;
         let (mode, question) =
             relationships::upsert_friend_settings(conn, uid, body.mode, body.question)?;

@@ -19,9 +19,12 @@ pub async fn list(
     params: MessagesListParams,
 ) -> Result<ListMessagesResponse, AppError> {
     let MessagesListParams { chat_id, query } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.messages.list(uid, chat_id, query, &mut conn).await
+    services
+        .messages
+        .list(&actor, chat_id, query, &mut conn)
+        .await
 }
 
 pub async fn send(
@@ -54,11 +57,11 @@ pub async fn search(
     services: &RpcServices,
     params: FilteredSearchMessagesQuery,
 ) -> Result<SearchMessagesResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .search_messages(uid, params, &mut conn, &services.metrics)
+        .search_messages(&actor, params, &mut conn, &services.metrics)
         .await
 }
 
@@ -71,11 +74,11 @@ pub async fn get(
         chat_id,
         message_id,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .get(uid, chat_id, message_id, &mut conn)
+        .get(&actor, chat_id, message_id, &mut conn)
         .await
 }
 
@@ -89,11 +92,11 @@ pub async fn edit(
         message_id,
         body,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .edit(uid, chat_id, message_id, body, &mut conn)
+        .edit(&actor, chat_id, message_id, body, &mut conn)
         .await
 }
 
@@ -106,11 +109,11 @@ pub async fn delete(
         chat_id,
         message_id,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .delete(uid, chat_id, message_id, &mut conn)
+        .delete(&actor, chat_id, message_id, &mut conn)
         .await
 }
 
@@ -120,11 +123,11 @@ pub async fn delete_many(
     params: MessagesDeleteManyParams,
 ) -> Result<BulkDeletedPayload, AppError> {
     let MessagesDeleteManyParams { chat_id, body } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .delete_many(uid, chat_id, body, &mut conn)
+        .delete_many(&actor, chat_id, body, &mut conn)
         .await
 }
 
@@ -134,11 +137,11 @@ pub async fn forward(
     params: MessagesForwardParams,
 ) -> Result<MessageResponse, AppError> {
     let MessagesForwardParams { chat_id, body } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .forward(uid, chat_id, body, &mut conn, &services.metrics)
+        .forward(&actor, chat_id, body, &mut conn, &services.metrics)
         .await
 }
 
@@ -152,11 +155,18 @@ pub async fn forward_one(
         message_id,
         body,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .forward_one(uid, chat_id, message_id, body, &mut conn, &services.metrics)
+        .forward_one(
+            &actor,
+            chat_id,
+            message_id,
+            body,
+            &mut conn,
+            &services.metrics,
+        )
         .await
 }
 
@@ -169,11 +179,11 @@ pub async fn list_forwarded_messages(
         chat_id,
         message_id,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .list_forwarded_messages(uid, chat_id, message_id, &mut conn)
+        .list_forwarded_messages(&actor, chat_id, message_id, &mut conn)
 }
 
 pub async fn list_forwarded_bundle_messages(
@@ -186,11 +196,11 @@ pub async fn list_forwarded_bundle_messages(
         message_id,
         bundle_id,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .list_forwarded_bundle_messages(uid, chat_id, message_id, bundle_id, &mut conn)
+        .list_forwarded_bundle_messages(&actor, chat_id, message_id, bundle_id, &mut conn)
 }
 
 pub async fn send_in_thread(
@@ -204,12 +214,12 @@ pub async fn send_in_thread(
         mark_read,
         body,
     } = params;
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
         .send_in_thread(
-            uid,
+            &actor,
             chat_id,
             thread_id,
             body,
@@ -225,10 +235,10 @@ pub async fn preview_links(
     services: &RpcServices,
     params: crate::transport::rpc::dto::messages::MessagesPreviewLinksParams,
 ) -> Result<Vec<crate::features::media::link_previews::dto::LinkPreviewResponse>, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     services
         .messages
-        .preview_links(&services.db, uid, params.chat_id, params.urls)
+        .preview_links(&services.db, &actor, params.chat_id, params.urls)
         .await
 }
 
@@ -237,10 +247,10 @@ pub async fn send_forward(
     services: &RpcServices,
     params: crate::features::messages::dto::forward::MessagesSendForwardParams,
 ) -> Result<crate::features::messages::dto::forward::SendForwardResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .messages
-        .send_forward(&mut conn, uid, params, &services.metrics)
+        .send_forward(&mut conn, &actor, params, &services.metrics)
         .await
 }

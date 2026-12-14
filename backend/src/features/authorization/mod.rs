@@ -8,11 +8,31 @@ use diesel::PgConnection;
 use moka::sync::Cache;
 
 use crate::errors::AppError;
-use crate::features::identity::user::lookup_discuz_group_id;
+pub use crate::features::chats::access::{ChatAdmin, ChatMember};
+use crate::features::identity::{auth_token::VerifiedSession, user::lookup_discuz_group_id};
 use crate::models::{PermissionResourceType, PolicySubjectType};
 use crate::schema::{policy_assignments, policy_permissions};
 
 const CACHE_TTL: Duration = Duration::from_secs(60);
+
+/// A direct user, never an unchecked target UID or a delegated service token.
+#[derive(Debug)]
+pub struct Actor(i32);
+
+impl Actor {
+    pub fn from_session(session: &VerifiedSession) -> Self {
+        Self(session.uid())
+    }
+
+    #[cfg(test)]
+    pub fn for_test(uid: i32) -> Self {
+        Self(uid)
+    }
+
+    pub fn uid(&self) -> i32 {
+        self.0
+    }
+}
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

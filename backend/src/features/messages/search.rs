@@ -1,4 +1,5 @@
-use crate::features::messages::Messages;
+use crate::features::authorization::{Actor, ChatMember};
+use crate::features::messages::MessagesApi;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -7,7 +8,6 @@ use diesel::PgConnection;
 
 use super::MAX_MESSAGES_LIMIT;
 use crate::errors::AppError;
-use crate::features::chats::members::check_membership;
 use crate::features::messages::core::attach_metadata;
 use crate::features::messages::dto::{FilteredSearchMessagesQuery, SearchMessagesResponse};
 use crate::features::messages::message_search::{
@@ -63,30 +63,30 @@ fn validate_search_shape(params: &FilteredSearchMessagesQuery) -> Result<(), App
 
 fn resolve_search_chats(
     conn: &mut PgConnection,
-    uid: i32,
+    actor: &Actor,
     params: &FilteredSearchMessagesQuery,
 ) -> Result<Vec<i64>, AppError> {
     if let Some(chat_id) = params.chat_id {
-        if let Some(thread_id) = params.thread_id.filter(|&id| id != 0) {
-            super::threads::operations::authorize_thread_in_chat(conn, chat_id, thread_id, uid)?;
+        let member = if let Some(thread_id) = params.thread_id.filter(|&id| id != 0) {
+            super::threads::operations::authorize_thread_in_chat(conn, chat_id, thread_id, actor)?
         } else {
-            check_membership(conn, chat_id, uid)?;
-        }
-        return Ok(vec![chat_id]);
+            ChatMember::authorize(conn, actor, chat_id)?
+        };
+        return Ok(vec![member.chat_id()]);
     }
 
     Ok(group_membership::table
-        .filter(group_membership::uid.eq(uid))
+        .filter(group_membership::uid.eq(actor.uid()))
         .select(group_membership::chat_id)
         .order(group_membership::chat_id.asc())
         .load(conn)?)
 }
 
-impl Messages {
+impl MessagesApi {
     /// Authorize the search scope, then hydrate only authoritative index hits.
     pub async fn search_messages(
         &self,
-        uid: i32,
+        actor: &Actor,
         params: FilteredSearchMessagesQuery,
         conn: &mut PgConnection,
         metrics: &Arc<Metrics>,
@@ -98,7 +98,7 @@ impl Messages {
             params.sort.unwrap_or(MessageSearchSort::Relevance)
         };
         let result = self
-            .run_search(uid, params, conn, &metrics.message_search, sort)
+            .run_search(actor, params, conn, &metrics.message_search, sort)
             .await;
         record_search_query_metrics(
             &metrics.message_search,
@@ -111,7 +111,7 @@ impl Messages {
 
     async fn run_search(
         &self,
-        uid: i32,
+        actor: &Actor,
         params: FilteredSearchMessagesQuery,
         conn: &mut PgConnection,
         metrics: &MessageSearchMetrics,
@@ -121,7 +121,7 @@ impl Messages {
         // Authorize once before querying the index so ranking and paging use only
         // the requester's chats. Revocation during an in-flight search takes effect
         // on the next request; candidate hydration does not recheck membership.
-        let chat_ids = resolve_search_chats(conn, uid, &params)?;
+        let chat_ids = resolve_search_chats(conn, actor, &params)?;
         let query = params
             .q
             .as_deref()
@@ -198,7 +198,7 @@ impl Messages {
             authoritative_hits.messages,
             &self.media,
             &self.avatars,
-            uid,
+            actor.uid(),
         )
         .await?;
         metrics.observe_results(sort_label, messages.len());

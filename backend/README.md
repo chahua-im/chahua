@@ -18,8 +18,11 @@ HTTP APIs, JSON-RPC operations, and real-time updates for the PWA and other clie
 Configuration is resolved once at startup from optional TOML plus environment
 overrides; secret values remain outside TOML. See [application configuration](../docs/local-setup.md#application-configuration).
 
-HTTP and RPC call the same feature methods. Startup constructs feature handles
-once. Each handle receives only its dependencies, not the entire `AppState`.
+HTTP and RPC call the same feature API handles. Each feature's `api` module
+owns request validation, authorization and orchestration. Internal queries and
+mutations stay private to the feature or use `pub(in crate::features)` for
+cross-feature access. Workers use dedicated entry points. Startup constructs
+each handle once with only its dependencies, not the entire `AppState`.
 Private tests live in separate files under the module that owns the behavior.
 HTTP database operations and DB-capable authentication run on blocking workers;
 request-body streaming stays on the async side.
@@ -49,8 +52,13 @@ docs own endpoint and payload details; this overview does not duplicate them.
 ## JSON-RPC sessions
 
 `/ws` supports JSON-RPC and the legacy ticket-based WebSocket protocol. JSON-RPC
-sessions authenticate once and retain verified identity, while authorization and
-revocation checks remain enforced during the session. HTTP remains available for
+sessions authenticate once and retain verified identity. Each operation derives
+an `Actor` from that identity. Operations that support service tokens use
+`Principal` to enforce delegation and permissions. `ChatMember` and `ChatAdmin`
+represent a permission snapshot for one operation, never a session cache.
+An authorized operation may finish after membership changes. The next operation
+checks access again. Transactional write rules and session revocation checks
+still apply. HTTP remains available for
 uploads, resource delivery, and external/service-token integrations.
 
 ## Client WebSocket controls

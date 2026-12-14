@@ -84,6 +84,42 @@ fn router(services: &RpcServices) -> Router {
         .with_state(state)
 }
 
+#[tokio::test]
+async fn activity_and_authenticated_routes_share_only_the_current_request_identity() {
+    use tower::ServiceExt;
+
+    let Some(services) = test_support::services().await else {
+        return;
+    };
+    let token = services
+        .auth_token_service
+        .issue_session(1, "http-identity", 0)
+        .unwrap();
+    let app = router(&services);
+    for path in ["/users/me", "/friends"] {
+        for (bearer, status) in [
+            (token.as_str(), axum::http::StatusCode::OK),
+            ("invalid", axum::http::StatusCode::UNAUTHORIZED),
+        ] {
+            let before = services.auth_token_service.verifier_invocations();
+            let request = Request::builder()
+                .uri(path)
+                .header(AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            assert_eq!(
+                app.clone().oneshot(request).await.unwrap().status(),
+                status,
+                "{path}"
+            );
+            assert_eq!(
+                services.auth_token_service.verifier_invocations(),
+                before + 1
+            );
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn warmed_http_activity_does_not_wait_for_a_database_connection() {
     use tower::ServiceExt;

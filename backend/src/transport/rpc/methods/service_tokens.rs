@@ -10,11 +10,11 @@ pub async fn create(
     services: &RpcServices,
     params: ServiceTokensCreateParams,
 ) -> Result<CreateServiceTokenResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .identity
-        .create_service_token(&mut conn, uid, params.body)
+        .create_service_token(&mut conn, &actor, params.body)
         .await
 }
 
@@ -23,9 +23,9 @@ pub async fn list(
     services: &RpcServices,
     _: ServiceTokensListParams,
 ) -> Result<ListServiceTokensResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.identity.list_service_tokens(&mut conn, uid)
+    services.identity.list_service_tokens(&mut conn, &actor)
 }
 
 pub async fn delete(
@@ -33,11 +33,11 @@ pub async fn delete(
     services: &RpcServices,
     params: ServiceTokensDeleteParams,
 ) -> Result<(), AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .identity
-        .revoke_service_token(&mut conn, uid, params.id)
+        .revoke_service_token(&mut conn, &actor, params.id)
 }
 
 pub async fn rotate(
@@ -45,9 +45,9 @@ pub async fn rotate(
     services: &RpcServices,
     params: ServiceTokensRotateParams,
 ) -> Result<RotateServiceTokenResponse, AppError> {
-    let uid = context.uid()?;
+    let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .identity
-        .rotate_service_token(&mut conn, uid, params.id)
+        .rotate_service_token(&mut conn, &actor, params.id)
 }
