@@ -10,7 +10,8 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { disabled, form, FormField, maxLength, pattern, required } from '@angular/forms/signals';
+import { rxResource } from '@angular/core/rxjs-interop';
+import { disabled, form, FormField, max, maxLength, min, pattern, required } from '@angular/forms/signals';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
@@ -29,6 +30,7 @@ import {
   IonPopover,
   IonToast,
   IonToggle,
+  IonSearchbar,
   IonSelect,
   IonSelectOption,
   IonSpinner,
@@ -36,13 +38,15 @@ import {
   IonTitle,
   IonToolbar,
 } from '@ionic/angular';
-import { copyOutline, linkOutline, paperPlaneOutline, trashOutline } from 'ionicons/icons';
+import { copyOutline, informationCircleOutline, linkOutline, paperPlaneOutline, trashOutline } from 'ionicons/icons';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
 import {
   InviteType,
   GroupKind,
   type MemberSummary,
+  type InviteMedal,
+  type InviteRequirement,
   type InviteResponse,
   type SnowflakeID,
 } from '../../../generated/models';
@@ -56,9 +60,20 @@ import { ChatPicker, ChatPickerScope, type ChatPickerTarget, type ChooseChat } f
 import { ChatAvatar } from '../chat-avatar/chat-avatar';
 import { DiscardChanges } from '../../navigation/discard-changes';
 
-enum InviteRequirement {
-  None = 'none',
-  Chat = 'chat',
+enum Condition {
+  Chat = 'chatMembership',
+  ReadAccess = 'minimumReadAccess',
+  Medals = 'medals',
+}
+
+enum Combination {
+  All = 'allOf',
+  Any = 'anyOf',
+}
+
+function conditions(rule?: InviteRequirement): InviteRequirement[] {
+  if (!rule) return [];
+  return 'rules' in rule ? rule.rules : [rule];
 }
 
 enum ApprovalVerification {
@@ -95,6 +110,7 @@ interface InviteList {
   failedMore: boolean;
 }
 const emptyList = (): InviteList => ({ rows: [], loading: false, loaded: false, error: false, failedMore: false });
+type MedalCatalog = { status: 'loading' | 'error' } | { status: 'ready'; medals: InviteMedal[] };
 
 @Component({
   selector: 'app-chat-invites',
@@ -118,6 +134,7 @@ const emptyList = (): InviteList => ({ rows: [], loading: false, loaded: false, 
     IonButton,
     IonButtons,
     IonSpinner,
+    IonSearchbar,
     IonSelect,
     IonSelectOption,
     IonTextarea,
@@ -136,7 +153,7 @@ export class ChatInvites {
   private readonly store = inject(ChatStore);
   private readonly destroy = inject(DestroyRef);
   private readonly alerts = inject(AlertController);
-  protected readonly icons = { copyOutline, linkOutline, paperPlaneOutline, trashOutline };
+  protected readonly icons = { copyOutline, informationCircleOutline, linkOutline, paperPlaneOutline, trashOutline };
   private readonly transloco = inject(TranslocoService);
   protected readonly decodeId = decodeId;
   protected readonly Type = InviteType;
@@ -163,8 +180,39 @@ export class ChatInvites {
   protected readonly selected = signal<InviteResponse | undefined>(undefined);
   protected readonly target = signal<MemberSummary | undefined>(undefined);
   protected readonly type = signal(InviteType.generic);
-  protected readonly Requirement = InviteRequirement;
-  protected readonly requirement = signal(InviteRequirement.None);
+  protected readonly Requirement = Condition;
+  protected readonly Combination = Combination;
+  protected readonly requirement = signal<InviteRequirement | undefined>(undefined);
+  private readonly confirmedGroup = signal<ChatPickerTarget | undefined>(undefined);
+  protected readonly editingConditions = signal(false);
+  protected readonly enabled = signal(new Set<Condition>());
+  protected readonly combination = signal(Combination.All);
+  protected readonly accessGroupsRequested = signal(false);
+  protected readonly accessGroups = rxResource({
+    params: () =>
+      this.active() && this.editingConditions() && this.accessGroupsRequested() ? this.chatId() : undefined,
+    stream: ({ params }) => this.api.invites.readAccessGroups({ chatId: params }),
+  });
+  protected readonly qualifyingGroups = computed(() => {
+    const minimum = this.values().minimumReadAccess;
+    if (minimum == null || !this.accessGroups.hasValue()) return [];
+    return this.accessGroups.value().groups.filter((group) => group.readAccess >= minimum);
+  });
+  protected readonly selectedMedals = signal<number[]>([]);
+  protected readonly medalPickerOpen = signal(false);
+  protected readonly medalQuery = signal('');
+  protected readonly draftMedals = signal(new Set<number>());
+  protected readonly filteredMedals = computed(() => {
+    const query = this.medalQuery().trim().toLowerCase();
+    return query ? this.medals().filter((medal) => medal.name.toLowerCase().includes(query)) : this.medals();
+  });
+  private readonly medalCatalog = signal<MedalCatalog | undefined>(undefined);
+  protected readonly medals = computed(() => {
+    const catalog = this.medalCatalog();
+    return catalog?.status === 'ready' ? catalog.medals : [];
+  });
+  protected readonly medalCatalogStatus = computed(() => this.medalCatalog()?.status);
+  private readonly medalNames = computed(() => new Map(this.medals().map(({ id, name }) => [id, name])));
   protected readonly requiresApproval = signal(false);
   protected readonly Verification = ApprovalVerification;
   protected readonly verification = signal(ApprovalVerification.Message);
@@ -176,15 +224,20 @@ export class ChatInvites {
       this.requiresApproval() &&
       this.verification() === ApprovalVerification.Question,
   );
-  protected readonly useGroupRequirement = computed(
-    () => this.type() === InviteType.generic && this.requirement() === InviteRequirement.Chat,
+  private readonly directGroup = computed(() =>
+    this.type() === InviteType.generic && this.requirement()?.type !== Combination.Any
+      ? this.confirmedGroup()
+      : undefined,
   );
-  protected readonly canSendDirect = computed(() => this.type() === InviteType.targeted || this.useGroupRequirement());
+  protected readonly canSendDirect = computed(() => this.type() === InviteType.targeted || !!this.directGroup());
   protected readonly expiry = signal(Expiry.Week);
-  protected readonly values = signal({ expiry: '', approvalQuestion: '' });
+  protected readonly values = signal({ expiry: '', approvalQuestion: '', minimumReadAccess: null as number | null });
   protected readonly fields = form(this.values, (path) => {
     disabled(path.expiry, () => this.busy());
     disabled(path.approvalQuestion, () => this.busy());
+    disabled(path.minimumReadAccess, () => this.busy());
+    min(path.minimumReadAccess, 0);
+    max(path.minimumReadAccess, 10);
     required(path.approvalQuestion);
     pattern(path.approvalQuestion, /\S/);
     maxLength(path.approvalQuestion, 100);
@@ -192,8 +245,8 @@ export class ChatInvites {
   protected readonly inputInvalid = signal(false);
   protected readonly requiredGroup = signal<ChatPickerTarget | undefined>(undefined);
   protected readonly directSendRestricted = computed(() => {
-    const target = this.requiredGroup();
-    return this.useGroupRequirement() && !!target && this.store.groupChatWriteRestricted(target.chatId, target.kind);
+    const target = this.directGroup();
+    return !!target && this.store.groupChatWriteRestricted(target.chatId, target.kind);
   });
   protected readonly destination = signal<ChatPickerTarget | undefined>(undefined);
   protected readonly pending = signal<{ action: InviteAction; id?: SnowflakeID } | undefined>(undefined);
@@ -207,7 +260,7 @@ export class ChatInvites {
       this.type() !== InviteType.generic ||
       this.expiry() !== Expiry.Week ||
       !!this.values().expiry ||
-      this.requirement() !== InviteRequirement.None ||
+      !!this.requirement() ||
       this.requiresApproval();
     return !changed || this.discardChanges.confirm();
   };
@@ -226,13 +279,25 @@ export class ChatInvites {
   protected readonly expiryPast = computed(
     () => this.expiry() === Expiry.Custom && Date.parse(this.values().expiry) <= this.now(),
   );
+  protected readonly readAccessInvalid = computed(() => {
+    const minimum = this.values().minimumReadAccess;
+    return minimum != null && (!Number.isInteger(minimum) || this.fields.minimumReadAccess().invalid());
+  });
+  protected readonly canConfirmConditions = computed(() => {
+    const enabled = this.enabled();
+    return (
+      (!enabled.has(Condition.Chat) || !!this.requiredGroup()) &&
+      (!enabled.has(Condition.ReadAccess) || (this.values().minimumReadAccess != null && !this.readAccessInvalid())) &&
+      (!enabled.has(Condition.Medals) || (this.medalCatalogStatus() === 'ready' && this.selectedMedals().length > 0))
+    );
+  });
   protected readonly canCreate = computed(
     () =>
       !this.busy() &&
+      !this.editingConditions() &&
       !this.expiryInvalid() &&
       (!this.asksQuestion() || this.fields.approvalQuestion().valid()) &&
-      (this.type() !== InviteType.targeted || !!this.target()) &&
-      (!this.useGroupRequirement() || !!this.requiredGroup()),
+      (this.type() !== InviteType.targeted || !!this.target()),
   );
   private context = 0;
   private sendAttempt?: { inviteId: SnowflakeID; destinationId: SnowflakeID; clientGeneratedId: string };
@@ -252,6 +317,9 @@ export class ChatInvites {
       untracked(() => {
         this.context++;
         this.list.set(emptyList());
+        this.medalCatalog.set(undefined);
+        this.editingConditions.set(false);
+        this.medalPickerOpen.set(false);
         this.creating.set(false);
         this.picker.set(undefined);
         this.editorReady.set(false);
@@ -265,6 +333,18 @@ export class ChatInvites {
         untracked(() => {
           if (!this.list().loaded) void this.load();
         });
+    });
+    effect(() => {
+      if (
+        this.active() &&
+        !this.medalCatalog() &&
+        ((this.editingConditions() && this.enabled().has(Condition.Medals)) ||
+          this.list().rows.some((invite) =>
+            conditions(invite.requirement).some((rule) => rule.type === Condition.Medals),
+          ))
+      ) {
+        untracked(() => void this.loadMedals());
+      }
     });
     // Expiration can change while this panel is left open.
     const timer = setInterval(() => {
@@ -328,9 +408,69 @@ export class ChatInvites {
     if (this.picker() === InvitePicker.User && !this.target()) this.type.set(InviteType.generic);
     this.picker.set(undefined);
   }
-  protected changeRequirement(value: InviteRequirement) {
-    this.requirement.set(value);
-    if (value === InviteRequirement.Chat && !this.requiredGroup()) this.picker.set(InvitePicker.GroupCondition);
+  protected openConditions() {
+    const saved = this.requirement();
+    const rules = conditions(saved);
+    this.combination.set(saved?.type === Combination.Any ? Combination.Any : Combination.All);
+    this.enabled.set(new Set(Object.values(Condition).filter((type) => rules.some((rule) => rule.type === type))));
+    this.requiredGroup.set(this.confirmedGroup());
+    const access = rules.find((rule) => rule.type === 'minimumReadAccess');
+    this.fields.minimumReadAccess().value.set(access?.minimum ?? null);
+    this.selectedMedals.set(rules.find((rule) => rule.type === 'medals')?.medalIds ?? []);
+    this.accessGroupsRequested.set(false);
+    this.editingConditions.set(true);
+  }
+  protected toggleCondition(type: Condition, checked: boolean) {
+    const enabled = new Set(this.enabled());
+    if (checked) enabled.add(type);
+    else enabled.delete(type);
+    this.enabled.set(enabled);
+    if (!checked) return;
+    if (type === Condition.Medals && !this.selectedMedals().length) this.openMedalPicker();
+    if (type === Condition.Chat && !this.requiredGroup()) this.picker.set(InvitePicker.GroupCondition);
+  }
+  protected confirmConditions() {
+    if (!this.canConfirmConditions()) return;
+    const enabled = this.enabled();
+    const rules: InviteRequirement[] = [];
+    const group = enabled.has(Condition.Chat) ? this.requiredGroup() : undefined;
+    if (group) rules.push({ type: 'chatMembership', chatId: group.chatId });
+    if (enabled.has(Condition.ReadAccess)) {
+      rules.push({ type: 'minimumReadAccess', minimum: this.values().minimumReadAccess! });
+    }
+    if (enabled.has(Condition.Medals)) rules.push({ type: 'medals', medalIds: this.selectedMedals() });
+    this.confirmedGroup.set(group);
+    this.requirement.set(rules.length > 1 ? { type: this.combination(), rules } : rules[0]);
+    this.editingConditions.set(false);
+  }
+  protected async loadMedals() {
+    if (this.medalCatalogStatus() === 'loading') return;
+    const context = this.context;
+    this.medalCatalog.set({ status: 'loading' });
+    try {
+      const { medals } = await firstValueFrom(this.api.invites.medalCatalog({ chatId: this.chatId() }));
+      if (this.current(context)) this.medalCatalog.set({ status: 'ready', medals });
+    } catch {
+      if (this.current(context)) this.medalCatalog.set({ status: 'error' });
+    }
+  }
+  protected openMedalPicker() {
+    this.medalQuery.set('');
+    this.draftMedals.set(new Set(this.selectedMedals()));
+    this.medalPickerOpen.set(true);
+  }
+  protected toggleMedal(id: number) {
+    const ids = new Set(this.draftMedals());
+    if (ids.has(id)) ids.delete(id);
+    else ids.add(id);
+    this.draftMedals.set(ids);
+  }
+  protected confirmMedals() {
+    this.selectedMedals.set([...this.draftMedals()]);
+    this.medalPickerOpen.set(false);
+  }
+  protected medalName(id: number) {
+    return this.medalNames().get(id) || `#${id}`;
   }
   protected changeExpiry(value: unknown) {
     if (Object.values(Expiry).includes(value as Expiry)) {
@@ -341,10 +481,14 @@ export class ChatInvites {
     this.creating.set(false);
     this.type.set(InviteType.generic);
     this.expiry.set(Expiry.Week);
-    this.values.set({ expiry: '', approvalQuestion: '' });
+    this.values.set({ expiry: '', approvalQuestion: '', minimumReadAccess: null });
     this.target.set(undefined);
     this.requiredGroup.set(undefined);
-    this.requirement.set(InviteRequirement.None);
+    this.requirement.set(undefined);
+    this.confirmedGroup.set(undefined);
+    this.editingConditions.set(false);
+    this.medalPickerOpen.set(false);
+    this.selectedMedals.set([]);
     this.requiresApproval.set(false);
     this.verification.set(ApprovalVerification.Message);
     this.inputInvalid.set(false);
@@ -368,17 +512,18 @@ export class ChatInvites {
       const available = () => this.current(context);
       let destination: ChatPickerTarget | undefined;
       if (andSend) {
-        const recipient = this.type() === InviteType.targeted ? this.target()! : this.requiredGroup()!;
+        const recipient = this.type() === InviteType.targeted ? this.target()! : this.directGroup()!;
         destination = await this.checkRecipient(recipient, available);
         if (!destination || !(await this.confirmDestination(destination, available))) return;
       }
+      const rule = this.type() === InviteType.generic ? this.requirement() : undefined;
       const result = await firstValueFrom(
         this.api.invites.create({
           chatId: this.chatId(),
           inviteType: this.type(),
           expiresAt,
           targetUid: this.type() === InviteType.targeted ? this.target()?.uid : undefined,
-          requiredChatId: this.useGroupRequirement() ? this.requiredGroup()?.chatId : undefined,
+          requirement: rule,
           requiresApproval: this.type() === InviteType.generic && this.requiresApproval() ? true : undefined,
           approvalQuestion: this.asksQuestion() ? this.values().approvalQuestion.trim() : undefined,
         }),
@@ -387,7 +532,7 @@ export class ChatInvites {
       const invite = {
         ...result,
         targetName: this.type() === InviteType.targeted ? this.target()?.username : undefined,
-        requiredChatName: this.useGroupRequirement() ? this.requiredGroup()?.name : undefined,
+        requiredChatName: rule ? this.confirmedGroup()?.name : undefined,
       };
       this.updateList({ rows: this.merge(this.list().rows, [invite]) });
       if (destination) await this.share(invite, destination, available);

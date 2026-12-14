@@ -62,6 +62,7 @@ import type {
   GroupsUpdateNotificationSettingParams,
   GroupsUpdateParams,
   GroupsUpdateSpeakingModeParams,
+  InviteCatalogQuery,
   InvitesApplyParams,
   InvitesDecideJoinRequestParams,
   InvitesDeleteParams,
@@ -355,7 +356,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   CreateInviteBody: {
     chatId: 1,
     inviteType: 'InviteType',
-    requiredChatId: 1,
+    requirement: 'InviteRequirement',
   },
   CreateMessageBody: {
     attachmentIds: [1],
@@ -591,6 +592,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     speakingMode: 'SpeakingMode',
   },
+  InviteCatalogQuery: {
+    chatId: 1,
+  },
   InviteJoinRequestResponse: {
     chatId: 1,
     id: 1,
@@ -600,16 +604,27 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   InviteJoinRequestsChangedPayload: {
     chatId: 1,
   },
+  InviteMedalCatalogResponse: {
+    medals: ['InviteMedal'],
+  },
   InvitePreviewResponse: {
     chat: 'GroupInfoResponse',
     invite: 'InviteResponse',
     requestStatus: 'InviteJoinRequestStatus',
+  },
+  InviteReadAccessGroupsResponse: {
+    groups: ['InviteReadAccessGroup'],
+  },
+  InviteRequirement: {
+    rules: ['InviteRequirement'],
+    chatId: 1,
   },
   InviteResponse: {
     chatId: 1,
     id: 1,
     inviteType: 'InviteType',
     requiredChatId: 1,
+    requirement: 'InviteRequirement',
   },
   InvitesDecideJoinRequestParams: {
     decision: 'InviteJoinRequestDecision',
@@ -1857,6 +1872,14 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
     params: 'InvitesListParams',
     result: 'ListInvitesResponse',
   },
+  'invites.readAccessGroups': {
+    params: 'InviteCatalogQuery',
+    result: 'InviteReadAccessGroupsResponse',
+  },
+  'invites.medalCatalog': {
+    params: 'InviteCatalogQuery',
+    result: 'InviteMedalCatalogResponse',
+  },
   'invites.create': {
     params: 'CreateInviteBody',
     result: 'InviteResponse',
@@ -2216,6 +2239,8 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'groups.updateMember': 'mutation',
   'groups.updateMemberSpeakingMode': 'mutation',
   'invites.list': 'read',
+  'invites.readAccessGroups': 'read',
+  'invites.medalCatalog': 'read',
   'invites.create': 'mutation',
   'invites.send': 'mutation',
   'invites.get': 'read',

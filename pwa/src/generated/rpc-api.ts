@@ -66,6 +66,7 @@ import type {
   GroupsUpdateNotificationSettingParams,
   GroupsUpdateParams,
   GroupsUpdateSpeakingModeParams,
+  InviteCatalogQuery,
   InvitesApplyParams,
   InvitesDecideJoinRequestParams,
   InvitesDeleteParams,
@@ -384,6 +385,10 @@ export class RpcApi {
 
   readonly invites = {
     list: (params: InvitesListParams = {}) => this.#call<Shared.ListInvitesResponse>('invites.list', params),
+    readAccessGroups: (params: InviteCatalogQuery) =>
+      this.#call<Shared.InviteReadAccessGroupsResponse>('invites.readAccessGroups', params),
+    medalCatalog: (params: InviteCatalogQuery) =>
+      this.#call<Shared.InviteMedalCatalogResponse>('invites.medalCatalog', params),
     create: (params: Shared.CreateInviteBody) => this.#call<Shared.InviteResponse>('invites.create', params),
     send: (params: InvitesSendParams) => this.#call<Shared.SendInviteMessageResponse>('invites.send', params),
     get: (params: InvitesGetParams) => this.#call<Shared.InviteResponse>('invites.get', params),

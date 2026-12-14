@@ -54,6 +54,7 @@ export * from './conversationUnreadSummary';
 export * from './conversationUnreadPayload';
 export * from './conversationView';
 export * from './inviteType';
+export * from './inviteRequirement';
 export * from './groupVisibility';
 export * from './inviteResponse';
 export * from './forwardedReplyResponse';

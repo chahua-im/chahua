@@ -5,6 +5,7 @@
  * Real-time chat application backend API supporting groups, messaging, threads, stickers, invites, and push notifications.
  * OpenAPI spec version: 0.1.0
  */
+import type { InviteRequirement } from '../inviteRequirement';
 import type { InviteType } from '../inviteType';
 import type { SnowflakeID } from '../snowflakeID';
 
@@ -14,7 +15,8 @@ export interface CreateInviteBody {
   chatId: SnowflakeID;
   expiresAt?: string;
   inviteType: InviteType;
-  requiredChatId?: SnowflakeID;
+  /** A single condition or one allOf/anyOf group, with each condition type used at most once. */
+  requirement?: InviteRequirement;
   /** Generic invite holders who meet the requirement must apply for administrator approval. */
   requiresApproval?: boolean;
   targetUid?: number;
