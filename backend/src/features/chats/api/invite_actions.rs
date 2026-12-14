@@ -27,8 +27,6 @@ use crate::utils::transaction::AsyncTransaction;
 
 mod join_requests;
 use super::super::db::{is_member, load_invite_by_id};
-#[cfg(test)]
-use super::super::invites::load_preview_invite;
 use super::super::invites::{
     load_invite_by_code, meets_requirement, preview_eligibility, require_active_invite,
     validate_invite_is_active, PreviewEligibility,

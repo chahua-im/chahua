@@ -324,9 +324,8 @@ describe('ChatMembers management', () => {
     await fixture.componentInstance['remove'](member);
     peer.expectNone('groups.removeMember');
     const operation = fixture.componentInstance['remove'](member);
-    await vi.waitFor(() => expect(fixture.componentInstance['pending']()).toBe(member.uid));
-    const request = peer.expect('groups.removeMember', { chatId: wireChat.id, uid: member.uid });
-    expect(request.params).toEqual({ chatId: wireChat.id, uid: member.uid });
+    const request = await peer.expectAsync('groups.removeMember', { chatId: wireChat.id, uid: member.uid });
+    expect(fixture.componentInstance['pending']()).toBe(member.uid);
     request.flush(null);
     await operation;
     expect(fixture.componentInstance['members']().map((item) => item.uid)).toEqual([self.uid, admin.uid]);
@@ -334,18 +333,13 @@ describe('ChatMembers management', () => {
 
   it('rechecks permissions after the removal confirmation', async () => {
     const fixture = await open();
-    let confirm!: (value: { role: string }) => void;
-    alert.onDidDismiss.mockReturnValueOnce(
-      new Promise((resolve) => {
-        confirm = resolve;
-      }),
-    );
-    const operation = fixture.componentInstance['remove'](member);
-    await vi.waitFor(() => expect(alert.onDidDismiss).toHaveBeenCalled());
-    fixture.componentRef.setInput('canManage', false);
-    fixture.detectChanges();
-    confirm({ role: 'confirm' });
-    await operation;
+    alert.onDidDismiss.mockImplementationOnce(async () => {
+      fixture.componentRef.setInput('canManage', false);
+      fixture.detectChanges();
+      return { role: 'confirm' };
+    });
+    await fixture.componentInstance['remove'](member);
+    expect(alert.onDidDismiss).toHaveBeenCalledOnce();
     peer.expectNone('groups.removeMember');
   });
 

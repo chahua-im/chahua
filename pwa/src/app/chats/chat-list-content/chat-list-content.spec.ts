@@ -1038,19 +1038,19 @@ describe('ChatListContent', () => {
       expect(navigate).not.toHaveBeenCalled();
     });
 
-    it.each(['ion-avatar', 'ion-label', 'ion-item'])(
-      'opens request details when clicking %s outside the action buttons',
-      async (target) => {
-        const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-        const row = requestList()
-          .queryAll(By.directive(ChatListItem))
-          .find((row) => (row.componentInstance as ChatListItem).entry().title === '小李')!;
+    it('opens request details from the avatar, label and row outside the action buttons', async () => {
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const row = requestList()
+        .queryAll(By.directive(ChatListItem))
+        .find((item) => (item.componentInstance as ChatListItem).entry().title === '小李')!;
+      for (const target of ['ion-avatar', 'ion-label', 'ion-item']) {
+        navigate.mockClear();
         row.nativeElement.querySelector(target).click();
         await fixture.whenStable();
-        expect(navigate).toHaveBeenCalledExactlyOnceWith(['/profile', 2, 'request', decodeId(incoming.id)]);
-        expect(inbox.decideRequest).not.toHaveBeenCalled();
-      },
-    );
+        expect(navigate, target).toHaveBeenCalledExactlyOnceWith(['/profile', 2, 'request', decodeId(incoming.id)]);
+      }
+      expect(inbox.decideRequest).not.toHaveBeenCalled();
+    });
 
     it('opens the recipient profile for an outgoing historical request', async () => {
       const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);

@@ -4,6 +4,7 @@ import { ChangeDetectorRef, Component, getDebugNode, signal, type WritableSignal
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { IonNav, ModalController, provideIonicAngular } from '@ionic/angular';
+import { firstValueFrom, fromEvent } from 'rxjs';
 import { type Mock, vi } from 'vitest';
 import {
   FriendAddVerificationMode as Mode,
@@ -125,11 +126,8 @@ describe('Settings', () => {
     fixture = TestBed.createComponent(SettingsHost);
     fixture.detectChanges();
     nav = fixture.nativeElement.querySelector('ion-nav');
-    await vi.waitFor(async () => {
-      const active = await nav.getActive();
-      expect(active?.element).toBeDefined();
-      page = active!.element!;
-    });
+    await firstValueFrom(fromEvent(nav, 'ionNavDidChange'));
+    page = (await nav.getActive())!.element!;
     await fixture.whenStable();
   });
 
@@ -339,9 +337,8 @@ describe('Settings', () => {
     expect(toggle.disabled).toBe(true);
     expect(page.querySelector('ion-spinner')).not.toBeNull();
     peer.expect('users.updateChatSettings', { showMembershipMessages: false }).error(1503);
-    await vi.waitFor(() => expect(toggle.checked).toBe(true));
+    await vi.waitFor(() => expect(toggle.checked).toBe(true), { interval: 1 });
     await fixture.whenStable();
-    expect(toggle.checked).toBe(true);
     expect(toggle.disabled).toBe(false);
     expect(TestBed.inject(Preferences).showMembershipMessages()).toBe(true);
     expect(page.textContent).toContain('保存失败，请重试。');
@@ -492,20 +489,7 @@ describe('Settings', () => {
     });
   });
 
-  it('does not retain a question when another verification mode is saved', async () => {
-    await openPage('好友验证');
-    await load({ mode: Mode.question, question: '旧问题' });
-    await choose(Mode.forbid);
-    expect(page.querySelector('ion-textarea')).toBeNull();
-    expect(
-      Array.from(page.querySelectorAll('ion-button')).some((button) => button.textContent?.trim() === '保存'),
-    ).toBe(false);
-    peer.expect('friends.updateSettings', { mode: Mode.forbid }).flush({ mode: Mode.forbid });
-    await fixture.whenStable();
-    expect(friendPage()['verification']()).toEqual({ mode: Mode.forbid, question: '' });
-  });
-
-  it('retries a failed initial load before allowing settings to be changed', async () => {
+  it('retries the initial load and clears the old question when changing mode', async () => {
     await openPage('好友验证');
     peer.expect('friends.getSettings').error(1503);
     await fixture.whenStable();
@@ -516,8 +500,16 @@ describe('Settings', () => {
       button.textContent?.includes('重试'),
     )!;
     retry.click();
-    await load({ mode: Mode.need_message });
-    expect(friendPage()['verification']().mode).toBe(Mode.need_message);
+    await load({ mode: Mode.question, question: '旧问题' });
+    expect(friendPage()['verification']()).toEqual({ mode: Mode.question, question: '旧问题' });
+    await choose(Mode.forbid);
+    expect(page.querySelector('ion-textarea')).toBeNull();
+    expect(
+      Array.from(page.querySelectorAll('ion-button')).some((button) => button.textContent?.trim() === '保存'),
+    ).toBe(false);
+    peer.expect('friends.updateSettings', { mode: Mode.forbid }).flush({ mode: Mode.forbid });
+    await fixture.whenStable();
+    expect(friendPage()['verification']()).toEqual({ mode: Mode.forbid, question: '' });
   });
 
   it('keeps a failed edit available for retry and prevents overlapping saves', async () => {
