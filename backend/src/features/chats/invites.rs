@@ -77,14 +77,18 @@ pub(super) fn load_preview_invite(
     Ok((invite, eligibility))
 }
 
-pub(super) fn load_invite_by_code(conn: &mut PgConnection, code: &str) -> Result<Invite, AppError> {
+pub(super) fn checked_code(code: &str) -> Result<&str, AppError> {
     let invite_code = code.trim();
     if invite_code.is_empty() {
         return Err(AppError::BadRequest(INVALID_INVITE_CODE_MESSAGE));
     }
 
+    Ok(invite_code)
+}
+
+pub(super) fn load_invite_by_code(conn: &mut PgConnection, code: &str) -> Result<Invite, AppError> {
     invites::table
-        .filter(invites::code.eq(invite_code))
+        .filter(invites::code.eq(checked_code(code)?))
         .select(Invite::as_select())
         .first::<Invite>(conn)
         .optional()?
@@ -271,7 +275,15 @@ fn invite_response(invite: Invite) -> InviteResponse {
 }
 
 pub fn validate_invite_is_active(invite: &Invite, now: DateTime<Utc>) -> bool {
-    invite.revoked_at.is_none() && invite.expires_at.is_none_or(|expires_at| expires_at > now)
+    is_active(invite.revoked_at, invite.expires_at, now)
+}
+
+pub(super) fn is_active(
+    revoked_at: Option<DateTime<Utc>>,
+    expires_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> bool {
+    revoked_at.is_none() && expires_at.is_none_or(|expiry| expiry > now)
 }
 
 pub fn targeted_invite_is_reusable(invite: &Invite, now: DateTime<Utc>) -> bool {

@@ -9,28 +9,28 @@
     <app-chat-avatar
       [size]="44"
       [entry]="{
-        avatar: preview() && !expired(preview()!.invite) ? preview()?.chat?.avatar : undefined,
-        title: preview()?.chat?.name ?? ('messages.invite.groupInvite' | transloco),
-        icon: preview() && !expired(preview()!.invite) ? undefined : defaultAvatarIcon,
+        avatar: preview() && !expired(preview()!) ? preview()?.avatar : undefined,
+        title: preview()?.name ?? ('messages.invite.groupInvite' | transloco),
+        icon: preview() && !expired(preview()!) ? undefined : defaultAvatarIcon,
       }" />
     <div>
       <strong>
-        @if (preview() && expired(preview()!.invite)) {
+        @if (preview() && expired(preview()!)) {
           {{ 'chats.invitePreviewIssues.inactive.title' | transloco }}
         } @else if (issue(); as issue) {
           {{ 'chats.invitePreviewIssues.' + issue + '.title' | transloco }}
         } @else if (failed()) {
           {{ 'messages.invite.failed' | transloco }}
         } @else {
-          {{ preview()?.chat?.name }}
+          {{ preview()?.name }}
         }
       </strong>
-      @if (loading() || (preview() && !expired(preview()!.invite))) {
+      @if (loading() || (preview() && !expired(preview()!))) {
         <small>
           @if (loading()) {
             <ion-spinner />
           } @else {
-            {{ preview()?.chat?.description?.trim() || ('messages.invite.view' | transloco) }}
+            {{ preview()?.description?.trim() || ('messages.invite.view' | transloco) }}
           }
         </small>
       }

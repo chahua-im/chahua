@@ -1,17 +1,39 @@
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
-import { Component, computed, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, Service, signal } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { IonCard, IonCardHeader, IonCardSubtitle, IonIcon, IonSpinner } from '@ionic/angular';
 import { mailOutline, people } from 'ionicons/icons';
 import { RpcApi } from '../../../generated/rpc-api';
-import type { InvitePreviewResponse } from '../../../generated/models';
+import { defer, finalize, share, type Observable } from 'rxjs';
+import type { InviteCardResponse } from '../../../generated/rpc-models';
 import { inviteCode, inviteExpired, invitePreviewIssue, InvitePreviewIssue } from '../../chats/invite';
 
 export interface InviteCardResult {
-  preview?: InvitePreviewResponse;
+  preview?: InviteCardResponse;
   issue?: InvitePreviewIssue;
   loading?: boolean;
   failed?: boolean;
+}
+
+// Share overlapping lookups only. Reopening a card must recheck revocation.
+@Service()
+export class InviteCards {
+  private readonly api = inject(RpcApi);
+  private readonly pending = new Map<string, Observable<InviteCardResponse>>();
+
+  get(code: string) {
+    return defer(() => {
+      let request = this.pending.get(code);
+      if (!request) {
+        request = this.api.invites.getCard({ inviteCode: code }).pipe(
+          finalize(() => this.pending.delete(code)),
+          share(),
+        );
+        this.pending.set(code, request);
+      }
+      return request;
+    });
+  }
 }
 
 @Component({
@@ -25,7 +47,7 @@ export class InviteCard {
   readonly result = input<InviteCardResult>();
   protected readonly defaultAvatarIcon = people;
   protected readonly invitationIcon = mailOutline;
-  private readonly api = inject(RpcApi);
+  private readonly cards = inject(InviteCards);
   private readonly requested = signal<InviteCardResult>({ loading: true });
   readonly state = computed(() => this.result() ?? this.requested());
   protected readonly preview = computed(() => this.state().preview);
@@ -38,7 +60,7 @@ export class InviteCard {
       if (this.result()) return;
       const code = inviteCode(this.code());
       this.requested.set({ loading: true });
-      const subscription = this.api.invites.getByCode({ inviteCode: code }).subscribe({
+      const subscription = this.cards.get(code).subscribe({
         next: (preview) => this.requested.set({ preview }),
         error: (error: unknown) => {
           const previewIssue = invitePreviewIssue(error);

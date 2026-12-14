@@ -66,6 +66,7 @@ import type {
   GroupsUpdateNotificationSettingParams,
   GroupsUpdateParams,
   GroupsUpdateSpeakingModeParams,
+  InviteCardResponse,
   InviteCatalogQuery,
   InvitesApplyParams,
   InvitesDecideJoinRequestParams,
@@ -392,6 +393,7 @@ export class RpcApi {
     create: (params: Shared.CreateInviteBody) => this.#call<Shared.InviteResponse>('invites.create', params),
     send: (params: InvitesSendParams) => this.#call<Shared.SendInviteMessageResponse>('invites.send', params),
     get: (params: InvitesGetParams) => this.#call<Shared.InviteResponse>('invites.get', params),
+    getCard: (params: InvitesGetByCodeParams) => this.#call<InviteCardResponse>('invites.getCard', params),
     getByCode: (params: InvitesGetByCodeParams) =>
       this.#call<Shared.InvitePreviewResponse>('invites.getByCode', params),
     update: (params: InvitesUpdateParams) => this.#call<Shared.InviteResponse>('invites.update', params),

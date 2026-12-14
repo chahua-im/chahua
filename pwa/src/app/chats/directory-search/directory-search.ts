@@ -16,7 +16,7 @@ import {
 import { decodeId } from '../../api/snowflake-id';
 import { LoadError } from '../../ui/load-error/load-error';
 import { SessionStore } from '../../session/session-store';
-import { InviteCard, type InviteCardResult } from '../../messages/invite-card/invite-card';
+import { InviteCard, InviteCards, type InviteCardResult } from '../../messages/invite-card/invite-card';
 import { inviteCode, invitePreviewIssue, InvitePreviewIssue } from '../invite';
 
 interface InviteSearchResult extends InviteCardResult {
@@ -43,6 +43,7 @@ export class DirectorySearch {
   readonly query = input('');
   readonly usersOnly = input(false);
   private readonly api = inject(RpcApi);
+  private readonly cards = inject(InviteCards);
   private readonly router = inject(Router);
   private readonly destroy = inject(DestroyRef);
   private readonly session = inject(SessionStore);
@@ -116,7 +117,7 @@ export class DirectorySearch {
             },
           ),
       lookupInvite
-        ? firstValueFrom(this.api.invites.getByCode({ inviteCode: code }).pipe(takeUntilDestroyed(this.destroy))).then(
+        ? firstValueFrom(this.cards.get(code).pipe(takeUntilDestroyed(this.destroy))).then(
             (preview) => {
               if (current()) this.invitation.set({ code, preview });
             },

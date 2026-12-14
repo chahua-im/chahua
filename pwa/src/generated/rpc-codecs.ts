@@ -62,6 +62,7 @@ import type {
   GroupsUpdateNotificationSettingParams,
   GroupsUpdateParams,
   GroupsUpdateSpeakingModeParams,
+  InviteCardResponse,
   InviteCatalogQuery,
   InvitesApplyParams,
   InvitesDecideJoinRequestParams,
@@ -1892,6 +1893,10 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
     params: 'InvitesGetParams',
     result: 'InviteResponse',
   },
+  'invites.getCard': {
+    params: 'InvitesGetByCodeParams',
+    result: 'InviteCardResponse',
+  },
   'invites.getByCode': {
     params: 'InvitesGetByCodeParams',
     result: 'InvitePreviewResponse',
@@ -2244,6 +2249,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'invites.create': 'mutation',
   'invites.send': 'mutation',
   'invites.get': 'read',
+  'invites.getCard': 'read',
   'invites.getByCode': 'read',
   'invites.update': 'mutation',
   'invites.delete': 'mutation',
