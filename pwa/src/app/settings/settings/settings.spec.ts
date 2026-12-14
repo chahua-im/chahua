@@ -450,20 +450,22 @@ describe('Settings', () => {
     )!;
     expect(apply.disabled).toBe(true);
     peer.expectNone('friends.updateSettings');
-    expect(page.textContent).toContain('请填写 1–100 字的问题');
+    expect(page.textContent).not.toContain('请填写 1–100 字的问题');
     await enterQuestion('  我们在哪里认识的？  ');
     peer.expectNone('friends.updateSettings');
     expect(apply.disabled).toBe(false);
     apply.click();
+    fixture.detectChanges();
+    expect(apply.querySelector('ion-spinner')).toBeNull();
+    expect(page.querySelector('.save-status')).toBeNull();
+    expect(page.querySelector<HTMLElement>('ion-toolbar ion-buttons[slot="end"]')?.inert).toBe(true);
     peer
       .expect('friends.updateSettings', { mode: Mode.question, question: '我们在哪里认识的？' })
       .flush({ mode: Mode.question, question: '我们在哪里认识的？' });
     await fixture.whenStable();
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      expect(page.textContent).toContain('已保存');
-    });
-    expect(dismiss).toHaveBeenCalledWith();
+    await vi.waitFor(() => expect(dismiss).toHaveBeenCalledWith());
+    fixture.detectChanges();
+    expect(page.textContent).not.toContain('已保存');
   });
 
   it('loads and saves presence privacy, invalidating all individual presence snapshots', async () => {
@@ -521,7 +523,17 @@ describe('Settings', () => {
   it('keeps a failed edit available for retry and prevents overlapping saves', async () => {
     await openPage('好友验证');
     await load();
+    const toolbarAction = page.querySelector('ion-buttons[slot="end"] .action-content')!;
+    expect(page.querySelector('.save-status')).toBeNull();
     await choose(Mode.need_message);
+    expect(page.querySelector('ion-buttons[slot="end"] .action-content')).toBe(toolbarAction);
+    expect(page.querySelector('ion-list')?.inert).toBe(true);
+    expect(Array.from(page.querySelectorAll('ion-radio')).every((radio) => !radio.disabled)).toBe(true);
+    expect(page.querySelector('.save-status')).toBeNull();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(toolbarAction.querySelector('ion-spinner')).not.toBeNull();
+    });
     await friendPage()['saveVerification']();
     peer.expect('friends.updateSettings', { mode: Mode.need_message }).error(1503);
     await fixture.whenStable();
@@ -530,15 +542,19 @@ describe('Settings', () => {
       expect(page.textContent).toContain('保存失败，请重试');
     });
     expect(friendPage()['verification']().mode).toBe(Mode.need_message);
+    const errorRow = page.querySelector('.save-status');
     Array.from(page.querySelectorAll('ion-button'))
       .find((button) => button.textContent?.includes('重试'))!
       .click();
+    fixture.detectChanges();
+    expect(page.querySelector('.save-status')).toBe(errorRow);
     peer.expect('friends.updateSettings', { mode: Mode.need_message }).flush({ mode: Mode.need_message });
     await fixture.whenStable();
     await vi.waitFor(() => {
       fixture.detectChanges();
-      expect(page.textContent).toContain('已保存');
+      expect(page.querySelector('.save-status')).toBeNull();
     });
+    expect(page.textContent).not.toContain('已保存');
   });
 
   it('links to sticker settings from chat settings and loads its pack list', async () => {

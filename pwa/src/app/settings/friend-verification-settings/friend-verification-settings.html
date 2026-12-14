@@ -9,23 +9,31 @@
       }
     </ion-buttons>
     <ion-title>{{ 'settings.friendVerification.title' | transloco }}</ion-title>
-    @if (editingQuestion) {
-      <ion-buttons slot="end">
+    <ion-buttons slot="end" [inert]="saving()">
+      @if (editingQuestion) {
         <ion-button
           [disabled]="!dirty() || verificationForm().disabled() || verificationForm().invalid()"
           (click)="saveVerification()">
-          {{ 'common.save' | transloco }}
+          <span class="action-content" [class.busy]="showSaving()">
+            <span class="action-label">{{ 'common.save' | transloco }}</span>
+            @if (showSaving()) {
+              <ion-spinner />
+            }
+          </span>
         </ion-button>
-      </ion-buttons>
-    } @else {
-      <ion-buttons slot="end">
-        <app-modal-button (pressed)="panels.close()" />
-      </ion-buttons>
-    }
+      } @else {
+        <span class="action-content" [class.busy]="showSaving()">
+          <app-modal-button class="action-label" (pressed)="panels.close()" />
+          @if (showSaving()) {
+            <ion-spinner />
+          }
+        </span>
+      }
+    </ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content appScrollbars color="light">
-  <ion-list [inset]="true">
+  <ion-list [inset]="true" [inert]="saving()">
     @if (loading()) {
       <ion-item lines="none">
         <ion-spinner slot="start"></ion-spinner>
@@ -40,25 +48,25 @@
         <ion-radio-group [value]="verification().mode" (ionChange)="chooseMode($event.detail.value)">
           <ion-item>
             <ion-icon slot="start" [icon]="allowIcon" color="primary"></ion-icon>
-            <ion-radio [value]="Mode.direct" [disabled]="saving()" justify="space-between">
+            <ion-radio [value]="Mode.direct" justify="space-between">
               <span class="ion-text-wrap">{{ 'settings.friendVerification.requireApproval' | transloco }}</span>
             </ion-radio>
           </ion-item>
           <ion-item>
             <ion-icon slot="start" [icon]="messageIcon" color="primary"></ion-icon>
-            <ion-radio [value]="Mode.need_message" [disabled]="saving()" justify="space-between">
+            <ion-radio [value]="Mode.need_message" justify="space-between">
               <span class="ion-text-wrap">{{ 'settings.friendVerification.needMessage' | transloco }}</span>
             </ion-radio>
           </ion-item>
           <ion-item>
             <ion-icon slot="start" [icon]="questionIcon" color="primary"></ion-icon>
-            <ion-radio [value]="Mode.question" [disabled]="saving()" justify="space-between">
+            <ion-radio [value]="Mode.question" justify="space-between">
               <span class="ion-text-wrap">{{ 'settings.friendVerification.needQuestion' | transloco }}</span>
             </ion-radio>
           </ion-item>
           <ion-item lines="none">
             <ion-icon slot="start" [icon]="forbidIcon" color="primary"></ion-icon>
-            <ion-radio [value]="Mode.forbid" [disabled]="saving()" justify="space-between">
+            <ion-radio [value]="Mode.forbid" justify="space-between">
               <span class="ion-text-wrap">{{ 'settings.friendVerification.forbid' | transloco }}</span>
             </ion-radio>
           </ion-item>
@@ -74,18 +82,11 @@
             [autoGrow]="true"
             [maxlength]="100"
             [formField]="verificationForm.question"
-            (ionInput)="saved.set(false); saveError.set(false)"></ion-textarea>
+            (ionInput)="saveError.set(false)"></ion-textarea>
         </ion-item>
-        @if (verificationForm.question().invalid()) {
-          <ion-item lines="none">
-            <ion-note color="danger">{{ 'settings.friendVerification.questionInvalid' | transloco }}</ion-note>
-          </ion-item>
-        }
       }
-      <ion-item lines="none" class="save-status">
-        @if (saving()) {
-          <ion-spinner slot="end"></ion-spinner>
-        } @else if (saveError()) {
+      @if (saveError()) {
+        <ion-item lines="none" class="save-status">
           <ion-label class="ion-text-wrap" color="danger">
             {{ 'settings.friendVerification.saveFailed' | transloco }}
           </ion-label>
@@ -94,10 +95,8 @@
               {{ 'common.retry' | transloco }}
             </ion-button>
           }
-        } @else if (saved()) {
-          <ion-label class="saved-feedback" color="medium">{{ 'common.saved' | transloco }}</ion-label>
-        }
-      </ion-item>
+        </ion-item>
+      }
     }
   </ion-list>
 </ion-content>
