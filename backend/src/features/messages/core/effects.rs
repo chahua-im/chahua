@@ -234,6 +234,25 @@ pub fn build_message_side_effects(
     enqueue_push: bool,
     notify_mentions: bool,
 ) -> Result<PendingSideEffects, AppError> {
+    let ws_msg = Arc::new(ServerWsMessage::Message(response.clone()));
+    if response
+        .system_kind
+        .is_some_and(|kind| kind.is_membership())
+    {
+        let broadcast_uids = group_membership::table
+            .inner_join(groups::table)
+            .filter(groups::id.eq(chat_id))
+            .filter(system_messages::membership_allowed())
+            .select(group_membership::uid)
+            .load(conn)?;
+        return Ok(PendingSideEffects {
+            ws_msg,
+            broadcast_uids,
+            push_job: None,
+            notifications: Vec::new(),
+        });
+    }
+
     let member_uids: Vec<i32> = {
         use crate::schema::group_membership as gm_dsl;
         group_membership::table
@@ -241,8 +260,6 @@ pub fn build_message_side_effects(
             .select(group_membership::uid)
             .load(conn)?
     };
-
-    let ws_msg = std::sync::Arc::new(ServerWsMessage::Message(response.clone()));
 
     let is_system_message = matches!(response.message_type, MessageType::System);
     let member_set: std::collections::HashSet<i32> = member_uids.iter().copied().collect();
@@ -386,19 +403,7 @@ pub fn build_message_side_effects(
 
     Ok(PendingSideEffects {
         ws_msg,
-        broadcast_uids: if response
-            .system_kind
-            .is_some_and(|kind| kind.is_membership())
-        {
-            group_membership::table
-                .inner_join(groups::table)
-                .filter(groups::id.eq(chat_id))
-                .filter(system_messages::membership_allowed())
-                .select(group_membership::uid)
-                .load(conn)?
-        } else {
-            member_uids
-        },
+        broadcast_uids: member_uids,
         push_job,
         notifications,
     })

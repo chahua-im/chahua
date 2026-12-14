@@ -87,9 +87,8 @@ fn render_mentions_as_text_leaves_invalid_tokens_untouched() {
     assert!(extract_mention_uids(text).is_empty());
 }
 
-#[test]
-fn build_push_preview_bundle_uses_typed_invite_preview() {
-    let response = super::MessageResponse {
+fn message() -> super::MessageResponse {
+    super::MessageResponse {
         pin_target_preview: None,
         audio_pending: false,
         system_kind: None,
@@ -123,10 +122,65 @@ fn build_push_preview_bundle_uses_typed_invite_preview() {
         mentions: Vec::new(),
         forwarded_bundle_id: None,
         forwarded_preview: None,
-    };
+    }
+}
 
+#[test]
+fn build_push_preview_bundle_uses_typed_invite_preview() {
+    let response = message();
     let preview = build_push_preview_bundle(&response);
     assert_eq!(preview.body_preview, Some("sent an invite".to_string()));
     assert_eq!(preview.message_preview.message_type, MessageType::Invite);
     assert_eq!(preview.message_preview.message, None);
+}
+
+#[test]
+fn membership_announcements_query_only_visible_recipients_once() {
+    use crate::models::SystemMessageKind;
+    use diesel::{
+        connection::{InstrumentationEvent, SimpleConnection},
+        prelude::*,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        return;
+    };
+    let mut conn = PgConnection::establish(&url).unwrap();
+    conn.batch_execute(
+        "CREATE TEMP TABLE groups (LIKE public.groups INCLUDING ALL);
+         CREATE TEMP TABLE group_membership (LIKE public.group_membership INCLUDING ALL);
+         INSERT INTO groups (id, name, membership_message_visibility) VALUES
+         (10, 'all', 'members'), (11, 'admins', 'admins'), (12, 'hidden', 'nobody');
+         INSERT INTO group_membership (chat_id,uid,role)
+         SELECT id,7,'admin' FROM groups;
+         INSERT INTO group_membership (chat_id,uid) SELECT id,8 FROM groups;",
+    )
+    .unwrap();
+    let queries = Arc::new(AtomicUsize::new(0));
+    let recorded = queries.clone();
+    conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+        if matches!(event, InstrumentationEvent::StartQuery { .. }) {
+            recorded.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    for (chat_id, expected) in [(10, vec![7, 8]), (11, vec![7]), (12, vec![])] {
+        let response = super::MessageResponse {
+            chat_id,
+            message_type: MessageType::System,
+            system_kind: Some(SystemMessageKind::MemberJoined),
+            message: Some("joined the chat".into()),
+            ..message()
+        };
+        let mut effects =
+            super::build_message_side_effects(&mut conn, &response, 7, chat_id, false, true)
+                .unwrap();
+        assert_eq!(queries.swap(0, Ordering::Relaxed), 1);
+        effects.broadcast_uids.sort_unstable();
+        assert_eq!(effects.broadcast_uids, expected);
+        assert!(effects.notifications.is_empty());
+        assert!(effects.push_job.is_none());
+    }
 }
