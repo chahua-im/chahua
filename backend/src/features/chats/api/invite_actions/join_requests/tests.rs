@@ -30,7 +30,7 @@ impl Fixture {
                         '{{\"version\":1,\"rule\":{{\"type\":\"chatMembership\",\"chatId\":\"20\"}}}}', TRUE),
                     (2, 'review-any', 10, 'generic', NULL, TRUE),
                     (3, 'review-alt', 10, 'generic', NULL, TRUE),
-                    (4, 'legacygrp', 10, 'membership',
+                    (4, 'group-link', 10, 'generic',
                         '{{\"version\":1,\"rule\":{{\"type\":\"chatMembership\",\"chatId\":\"20\"}}}}', FALSE),
                     (5, 'publiclink', 10, 'generic', NULL, FALSE);
              INSERT INTO invites (id, code, chat_id, invite_type, target_uid)
@@ -127,6 +127,108 @@ fn unsupported_and_invalid_stored_rules_cannot_admit_members() {
         Err(AppError::Forbidden(_))
     ));
     assert!(!is_member(conn, 10, 3).unwrap());
+}
+
+#[test]
+fn forum_requirements_check_current_read_access_and_medals() {
+    use super::super::{invite_requirements, load_preview_invite, PreviewEligibility};
+
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    let conn = &mut fixture.conn;
+    crate::metrics::queries::attach_connection_discuz_schema(conn, fixture.schema.as_str());
+    conn.batch_execute(
+        r#"CREATE TABLE common_member (uid integer PRIMARY KEY, groupid integer);
+        CREATE TABLE common_usergroup (groupid integer PRIMARY KEY, grouptitle varchar(255) NOT NULL);
+        CREATE TABLE usergroup_extra (LIKE public.usergroup_extra INCLUDING ALL);
+        INSERT INTO usergroup_extra (groupid, chat_group_color, chat_group_color_dark)
+        VALUES (101, '#2673DD', '#8CB9FF');
+        INSERT INTO common_usergroup VALUES (101, 'Authors'), (102, 'Members'), (103, 'Unknown'), (104, 'Admins');
+        CREATE TABLE common_usergroup_field (groupid integer PRIMARY KEY, readaccess integer NOT NULL);
+        CREATE TABLE common_member_field_forum (uid integer PRIMARY KEY, medals text NOT NULL);
+        CREATE TABLE forum_medal (medalid integer PRIMARY KEY, name varchar(50) NOT NULL,
+                            available integer NOT NULL, displayorder integer NOT NULL);
+        INSERT INTO common_member VALUES (3, 101), (4, 102), (5, 103);
+        INSERT INTO common_usergroup_field VALUES (101, 5), (102, 4), (104, 255), (105, 0);
+        INSERT INTO common_member_field_forum VALUES (3, '17'), (4, E'\t14\t17|1'), (5, '17');
+        INSERT INTO forum_medal VALUES (4, 'Author', 1, 2), (14, 'Popular', 0, 0),
+                                       (17, 'Translator', 1, 1), (65535, 'Artist', 1, 1);
+        INSERT INTO invites (id, code, chat_id, invite_type, eligibility_rule, requires_approval)
+        VALUES (7, 'readlevel', 10, 'generic',
+                '{"version":1,"rule":{"type":"minimumReadAccess","minimum":5}}', FALSE),
+               (8, 'medalreview', 10, 'generic',
+                '{"version":1,"rule":{"type":"medals","medalIds":[4,17]}}', TRUE),
+               (9, 'medalsany', 10, 'generic',
+                '{"version":1,"rule":{"type":"medals","medalIds":[4,14]}}', FALSE),
+               (10, 'combined', 10, 'generic',
+                '{"version":1,"rule":{"type":"allOf","rules":[{"type":"chatMembership","chatId":"20"},{"type":"minimumReadAccess","minimum":5},{"type":"medals","medalIds":[4,17]}]}}', TRUE),
+               (11, 'eitherlink', 10, 'generic',
+                '{"version":1,"rule":{"type":"anyOf","rules":[{"type":"chatMembership","chatId":"20"},{"type":"minimumReadAccess","minimum":5},{"type":"medals","medalIds":[4,17]}]}}', FALSE);"#,
+    )
+    .unwrap();
+
+    for (code, uid, eligibility) in [
+        ("readlevel", 3, PreviewEligibility::Eligible),
+        ("readlevel", 4, PreviewEligibility::NotInvited),
+        ("readlevel", 5, PreviewEligibility::NotInvited),
+        ("medalreview", 3, PreviewEligibility::RequiresApproval),
+        ("medalreview", 4, PreviewEligibility::NotInvited),
+        ("medalsany", 4, PreviewEligibility::Eligible),
+        ("medalsany", 5, PreviewEligibility::NotInvited),
+        ("combined", 3, PreviewEligibility::RequiresApproval),
+        ("combined", 5, PreviewEligibility::NotInvited),
+        ("eitherlink", 5, PreviewEligibility::Eligible),
+        ("eitherlink", 4, PreviewEligibility::NotInvited),
+    ] {
+        assert_eq!(load_preview_invite(conn, uid, code).unwrap().1, eligibility);
+    }
+    let groups = invite_requirements::read_access_groups(conn).unwrap();
+    assert_eq!(groups[0].chat_group_color, None);
+    assert_eq!(groups[1].chat_group_color.as_deref(), Some("#2673DD"));
+    assert_eq!(groups[1].chat_group_color_dark.as_deref(), Some("#8CB9FF"));
+    assert_eq!(
+        groups
+            .iter()
+            .map(|g| (g.id, g.name.as_str(), g.read_access))
+            .collect::<Vec<_>>(),
+        [
+            (102, "Members", 4),
+            (101, "Authors", 5),
+            (104, "Admins", 255)
+        ]
+    );
+    let medals = invite_requirements::medal_catalog(conn).unwrap();
+    assert_eq!(
+        medals.iter().map(|m| m.id).collect::<Vec<_>>(),
+        [17, 65535, 4]
+    );
+    assert_eq!(medals[0].name, "Translator");
+    assert!(invite_requirements::medals_available(conn, &[65535]).unwrap());
+    assert!(!invite_requirements::medals_available(conn, &[4, 14]).unwrap());
+    assert!(invite_requirements::medals_available(conn, &[4, 17]).unwrap());
+    assert!(!invite_requirements::medals_available(conn, &[4, 18]).unwrap());
+    for (code, direct_group) in [("combined", Some(20)), ("eitherlink", None)] {
+        let (invite, _) = load_preview_invite(conn, 3, code).unwrap();
+        let response = crate::features::chats::invites::invite_to_response(invite).unwrap();
+        assert_eq!(response.required_chat_id, direct_group);
+        assert_eq!(response.requirement.unwrap().membership_chat(), Some(20));
+    }
+    submit_request(conn, 3, "combined", 135, None).unwrap();
+    conn.batch_execute(r"UPDATE common_member_field_forum SET medals = E'14\t17|1' WHERE uid = 3")
+        .unwrap();
+    assert!(matches!(
+        resolve_request(
+            conn,
+            &Actor::for_test(1),
+            135,
+            InviteJoinRequestDecision::Approve
+        ),
+        Err(AppError::Forbidden(_))
+    ));
+    assert!(!is_member(conn, 10, 3).unwrap());
+    redeem_membership(conn, 4, "medalsany").unwrap();
+    assert!(is_member(conn, 10, 4).unwrap());
 }
 
 #[test]
@@ -311,7 +413,7 @@ fn revocation_and_direct_join_resolve_only_the_affected_pending_requests() {
         redeem_membership(conn, 3, "target-user"),
         Err(AppError::Conflict(_))
     ));
-    redeem_membership(conn, 3, "legacygrp").unwrap();
+    redeem_membership(conn, 3, "group-link").unwrap();
     redeem_membership(conn, 4, "publiclink").unwrap();
 }
 

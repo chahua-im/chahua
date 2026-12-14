@@ -568,7 +568,7 @@ async fn invitation_approval_is_shared_by_http_and_rpc() {
     let chat_id = "9876780000";
     let question = "你是在哪里看到这个群的？";
     let invite = rpc(&mut admin, "create", "invites.create", json!({
-        "chatId": chat_id, "inviteType": "generic", "requiredChatId": "9876780001", "requiresApproval": true,
+        "chatId": chat_id, "inviteType": "generic", "requirement": {"type": "chatMembership", "chatId": "9876780001"}, "requiresApproval": true,
         "approvalQuestion": format!("  {question}  "),
     })).await;
     assert_eq!(invite["requiredChatId"], "9876780001");

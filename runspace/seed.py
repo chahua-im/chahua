@@ -119,6 +119,11 @@ def bootstrap_sql() -> str:
         "(61002, 'member', 'private', 'Seeded Contributors', 1), "
         "(61003, 'member', 'private', 'Seeded Organizers', 1) "
         "ON CONFLICT (groupid) DO NOTHING;",
+        "INSERT INTO discuz.common_usergroup_field (groupid, readaccess) VALUES "
+        "(61001, 0), (61002, 5), (61003, 10) ON CONFLICT (groupid) DO NOTHING;",
+        "INSERT INTO discuz.forum_medal (medalid, name, available, displayorder) VALUES "
+        "(4, '原创作者', 1, 1), (14, '人气宝贝', 1, 3), (17, '优秀译者', 1, 2) "
+        "ON CONFLICT (medalid) DO NOTHING;",
         "INSERT INTO usergroup_extra (groupid, chat_group_color, chat_group_color_dark) VALUES "
         "(61001, '#2673DD', '#8CB9FF'), "
         "(61002, '#0C8A55', '#75D8A7'), "
@@ -170,6 +175,9 @@ def bootstrap_sql() -> str:
             "(uid, email, username, loginname, adminid, allowadmincp, groupid, regdate, credits) VALUES "
             + ",\n".join(member_values)
             + " ON CONFLICT DO NOTHING;",
+            "INSERT INTO discuz.common_member_field_forum (uid, medals) VALUES "
+            "(41, E'\\t4'), (42, E'\\t4\\t17'), (43, '14'), (44, E'\\t4|1\\t17') "
+            "ON CONFLICT (uid) DO NOTHING;",
             "INSERT INTO discuz.common_member_profile "
             "(uid, gender, company, occupation, bio, interest, "
             "field1, field2, field3, field4, field5, field6, field7, field8, fields) VALUES "

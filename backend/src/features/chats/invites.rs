@@ -4,7 +4,9 @@ use diesel::PgConnection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::dto::invites::{InviteResponse, ListInvitesQuery, ListInvitesResponse};
+use super::dto::invites::{
+    InviteRequirement, InviteResponse, ListInvitesQuery, ListInvitesResponse,
+};
 use crate::errors::AppError;
 use crate::features::authorization::{Actor, ChatAdmin};
 use crate::models::{GroupKind, Invite, InviteType, NewInvite};
@@ -59,9 +61,7 @@ pub(super) fn meets_requirement(
     }
     match requirement {
         None => Ok(true),
-        Some(InviteRequirement::ChatMembership { chat_id }) => {
-            Ok(super::db::is_member(conn, chat_id, uid)?)
-        }
+        Some(rule) => Ok(super::invite_requirements::qualifies(conn, uid, &rule)?),
     }
 }
 
@@ -139,7 +139,7 @@ pub(super) fn load_invite_page(
     let profiles = crate::features::identity::user::lookup_user_profiles(conn, &target_uids)?;
     let required_ids: Vec<_> = invite_responses
         .iter()
-        .filter_map(|row| row.required_chat_id)
+        .filter_map(|row| row.requirement.as_ref()?.membership_chat())
         .collect();
     let names = super::db::required_chat_names(conn, required_ids)?;
     for response in &mut invite_responses {
@@ -148,7 +148,9 @@ pub(super) fn load_invite_page(
             .and_then(|uid| profiles.get(&uid))
             .and_then(|profile| profile.username.clone());
         response.required_chat_name = response
-            .required_chat_id
+            .requirement
+            .as_ref()
+            .and_then(InviteRequirement::membership_chat)
             .and_then(|id| names.get(&id).cloned());
     }
     Ok(ListInvitesResponse {
@@ -164,31 +166,63 @@ struct EligibilityRule {
     rule: InviteRequirement,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum InviteRequirement {
-    ChatMembership {
-        #[serde(with = "crate::serde_i64_string")]
-        chat_id: i64,
-    },
+impl InviteRequirement {
+    pub(super) fn conditions(&self) -> &[Self] {
+        match self {
+            Self::AllOf { rules } | Self::AnyOf { rules } => rules,
+            _ => std::slice::from_ref(self),
+        }
+    }
+
+    pub(super) fn membership_chat(&self) -> Option<i64> {
+        self.conditions().iter().find_map(|rule| match rule {
+            Self::ChatMembership { chat_id } => Some(*chat_id),
+            _ => None,
+        })
+    }
+
+    pub(super) fn medal_ids_mut(&mut self) -> Option<&mut Vec<i32>> {
+        match self {
+            Self::Medals { medal_ids } => Some(medal_ids),
+            Self::AllOf { rules } | Self::AnyOf { rules } => {
+                rules.iter_mut().find_map(Self::medal_ids_mut)
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn valid_requirement(requirement: &InviteRequirement) -> bool {
+    use InviteRequirement::*;
+    match requirement {
+        AllOf { rules } | AnyOf { rules } => {
+            (2..=3).contains(&rules.len())
+                && rules.iter().enumerate().all(|(index, rule)| {
+                    !matches!(rule, AllOf { .. } | AnyOf { .. })
+                        && valid_requirement(rule)
+                        && !rules[..index].iter().any(|previous| {
+                            std::mem::discriminant(previous) == std::mem::discriminant(rule)
+                        })
+                })
+        }
+        ChatMembership { .. } => true,
+        MinimumReadAccess { minimum } => (0..=10).contains(minimum),
+        Medals { medal_ids } => {
+            !medal_ids.is_empty() && medal_ids.iter().all(|id| (1..=65535).contains(id))
+        }
+    }
 }
 
 pub fn invite_requirement(invite: &Invite) -> Result<Option<InviteRequirement>, AppError> {
     let invalid = || AppError::Forbidden("Unsupported invite eligibility rule");
     let Some(value) = &invite.eligibility_rule else {
-        return if invite.invite_type == InviteType::Membership {
-            Err(invalid())
-        } else {
-            Ok(None)
-        };
+        return Ok(None);
     };
     let stored = EligibilityRule::deserialize(value).map_err(|_| invalid())?;
-    if stored.version != ELIGIBILITY_RULE_VERSION || invite.invite_type == InviteType::Targeted {
+    if stored.version != ELIGIBILITY_RULE_VERSION
+        || invite.invite_type == InviteType::Targeted
+        || !valid_requirement(&stored.rule)
+    {
         return Err(invalid());
     }
     Ok(Some(stored.rule))
@@ -197,12 +231,13 @@ pub fn invite_requirement(invite: &Invite) -> Result<Option<InviteRequirement>, 
 pub fn invite_to_response(invite: Invite) -> Result<InviteResponse, AppError> {
     let requirement = invite_requirement(&invite)?;
     let mut response = invite_response(invite);
-    match requirement {
-        Some(InviteRequirement::ChatMembership { chat_id }) => {
-            response.required_chat_id = Some(chat_id)
+    // Only a mandatory membership is a direct send destination.
+    if let Some(rule) = &requirement {
+        if !matches!(rule, InviteRequirement::AnyOf { .. }) {
+            response.required_chat_id = rule.membership_chat();
         }
-        None => {}
     }
+    response.requirement = requirement;
     Ok(response)
 }
 
@@ -227,6 +262,7 @@ fn invite_response(invite: Invite) -> InviteResponse {
         requires_approval: invite.requires_approval,
         approval_question: invite.approval_question,
         required_chat_id: None,
+        requirement: None,
         created_at: invite.created_at,
         expires_at: invite.expires_at,
         revoked_at: invite.revoked_at,

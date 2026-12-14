@@ -54,6 +54,13 @@ pub(super) fn invite_limit(limit: Option<i64>) -> i64 {
 }
 
 pub(super) fn validate_create_body(body: &CreateInviteBody) -> Result<(), AppError> {
+    if body
+        .requirement
+        .as_ref()
+        .is_some_and(|rule| !super::invites::valid_requirement(rule))
+    {
+        return Err(AppError::BadRequest("Invalid invite requirement"));
+    }
     if body.invite_type != InviteType::Generic && body.requires_approval {
         return Err(AppError::BadRequest(
             "Approval is only available for generic invites",
@@ -80,16 +87,9 @@ pub(super) fn validate_create_body(body: &CreateInviteBody) -> Result<(), AppErr
             }
         }
         InviteType::Targeted => {
-            if body.target_uid.is_none() || body.required_chat_id.is_some() {
+            if body.target_uid.is_none() || body.requirement.is_some() {
                 return Err(AppError::BadRequest(
-                    "Targeted invites require target_uid and cannot have required_chat_id",
-                ));
-            }
-        }
-        InviteType::Membership => {
-            if body.target_uid.is_some() || body.required_chat_id.is_none() {
-                return Err(AppError::BadRequest(
-                    "Membership invites require required_chat_id and cannot have target_uid",
+                    "Targeted invites require target_uid and cannot have an eligibility requirement",
                 ));
             }
         }

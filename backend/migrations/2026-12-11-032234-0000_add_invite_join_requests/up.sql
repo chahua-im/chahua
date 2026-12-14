@@ -1,26 +1,38 @@
 CREATE INDEX group_membership_admin_chat_uid ON group_membership (chat_id, uid) WHERE role = 'admin';
 
 ALTER TABLE invites
+    DROP CONSTRAINT invites_targeting_chk,
     ADD COLUMN eligibility_rule JSONB,
     ADD COLUMN requires_approval BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN approval_question TEXT;
 
 UPDATE invites
-SET eligibility_rule = jsonb_build_object(
-    'version', 1,
-    'rule', jsonb_build_object('type', 'chatMembership', 'chatId', required_chat_id::text)
-)
-WHERE required_chat_id IS NOT NULL;
+SET invite_type = 'generic',
+    eligibility_rule = jsonb_build_object(
+        'version', 1,
+        'rule', jsonb_build_object('type', 'chatMembership', 'chatId', required_chat_id::text)
+    )
+WHERE invite_type = 'membership';
+
+DROP INDEX idx_invites_active_targeted_lookup;
+ALTER TYPE invite_type RENAME TO old_invite_type;
+CREATE TYPE invite_type AS ENUM ('generic', 'targeted');
+ALTER TABLE invites ALTER COLUMN invite_type TYPE invite_type USING invite_type::text::invite_type;
+DROP TYPE old_invite_type;
+
+CREATE INDEX idx_invites_active_targeted_lookup
+ON invites(chat_id, target_uid, created_at DESC, id DESC)
+WHERE invite_type = 'targeted'
+    AND target_uid IS NOT NULL
+    AND revoked_at IS NULL
+    AND used_at IS NULL;
 
 ALTER TABLE invites
-    DROP CONSTRAINT invites_targeting_chk,
     DROP COLUMN required_chat_id,
     ADD CONSTRAINT invites_targeting_chk CHECK (
         (invite_type = 'generic' AND target_uid IS NULL)
         OR (invite_type = 'targeted' AND target_uid IS NOT NULL
             AND eligibility_rule IS NULL AND NOT requires_approval)
-        OR (invite_type = 'membership' AND target_uid IS NULL
-            AND eligibility_rule IS NOT NULL AND NOT requires_approval)
     ),
     ADD CONSTRAINT invites_eligibility_rule_chk CHECK (
         eligibility_rule IS NULL OR jsonb_typeof(eligibility_rule) = 'object'

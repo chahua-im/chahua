@@ -8,6 +8,19 @@ ALTER TABLE invites
     DROP CONSTRAINT invites_eligibility_rule_chk,
     ADD COLUMN required_chat_id BIGINT REFERENCES groups(id);
 
+DROP INDEX idx_invites_active_targeted_lookup;
+ALTER TYPE invite_type RENAME TO old_invite_type;
+CREATE TYPE invite_type AS ENUM ('generic', 'targeted', 'membership');
+ALTER TABLE invites ALTER COLUMN invite_type TYPE invite_type USING invite_type::text::invite_type;
+DROP TYPE old_invite_type;
+
+CREATE INDEX idx_invites_active_targeted_lookup
+ON invites(chat_id, target_uid, created_at DESC, id DESC)
+WHERE invite_type = 'targeted'
+    AND target_uid IS NOT NULL
+    AND revoked_at IS NULL
+    AND used_at IS NULL;
+
 UPDATE invites
 SET required_chat_id = source_chat.id
 FROM groups AS source_chat
@@ -24,8 +37,6 @@ WHERE revoked_at IS NULL
 
 UPDATE invites SET invite_type = 'membership'
 WHERE invite_type = 'generic' AND required_chat_id IS NOT NULL;
-UPDATE invites SET invite_type = 'generic'
-WHERE invite_type = 'membership' AND required_chat_id IS NULL;
 
 ALTER TABLE invites
     DROP COLUMN eligibility_rule,

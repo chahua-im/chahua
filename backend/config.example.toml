@@ -7,7 +7,9 @@
 # metrics_addr = "0.0.0.0:3001"
 # cors_allowed_origins = ["https://chat.example.com"]
 
-# PostgreSQL schema containing the Discuz user and usergroup tables.
+# PostgreSQL schema containing the Discuz tables. Forum invite requirements
+# also need SELECT on common_usergroup_field(groupid, readaccess),
+# common_member_field_forum(uid, medals) and forum_medal(medalid, name, available, displayorder).
 # [discuz]
 # schema = "discuz"
 

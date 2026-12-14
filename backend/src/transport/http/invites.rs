@@ -12,9 +12,10 @@ use crate::errors::AppError;
 use crate::features::authorization::Actor;
 use crate::features::chats::dto::invites::{
     ApplyInviteBody, CreateInviteBody, DecideInviteJoinRequestBody, GetInviteByCodeQuery,
-    InviteJoinRequestResponse, InvitePreviewResponse, InviteResponse, ListInviteJoinRequestsQuery,
-    ListInviteJoinRequestsResponse, ListInvitesQuery, ListInvitesResponse,
-    MyInviteJoinRequestQuery, MyInviteJoinRequestResponse, PatchInviteBody,
+    InviteCatalogQuery, InviteJoinRequestResponse, InviteMedalCatalogResponse,
+    InvitePreviewResponse, InviteReadAccessGroupsResponse, InviteResponse,
+    ListInviteJoinRequestsQuery, ListInviteJoinRequestsResponse, ListInvitesQuery,
+    ListInvitesResponse, MyInviteJoinRequestQuery, MyInviteJoinRequestResponse, PatchInviteBody,
     PendingInviteChatsResponse, RedeemInviteBody, RedeemInviteResponse, SendInviteMessageBody,
     SendInviteMessageResponse,
 };
@@ -337,12 +338,52 @@ async fn decide_join_request(
     .await
 }
 
+#[utoipa::path(
+    get, path = "/read-access-groups", tag = "invites", params(InviteCatalogQuery),
+    responses((status = 200, description = "Forum groups and reading access for invite requirements", body = InviteReadAccessGroupsResponse)),
+    security(("bearer_jwt" = []))
+)]
+async fn read_access_groups(
+    State(chats): State<Arc<ChatsApi>>,
+    actor: Actor,
+    conn: DbConn,
+    Query(query): Query<InviteCatalogQuery>,
+) -> Result<Json<InviteReadAccessGroupsResponse>, AppError> {
+    conn.run(move |mut conn| async move {
+        chats
+            .invite_read_access_groups(&mut conn, &actor, query.chat_id)
+            .map(Json)
+    })
+    .await
+}
+
+#[utoipa::path(
+    get, path = "/medal-catalog", tag = "invites", params(InviteCatalogQuery),
+    responses((status = 200, description = "Forum medals available for invite requirements", body = InviteMedalCatalogResponse)),
+    security(("bearer_jwt" = []))
+)]
+async fn medal_catalog(
+    State(chats): State<Arc<ChatsApi>>,
+    actor: Actor,
+    conn: DbConn,
+    Query(query): Query<InviteCatalogQuery>,
+) -> Result<Json<InviteMedalCatalogResponse>, AppError> {
+    conn.run(move |mut conn| async move {
+        chats
+            .invite_medal_catalog(&mut conn, &actor, query.chat_id)
+            .map(Json)
+    })
+    .await
+}
+
 pub fn router() -> OpenApiRouter<crate::AppState> {
     OpenApiRouter::new()
         .routes(routes!(post_invite, get_invites))
         .routes(routes!(post_send_invite_message))
         .routes(routes!(post_redeem_invite))
         .routes(routes!(get_invite_by_code))
+        .routes(routes!(read_access_groups))
+        .routes(routes!(medal_catalog))
         .routes(routes!(get_invite, patch_invite, delete_invite))
         .routes(routes!(apply, list_join_requests))
         .routes(routes!(my_join_request))

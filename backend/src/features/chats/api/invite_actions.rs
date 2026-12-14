@@ -6,8 +6,9 @@ use diesel::PgConnection;
 use serde_json::json;
 
 use super::super::dto::invites::{
-    CreateInviteBody, GetInviteByCodeQuery, InvitePreviewResponse, InviteResponse,
-    ListInvitesQuery, ListInvitesResponse, PatchInviteBody, RedeemInviteBody, RedeemInviteResponse,
+    CreateInviteBody, GetInviteByCodeQuery, InviteMedalCatalogResponse, InvitePreviewResponse,
+    InviteReadAccessGroupsResponse, InviteRequirement, InviteResponse, ListInvitesQuery,
+    ListInvitesResponse, PatchInviteBody, RedeemInviteBody, RedeemInviteResponse,
     SendInviteMessageBody, SendInviteMessageResponse,
 };
 use crate::errors::AppError;
@@ -30,12 +31,13 @@ use super::super::db::{is_member, load_invite_by_id};
 use super::super::invites::load_preview_invite;
 use super::super::invites::{
     load_invite_by_code, meets_requirement, preview_eligibility, require_active_invite,
-    validate_invite_is_active, InviteRequirement, PreviewEligibility,
+    validate_invite_is_active, PreviewEligibility,
 };
 use super::super::policy::parse_invite_cursor;
 use super::super::speaking::{lock_admission, lock_chat};
 use super::super::{
-    chat, db, groups::load_group_info, invites as invite_service, policy, TargetedInviteOutcome,
+    chat, db, groups::load_group_info, invite_requirements, invites as invite_service, policy,
+    TargetedInviteOutcome,
 };
 use super::members::MembershipAnnouncement;
 use super::ChatsApi;
@@ -237,7 +239,11 @@ impl ChatsApi {
         policy::validate_create_body(&body)?;
 
         let admin = ChatAdmin::authorize(conn, actor, body.chat_id)?;
-        if let Some(required_chat_id) = body.required_chat_id {
+        let mut requirement = body.requirement;
+        if let Some(required_chat_id) = requirement
+            .as_ref()
+            .and_then(InviteRequirement::membership_chat)
+        {
             if required_chat_id == body.chat_id {
                 return Err(AppError::BadRequest(
                     "Required chat must differ from the invited chat",
@@ -258,9 +264,16 @@ impl ChatsApi {
                 ));
             }
         }
-        let requirement = body
-            .required_chat_id
-            .map(|chat_id| InviteRequirement::ChatMembership { chat_id });
+        if let Some(medal_ids) = requirement
+            .as_mut()
+            .and_then(InviteRequirement::medal_ids_mut)
+        {
+            medal_ids.sort_unstable();
+            medal_ids.dedup();
+            if !invite_requirements::medals_available(conn, medal_ids)? {
+                return Err(AppError::BadRequest("Unknown or disabled forum medal"));
+            }
+        }
         let invite = invite_service::create_invite(
             conn,
             &self.id_gen,
@@ -279,6 +292,30 @@ impl ChatsApi {
         )
         .await?;
         invite_service::invite_to_response(invite)
+    }
+
+    pub fn invite_read_access_groups(
+        &self,
+        conn: &mut PgConnection,
+        actor: &Actor,
+        chat_id: i64,
+    ) -> Result<InviteReadAccessGroupsResponse, AppError> {
+        let _admin = ChatAdmin::authorize(conn, actor, chat_id)?;
+        Ok(InviteReadAccessGroupsResponse {
+            groups: invite_requirements::read_access_groups(conn)?,
+        })
+    }
+
+    pub fn invite_medal_catalog(
+        &self,
+        conn: &mut PgConnection,
+        actor: &Actor,
+        chat_id: i64,
+    ) -> Result<InviteMedalCatalogResponse, AppError> {
+        let _admin = ChatAdmin::authorize(conn, actor, chat_id)?;
+        Ok(InviteMedalCatalogResponse {
+            medals: invite_requirements::medal_catalog(conn)?,
+        })
     }
 
     /// Creates or validates an invite and inserts its message in one transaction.

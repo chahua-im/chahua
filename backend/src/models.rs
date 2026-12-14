@@ -165,7 +165,6 @@ pub enum SpeakingMode {
 pub enum InviteType {
     Generic,
     Targeted,
-    Membership,
 }
 
 #[derive(

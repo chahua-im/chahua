@@ -201,7 +201,8 @@ histogram_quantile(0.95,
   `external.getSessionGeneration`, `external.revokeSessions`, and GET-only
   `chats.difference` (HEAD is classified as `unknown`).
   `users.getAuthToken` is legacy signing, distinct from the shared `auth.refresh`
-  operation. Other equivalent HTTP and RPC operations use the same API label.
+  operation. Other equivalent HTTP and RPC operations use the same API label,
+  including `invites.readAccessGroups` for GET `/invites/read-access-groups` and `invites.medalCatalog` for GET `/invites/medal-catalog`.
   Compare `chats.advanceRead` with `chats.markAsRead` and `threads.markAsRead`
   across both transports to measure legacy read usage. Snapshot and selective
   reads use `chats.getUnreadSnapshot` and `chats.getUnreadStates`. Selective

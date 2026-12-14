@@ -203,6 +203,8 @@ fn canonical_api(method: &Method, path: Option<&str>) -> &'static str {
         ("DELETE", "/invites/invite/{invite_id}") => "invites.delete",
         ("POST", "/invites/redeem") => "invites.redeem",
         ("POST", "/invites/join-requests") => "invites.apply",
+        ("GET", "/invites/read-access-groups") => "invites.readAccessGroups",
+        ("GET", "/invites/medal-catalog") => "invites.medalCatalog",
         ("GET", "/invites/join-requests/chats") => "invites.pendingChats",
         ("GET", "/invites/join-requests/mine") => "invites.myJoinRequest",
         ("GET", "/invites/join-requests") => "invites.listJoinRequests",
