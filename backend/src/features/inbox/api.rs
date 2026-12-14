@@ -152,7 +152,7 @@ impl InboxApi {
         advance::advance_read(actor.uid(), request, conn, &self.ws_registry)
     }
 
-    /// Page by the last visible message, enriching only the rows returned to the caller.
+    /// Page by group activity, enriching only the rows returned to the caller.
     pub fn list(
         &self,
         conn: &mut PgConnection,

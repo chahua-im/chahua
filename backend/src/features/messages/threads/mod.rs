@@ -650,8 +650,7 @@ const THREAD_LIST_SELECT: &str = "SELECT
     FROM thread_user_states ts
     LEFT JOIN thread_meta tm ON tm.chat_id = ts.chat_id AND tm.thread_root_id = ts.thread_root_id
     JOIN groups g ON g.id = ts.chat_id
-    LEFT JOIN media avatar_media ON g.avatar_image_id = avatar_media.id AND avatar_media.deleted_at IS NULL
-    JOIN messages root_msg ON root_msg.id = ts.thread_root_id";
+    LEFT JOIN media avatar_media ON g.avatar_image_id = avatar_media.id AND avatar_media.deleted_at IS NULL";
 
 pub(crate) fn load_thread_rows_by_roots(
     conn: &mut PgConnection,
@@ -664,6 +663,7 @@ pub(crate) fn load_thread_rows_by_roots(
     // The supplied roots bound this query, while membership prevents stale
     // subscriptions from exposing a chat after the viewer leaves it.
     let sql = format!("{THREAD_LIST_SELECT}
+        JOIN messages root_msg ON root_msg.id = ts.thread_root_id
         JOIN group_membership membership ON membership.chat_id = ts.chat_id AND membership.uid = ts.uid
         WHERE ts.uid = $1 AND ts.subscribed = TRUE
           AND ts.thread_root_id = ANY($2)
@@ -698,9 +698,12 @@ pub fn get_user_threads(
           AND ts.archived = $2
           AND ts.subscribed = TRUE
           {root_filter}
-          AND root_msg.reply_root_id IS NULL
-          AND root_msg.has_thread = TRUE
-          AND root_msg.is_published = TRUE
+          -- Subscriptions outlive the last reply. Only legacy threads can
+          -- still be active without metadata; check those roots on demand.
+          AND (tm.thread_root_id IS NOT NULL OR EXISTS (
+              SELECT 1 FROM messages root_msg
+              WHERE root_msg.id = ts.thread_root_id AND root_msg.has_thread
+          ))
           AND ($3::timestamptz IS NULL OR COALESCE(tm.last_reply_at, ts.subscribed_at) < $3)
         ORDER BY COALESCE(tm.last_reply_at, ts.subscribed_at) DESC
         LIMIT $4",

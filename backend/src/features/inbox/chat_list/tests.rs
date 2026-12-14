@@ -84,7 +84,7 @@ fn last_message_previews_preserve_display_data_and_redact_deleted_content() {
 }
 
 #[test]
-fn visible_order_and_cursors_share_the_same_message_boundary() {
+fn stored_activity_orders_pages_independently_of_preview_visibility() {
     let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
         eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
         return;
@@ -116,17 +116,18 @@ fn visible_order_and_cursors_share_the_same_message_boundary() {
               WHERE groups.id = latest.chat_id;")?;
         let uid = 987665200;
         let first = load_chat_page(conn, uid, false, None, None, 2, true)?;
-        assert_eq!(first.iter().map(|r| r.chat_id).collect::<Vec<_>>(), [987665205, 987665202]);
-        let second = load_chat_page(conn, uid, false, None, Some(first[1].chat_id), 2, true)?;
-        assert_eq!(second.iter().map(|r| r.chat_id).collect::<Vec<_>>(), [987665201, 987665204]);
-        assert_eq!(second[0].avatar_key.as_deref(), Some("avatars/live.png"));
-        assert!(second[1].avatar_key.is_none());
-        assert_eq!(second[0].last_message.as_ref().unwrap().id, 987665301);
-        assert_eq!(second[0].last_message_at, Some(second[0].last_message.as_ref().unwrap().created_at));
-        let tail = load_chat_page(conn, uid, false, None, Some(second[1].chat_id), 2, true)?;
-        assert_eq!(tail.len(), 1);
-        assert_eq!(tail[0].chat_id, 987665203);
-        assert!(tail[0].last_message_at.is_none() && tail[0].last_message.is_none());
+        assert_eq!(first.iter().map(|r| r.chat_id).collect::<Vec<_>>(), [987665203, 987665201]);
+        assert!(first[0].last_message_at.is_some() && first[0].last_message.is_none());
+        assert_eq!(first[1].avatar_key.as_deref(), Some("avatars/live.png"));
+        let preview = first[1].last_message.as_ref().unwrap();
+        assert_eq!(preview.id, 987665301);
+        assert!(first[1].last_message_at.unwrap() > preview.created_at);
+        let second = load_chat_page(conn, uid, false, None, Some(first[1].chat_id), 1, true)?;
+        assert_eq!(second[0].chat_id, 987665205);
+        let tail = load_chat_page(conn, uid, false, None, Some(second[0].chat_id), 2, true)?;
+        assert_eq!(tail.iter().map(|r| r.chat_id).collect::<Vec<_>>(), [987665202, 987665204]);
+        assert!(tail[1].avatar_key.is_none() && tail[1].last_message_at.is_none());
+        assert!(load_chat_page(conn, uid, false, None, Some(987665204), 2, true)?.is_empty());
         assert!(load_chat_page(conn, uid, false, None, Some(987665207), 2, true)?.is_empty());
         let archived = load_chat_page(conn, uid, true, None, None, 10, true)?;
         assert_eq!(archived.len(), 1);
@@ -140,11 +141,13 @@ fn visible_order_and_cursors_share_the_same_message_boundary() {
         let unfiltered = load_chat_page(conn, uid, false, None, None, 10, false)?;
         assert_eq!(unfiltered[0].chat_id, 987665203);
         assert_eq!(unfiltered[1].chat_id, 987665201);
-        // A hidden arrival changes neither visible order nor cursor.
+        assert_eq!(unfiltered[1].last_message.as_ref().unwrap().id, 987665302);
+        assert_eq!(active.last_message_at, unfiltered[1].last_message_at);
         conn.batch_execute("INSERT INTO messages(id, chat_id, sender_uid, client_generated_id, message_type, system_kind, created_at)
             VALUES (987665308, 987665201, 1717, 'later-hidden', 'system', 'member_added', '2026-10-24 15:00Z');
             UPDATE groups SET last_message_id = 987665308, last_message_at = '2026-10-24 15:00Z' WHERE id = 987665201;")?;
-        let next = load_chat_page(conn, uid, false, None, Some(987665202), 2, true)?;
+        let next = load_chat_page(conn, uid, false, None, None, 1, true)?;
+        assert_eq!(next[0].chat_id, 987665201);
         assert_eq!(next[0].last_message.as_ref().unwrap().id, 987665301);
         assert!(crate::features::identity::user::load_chat_settings(conn, uid)?.show_membership_messages);
         crate::features::identity::user::save_chat_settings(conn, uid, crate::features::identity::dto::users::UpdateChatSettings { show_membership_messages: Some(false), ..Default::default() })?;

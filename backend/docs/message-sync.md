@@ -218,6 +218,9 @@ state from `mutedUntil` alone.
 
 `lastMessage` on a chat and `lastReply` on a thread contain the full visible
 message, or null when none is visible. `threadRootMessage` is a preview.
+Sort chats by `lastMessageAt` descending (nulls last), then chat ID descending.
+This timestamp includes system activity even when the preview hides it.
+Use `lastMessage.createdAt` for the preview's own time.
 A list response neither advances a message checkpoint nor forms another
 message history protocol. Nested message-only changes, sticker
 favorite status, provider display names, group tags, and user-avatar lookups do

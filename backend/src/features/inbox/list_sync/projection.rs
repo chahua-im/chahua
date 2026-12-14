@@ -208,7 +208,7 @@ pub(super) fn project(
                     },
                     name: row.name,
                     avatar: row.avatar_key.as_deref().map(|key| media.public_url(key)),
-                    last_message_at: last_message.as_ref().map(|message| message.created_at),
+                    last_message_at: row.last_message_at,
                     last_message,
                     kind: row.kind,
                     peer: peer(row.kind, row.dm_uid1, row.dm_uid2),

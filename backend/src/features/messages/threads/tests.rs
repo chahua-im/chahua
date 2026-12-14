@@ -21,7 +21,9 @@ fn thread_reply_count_excludes_system_events() {
                     (9876790004, 9876790000, 1, 'text', 'count-deleted', 9876790001, false, true, NOW(), NULL, NOW()),
                     (9876790005, 9876790000, 1, 'audio', 'count-pending', 9876790001, false, false, NULL, NULL, NOW());
              INSERT INTO thread_meta(chat_id, thread_root_id, reply_count)
-             VALUES (9876790000, 9876790001, 2);",
+             VALUES (9876790000, 9876790001, 2);
+             INSERT INTO thread_user_states(chat_id, thread_root_id, uid, subscribed)
+             VALUES (9876790000, 9876790001, 1, true);",
         )?;
         let count = |conn: &mut PgConnection| thread_meta::table
             .find((9876790000_i64, 9876790001_i64))
@@ -32,9 +34,12 @@ fn thread_reply_count_excludes_system_events() {
         assert_eq!(count(conn)?, 2);
         recalculate_thread_meta(conn, 9876790000, 9876790001)?;
         assert_eq!(count(conn)?, 1);
+        let listed = |conn: &mut PgConnection| get_user_threads(conn, 1, 1, None, false, Some(9876790001));
+        assert_eq!(listed(conn)?[0].thread_root_id, 9876790001);
         conn.batch_execute("UPDATE messages SET deleted_at = NOW() WHERE id = 9876790002")?;
         recalculate_thread_meta(conn, 9876790000, 9876790001)?;
         assert!(count(conn).optional()?.is_none());
+        assert!(listed(conn)?.is_empty());
         assert!(!messages::table.find(9876790001_i64).select(messages::has_thread).first::<bool>(conn)?);
         assert_eq!(build_thread_update_payload(conn, 9876790000, 9876790001)?.unwrap().reply_count, 0);
         // System history is retained even though it no longer defines an existing thread.

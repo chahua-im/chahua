@@ -53,7 +53,7 @@ macro_rules! chat_columns {
                 .filter(media::id.nullable().eq(groups::avatar_image_id))
                 .filter(media::deleted_at.is_null())
                 .single_value(),
-            messages::created_at.nullable(),
+            groups::last_message_at,
             group_membership::last_read_message_id,
             messages::all_columns.nullable(),
             (
@@ -106,10 +106,7 @@ pub(crate) fn load_chat_rows_by_ids(
         .load(conn)
 }
 
-/// Resolve the visible message before ordering or limiting the chat page. The
-/// correlated LIMIT 1 uses the top-level index per joined chat, rather than
-/// scanning message histories with DISTINCT ON. Diesel cannot express this
-/// correlated join target directly; the remaining query uses its typed DSL.
+/// Limit by stored activity before resolving viewer-specific previews.
 pub(crate) fn load_chat_page(
     conn: &mut PgConnection,
     uid: i32,
@@ -119,37 +116,46 @@ pub(crate) fn load_chat_page(
     limit: i64,
     hide_membership_messages: bool,
 ) -> QueryResult<Vec<ChatListRow>> {
-    let last_id = visible_last_message_id(hide_membership_messages);
-    let mut query = chat_projection!(chat_base_query!(uid, &last_id))
+    let memberships = groups::table
+        .inner_join(group_membership::table)
+        .filter(group_membership::uid.eq(uid));
+    let mut query = memberships
         .filter(group_membership::archived.eq(archived))
+        .select(groups::id)
         .into_boxed();
     if let Some(id) = chat_id {
         query = query.filter(groups::id.eq(id));
     }
     if let Some(id) = after {
-        let cursor = chat_base_query!(uid, &last_id)
+        let cursor = memberships
             .filter(groups::id.eq(id))
-            .select(messages::created_at.nullable())
+            .select(groups::last_message_at)
             .first::<Option<DateTime<Utc>>>(conn)
             .optional()?;
         match cursor {
             None => return Ok(vec![]),
             Some(Some(at)) => {
                 query = query.filter(
-                    messages::created_at
+                    groups::last_message_at
                         .lt(at)
-                        .or(messages::created_at.eq(at).and(groups::id.lt(id)))
-                        .or(messages::created_at.is_null()),
+                        .or(groups::last_message_at.eq(at).and(groups::id.lt(id)))
+                        .or(groups::last_message_at.is_null()),
                 );
             }
             Some(None) => {
-                query = query.filter(messages::created_at.is_null().and(groups::id.lt(id)));
+                query = query.filter(groups::last_message_at.is_null().and(groups::id.lt(id)));
             }
         }
     }
-    query
-        .order((messages::created_at.desc().nulls_last(), groups::id.desc()))
-        .limit(limit)
+    let order = (
+        groups::last_message_at.desc().nulls_last(),
+        groups::id.desc(),
+    );
+    let page = query.order(order).limit(limit);
+    let last_id = visible_last_message_id(hide_membership_messages);
+    chat_projection!(chat_base_query!(uid, &last_id))
+        .filter(groups::id.eq_any(page))
+        .order(order)
         .load(conn)
 }
 
