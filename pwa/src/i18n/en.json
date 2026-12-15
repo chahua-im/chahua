@@ -511,7 +511,8 @@
       "loadFailed": "Could not load details",
       "tabs": {
         "threads": "Threads",
-        "members": "Members",
+        "members": "Group members",
+        "participants": "Thread participants",
         "images": "Photos",
         "videos": "Videos",
         "files": "Files"
@@ -528,9 +529,11 @@
       "blockTitle": "Block user",
       "unblockTitle": "Unblock user",
       "membershipMessages": "Membership messages",
-      "membershipMembers": "All members",
-      "membershipAdmins": "Admins only",
-      "membershipNobody": "Nobody",
+      "membershipVisibility": {
+        "members": "All members",
+        "admins": "Admins only",
+        "nobody": "Nobody"
+      },
       "membershipNote": "Applies to past and new membership messages. Your personal display preference still applies when you have access.",
       "privacySettings": "Privacy settings",
       "manageGroup": "Manage group"
@@ -572,6 +575,8 @@
       "openFailed": "Couldn't open the media file. Try again."
     },
     "members": {
+      "manage": "Manage member",
+      "group": "Group: {{name}}",
       "admin": "Admin",
       "promote": "Make admin",
       "demote": "Remove admin role",

@@ -34,6 +34,8 @@ import {
   IonList,
   IonListHeader,
   IonNote,
+  IonRadio,
+  IonRadioGroup,
   IonSegment,
   IonSegmentButton,
   IonSelect,
@@ -51,6 +53,7 @@ import {
   banOutline,
   cameraOutline,
   chatbubbleOutline,
+  chatbubblesOutline,
   checkmarkOutline,
   closeOutline,
   createOutline,
@@ -60,6 +63,7 @@ import {
   imageOutline,
   linkOutline,
   notificationsOutline,
+  peopleOutline,
   personAddOutline,
   personRemoveOutline,
   settingsOutline,
@@ -103,12 +107,18 @@ import { ChatInviteReviews } from '../join-requests/chat-invite-reviews';
 import { JoinRequestInbox } from '../join-requests/join-request-inbox';
 import { ChatInvites } from '../chat-invites/chat-invites';
 import { ChatListStore } from '../chat-list-store';
+import { profileMembership } from '../profile-membership';
+import { confirmMemberRemoval } from '../member-management';
 import { ChatMembers } from '../chat-members/chat-members';
 import { ChatStore } from '../chat-store';
 import { ChatThreads } from '../chat-threads/chat-threads';
 import { dismissChatOverlays } from '../dismiss-chat-overlays';
-import { SpeakingModeSelect } from '../speaking-mode-select';
 import { ThreadParticipants } from '../thread-participants/thread-participants';
+enum MemberAction {
+  Role = 'role',
+  Remove = 'remove',
+}
+
 enum DetailAction {
   MembershipVisibility,
   Thread,
@@ -121,6 +131,7 @@ enum DetailAction {
   ReadReceipt,
   Block,
   Speaking,
+  Member,
 }
 
 enum GroupField {
@@ -128,14 +139,17 @@ enum GroupField {
   Description = 'description',
 }
 
-enum InfoTab {
-  Threads = 'threads',
-  Members = 'members',
-}
-
 export { DetailView } from './detail-view';
 export type DetailPage =
   DetailView | ChatAttachmentKindFilter.image | ChatAttachmentKindFilter.video | ChatAttachmentKindFilter.other;
+const managementPages = new Set<DetailPage>([
+  DetailView.Management,
+  DetailView.Invites,
+  DetailView.Review,
+  DetailView.MembershipVisibility,
+  DetailView.Speaking,
+]);
+
 @Component({
   selector: 'app-chat-details',
   templateUrl: './chat-details.html',
@@ -163,6 +177,8 @@ export type DetailPage =
     IonSelectOption,
     IonSpinner,
     IonToast,
+    IonRadio,
+    IonRadioGroup,
     IonSegment,
     IonSegmentButton,
     ChatAvatar,
@@ -177,7 +193,6 @@ export type DetailPage =
     ChatInviteReviews,
     ChatAttachments,
     TranslocoPipe,
-    SpeakingModeSelect,
   ],
   host: { class: 'ion-page' },
 })
@@ -187,6 +202,9 @@ export class ChatDetails {
   readonly panelPath = input<string>();
   readonly view = input<DetailPage>(DetailView.Info);
   readonly user = input<MemberSummary>();
+  readonly sourceGroupId = input<SnowflakeID>();
+  protected readonly membership = profileMembership(this.sourceGroupId, this.user);
+  protected readonly Role = GroupRole;
   readonly friendRequest = input<FriendRequestHistoryEntry>();
   readonly currentConversation = input(false);
   readonly threadId = input<SnowflakeID>();
@@ -199,8 +217,10 @@ export class ChatDetails {
     personRemoveOutline,
     linkOutline,
     createOutline,
+    peopleOutline,
     personAddOutline,
     chatbubbleOutline,
+    chatbubblesOutline,
     globeOutline,
     banOutline,
     closeOutline,
@@ -248,7 +268,7 @@ export class ChatDetails {
   protected readonly chat = computed(() => (this.id() ? this.store.get(this.id()!) : undefined));
   protected readonly speakingMode = linkedSignal(() => this.chat()?.speakingMode);
   protected async saveSpeakingMode(mode: SpeakingMode | undefined) {
-    if (!mode || !this.canManage() || this.busy()) return;
+    if (!mode || mode === this.speakingMode() || !this.canManage() || this.busy()) return;
     const scope = this.scope();
     this.speakingMode.set(mode);
     await this.perform(DetailAction.Speaking, () => this.store.setSpeakingMode(this.id()!, mode), true);
@@ -282,18 +302,15 @@ export class ChatDetails {
     computation: () => false,
   });
   protected readonly Action = DetailAction;
-  protected readonly MembershipVisibility = MembershipMessageVisibility;
+  protected readonly visibilityOptions = Object.values(MembershipMessageVisibility);
+  protected readonly speakingOptions = Object.values(SpeakingMode);
   protected readonly membershipVisibility = linkedSignal(() => {
     const id = this.id();
     return id ? this.store.membershipPolicy(id)?.visibility : undefined;
   });
 
   protected async saveMembershipVisibility(value: unknown) {
-    if (
-      !this.canManage() ||
-      this.busy() ||
-      !Object.values(MembershipMessageVisibility).includes(value as MembershipMessageVisibility)
-    )
+    if (!this.canManage() || this.busy() || !this.visibilityOptions.includes(value as MembershipMessageVisibility))
       return;
     const visibility = value as MembershipMessageVisibility;
     if (visibility === this.membershipVisibility()) return;
@@ -314,10 +331,13 @@ export class ChatDetails {
       this.membershipVisibility.set(this.store.membershipPolicy(chatId)?.visibility ?? previous);
   }
 
+  private readonly accountId = computed(() => this.session.user()?.uid);
   private readonly scope = computed(() => ({
     chatId: this.chatId(),
     threadId: this.threadId(),
     uid: this.user()?.uid,
+    groupId: this.sourceGroupId(),
+    account: this.accountId(),
   }));
   protected readonly pending = linkedSignal({
     source: this.scope,
@@ -355,15 +375,7 @@ export class ChatDetails {
   protected readonly canManage = computed(
     () => !this.threadId() && this.chat()?.kind === GroupKind.group && this.chat()?.myRole === GroupRole.admin,
   );
-  protected readonly InfoTab = InfoTab;
   protected readonly AttachmentKind = ChatAttachmentKindFilter;
-  protected readonly tab = linkedSignal<InfoTab>(() => {
-    this.scope();
-    return this.threadId() ? InfoTab.Members : InfoTab.Threads;
-  });
-  protected changeTab(value: unknown) {
-    if (Object.values(InfoTab).includes(value as InfoTab)) this.tab.set(value as InfoTab);
-  }
   private readonly saveError = viewChild.required<IonToast>('saveError');
   protected readonly subscription = computed(() => {
     const root = this.threadId();
@@ -417,10 +429,14 @@ export class ChatDetails {
     effect(() => {
       const page = this.page();
       if (
+        ((page === DetailView.MemberManagement || page === DetailView.MemberSpeaking) &&
+          this.membership.member() === null) ||
+        (page === DetailView.MemberSpeaking && this.membership.member()?.role === GroupRole.admin) ||
+        (page === DetailView.Members && !this.threadId() && (this.user() || this.chat()?.kind === GroupKind.dm)) ||
         (page === DetailView.Privacy &&
           !this.presenceSettingsUid() &&
           (this.relationship() || (this.chat() && !this.person()) || (this.person() && !this.otherUser()))) ||
-        ((page === DetailView.Management || page === DetailView.Invites || page === DetailView.Review) &&
+        (managementPages.has(page) &&
           this.chat() &&
           (this.chat()!.kind !== GroupKind.group || this.threadId() != null || this.chat()!.myRole != null) &&
           !this.canManage())
@@ -778,14 +794,50 @@ export class ChatDetails {
       }
     }
   }
+  protected readonly MemberAction = MemberAction;
+  protected async changeMemberMode(radios: IonRadioGroup, mode: SpeakingMode) {
+    await this.manageMember(mode);
+    radios.value = this.membership.member()?.speakingMode;
+  }
+  protected async manageMember(action: MemberAction | SpeakingMode) {
+    const member = this.membership.member();
+    const scope = this.scope();
+    const chatId = scope.groupId;
+    if (!member || !chatId || this.busy()) return;
+    const page = this.page();
+    if (action === MemberAction.Remove || action === MemberAction.Role) {
+      if (page !== DetailView.MemberManagement) return;
+    } else if (page !== DetailView.MemberSpeaking || member.role === GroupRole.admin || action === member.speakingMode)
+      return;
+    const removal =
+      action === MemberAction.Remove ? await confirmMemberRemoval(this.alerts, this.transloco, member) : undefined;
+    if (
+      !this.isCurrent(scope) ||
+      this.page() !== page ||
+      this.membership.member() !== member ||
+      (action === MemberAction.Remove && !removal)
+    )
+      return;
+    const saved = await this.perform(
+      DetailAction.Member,
+      () => {
+        if (action === MemberAction.Remove) return this.store.removeMember(chatId, member.uid, removal?.deleteMessages);
+        if (action === MemberAction.Role)
+          return this.store.setMemberRole(
+            chatId,
+            member.uid,
+            member.role === GroupRole.admin ? GroupRole.member : GroupRole.admin,
+          );
+        return this.store.setMemberSpeakingMode(chatId, member.uid, action);
+      },
+      true,
+    );
+    if (!saved && this.isCurrent(scope)) void this.membership.refresh();
+  }
   protected async openPage(page: DetailPage) {
     if (this.busy()) return;
     if (page === DetailView.Privacy && !this.presenceSettingsUid()) return;
-    if (
-      (page === DetailView.Management || page === DetailView.Invites || page === DetailView.Review) &&
-      !this.canManage()
-    )
-      return;
+    if (managementPages.has(page) && !this.canManage()) return;
     const scope = this.scope();
     if (this.page() === DetailView.Info) {
       const scroll = await this.overview().getScrollElement();

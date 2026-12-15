@@ -1,3 +1,4 @@
+import { profileRoute } from '../../navigation/profile-route';
 import { ChatAvatar } from '../chat-avatar/chat-avatar';
 import { RouterLink } from '@angular/router';
 import {
@@ -42,15 +43,11 @@ import {
 } from '../../../generated/models';
 import { Connection, ResyncReason } from '../../api/connection';
 import { ChatStore } from '../chat-store';
+import { confirmMemberRemoval, type DeleteMessages } from '../member-management';
 import { SpeakingModeSelect } from '../speaking-mode-select';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
 import { LoadError } from '../../ui/load-error/load-error';
 import { SessionStore } from '../../session/session-store';
-
-enum DeleteMessages {
-  Last24Hours = 'last24h',
-  All = 'all',
-}
 
 @Component({
   selector: 'app-chat-members',
@@ -76,6 +73,7 @@ enum DeleteMessages {
   ],
 })
 export class ChatMembers {
+  protected readonly profileRoute = profileRoute;
   readonly chatId = input.required<SnowflakeID>();
   readonly canManage = input(false);
   protected readonly Role = GroupRole;
@@ -112,7 +110,7 @@ export class ChatMembers {
   private refreshPending = false;
   private readonly memberUpdates = linkedSignal(() => {
     this.scope();
-    return new Map<number, { role: GroupRole; speakingMode: SpeakingMode; revision: number }>();
+    return new Map<number, { state?: Pick<MemberResponse, 'role' | 'speakingMode'>; revision: number }>();
   });
   protected readonly members = linkedSignal({ source: this.scope, computation: (): MemberResponse[] => [] });
   protected readonly cursor = linkedSignal({ source: this.scope, computation: (): number | undefined => undefined });
@@ -120,17 +118,13 @@ export class ChatMembers {
   protected readonly error = signal(false);
   protected readonly busy = computed(() => this.loading() || this.pending() != null);
   constructor() {
-    this.store.memberSpeakingChanges$.pipe(takeUntilDestroyed()).subscribe((state) => {
-      if (state.chatId !== this.chatId()) return;
-      this.memberUpdates().set(state.uid, {
-        role: state.role,
-        speakingMode: state.speakingMode,
-        revision: ++this.memberRevision,
-      });
+    this.store.memberChanges$.pipe(takeUntilDestroyed()).subscribe(({ chatId, uid, state }) => {
+      if (chatId !== this.chatId()) return;
+      this.memberUpdates().set(uid, { state, revision: ++this.memberRevision });
       this.members.update((members) =>
-        members.map((member) =>
-          member.uid === state.uid ? { ...member, role: state.role, speakingMode: state.speakingMode } : member,
-        ),
+        state
+          ? members.map((member) => (member.uid === uid ? { ...member, ...state } : member))
+          : members.filter((member) => member.uid !== uid),
       );
     });
     this.realtime.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
@@ -177,36 +171,11 @@ export class ChatMembers {
       void this.load(false, true);
     }
   }
-  private latestMember(member: MemberResponse, revision: number): MemberResponse {
-    const latest = this.memberUpdates().get(member.uid);
-    return latest && latest.revision > revision
-      ? { ...member, role: latest.role, speakingMode: latest.speakingMode }
-      : member;
-  }
   protected async remove(member: MemberResponse) {
     const scope = this.scope();
     await this.menu().dismiss();
-    const alert = await this.alerts.create({
-      header: this.transloco.translate('chats.members.removeTitle', { name: member.username || member.uid }),
-      inputs: [
-        { type: 'radio', label: this.transloco.translate('chats.members.keepMessages'), checked: true },
-        {
-          type: 'radio',
-          label: this.transloco.translate('chats.members.recallLast24Hours'),
-          value: DeleteMessages.Last24Hours,
-        },
-        { type: 'radio', label: this.transloco.translate('chats.members.recallAll'), value: DeleteMessages.All },
-      ],
-      buttons: [
-        { text: this.transloco.translate('common.cancel'), role: 'cancel' },
-        { text: this.transloco.translate('chats.members.remove'), role: 'confirm' },
-      ],
-    });
-    await alert.present();
-    const result = await alert.onDidDismiss<{ values?: DeleteMessages }>();
-    if (result.role === 'confirm' && this.isCurrent(scope)) {
-      await this.perform(member, { deleteMessages: result.data?.values });
-    }
+    const action = await confirmMemberRemoval(this.alerts, this.transloco, member);
+    if (action && this.isCurrent(scope)) await this.perform(member, action);
   }
   private isCurrent(scope: ReturnType<typeof this.scope>) {
     return !this.destroy.destroyed && this.scope() === scope;
@@ -214,28 +183,11 @@ export class ChatMembers {
   private async perform(member: MemberResponse, action: { role: GroupRole } | { deleteMessages?: DeleteMessages }) {
     if (this.busy() || !this.canManage() || member.uid === this.currentUid()) return;
     const scope = this.scope();
-    const revision = this.memberRevision;
     this.pending.set(member.uid);
     void this.menu().dismiss();
     try {
-      if ('role' in action) {
-        const updated = await firstValueFrom(
-          this.api.groups
-            .updateMember({ chatId: scope.chatId, uid: member.uid, ...action })
-            .pipe(takeUntilDestroyed(this.destroy)),
-        );
-        if (this.isCurrent(scope))
-          this.members.update((items) =>
-            items.map((item) => (item.uid === updated.uid ? this.latestMember(updated, revision) : item)),
-          );
-      } else {
-        await firstValueFrom(
-          this.api.groups
-            .removeMember({ chatId: scope.chatId, uid: member.uid, ...action })
-            .pipe(takeUntilDestroyed(this.destroy)),
-        );
-        if (this.isCurrent(scope)) this.members.update((items) => items.filter((item) => item.uid !== member.uid));
-      }
+      if ('role' in action) await this.store.setMemberRole(scope.chatId, member.uid, action.role);
+      else await this.store.removeMember(scope.chatId, member.uid, action.deleteMessages);
     } catch {
       if (this.isCurrent(scope)) void this.failure().present();
     } finally {
@@ -282,7 +234,11 @@ export class ChatMembers {
         loaded.push(...page.members);
         cursor = page.nextCursor;
       } while (cursor != null && loaded.length < targetCount);
-      const members = loaded.map((member) => this.latestMember(member, revision));
+      const members = loaded.flatMap((member) => {
+        const latest = this.memberUpdates().get(member.uid);
+        if (!latest || latest.revision <= revision) return [member];
+        return latest.state ? [{ ...member, ...latest.state }] : [];
+      });
       this.members.update((items) => (more ? [...items, ...members] : members));
       this.cursor.set(cursor);
     } catch {

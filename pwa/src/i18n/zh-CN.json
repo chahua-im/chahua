@@ -511,7 +511,8 @@
       "loadFailed": "详情加载失败",
       "tabs": {
         "threads": "话题",
-        "members": "成员",
+        "members": "群成员",
+        "participants": "话题参与者",
         "images": "图片",
         "videos": "视频",
         "files": "文件"
@@ -528,9 +529,11 @@
       "blockTitle": "拉黑用户",
       "unblockTitle": "解除拉黑",
       "membershipMessages": "成员变动消息",
-      "membershipMembers": "全体成员可见",
-      "membershipAdmins": "仅管理员可见",
-      "membershipNobody": "所有人不可见",
+      "membershipVisibility": {
+        "members": "全体成员可见",
+        "admins": "仅管理员可见",
+        "nobody": "所有人不可见"
+      },
       "membershipNote": "适用于历史和新的进退群消息。有查看权限时，仍遵循个人的显示偏好。",
       "privacySettings": "隐私设置",
       "manageGroup": "群管理"
@@ -572,6 +575,8 @@
       "openFailed": "无法打开媒体，请重试。"
     },
     "members": {
+      "manage": "成员管理",
+      "group": "所属群：{{name}}",
       "admin": "管理员",
       "promote": "设为管理员",
       "demote": "解除管理员",

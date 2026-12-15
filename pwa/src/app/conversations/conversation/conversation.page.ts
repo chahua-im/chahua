@@ -1,3 +1,4 @@
+import { profileRoute } from '../../navigation/profile-route';
 import { MessageLinkPreviews } from '../../messages/message-link-previews';
 import { DraftLinkPreviews } from '../../messages/draft-link-previews';
 import { draftLinkUrls } from '../../messages/draft-link-urls';
@@ -377,6 +378,7 @@ interface ReadProgress {
   ],
 })
 export class ConversationPage implements OnDestroy {
+  protected readonly profileRoute = profileRoute;
   readonly detailsContext = computed(() => ({
     chatId: this.id(),
     threadId: this.threadId(),
@@ -929,6 +931,9 @@ export class ConversationPage implements OnDestroy {
   private readonly readingCovered = computed(() => this.panels.covered() || this.forwardCovered());
   private readonly messages = viewChildren(Message);
   private readonly messageElements = viewChildren(Message, { read: ElementRef<HTMLElement> });
+  protected readonly profileGroupId = computed(() =>
+    this.chatInfo.conversationInfo(this.id(), this.threadId())?.kind === GroupKind.group ? this.id() : undefined,
+  );
   readonly id = input.required<SnowflakeID, string>({ transform: encodeId });
   readonly threadId = input<SnowflakeID | undefined, string | undefined>(undefined, {
     transform: (id) => (id ? encodeId(id) : undefined),

@@ -1,3 +1,4 @@
+import { Router } from '@angular/router';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -276,6 +277,28 @@ describe('Message', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-forwarded-card')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('消息已删除');
+  });
+
+  it('scopes sender and mention profiles only to the current group', async () => {
+    const fixture = await render();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const id = '9007199254740997';
+    fixture.componentRef.setInput('groupId', encodeId(id));
+    fixture.componentRef.setInput('message', {
+      ...testMessage,
+      sender: { ...testMessage.sender, uid: 3 },
+      message: '@[uid:2]',
+      mentions: [{ uid: 2, username: 'friend', gender: 0 }],
+    });
+    fixture.detectChanges();
+    await fixture.componentInstance['profile']();
+    expect(navigate).toHaveBeenLastCalledWith(['/profile', 3, 'group', id]);
+    fixture.nativeElement.querySelector('app-message-text button').click();
+    expect(navigate).toHaveBeenLastCalledWith(['/profile', 2, 'group', id]);
+    fixture.componentRef.setInput('groupId', undefined);
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('app-message-text button').click();
+    expect(navigate).toHaveBeenLastCalledWith(['/profile', 2]);
   });
 
   it('selects a row instead of opening its mention or replying while in selection mode', async () => {

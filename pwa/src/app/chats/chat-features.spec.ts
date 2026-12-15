@@ -250,9 +250,7 @@ describe('Chat feature requests', () => {
     const fixture = TestBed.createComponent(ChatDetails);
     fixture.componentRef.setInput('chatId', testChat.id);
     fixture.detectChanges();
-    (await peer.expectAsync('threads.listForChat', { chatId: wireChat.id, limit: 50, order: 'newest' })).flush({
-      threads: [],
-    });
+    peer.expectNone('groups.listMembers');
     await fixture.whenStable();
     const component = fixture.componentInstance;
     const field = component['Field'].Name;

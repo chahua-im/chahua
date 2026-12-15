@@ -131,7 +131,7 @@
         [avatarMention]="!selecting() && !speakingRestriction() && !groupChatWriteDisabled()"
         (mentionRequested)="composer()?.insertMention(sender)"
         [style.transform]="'translateY(' + stickyOffset() + 'px)'"
-        [routerLink]="['/profile', sender.uid]">
+        [routerLink]="profileRoute(sender.uid, profileGroupId())">
         <app-chat-avatar
           class="outlined"
           [size]="34"
@@ -201,6 +201,7 @@
           <p #unreadSeparator class="unread-separator">{{ 'conversation.unreadBelow' | transloco }}</p>
         }
         <app-message
+          [groupId]="profileGroupId()"
           [stickyAvatar]="stickyAvatarsEnabled() && stickyRow() === index"
           [showAllAvatars]="preferences.showAllAvatars()"
           [showDetails]="showMessageDetails()"

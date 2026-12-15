@@ -130,19 +130,26 @@ ion-content {
 .quick-actions ion-button:hover span {
   color: var(--ion-color-primary-shade);
 }
-.attachments {
-  background: var(--ion-background-color, #fff);
+
+.policy-note {
+  display: grid;
+  grid-template-columns: 1fr 28px;
+  align-items: start;
+  gap: 8px;
+}
+.group-policies ion-note {
+  max-width: 50%;
+}
+.members ion-label > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 0.5em;
 }
 
-// Keep requests parallel, but show only the profile spinner until that first load settles.
 .details-content.pending {
   display: none;
-}
-
-.attachments ion-segment-button {
-  min-width: 0;
-  --padding-start: 4px;
-  --padding-end: 4px;
 }
 
 .profile .editable {

@@ -3,6 +3,7 @@ import { RedirectCommand, Router, type CanMatchFn, type Routes } from '@angular/
 import { isPlatform } from '@ionic/angular';
 import { openMessageLink } from './chats/chat-link/message-link.guard';
 import { ChatListPage } from './chats/chat-list-page/chat-list.page';
+import { DetailView } from './chats/chat-details/detail-view';
 import { isListTab, ListTab } from './chats/list-tabs';
 import { redirectLegacyMessage } from './conversations/conversation-navigation';
 import { ConversationPage } from './conversations/conversation/conversation.page';
@@ -90,6 +91,11 @@ const primaryRoutes: Routes = [
 ];
 
 export const routes: Routes = [
+  {
+    path: 'profile/:uid/group/:groupId/manage',
+    redirectTo: '/profile/:uid/group/:groupId?view=' + DetailView.MemberManagement,
+    pathMatch: 'full',
+  },
   ...panelRoutes.map((route) => ({ ...route, canActivate: [openPanel], children: [] })),
   ...primaryRoutes.map((route) =>
     route.redirectTo != null

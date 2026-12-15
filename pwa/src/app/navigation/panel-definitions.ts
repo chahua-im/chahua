@@ -76,6 +76,7 @@ export const panelDefinitions: readonly PanelDefinition[] = [
   },
   { path: 'profile', kind: PanelKind.Profile, content: PanelContent.Profile },
   { path: 'profile/:uid', kind: PanelKind.Profile, content: PanelContent.Profile },
+  { path: 'profile/:uid/group/:groupId', kind: PanelKind.Profile, content: PanelContent.Profile, inputs: ['groupId'] },
   { path: 'profile/:uid/request/:requestId', kind: PanelKind.Profile, content: PanelContent.Profile },
   {
     path: 'stickers/:packId',
@@ -248,6 +249,12 @@ export const panelViews: Record<string, string> = {
   [DetailView.Review]: 'review',
   [DetailView.Privacy]: 'privacy',
   [DetailView.Management]: 'management',
+  [DetailView.MemberManagement]: 'manage',
+  [DetailView.MemberSpeaking]: 'member-speaking',
+  [DetailView.Threads]: 'threads',
+  [DetailView.Members]: 'members',
+  [DetailView.MembershipVisibility]: 'membership-messages',
+  [DetailView.Speaking]: 'speaking',
   image: 'images',
   video: 'videos',
   other: 'files',
@@ -289,6 +296,7 @@ export function hasPanelViews(path: string) {
 // Route parameter bindings live with their wire paths, including the Snowflake number encoding.
 const parameterInputs = {
   id: { input: 'chatId', parse: encodeId },
+  groupId: { input: 'sourceGroupId', parse: encodeId },
   threadId: { input: 'threadId', parse: encodeId },
   messageId: { input: 'messageId', parse: encodeId },
   packId: { input: 'packId', parse: encodeId },

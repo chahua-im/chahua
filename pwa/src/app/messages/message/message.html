@@ -6,6 +6,7 @@
     (contextmenu)="showMenu($event, systemMessage)"
     (pointerdown)="startPress($event, systemMessage)">
     <app-message-preview
+      [groupId]="groupId()"
       [class.pin-notice]="isPinNotice(message().systemKind)"
       [message]="message()"
       [interactive]="canInteract()"></app-message-preview>
@@ -157,6 +158,7 @@
                   </button>
                 } @else if (message().message) {
                   <app-message-text
+                    [groupId]="groupId()"
                     [text]="message().message!"
                     [mentionsEveryone]="!!message().metadata?.mentionsEveryone"
                     [mentions]="message().mentions ?? []"
@@ -169,6 +171,7 @@
             } @else if (message().message) {
               <span class="message-text">
                 <app-message-text
+                  [groupId]="groupId()"
                   [text]="message().message!"
                   [mentionsEveryone]="!!message().metadata?.mentionsEveryone"
                   [mentions]="message().mentions ?? []"

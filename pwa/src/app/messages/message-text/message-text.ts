@@ -1,3 +1,5 @@
+import { profileRoute } from '../../navigation/profile-route';
+import type { SnowflakeID } from '../../api/snowflake-id';
 import { Component, computed, inject, input } from '@angular/core';
 import { translateSignal } from '@jsverse/transloco';
 import { Router } from '@angular/router';
@@ -152,6 +154,7 @@ export class MessageText {
   readonly text = input('');
   readonly mentions = input<readonly MentionInfo[]>([]);
   readonly mentionsEveryone = input(false);
+  readonly groupId = input<SnowflakeID>();
   readonly interactive = input(true);
   readonly profilesEnabled = input(true);
   protected readonly currentUserUid = computed(() => this.session.user()?.uid);
@@ -181,6 +184,6 @@ export class MessageText {
   }
   protected async profile(uid: number, event?: Event) {
     event?.stopPropagation();
-    await this.router.navigate(['/profile', uid]);
+    await this.router.navigate(profileRoute(uid, this.groupId()));
   }
 }
