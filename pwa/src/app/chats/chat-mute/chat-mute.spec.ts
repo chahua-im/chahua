@@ -100,13 +100,83 @@ describe('chat notification actions', () => {
       const { component, buttons } = render();
       const opening = component.toggle(testChat.id);
       expect(buttons().map((button) => button.text)).toEqual([label, '临时静音', '取消']);
-      expect(buttons().map((button) => button.role)).toEqual([undefined, undefined, 'cancel']);
+      expect(buttons().map((button) => button.role)).toEqual([
+        mode === Mode.alwaysMuted ? 'destructive' : undefined,
+        undefined,
+        'cancel',
+      ]);
       expect(buttons()[0].data).toEqual({ mode });
       expect(buttons()[1].data).toBeUndefined();
       await opening;
       expect(save).not.toHaveBeenCalled();
     },
   );
+
+  it.each([true, false])(
+    'offers permanent and temporary mute in group details when enabled (default muted %s)',
+    async (defaultMuted) => {
+      defaults(GroupKind.group, defaultMuted);
+      state.set({ muteOverride: false });
+      const { component, buttons, sheet } = render();
+      await component.openDetails(testChat.id);
+      expect(sheet.header).toBe('通知设置');
+      expect(buttons().map((b) => b.text)).toEqual(['永久静音', '临时静音', '取消']);
+      expect(buttons()[0]).toMatchObject({ role: 'destructive', data: { mode: Mode.alwaysMuted } });
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([true, false])('waits for an explicit unmute in group details (default muted %s)', async (defaultMuted) => {
+    defaults(GroupKind.group, defaultMuted);
+    state.set({ muteOverride: true });
+    const finish = holdSheet();
+    const { component, buttons } = render();
+    const opening = component.openDetails(testChat.id);
+    expect(buttons().map((b) => b.text)).toEqual(['取消静音', '取消']);
+    expect(save).not.toHaveBeenCalled();
+    finish({ data: buttons()[0].data });
+    await opening;
+    expect(save).toHaveBeenCalledExactlyOnceWith(testChat.id, {
+      mode: defaultMuted ? Mode.alwaysUnmuted : Mode.inherit,
+    });
+  });
+
+  it('changes a temporary mute from group details without exposing account exceptions', async () => {
+    state.set({ muteOverride: false, mutedUntil: new Date(now() + 3600000).toISOString() });
+    const finish = holdSheet();
+    const { component, buttons, fixture } = render();
+    const opening = component.openDetails(testChat.id);
+    const options = ['取消静音', '永久静音', '修改静音时长', '取消'];
+    expect(buttons().map((b) => b.text)).toEqual(options);
+    expect(buttons()[0].data).toEqual({ mode: Mode.alwaysUnmuted });
+    expect(buttons()[1]).toMatchObject({ role: 'destructive', data: { mode: Mode.alwaysMuted } });
+    buttons()[2].handler?.();
+    fixture.detectChanges();
+    expect(buttons()[0].text).toBe('1 小时');
+    buttons()[4].handler?.();
+    fixture.detectChanges();
+    expect(buttons().map((b) => b.text)).toEqual(options);
+    buttons()[2].handler?.();
+    fixture.detectChanges();
+    finish({ data: buttons()[2].data });
+    await opening;
+    expect(save).toHaveBeenCalledExactlyOnceWith(testChat.id, { mode: Mode.temporarilyMuted, durationSeconds: 86400 });
+  });
+
+  it('updates the open details menu when a temporary mute expires', async () => {
+    const expires = now() + 1000;
+    state.set({ mutedUntil: new Date(expires).toISOString() });
+    const finish = holdSheet();
+    const { component, fixture, buttons } = render();
+    const opening = component.openDetails(testChat.id);
+    expect(buttons().map((b) => b.text)).toContain('修改静音时长');
+    now.set(expires);
+    fixture.detectChanges();
+    expect(buttons().map((b) => b.text)).toEqual(['永久静音', '临时静音', '取消']);
+    finish({ role: 'cancel' });
+    await opening;
+    expect(save).not.toHaveBeenCalled();
+  });
 
   it('switches to the duration choices and back without closing or saving', async () => {
     const finish = holdSheet();

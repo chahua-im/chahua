@@ -10,6 +10,12 @@ import { ChatStore } from '../chat-store';
 
 type SettingButton = ActionSheetButton<UpdateNotificationSettingRequest>;
 
+enum MuteMenu {
+  Quick,
+  Details,
+  Exception,
+}
+
 @Component({
   selector: 'app-chat-mute',
   imports: [IonActionSheet, TranslocoPipe],
@@ -22,7 +28,8 @@ export class ChatMute {
   private readonly choosing = signal(false);
   private readonly view = inject(ChangeDetectorRef);
   private readonly chatId = signal<SnowflakeID | undefined>(undefined);
-  protected readonly editingException = signal(false);
+  private readonly menu = signal(MuteMenu.Quick);
+  protected readonly quick = computed(() => this.menu() === MuteMenu.Quick);
   private readonly choosingDuration = signal(false);
   private readonly muteOverride = computed(() => {
     const chatId = this.chatId();
@@ -70,11 +77,17 @@ export class ChatMute {
     inheritMuted: SettingButton;
     unmuteLabel: string;
     temporary: SettingButton;
+    changeDurationLabel: string;
     cancel: SettingButton;
   }) {
-    if (!this.editingException()) {
-      if (this.muted()) return [{ text: choices.unmuteLabel, data: this.unmuteCommand() }, choices.cancel];
-      return [this.defaultMuted() ? choices.inheritMuted : choices.alwaysMute, choices.temporary, choices.cancel];
+    if (this.menu() !== MuteMenu.Exception) {
+      if (!this.muted()) {
+        const mute = this.quick() && this.defaultMuted() ? choices.inheritMuted : choices.alwaysMute;
+        return [mute, choices.temporary, choices.cancel];
+      }
+      const unmute = { text: choices.unmuteLabel, data: this.unmuteCommand() };
+      if (this.quick() || this.permanentlyMuted()) return [unmute, choices.cancel];
+      return [unmute, choices.alwaysMute, { ...choices.temporary, text: choices.changeDurationLabel }, choices.cancel];
     }
 
     const override = this.muteOverride();
@@ -86,22 +99,26 @@ export class ChatMute {
   }
 
   toggle(chatId: SnowflakeID) {
-    return this.change(chatId, false);
+    return this.change(chatId, MuteMenu.Quick);
+  }
+
+  openDetails(chatId: SnowflakeID) {
+    return this.change(chatId, MuteMenu.Details);
   }
 
   edit(chatId: SnowflakeID) {
-    return this.change(chatId, true);
+    return this.change(chatId, MuteMenu.Exception);
   }
 
-  private async change(chatId: SnowflakeID, editingException: boolean) {
+  private async change(chatId: SnowflakeID, menu: MuteMenu) {
     if (this.choosing()) return;
     const uid = this.session.user()?.uid;
     this.choosing.set(true);
     this.chatId.set(chatId);
-    this.editingException.set(editingException);
+    this.menu.set(menu);
     this.choosingDuration.set(false);
     try {
-      if (!editingException && this.muted()) {
+      if (this.quick() && this.muted()) {
         await this.store.setNotificationSetting(chatId, this.unmuteCommand());
         return;
       }

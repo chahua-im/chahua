@@ -62,6 +62,7 @@ import {
   globeOutline,
   imageOutline,
   linkOutline,
+  notificationsOffOutline,
   notificationsOutline,
   peopleOutline,
   personAddOutline,
@@ -113,6 +114,8 @@ import { ChatListStore } from '../chat-list-store';
 import { profileMembership } from '../profile-membership';
 import { confirmMemberRemoval } from '../member-management';
 import { effectiveSpeakingMode } from '../speaking';
+import { ChatMute } from '../chat-mute/chat-mute';
+import { notificationPermanentlyMuted } from '../notification-setting';
 import { ChatMembers } from '../chat-members/chat-members';
 import { ChatStore } from '../chat-store';
 import { ChatThreads } from '../chat-threads/chat-threads';
@@ -136,6 +139,7 @@ enum DetailAction {
   Block,
   Speaking,
   Member,
+  Notifications,
 }
 
 enum GroupField {
@@ -191,6 +195,7 @@ const managementPages = new Set<DetailPage>([
     UploadProgress,
     MessagePreview,
     ChatMembers,
+    ChatMute,
     ThreadParticipants,
     ChatThreads,
     ChatInvites,
@@ -276,6 +281,23 @@ export class ChatDetails {
   );
   protected previewGroupAvatar(url: string) {
     return openMediaViewer(this.router, [{ kind: MediaKind.Image, url }], 0);
+  }
+  protected readonly notificationStatus = computed(() => {
+    const id = this.chatId();
+    if (id == null) return;
+    if (!this.store.isMuted(id)) return { label: 'notificationPreferences.enabled', icon: notificationsOutline };
+    const permanent = notificationPermanentlyMuted(
+      GroupKind.group,
+      this.store.chatState(id),
+      this.store.notificationDefaults(),
+    );
+    return {
+      label: permanent ? 'notificationPreferences.muted' : 'notificationPreferences.temporarilyMuted',
+      icon: notificationsOffOutline,
+    };
+  });
+  protected editNotifications(menu: ChatMute, id: SnowflakeID) {
+    return this.perform(DetailAction.Notifications, () => menu.openDetails(id), true);
   }
   protected readonly memberPermissions = computed(() => {
     const member = this.membership.member();

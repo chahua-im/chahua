@@ -3,8 +3,8 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { MediaKind } from '../../messages/message-attachments/media-kind';
-import { AlertController, IonToast, ModalController } from '@ionic/angular';
-import { archive, archiveOutline, notificationsOutline } from 'ionicons/icons';
+import { IonActionSheet, AlertController, IonToast, ModalController } from '@ionic/angular';
+import { archive, archiveOutline, notificationsOffOutline, notificationsOutline } from 'ionicons/icons';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 import {
@@ -634,6 +634,49 @@ describe('ChatDetails', () => {
     expect(navigate).toHaveBeenCalledWith(['/media'], {
       state: { media: [{ kind: MediaKind.Image, url }], initial: 0 },
     });
+  });
+
+  it('shows the notification state and opens the group menu even when muted', async () => {
+    const fixture = await open({ ...wireChat, myRole: GroupRole.member });
+    expect(fixture.nativeElement.querySelector('.avatar-preview')).toBeNull();
+    const row = fixture.nativeElement.querySelector('app-chat-mute + ion-list ion-item');
+    expect(row.textContent).toContain('已开启');
+    expect(row.querySelector('ion-icon').icon).toBe(notificationsOutline);
+    vi.spyOn(IonActionSheet.prototype, 'present').mockResolvedValue();
+    vi.spyOn(IonActionSheet.prototype, 'onDidDismiss')
+      .mockResolvedValueOnce({ role: 'destructive', data: { mode: 'alwaysMuted' } })
+      .mockResolvedValue({ role: 'cancel' });
+    row.click();
+    (await peer.expectAsync('groups.updateNotificationSetting', { chatId: wireChat.id, mode: 'alwaysMuted' })).flush({
+      chatId: wireChat.id,
+      muteOverride: true,
+      mutedUntil: null,
+    });
+    await vi.waitFor(() => expect(fixture.componentInstance['busy']()).toBe(false));
+    fixture.detectChanges();
+    expect(row.textContent).toContain('已静音');
+    expect(row.querySelector('ion-icon').icon).toBe(notificationsOffOutline);
+    row.click();
+    await fixture.whenStable();
+    expect(IonActionSheet.prototype.present).toHaveBeenCalledTimes(2);
+    peer.expectNone('groups.updateNotificationSetting');
+  });
+
+  it('labels a temporary mute separately', async () => {
+    const fixture = await open({ ...wireChat, mutedUntil: new Date(Date.now() + 3600000).toISOString() });
+    const row = fixture.nativeElement.querySelector('app-chat-mute + ion-list ion-item');
+    expect(row.textContent).toContain('临时静音');
+    expect(row.querySelector('ion-icon').icon).toBe(notificationsOffOutline);
+  });
+
+  it('shows muted when the group default also mutes the chat after the timer expires', async () => {
+    const fixture = await open({
+      ...wireChat,
+      muteOverride: undefined,
+      mutedUntil: new Date(Date.now() + 3600000).toISOString(),
+    });
+    const row = fixture.nativeElement.querySelector('app-chat-mute + ion-list ion-item');
+    expect(row.textContent).toContain('已静音');
   });
 
   it('groups management with members and places leave below media for admins', async () => {

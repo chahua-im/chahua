@@ -991,6 +991,8 @@
     "all": "全部 {{ count }}"
   },
   "notificationPreferences": {
+    "temporarilyMuted": "临时静音",
+    "changeDuration": "修改静音时长",
     "chatSettings": "通知设置",
     "muteAction": "静音…",
     "temporaryMute": "临时静音",
