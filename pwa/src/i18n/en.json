@@ -577,6 +577,10 @@
     "members": {
       "manage": "Manage member",
       "group": "Group: {{name}}",
+      "role": "Role",
+      "regular": "Member",
+      "promoteTitle": "Make {{name}} an admin?",
+      "demoteTitle": "Remove {{name}} as an admin?",
       "admin": "Admin",
       "promote": "Make admin",
       "demote": "Remove admin role",
@@ -1028,7 +1032,7 @@
     "groupTitle": "Group speaking permissions",
     "memberTitle": "Member speaking restriction",
     "adminNote": "Administrators are exempt. The stricter group or member restriction applies.",
-    "memberNote": "Unrestricted members still follow group permissions. Promotion to administrator clears personal restrictions.",
+    "memberNote": "The group setting is “{{group}}”. This member’s effective permission is “{{effective}}”.",
     "destinationRestricted": "You cannot send messages to this conversation right now. Choose another group or thread.",
     "modes": {
       "unrestricted": "Unrestricted",

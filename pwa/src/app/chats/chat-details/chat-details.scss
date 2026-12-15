@@ -33,12 +33,17 @@ ion-content {
   height: 88px;
   margin-inline: auto;
 }
+.avatar-preview,
 .avatar-edit,
 .avatar-upload {
   position: absolute;
   inset: 0;
   border-radius: 50%;
 }
+.avatar-preview {
+  cursor: zoom-in;
+}
+.avatar-preview,
 .avatar-edit {
   padding: 0;
   background: transparent;
