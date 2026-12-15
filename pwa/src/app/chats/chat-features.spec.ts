@@ -4,12 +4,7 @@ import { AlertController } from '@ionic/angular';
 import { EMPTY, firstValueFrom, takeUntil } from 'rxjs';
 import { vi } from 'vitest';
 import { RpcApi } from '../../generated/rpc-api';
-import {
-  FriendPresenceOverride,
-  GroupRole,
-  ServerWsMessageType,
-  type FriendRelationshipResponse,
-} from '../../generated/models';
+import { FriendPresenceOverride, ServerWsMessageType, type FriendRelationshipResponse } from '../../generated/models';
 import { Connection } from '../api/connection';
 import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
@@ -46,7 +41,6 @@ describe('Chat feature requests', () => {
     isMuted: () => false,
     mutedUntil: () => undefined,
     chatState: vi.fn(),
-    invalidate: vi.fn(),
     invalidateReadReceiptPrivacy: vi.fn(),
     ensureDetails: vi.fn().mockResolvedValue(undefined),
   };
@@ -54,7 +48,6 @@ describe('Chat feature requests', () => {
     relationships.clear();
     lists.refreshChats.mockClear();
     store.get.mockReset();
-    store.invalidate.mockClear();
     TestBed.configureTestingModule({
       providers: [
         ...provideRpcTesting(),
@@ -243,28 +236,6 @@ describe('Chat feature requests', () => {
     expect(fixture.componentInstance['relationship']()?.blocking).toBe(true);
     fixture.destroy();
     release();
-  });
-
-  it('updates group metadata and refreshes the chat cache', async () => {
-    store.get.mockReturnValue({ ...testChat, myRole: GroupRole.admin, description: '旧简介' });
-    const fixture = TestBed.createComponent(ChatDetails);
-    fixture.componentRef.setInput('chatId', testChat.id);
-    fixture.detectChanges();
-    peer.expectNone('groups.listMembers');
-    await fixture.whenStable();
-    const component = fixture.componentInstance;
-    const field = component['Field'].Name;
-    component['edit'](field);
-    component['fields'].name!.value().value.set('新群名');
-    const saving = component['save'](field);
-    (await peer.expectAsync('groups.update', { chatId: wireChat.id, name: '新群名' })).flush({
-      ...wireChat,
-      name: '新群名',
-      description: '新简介',
-    });
-    await saving;
-    expect(store.invalidate).toHaveBeenCalled();
-    expect(lists.refreshChats).toHaveBeenCalled();
   });
 
   it('discards outdated directory results instead of replacing a newer search', async () => {

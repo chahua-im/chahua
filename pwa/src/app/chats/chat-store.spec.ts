@@ -1,3 +1,4 @@
+import { ManagedGroups } from './managed-groups';
 import { JoinRequestInbox } from './join-requests/join-request-inbox';
 import { createEnvironmentInjector, EnvironmentInjector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -1124,20 +1125,28 @@ describe('ChatStore', () => {
     peer.expectNone('invites.pendingChats');
   });
 
-  it('drops management on denied details and accepts a later authorized read', async () => {
-    const initial = store.ensureDetails(testChat.id);
-    peer.expect('groups.get', { chatId: wireChat.id }).flush(response);
-    await initial;
-    store.invalidate();
-    const refresh = store.ensureDetails(testChat.id);
-    peer.expect('groups.get', { chatId: wireChat.id }).error(RpcErrorCode.Forbidden);
-    await expect(refresh).rejects.toMatchObject({ code: RpcErrorCode.Forbidden });
-    expect(store.get(testChat.id)?.myRole).toBeUndefined();
-    const retry = store.ensureDetails(testChat.id);
-    peer.expect('groups.get', { chatId: wireChat.id }).flush(response);
-    await retry;
-    expect(store.get(testChat.id)?.myRole).toBe(GroupRole.admin);
-  });
+  it.each([RpcErrorCode.Forbidden, RpcErrorCode.NotFound, RpcErrorCode.Unavailable])(
+    'clears cached management only on confirmed access loss and accepts a later authorized read (%i)',
+    async (code) => {
+      const managed = TestBed.inject(ManagedGroups);
+      const initial = store.ensureDetails(testChat.id);
+      peer.expect('groups.get', { chatId: wireChat.id }).flush(response);
+      await initial;
+      expect(managed.has(testChat.id)).toBe(true);
+      store.invalidate();
+      const refresh = store.ensureDetails(testChat.id);
+      peer.expect('groups.get', { chatId: wireChat.id }).error(code);
+      await expect(refresh).rejects.toMatchObject({ code });
+      const transient = code === RpcErrorCode.Unavailable;
+      expect(store.get(testChat.id)?.myRole).toBe(transient ? GroupRole.admin : undefined);
+      expect(managed.has(testChat.id)).toBe(transient);
+      const retry = store.ensureDetails(testChat.id);
+      peer.expect('groups.get', { chatId: wireChat.id }).flush(response);
+      await retry;
+      expect(store.get(testChat.id)?.myRole).toBe(GroupRole.admin);
+      expect(managed.has(testChat.id)).toBe(true);
+    },
+  );
 
   it('shares a details lookup with display loading and refreshes permissions after invalidation', async () => {
     const display = store.ensure(testChat.id);

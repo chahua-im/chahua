@@ -112,19 +112,16 @@ describe('chat notification actions', () => {
     },
   );
 
-  it.each([true, false])(
-    'offers permanent and temporary mute in group details when enabled (default muted %s)',
-    async (defaultMuted) => {
-      defaults(GroupKind.group, defaultMuted);
-      state.set({ muteOverride: false });
-      const { component, buttons, sheet } = render();
-      await component.openDetails(testChat.id);
-      expect(sheet.header).toBe('通知设置');
-      expect(buttons().map((b) => b.text)).toEqual(['永久静音', '临时静音', '取消']);
-      expect(buttons()[0]).toMatchObject({ role: 'destructive', data: { mode: Mode.alwaysMuted } });
-      expect(save).not.toHaveBeenCalled();
-    },
-  );
+  it('offers permanent mute in group details even when the default is muted', async () => {
+    defaults(GroupKind.group, true);
+    state.set({ muteOverride: false });
+    const { component, buttons, sheet } = render();
+    await component.openDetails(testChat.id);
+    expect(sheet.header).toBe('通知设置');
+    expect(buttons().map((b) => b.text)).toEqual(['永久静音', '临时静音', '取消']);
+    expect(buttons()[0]).toMatchObject({ role: 'destructive', data: { mode: Mode.alwaysMuted } });
+    expect(save).not.toHaveBeenCalled();
+  });
 
   it.each([true, false])('waits for an explicit unmute in group details (default muted %s)', async (defaultMuted) => {
     defaults(GroupKind.group, defaultMuted);

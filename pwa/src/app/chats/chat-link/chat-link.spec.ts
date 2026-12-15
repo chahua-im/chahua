@@ -51,6 +51,21 @@ describe('Panel route history', () => {
     panels = TestBed.inject(PanelNavigation);
   });
 
+  async function expectHistoryNavigation(action: () => unknown, expectedUrl: string) {
+    const completed = firstValueFrom(
+      router.events.pipe(
+        filter(
+          (event) =>
+            event instanceof NavigationEnd || event instanceof NavigationCancel || event instanceof NavigationError,
+        ),
+      ),
+    );
+    await action();
+    const event = await completed;
+    expect(event, event.toString()).toBeInstanceOf(NavigationEnd);
+    expect(router.url).toBe(expectedUrl);
+  }
+
   it('keeps the same primary page and its unrelated fragment for every panel entry', async () => {
     const harness = await RouterTestingHarness.create('/chats/chat/100#section');
     const element = harness.routeNativeElement;
@@ -83,8 +98,7 @@ describe('Panel route history', () => {
     expect(router.url).toBe('/chats/chat/100?profile=2/group/9007199254740993/manage');
     await router.navigateByUrl('/profile/2');
     expect(router.url).toBe('/chats/chat/100?profile=2');
-    await panels.back();
-    await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100?profile=2/group/9007199254740993/manage'));
+    await expectHistoryNavigation(() => panels.back(), '/chats/chat/100?profile=2/group/9007199254740993/manage');
   });
 
   it('returns to the existing profile after removal and back to members in one step', async () => {
@@ -93,10 +107,8 @@ describe('Panel route history', () => {
     await router.navigateByUrl('/profile/2/group/100');
     const profile = router.url;
     await panels.updatePage(DetailView.MemberManagement);
-    await panels.returnToOverview('/profile/2/group/100');
-    await vi.waitFor(() => expect(router.url).toBe(profile));
-    await panels.back();
-    await vi.waitFor(() => expect(router.url).toBe(members));
+    await expectHistoryNavigation(() => panels.returnToOverview('/profile/2/group/100'), profile);
+    await expectHistoryNavigation(() => panels.back(), members);
   });
 
   it('normalizes a direct management link to the plain profile without an extra history step', async () => {
@@ -141,25 +153,10 @@ describe('Panel route history', () => {
     await vi.waitFor(() => expect(TestBed.inject(Location).path()).toBe('/chats/chat/100'));
     expect(router.url).toBe('/chats/chat/100');
     leave.mockResolvedValue(true);
-    TestBed.inject(Location).back();
-    await vi.waitFor(() => expect(router.url).toBe('/chats'));
+    await expectHistoryNavigation(() => TestBed.inject(Location).back(), '/chats');
   });
 
   it('preserves the panel chain and restores it with Back and Forward', async () => {
-    const expectHistoryNavigation = async (action: () => unknown, expectedUrl: string) => {
-      const completed = firstValueFrom(
-        router.events.pipe(
-          filter(
-            (event) =>
-              event instanceof NavigationEnd || event instanceof NavigationCancel || event instanceof NavigationError,
-          ),
-        ),
-      );
-      await action();
-      const event = await completed;
-      expect(event, event.toString()).toBeInstanceOf(NavigationEnd);
-      expect(router.url).toBe(expectedUrl);
-    };
     await RouterTestingHarness.create('/chats/chat/100');
     await router.navigateByUrl('/settings');
     await router.navigateByUrl('/settings/privacy');
@@ -178,11 +175,9 @@ describe('Panel route history', () => {
     await router.navigateByUrl('/profile/2');
     await router.navigateByUrl('/profile/3');
     expect(panels.backwards()).toBe(false);
-    await panels.back();
-    await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100?profile=2'));
+    await expectHistoryNavigation(() => panels.back(), '/chats/chat/100?profile=2');
     expect(panels.backwards()).toBe(true);
-    TestBed.inject(Location).forward();
-    await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100?profile=3'));
+    await expectHistoryNavigation(() => TestBed.inject(Location).forward(), '/chats/chat/100?profile=3');
     expect(panels.backwards()).toBe(false);
     panels.registerLeaveCheck('/profile/3', () => false);
     await panels.back();
@@ -197,8 +192,7 @@ describe('Panel route history', () => {
     const event = new PopStateEvent('popstate');
     Object.defineProperty(event, 'hasUAVisualTransition', { value: true });
     window.dispatchEvent(event);
-    await panels.back();
-    await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100?settings'));
+    await expectHistoryNavigation(() => panels.back(), '/chats/chat/100?settings');
     expect(panels.nativeTransition()).toBe(true);
     await router.navigateByUrl('/settings/privacy');
     expect(panels.nativeTransition()).toBe(false);
@@ -299,8 +293,7 @@ describe('Panel route history', () => {
     await panels.replacePage('/chats/chat/100/info', 0);
     expect(panels.paths()).toEqual(['/chats/chat/100/info?view=0', '/profile/2']);
     expect((TestBed.inject(Location).getState() as { panelDepth: number }).panelDepth).toBe(depth);
-    await panels.close();
-    await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100'));
+    await expectHistoryNavigation(() => panels.close(), '/chats/chat/100');
   });
 
   it('records detail sub-pages without adding another panel instance', async () => {
@@ -310,8 +303,7 @@ describe('Panel route history', () => {
     await panels.updatePage('image');
     expect(router.url).toBe('/chats/chat/100?info=images');
     expect(panelPaths(router.parseUrl(router.url))).toEqual(['/chats/chat/100/info?view=image']);
-    await panels.back();
-    await vi.waitFor(() => expect(router.url).toBe(overview));
+    await expectHistoryNavigation(() => panels.back(), overview);
   });
 
   it('restores a copied chain and returns through each parent without requiring the original history', async () => {
@@ -375,10 +367,8 @@ describe('Panel route history', () => {
     const replacement = '/chats/chat/100?settings=privacy&profile=3';
     expect(router.url).toBe(replacement);
     expect(panels.paths()).toEqual(['/settings', '/settings/privacy', '/profile/3']);
-    TestBed.inject(Location).back();
-    await vi.waitFor(() => expect(router.url).toBe(previous));
-    TestBed.inject(Location).forward();
-    await vi.waitFor(() => expect(router.url).toBe(replacement));
+    await expectHistoryNavigation(() => TestBed.inject(Location).back(), previous);
+    await expectHistoryNavigation(() => TestBed.inject(Location).forward(), replacement);
   });
 
   it('guards a covered settings form even when the visible profile remains unchanged', async () => {
@@ -411,8 +401,7 @@ describe('Panel route history', () => {
     await router.navigate(['/media'], { state: { media, initial: 0 } });
     expect((TestBed.inject(Location).getState() as { media: unknown }).media).toEqual(media);
     expect(router.url).not.toContain('signed-private-url');
-    await panels.close();
-    await vi.waitFor(() => expect(router.url).toBe(parent));
+    await expectHistoryNavigation(() => panels.close(), parent);
   });
 
   it('closes a local picker on browser Back without leaving its parent page', async () => {
