@@ -170,6 +170,9 @@ describe('ChatDetails', () => {
   it('offers management without a DM, and sends role, restriction and removal to the source group', async () => {
     const fixture = await profile();
     const component = fixture.componentInstance;
+    const path = '/profile/2/group/' + wireChat.id;
+    fixture.componentRef.setInput('panelPath', path);
+    const returnToOverview = vi.spyOn(TestBed.inject(PanelNavigation), 'returnToOverview').mockResolvedValue(true);
     (await memberRead()).flush({ canManageMembers: true, members: [target] });
     await fixture.whenStable();
     fixture.detectChanges();
@@ -214,6 +217,7 @@ describe('ChatDetails', () => {
     );
     await removing;
     fixture.detectChanges();
+    expect(returnToOverview).toHaveBeenCalledWith(path);
     expect(component['page']()).toBe(DetailView.Info);
     expect(fixture.nativeElement.textContent).not.toContain('成员管理');
   });

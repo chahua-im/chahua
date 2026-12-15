@@ -175,6 +175,7 @@ export class PanelNavigation {
       state: {
         ...(hasSource ? (this.location.getState() as object) : {}),
         ...navigation?.extras.state,
+        previousPanelPage: undefined,
         panelDepth: hasSource ? this.depth() + (navigation?.extras.replaceUrl ? 0 : 1) : 0,
       },
     });
@@ -182,6 +183,17 @@ export class PanelNavigation {
 
   updatePage(view: string | number) {
     return this.setPage(this.paths().at(-1), view);
+  }
+
+  returnToOverview(path: string) {
+    const paths = [...this.paths()];
+    const identity = panelIdentity(path);
+    const index = paths.findIndex((entry) => panelIdentity(entry) === identity);
+    if (index < 0) return Promise.resolve(false);
+    // A direct link can have a conversation or a different profile behind it.
+    if (index === paths.length - 1 && this.state()?.['previousPanelPage'] === identity) return this.back();
+    paths[index] = identity;
+    return this.navigate(paths, true, this.depth());
   }
 
   replacePage(path: string, view: string | number) {
@@ -231,7 +243,11 @@ export class PanelNavigation {
     setPanelPaths(url, paths);
     return this.router.navigateByUrl(url, {
       replaceUrl,
-      state: { ...(this.location.getState() as object), panelDepth: depth },
+      state: {
+        ...(this.location.getState() as object),
+        previousPanelPage: replaceUrl ? undefined : this.paths().at(-1),
+        panelDepth: depth,
+      },
     });
   }
 

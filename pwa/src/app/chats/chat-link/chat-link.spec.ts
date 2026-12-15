@@ -87,6 +87,26 @@ describe('Panel route history', () => {
     await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100?profile=2/group/9007199254740993/manage'));
   });
 
+  it('returns to the existing profile after removal and back to members in one step', async () => {
+    await RouterTestingHarness.create('/chats/chat/100?info=members');
+    const members = router.url;
+    await router.navigateByUrl('/profile/2/group/100');
+    const profile = router.url;
+    await panels.updatePage(DetailView.MemberManagement);
+    await panels.returnToOverview('/profile/2/group/100');
+    await vi.waitFor(() => expect(router.url).toBe(profile));
+    await panels.back();
+    await vi.waitFor(() => expect(router.url).toBe(members));
+  });
+
+  it('normalizes a direct management link to the plain profile without an extra history step', async () => {
+    await RouterTestingHarness.create('/profile/2/group/456/manage');
+    await panels.returnToOverview('/profile/2/group/456');
+    expect(router.url).toBe('/chats?profile=2/group/456');
+    await panels.back();
+    expect(router.url).toBe('/chats');
+  });
+
   it('supports opening a member management URL without a conversation underneath', async () => {
     await RouterTestingHarness.create('/profile/2/group/456/manage');
     expect(router.url).toBe('/chats?profile=2/group/456/manage');

@@ -485,7 +485,12 @@ export class ChatDetails {
         this.page.set(DetailView.Info);
         this.edits.set({ name: undefined, description: undefined });
         const path = this.panelPath();
-        if (path) untracked(() => void this.panels.replacePage(path, DetailView.Info));
+        if (path)
+          untracked(() => {
+            if (page === DetailView.MemberManagement || page === DetailView.MemberSpeaking)
+              void this.panels.returnToOverview(path);
+            else void this.panels.replacePage(path, DetailView.Info);
+          });
       }
     });
     this.store.privacyOverrides$.pipe(takeUntilDestroyed()).subscribe(({ kind, uid, share }) => {
