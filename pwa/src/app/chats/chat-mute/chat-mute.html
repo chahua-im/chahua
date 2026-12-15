@@ -1,11 +1,12 @@
 @let cancel = { text: ('common.cancel' | transloco), role: 'cancel' };
 <ion-action-sheet
+  cssClass="chat-mute-options"
   [header]="
     (durationMenu()
       ? 'notificationPreferences.temporaryMute'
-      : editingException()
-        ? 'notificationPreferences.chatSettings'
-        : 'chats.list.mute.title'
+      : quick()
+        ? 'chats.list.mute.title'
+        : 'notificationPreferences.chatSettings'
     ) | transloco
   "
   [buttons]="
@@ -45,12 +46,14 @@
           },
           alwaysMute: {
             text: ('notificationPreferences.alwaysMuted' | transloco),
+            role: 'destructive',
             data: { mode: Mode.alwaysMuted },
           },
           temporary: {
             text: ('notificationPreferences.temporaryMute' | transloco),
             handler: showDurations,
           },
+          changeDurationLabel: ('notificationPreferences.changeDuration' | transloco),
           unmuteLabel: ('chats.content.unmute' | transloco),
           cancel: cancel,
         })

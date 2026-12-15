@@ -196,6 +196,10 @@ ion-alert.ios .alert-message {
   line-height: var(--app-line-secondary);
 }
 
+ion-action-sheet.chat-mute-options .action-sheet-destructive {
+  color: var(--ion-color-danger);
+}
+
 ion-action-sheet.ios .action-sheet-button {
   min-height: var(--app-item-height);
   padding-block: var(--app-item-spacing);

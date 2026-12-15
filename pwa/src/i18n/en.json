@@ -991,6 +991,8 @@
     "all": "All {{ count }}"
   },
   "notificationPreferences": {
+    "temporarilyMuted": "Temporarily muted",
+    "changeDuration": "Change mute duration",
     "chatSettings": "Notification settings",
     "muteAction": "Mute…",
     "temporaryMute": "Temporarily mute",

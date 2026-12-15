@@ -227,6 +227,23 @@
             </ion-item>
           </ion-list>
         }
+        @if (!threadId() && chat()?.kind === Kind.group) {
+          <app-chat-mute #notifications />
+          <ion-list [inset]="true">
+            <ion-item
+              [button]="true"
+              [detail]="true"
+              lines="none"
+              [disabled]="busy() || loading()"
+              (click)="editNotifications(notifications, chatId)">
+              @if (notificationStatus(); as status) {
+                <ion-icon slot="start" color="primary" [icon]="status.icon" />
+                <ion-label>{{ 'settings.menu.notifications' | transloco }}</ion-label>
+                <ion-note slot="end" class="ion-text-wrap ion-text-end">{{ status.label | transloco }}</ion-note>
+              }
+            </ion-item>
+          </ion-list>
+        }
         <ion-list class="media-links" [inset]="true">
           @if (!threadId()) {
             <ion-item [button]="true" [detail]="true" (click)="openPage(View.Threads)">
