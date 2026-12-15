@@ -22,15 +22,7 @@
         <ion-spinner slot="end" />
       }
     </ion-item>
-    @if (!notifications.supported) {
-      <ion-item lines="none">
-        <ion-note>{{ 'settings.menu.notificationsUnsupported' | transloco }}</ion-note>
-      </ion-item>
-    } @else if (notifications.permission() === 'denied') {
-      <ion-item lines="none">
-        <ion-note class="ion-text-wrap">{{ 'settings.menu.notificationBlockedHelp' | transloco }}</ion-note>
-      </ion-item>
-    } @else if (notifications.permission() === 'default') {
+    @if (notifications.supported && notifications.permission() === 'default') {
       <ion-item lines="none">
         <ion-button fill="clear" [disabled]="notifications.busy()" (click)="notifications.setEnabled(true)">
           <ion-icon slot="start" [icon]="notificationIcon"></ion-icon>
@@ -67,6 +59,11 @@
       </ion-item>
     }
   </ion-list>
+  @if (!notifications.supported) {
+    <ion-note class="list-note">{{ 'settings.menu.notificationsUnsupported' | transloco }}</ion-note>
+  } @else if (notifications.permission() === 'denied') {
+    <ion-note class="list-note">{{ 'settings.menu.notificationBlockedHelp' | transloco }}</ion-note>
+  }
   @if (store.defaultsError()) {
     <ion-list [inset]="true">
       <app-load-error

@@ -467,7 +467,9 @@ describe('Settings', () => {
 
   it('loads and saves presence privacy, invalidating all individual presence snapshots', async () => {
     await openPage('在线状态隐私');
+    expect(page.querySelector('.list-note')).toBeNull();
     await loadPresence();
+    expect(page.querySelector('ion-list + .list-note')?.textContent).toContain('双方都允许分享时显示在线状态');
     expect(Array.from(page.querySelectorAll('ion-radio')).map((radio) => radio.value)).toEqual([
       PresenceVisibility.everyone,
       PresenceVisibility.friends,
@@ -612,10 +614,18 @@ describe('Settings', () => {
     expect(page.querySelector('ion-list')!.textContent).not.toContain('通知权限已被拒绝');
   });
 
+  it('explains unavailable notifications below the device switch without offering a permission request', async () => {
+    notifications.supported = false;
+    notifications.permission.set('default');
+    await openNotifications();
+    expect(page.querySelector('ion-list + .list-note')?.textContent).toContain('不支持消息通知');
+    expect(page.textContent).not.toContain('申请通知权限');
+  });
+
   it('shows blocked permission guidance, refreshes on focus and retries worker failures', async () => {
     notifications.permission.set('denied');
     await openNotifications();
-    expect(page.textContent).toContain('浏览器的网站设置');
+    expect(page.querySelector('ion-list + .list-note')?.textContent).toContain('浏览器的网站设置');
     expect(page.textContent).not.toContain('申请通知权限');
     notifications.refresh.mockClear();
     window.dispatchEvent(new Event('focus'));
@@ -624,7 +634,8 @@ describe('Settings', () => {
     notifications.enabled.set(true);
     notifications.error.set(PushNotificationError.ServiceWorkerUnavailable);
     await fixture.whenStable();
-    expect(page.textContent).toContain('通知服务暂不可用');
+    expect(page.querySelector('.list-note')).toBeNull();
+    expect(page.querySelector('ion-list')?.textContent).toContain('通知服务暂不可用');
     Array.from(page.querySelectorAll('ion-button'))
       .find((button) => button.textContent?.includes('重试'))!
       .click();

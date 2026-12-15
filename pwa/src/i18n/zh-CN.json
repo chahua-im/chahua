@@ -126,7 +126,7 @@
       "readReceipts": "已读回执",
       "stickers": "表情和贴纸",
       "notifications": "消息通知",
-      "notificationsUnsupported": "不支持",
+      "notificationsUnsupported": "当前环境不支持消息通知。",
       "pushRegisterFailed": "后台推送注册失败",
       "tryAgain": "请重试",
       "checkUpdates": "检查更新",
