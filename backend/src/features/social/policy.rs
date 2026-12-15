@@ -54,7 +54,7 @@ pub(super) fn normalize_question(
 ) -> Result<Option<String>, AppError> {
     let trimmed_question = question.and_then(trim_nonempty);
     match mode {
-        FriendAddVerificationMode::Question => {
+        FriendAddVerificationMode::RequireAnswer => {
             if trimmed_question.is_none() {
                 return Err(AppError::BadRequest(
                     "A question is required for question verification mode",
@@ -84,14 +84,14 @@ pub(super) fn normalize_request_message(
     let trimmed = message.and_then(trim_nonempty);
     match mode {
         FriendAddVerificationMode::Forbid => Err(AppError::Forbidden("对方已设置拒绝添加好友")),
-        FriendAddVerificationMode::AutoAccept | FriendAddVerificationMode::Direct => {
+        FriendAddVerificationMode::AutoAccept | FriendAddVerificationMode::RequireApproval => {
             Ok((None, None))
         }
-        FriendAddVerificationMode::NeedMessage => {
+        FriendAddVerificationMode::RequireMessage => {
             let m = trimmed.ok_or_else(|| AppError::BadRequest("验证消息不能为空"))?;
             Ok((Some(m), None))
         }
-        FriendAddVerificationMode::Question => {
+        FriendAddVerificationMode::RequireAnswer => {
             let answer = trimmed.ok_or_else(|| AppError::BadRequest("请回答问题"))?;
             let q = target_question
                 .ok_or_else(|| AppError::Internal("Question missing for question mode"))?;

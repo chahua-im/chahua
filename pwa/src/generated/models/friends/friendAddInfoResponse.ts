@@ -13,6 +13,6 @@ import type { FriendAddVerificationMode } from './friendAddVerificationMode';
  */
 export interface FriendAddInfoResponse {
   mode: FriendAddVerificationMode;
-  /** Present only when mode is `question`. */
+  /** Present only when mode is `require_answer`. */
   question?: string;
 }

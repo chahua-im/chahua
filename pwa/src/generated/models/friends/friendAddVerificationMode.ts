@@ -11,8 +11,8 @@
  */
 export enum FriendAddVerificationMode {
   auto_accept = 'auto_accept',
-  direct = 'direct',
-  need_message = 'need_message',
-  question = 'question',
+  require_approval = 'require_approval',
+  require_message = 'require_message',
+  require_answer = 'require_answer',
   forbid = 'forbid',
 }

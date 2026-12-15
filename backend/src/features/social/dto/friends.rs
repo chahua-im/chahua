@@ -60,7 +60,7 @@ pub struct ListFriendsResponse {
 pub struct CreateFriendRequestBody {
     pub to_uid: i32,
     /// Verification message or the answer to the target's question.
-    /// Required for `need_message` and `question`, ignored otherwise.
+    /// Required for `require_message` and `require_answer`, ignored otherwise.
     #[serde(default)]
     #[schema(max_length = 200)]
     pub message: Option<String>,
@@ -222,7 +222,7 @@ pub struct UpdateFriendReadReceiptSettingsBody {
 #[serde(rename_all = "camelCase")]
 pub struct FriendAddInfoResponse {
     pub mode: FriendAddVerificationMode,
-    /// Present only when mode is `question`.
+    /// Present only when mode is `require_answer`.
     pub question: Option<String>,
 }
 

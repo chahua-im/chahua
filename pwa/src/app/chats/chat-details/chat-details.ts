@@ -826,7 +826,8 @@ export class ChatDetails {
             : undefined;
       const needsMessage =
         !unavailable &&
-        (info.mode === FriendAddVerificationMode.need_message || info.mode === FriendAddVerificationMode.question);
+        (info.mode === FriendAddVerificationMode.require_message ||
+          info.mode === FriendAddVerificationMode.require_answer);
       const alert = await this.alerts.create({
         header: unavailable ?? this.transloco.translate('chats.details.addFriend'),
         message: needsMessage

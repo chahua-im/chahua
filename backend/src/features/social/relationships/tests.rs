@@ -92,7 +92,7 @@ fn automatic_acceptance_preserves_history_and_reuses_the_dm() {
              VALUES (16702191, 'fm16702191', 'fm16702191', 1),
                     (16702192, 'fm16702192', 'fm16702192', 1);",
         )?;
-        assert_eq!(get_friend_settings(conn, b)?, (Mode::Direct, None));
+        assert_eq!(get_friend_settings(conn, b)?, (Mode::RequireApproval, None));
         assert!(matches!(
             create_request(conn, a, b, None, 16702191, 16702191)?,
             RequestOutcome::Pending(_)
@@ -130,7 +130,7 @@ fn automatic_acceptance_preserves_history_and_reuses_the_dm() {
             assert!(remove_friendship(conn, a, b)?);
         }
         assert_eq!(list_friend_request_history(conn, b, Some(true))?.len(), 3);
-        upsert_friend_settings(conn, b, Mode::Direct, None)?;
+        upsert_friend_settings(conn, b, Mode::RequireApproval, None)?;
         assert!(matches!(
             create_request(conn, a, b, None, 16702197, 16702197)?,
             RequestOutcome::Pending(_)

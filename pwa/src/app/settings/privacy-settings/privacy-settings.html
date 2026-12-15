@@ -40,13 +40,13 @@
               @case (Mode.auto_accept) {
                 {{ 'settings.friendVerification.autoAccept' | transloco }}
               }
-              @case (Mode.direct) {
+              @case (Mode.require_approval) {
                 {{ 'settings.friendVerification.requireApproval' | transloco }}
               }
-              @case (Mode.need_message) {
+              @case (Mode.require_message) {
                 {{ 'settings.friendVerification.needMessage' | transloco }}
               }
-              @case (Mode.question) {
+              @case (Mode.require_answer) {
                 {{ 'settings.friendVerification.needQuestion' | transloco }}
               }
               @case (Mode.forbid) {

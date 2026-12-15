@@ -407,7 +407,7 @@ describe('Retained panel activation', () => {
     fixture.detectChanges();
     const flush = (visibility: string, exceptionCount: number) => {
       peer.expect('blocks.list').flush({ blocks: [] });
-      peer.expect('friends.getSettings').flush({ mode: 'direct' });
+      peer.expect('friends.getSettings').flush({ mode: 'require_approval' });
       peer.expect('privacy.getPresenceSettings').flush({ visibility, exceptionCount });
       peer.expect('privacy.getReadReceiptSettings').flush({ visibility: 'friends', exceptionCount: 0 });
     };

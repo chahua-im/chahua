@@ -295,7 +295,7 @@ fn database_migration_preserves_history_and_unrelated_profile_updates() {
         first_seen_at: now().naive_utc(),
         last_seen_at: now().naive_utc(),
         sticker_pack_order: serde_json::json!([{"stickerPackId": "123", "lastUsedOn": 42}]),
-        verification_mode: FriendAddVerificationMode::Question,
+        verification_mode: FriendAddVerificationMode::RequireAnswer,
         verification_question: Some("question".into()),
         presence_visibility: PresenceVisibility::Nobody,
     };

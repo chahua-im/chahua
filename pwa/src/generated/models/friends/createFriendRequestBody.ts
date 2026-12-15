@@ -9,7 +9,7 @@
 export interface CreateFriendRequestBody {
   /**
    * Verification message or the answer to the target's question.
-   * Required for `need_message` and `question`, ignored otherwise.
+   * Required for `require_message` and `require_answer`, ignored otherwise.
    * @maxLength 200
    */
   message?: string;

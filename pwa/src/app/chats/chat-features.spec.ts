@@ -148,7 +148,7 @@ describe('Chat feature requests', () => {
     peer.expectNone('friends.getAddInfo');
     peer.expectNone('friends.createRequest');
     const sending = fixture.componentInstance['addFriend']();
-    (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'need_message' });
+    (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'require_message' });
     (await peer.expectAsync('friends.createRequest', { toUid: 2, message: '我是小明' })).flush({
       id: 1,
       status: 'pending',
@@ -204,7 +204,7 @@ describe('Chat feature requests', () => {
     await fixture.whenStable();
     expect(fixture.componentInstance['relationship']()).toBeTruthy();
     const adding = fixture.componentInstance['addFriend']();
-    (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'direct' });
+    (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'require_approval' });
     await adding;
     peer.expectNone('friends.createRequest');
     expect(fixture.componentInstance['busy']()).toBe(false);

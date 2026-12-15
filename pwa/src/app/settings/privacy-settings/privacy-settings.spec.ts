@@ -33,7 +33,7 @@ const methods: readonly SummaryMethod[] = [
 
 const summaries: SummaryResults = [
   { blocks: [] },
-  { mode: FriendAddVerificationMode.direct },
+  { mode: FriendAddVerificationMode.require_approval },
   { visibility: PresenceVisibility.everyone, exceptionCount: 0 },
   { visibility: ReadReceiptVisibility.friends, exceptionCount: 0 },
 ];
@@ -75,7 +75,7 @@ describe('Privacy settings', () => {
     await settle(fixture);
     expect(page.querySelector('ion-note')?.textContent?.trim()).toBe('无');
     expect(page.querySelectorAll('ion-spinner')).toHaveLength(3);
-    peer.expect('friends.getSettings').flush({ mode: 'direct' });
+    peer.expect('friends.getSettings').flush({ mode: 'require_approval' });
     peer.expect('privacy.getPresenceSettings').flush({ visibility: 'everyone', exceptionCount: 0 });
     peer.expect('privacy.getReadReceiptSettings').flush({ visibility: 'friends', exceptionCount: 0 });
     await settle(fixture);
@@ -90,7 +90,7 @@ describe('Privacy settings', () => {
     await settle(returned);
     flushSummaries([
       { blocks: [{ since: '', user: { uid: 42, username: 'Blocked', gender: 0 } }] },
-      { mode: FriendAddVerificationMode.question, question: 'test' },
+      { mode: FriendAddVerificationMode.require_answer, question: 'test' },
       { visibility: PresenceVisibility.nobody, exceptionCount: 2 },
       { visibility: ReadReceiptVisibility.nobody, exceptionCount: 1 },
     ]);
@@ -106,7 +106,7 @@ describe('Privacy settings', () => {
     const fixture = TestBed.createComponent(PrivacySettings);
     await settle(fixture);
     peer.expect('blocks.list').error(1503);
-    peer.expect('friends.getSettings').flush({ mode: 'need_message' });
+    peer.expect('friends.getSettings').flush({ mode: 'require_message' });
     peer.expect('privacy.getPresenceSettings').flush({ visibility: 'friends' });
     peer.expect('privacy.getReadReceiptSettings').error(1503);
     await settle(fixture);

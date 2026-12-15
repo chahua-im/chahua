@@ -81,13 +81,13 @@ export class FriendVerificationSettings {
   protected readonly showSaving = signal(false);
   protected readonly loadError = signal(false);
   protected readonly saveError = signal(false);
-  protected readonly verification = signal({ mode: FriendAddVerificationMode.direct, question: '' });
-  private readonly applied = signal({ mode: FriendAddVerificationMode.direct, question: '' });
+  protected readonly verification = signal({ mode: FriendAddVerificationMode.require_approval, question: '' });
+  private readonly applied = signal({ mode: FriendAddVerificationMode.require_approval, question: '' });
   protected readonly dirty = computed(() => {
     const value = this.verification();
     return (
       value.mode !== this.applied().mode ||
-      (value.mode === FriendAddVerificationMode.question && value.question.trim() !== this.applied().question)
+      (value.mode === FriendAddVerificationMode.require_answer && value.question.trim() !== this.applied().question)
     );
   });
   private discardConfirmation?: Promise<boolean>;
@@ -95,7 +95,7 @@ export class FriendVerificationSettings {
     disabled(fields, () => this.loading() || this.loadError());
     applyWhen(
       fields,
-      ({ value }) => value().mode === FriendAddVerificationMode.question,
+      ({ value }) => value().mode === FriendAddVerificationMode.require_answer,
       (questionFields) => {
         required(questionFields.question);
         pattern(questionFields.question, /\S/);
@@ -156,7 +156,7 @@ export class FriendVerificationSettings {
     if (this.saving() || mode === this.verification().mode) return;
     this.verification.update((value) => ({ ...value, mode }));
     this.saveError.set(false);
-    if (mode !== FriendAddVerificationMode.question) void this.saveVerification();
+    if (mode !== FriendAddVerificationMode.require_answer) void this.saveVerification();
   }
 
   protected async saveVerification() {
@@ -168,7 +168,7 @@ export class FriendVerificationSettings {
       const settings = await firstValueFrom(
         this.friends.friends.updateSettings({
           mode,
-          ...(mode === FriendAddVerificationMode.question ? { question: question.trim() } : {}),
+          ...(mode === FriendAddVerificationMode.require_answer ? { question: question.trim() } : {}),
         }),
       );
       this.verification.set({ mode: settings.mode, question: settings.question ?? '' });
@@ -182,6 +182,6 @@ export class FriendVerificationSettings {
       this.showSaving.set(false);
       this.saving.set(false);
     }
-    if (mode === FriendAddVerificationMode.question) await this.panels.back();
+    if (mode === FriendAddVerificationMode.require_answer) await this.panels.back();
   }
 }

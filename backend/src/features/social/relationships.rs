@@ -757,7 +757,7 @@ fn insert_friendship(
     Ok(())
 }
 
-/// A user's friend-acceptance settings. No `user_extra` row means the default (`Direct`).
+/// A user's friend-acceptance settings. No `user_extra` row means the default (`RequireApproval`).
 pub fn get_friend_settings(
     conn: &mut PgConnection,
     uid: i32,
@@ -772,7 +772,7 @@ pub fn get_friend_settings(
         .optional()?;
     match row {
         Some((mode, question)) => Ok((mode, question)),
-        None => Ok((FriendAddVerificationMode::Direct, None)),
+        None => Ok((FriendAddVerificationMode::RequireApproval, None)),
     }
 }
 

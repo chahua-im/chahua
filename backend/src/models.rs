@@ -1023,7 +1023,7 @@ impl NewUserExtra {
             first_seen_at: now,
             last_seen_at: chrono::DateTime::UNIX_EPOCH.naive_utc(),
             sticker_pack_order: serde_json::json!([]),
-            verification_mode: FriendAddVerificationMode::Direct,
+            verification_mode: FriendAddVerificationMode::RequireApproval,
             verification_question: None,
             presence_visibility: PresenceVisibility::Everyone,
         }
@@ -1152,9 +1152,9 @@ pub enum FriendRequestStatus {
 pub enum FriendAddVerificationMode {
     AutoAccept,
     /// Default for both existing and new accounts.
-    Direct,
-    NeedMessage,
-    Question,
+    RequireApproval,
+    RequireMessage,
+    RequireAnswer,
     Forbid,
 }
 

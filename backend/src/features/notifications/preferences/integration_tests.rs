@@ -52,7 +52,7 @@ fn defaults_patches_preserve_omitted_categories_and_other_user_settings() {
     diesel::update(user_extra::table.find(7))
         .set((
             user_extra::verification_question.eq("keep"),
-            user_extra::verification_mode.eq(FriendAddVerificationMode::Question),
+            user_extra::verification_mode.eq(FriendAddVerificationMode::RequireAnswer),
         ))
         .execute(&mut conn)
         .unwrap();
