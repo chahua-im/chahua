@@ -614,14 +614,6 @@ describe('Settings', () => {
     expect(page.querySelector('ion-list')!.textContent).not.toContain('通知权限已被拒绝');
   });
 
-  it('explains unavailable notifications below the device switch without offering a permission request', async () => {
-    notifications.supported = false;
-    notifications.permission.set('default');
-    await openNotifications();
-    expect(page.querySelector('ion-list + .list-note')?.textContent).toContain('不支持消息通知');
-    expect(page.textContent).not.toContain('申请通知权限');
-  });
-
   it('shows blocked permission guidance, refreshes on focus and retries worker failures', async () => {
     notifications.permission.set('denied');
     await openNotifications();
@@ -644,6 +636,7 @@ describe('Settings', () => {
 
   it('replaces unsupported notifications with a note and disables the update row', async () => {
     notifications.supported = false;
+    notifications.permission.set('default');
     updates.supported = false;
     getDebugNode(page)!.injector.get(ChangeDetectorRef).markForCheck();
     fixture.detectChanges();
@@ -652,7 +645,7 @@ describe('Settings', () => {
     const items = Array.from(page.querySelectorAll('ion-item'));
     expect(items.find((item) => item.textContent?.includes('检查更新'))?.disabled).toBe(true);
     await openNotifications();
-    expect(page.textContent).toContain('不支持');
+    expect(page.querySelector('ion-list + .list-note')?.textContent).toContain('不支持消息通知');
     expect(page.querySelector('ion-toggle')!.disabled).toBe(true);
     expect(page.textContent).not.toContain('申请通知权限');
   });

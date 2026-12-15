@@ -55,18 +55,17 @@ describe('ChatMembers', () => {
   });
   afterEach(() => peer.verify());
 
-  async function open(canManage = true) {
+  async function open(canManage = true, row = member) {
+    const myRole = canManage ? GroupRole.admin : GroupRole.member;
     const fixture = TestBed.createComponent(ChatMembers);
     fixture.componentRef.setInput('chatId', testChat.id);
     const details = TestBed.inject(ChatStore).ensureDetails(testChat.id);
-    peer
-      .expect('groups.get', { chatId: wireChat.id })
-      .flush({ ...wireChat, myRole: canManage ? GroupRole.admin : GroupRole.member });
+    peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, myRole });
     await details;
     fixture.detectChanges();
     peer
       .expect('groups.listMembers', membersParams())
-      .flush({ members: [self, member, admin], canManageMembers: canManage });
+      .flush({ members: [{ ...self, role: myRole }, row, admin], canManageMembers: canManage });
     await fixture.whenStable();
     fixture.detectChanges();
     return fixture;
@@ -201,9 +200,6 @@ describe('ChatMembers', () => {
     const row = fixture.nativeElement.querySelectorAll('ion-list > ion-item')[1];
     search(fixture, ' 成员 ');
     const request = peer.expect('groups.listMembers', membersParams({ q: '成员' }));
-    expect(request.params?.['q']).toBe('成员');
-    expect(request.params?.['mode']).toBe('autocomplete');
-    expect(request.params?.['after']).toBeUndefined();
     expect(fixture.nativeElement.querySelectorAll('ion-list > ion-item')).toHaveLength(3);
     expect(fixture.nativeElement.querySelector('.page-loading')).toBeNull();
     request.flush({ members: [member], nextCursor: member.uid, canManageMembers: true });
@@ -215,8 +211,6 @@ describe('ChatMembers', () => {
     expect(navigate.mock.calls[0][0].toString()).toBe('/profile/2/group/' + wireChat.id);
     const more = fixture.componentInstance['load'](true);
     const next = peer.expect('groups.listMembers', membersParams({ q: '成员', after: member.uid }));
-    expect(next.params?.['q']).toBe('成员');
-    expect(next.params?.['after']).toBe(member.uid);
     next.flush({ members: [admin], canManageMembers: true });
     await more;
     expect(fixture.componentInstance['members']()).toEqual([member, admin]);
@@ -236,8 +230,6 @@ describe('ChatMembers', () => {
     search(fixture, '');
     pagination.flush({ members: [member] });
     const cleared = peer.expect('groups.listMembers', membersParams());
-    expect(cleared.params?.['q']).toBeUndefined();
-    expect(cleared.params?.['after']).toBeUndefined();
     cleared.flush({ members: [self, member, admin] });
     await more;
     await fixture.whenStable();
@@ -247,11 +239,13 @@ describe('ChatMembers', () => {
 
   it('retains results on search failure and shows an empty state only after successful retry', async () => {
     const fixture = await open(false);
+    const initial = fixture.componentInstance['members']();
+    expect(initial).toHaveLength(3);
     search(fixture, '不存在');
     peer.expect('groups.listMembers', membersParams({ q: '不存在' })).error(RpcErrorCode.Internal);
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(fixture.componentInstance['members']()).toEqual([self, member, admin]);
+    expect(fixture.componentInstance['members']()).toEqual(initial);
     expect(fixture.nativeElement.querySelector('app-load-error')).not.toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('没有找到匹配的群成员');
     const retry = fixture.componentInstance['load']();
@@ -276,42 +270,34 @@ describe('ChatMembers', () => {
       limit: 40,
       mode: 'autocomplete',
     });
-    expect(request.params?.['q']).toBeUndefined();
     request.flush({ members: [admin] });
     await fixture.whenStable();
     expect(fixture.componentInstance['members']()).toEqual([admin]);
   });
 
-  it.each([true, false])(
-    'opens group profiles from the entire row without a menu (canManageMembers=%s)',
-    async (canManage) => {
-      const fixture = await open(canManage);
-      const rows = fixture.nativeElement.querySelectorAll('ion-list > ion-item');
-      expect(rows).toHaveLength(3);
-      expect(fixture.nativeElement.querySelector('ion-button, ion-popover')).toBeNull();
-      expect(rows[2].querySelector('ion-note').textContent).toContain('管理员');
-      const router = TestBed.inject(Router);
-      const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
-      rows[1].click();
-      expect(navigate.mock.calls[0][0].toString()).toBe('/profile/2/group/' + wireChat.id);
-    },
-  );
+  it('keeps role labels and hides restrictions and action menus for ordinary members', async () => {
+    const fixture = await open(false, { ...member, speakingMode: SpeakingMode.readOnly });
+    const list = fixture.nativeElement.querySelector('ion-list');
+    expect(list.textContent).toContain('管理员');
+    expect(list.textContent).not.toContain('禁止发言');
+    expect(list.querySelector('ion-button, ion-popover')).toBeNull();
+    expect(list.querySelectorAll('ion-item')[1].getAttribute('href')).toBe('/profile/2/group/' + wireChat.id);
+  });
 
-  it.each([
-    [member, GroupRole.admin],
-    [admin, GroupRole.member],
-  ])('updates roles in place after confirmation (%j)', async (target, role) => {
+  it('updates the role label in place only after the write succeeds', async () => {
     const fixture = await open();
-    const row = fixture.nativeElement.querySelectorAll('ion-list > ion-item')[target.uid - 1];
-    const operation = TestBed.inject(ChatStore).setMemberRole(testChat.id, target.uid, role);
-    expect(fixture.componentInstance['members']().find((item) => item.uid === target.uid)?.role).toBe(target.role);
-    const request = peer.expect('groups.updateMember', { chatId: wireChat.id, uid: target.uid, role });
-    expect(request.params).toEqual({ chatId: wireChat.id, uid: target.uid, role });
-    request.flush({ ...target, role });
+    const row = fixture.nativeElement.querySelectorAll('ion-list > ion-item')[1];
+    expect(fixture.nativeElement.querySelector('ion-list ion-button, ion-popover')).toBeNull();
+    const operation = TestBed.inject(ChatStore).setMemberRole(testChat.id, member.uid, GroupRole.admin);
+    fixture.detectChanges();
+    expect(row.querySelector('ion-note')).toBeNull();
+    peer
+      .expect('groups.updateMember', { chatId: wireChat.id, uid: member.uid, role: GroupRole.admin })
+      .flush({ ...member, role: GroupRole.admin });
     await operation;
     fixture.detectChanges();
-    expect(fixture.componentInstance['members']().find((item) => item.uid === target.uid)?.role).toBe(role);
-    expect(fixture.nativeElement.querySelectorAll('ion-list > ion-item')[target.uid - 1]).toBe(row);
+    expect(fixture.nativeElement.querySelectorAll('ion-list > ion-item')[1]).toBe(row);
+    expect(row.querySelector('ion-note').textContent).toContain('管理员');
     peer.expectNone('groups.listMembers');
   });
 

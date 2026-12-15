@@ -2,7 +2,6 @@ import { Router } from '@angular/router';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ModalController } from '@ionic/angular';
 import {
   alertCircleOutline,
   checkmarkDoneOutline,
@@ -291,7 +290,7 @@ describe('Message', () => {
       mentions: [{ uid: 2, username: 'friend', gender: 0 }],
     });
     fixture.detectChanges();
-    await fixture.componentInstance['profile']();
+    fixture.nativeElement.querySelector('.avatar').click();
     expect(navigate).toHaveBeenLastCalledWith(['/profile', 3, 'group', id]);
     fixture.nativeElement.querySelector('app-message-text button').click();
     expect(navigate).toHaveBeenLastCalledWith(['/profile', 2, 'group', id]);
@@ -765,7 +764,7 @@ describe('Message', () => {
     const bubble = element.querySelector<HTMLElement>('.bubble')!;
     const menu = vi.fn();
     const serverAction = vi.fn();
-    const profile = vi.spyOn(TestBed.inject(ModalController), 'create');
+    const profile = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     fixture.componentInstance.menu.subscribe(menu);
     fixture.componentInstance.reply.subscribe(serverAction);
     fixture.componentInstance.jump.subscribe(serverAction);

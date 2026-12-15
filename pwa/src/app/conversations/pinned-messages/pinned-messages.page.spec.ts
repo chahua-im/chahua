@@ -1,3 +1,5 @@
+import { By } from '@angular/platform-browser';
+import { Message } from '../../messages/message/message';
 import { MessageNavigation } from '../conversation-navigation';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
@@ -111,7 +113,7 @@ describe('PinnedMessagesPage', () => {
     const pin = await pins(GroupRole.admin, true);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('置顶消息');
-    expect(fixture.nativeElement.querySelector('app-message')).not.toBeNull();
+    expect(fixture.debugElement.query(By.directive(Message)).injector.get(Message).groupId()).toBe(testMessage.chatId);
     expect(fixture.nativeElement.querySelector('ion-textarea')).toBeNull();
     expect(fixture.nativeElement.querySelector('ion-footer')).toBeNull();
     expect(page['backHref']()).toBe(`/chats/chat/${wireChat.id}/thread/100`);
