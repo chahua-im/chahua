@@ -30,9 +30,6 @@
           <ion-spinner slot="end" />
         }
       </ion-item>
-      <ion-item lines="none">
-        <ion-note class="ion-text-wrap">{{ 'settings.readReceipt.reciprocalNote' | transloco }}</ion-note>
-      </ion-item>
       @if (saveError()) {
         <ion-item lines="none">
           <ion-label class="ion-text-wrap" color="danger">
@@ -45,5 +42,8 @@
       }
     }
   </ion-list>
+  @if (!loading() && !loadError()) {
+    <ion-note class="list-note">{{ 'settings.readReceipt.reciprocalNote' | transloco }}</ion-note>
+  }
   <app-privacy-exceptions [kind]="ExceptionKind.readReceipts" />
 </ion-content>

@@ -47,6 +47,7 @@ describe('Read receipt toggle', () => {
     ).flush(null);
     const page: HTMLElement = fixture.nativeElement;
     const toggle = page.querySelector('ion-toggle')!;
+    expect(page.querySelector('ion-list + .list-note')?.textContent).toContain('双方都允许分享时显示已读回执');
     expect(toggle.checked).toBe(true);
     expect(page.querySelector('ion-radio')).toBeNull();
     expect(page.textContent).not.toContain('仅好友');

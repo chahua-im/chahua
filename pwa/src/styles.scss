@@ -163,6 +163,15 @@ ion-note {
   line-height: var(--app-line-caption);
 }
 
+ion-list.list-inset:has(+ .list-note) {
+  margin-bottom: 6px;
+}
+
+.list-note {
+  display: block;
+  margin: 0 32px 24px;
+}
+
 ion-list-header {
   font-size: var(--app-font-title);
 }

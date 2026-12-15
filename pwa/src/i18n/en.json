@@ -126,7 +126,7 @@
       "readReceipts": "Read Receipts",
       "stickers": "Emojis & Stickers",
       "notifications": "Message notifications",
-      "notificationsUnsupported": "Not supported",
+      "notificationsUnsupported": "Notifications are unavailable in this environment.",
       "pushRegisterFailed": "Push registration failed",
       "tryAgain": "Please try again",
       "checkUpdates": "Check for updates",

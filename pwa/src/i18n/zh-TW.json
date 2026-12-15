@@ -126,7 +126,7 @@
       "readReceipts": "已讀回條",
       "stickers": "表情和貼紙",
       "notifications": "訊息通知",
-      "notificationsUnsupported": "不支援",
+      "notificationsUnsupported": "目前的環境不支援訊息通知。",
       "pushRegisterFailed": "背景推播註冊失敗",
       "tryAgain": "請重試",
       "checkUpdates": "檢查更新",

@@ -38,9 +38,6 @@
           </ion-radio>
         </ion-item>
       </ion-radio-group>
-      <ion-item lines="none">
-        <ion-note class="ion-text-wrap">{{ 'settings.presence.reciprocalNote' | transloco }}</ion-note>
-      </ion-item>
       <ion-item lines="none" class="save-status">
         @if (saving()) {
           <ion-spinner slot="end"></ion-spinner>
@@ -55,5 +52,8 @@
       </ion-item>
     }
   </ion-list>
+  @if (!loading() && !loadError()) {
+    <ion-note class="list-note">{{ 'settings.presence.reciprocalNote' | transloco }}</ion-note>
+  }
   <app-privacy-exceptions [kind]="ExceptionKind.presence" />
 </ion-content>
