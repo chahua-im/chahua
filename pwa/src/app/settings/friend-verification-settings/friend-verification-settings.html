@@ -1,4 +1,4 @@
-@let editingQuestion = !loading() && !loadError() && verification().mode === Mode.question;
+@let editingQuestion = !loading() && !loadError() && verification().mode === Mode.require_answer;
 <ion-header>
   <ion-toolbar>
     <ion-buttons slot="start">
@@ -47,20 +47,26 @@
       <div>
         <ion-radio-group [value]="verification().mode" (ionChange)="chooseMode($event.detail.value)">
           <ion-item>
+            <ion-icon slot="start" [icon]="autoAcceptIcon" color="primary"></ion-icon>
+            <ion-radio [value]="Mode.auto_accept" justify="space-between">
+              <span class="ion-text-wrap">{{ 'settings.friendVerification.autoAccept' | transloco }}</span>
+            </ion-radio>
+          </ion-item>
+          <ion-item>
             <ion-icon slot="start" [icon]="allowIcon" color="primary"></ion-icon>
-            <ion-radio [value]="Mode.direct" justify="space-between">
+            <ion-radio [value]="Mode.require_approval" justify="space-between">
               <span class="ion-text-wrap">{{ 'settings.friendVerification.requireApproval' | transloco }}</span>
             </ion-radio>
           </ion-item>
           <ion-item>
             <ion-icon slot="start" [icon]="messageIcon" color="primary"></ion-icon>
-            <ion-radio [value]="Mode.need_message" justify="space-between">
+            <ion-radio [value]="Mode.require_message" justify="space-between">
               <span class="ion-text-wrap">{{ 'settings.friendVerification.needMessage' | transloco }}</span>
             </ion-radio>
           </ion-item>
           <ion-item>
             <ion-icon slot="start" [icon]="questionIcon" color="primary"></ion-icon>
-            <ion-radio [value]="Mode.question" justify="space-between">
+            <ion-radio [value]="Mode.require_answer" justify="space-between">
               <span class="ion-text-wrap">{{ 'settings.friendVerification.needQuestion' | transloco }}</span>
             </ion-radio>
           </ion-item>
@@ -72,7 +78,13 @@
           </ion-item>
         </ion-radio-group>
       </div>
-      @if (verification().mode === Mode.question) {
+      @if (verification().mode === Mode.auto_accept) {
+        <ion-item lines="none">
+          <ion-label class="ion-text-wrap" color="medium">
+            {{ 'settings.friendVerification.autoAcceptHint' | transloco }}
+          </ion-label>
+        </ion-item>
+      } @else if (verification().mode === Mode.require_answer) {
         <ion-item>
           <ion-textarea
             appScrollbars
@@ -90,7 +102,7 @@
           <ion-label class="ion-text-wrap" color="danger">
             {{ 'settings.friendVerification.saveFailed' | transloco }}
           </ion-label>
-          @if (verification().mode !== Mode.question) {
+          @if (verification().mode !== Mode.require_answer) {
             <ion-button slot="end" fill="clear" (click)="saveVerification()">
               {{ 'common.retry' | transloco }}
             </ion-button>

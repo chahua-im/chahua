@@ -138,7 +138,8 @@ fn system_kind_contract() {
     let kinds = document["components"]["schemas"]["SystemMessageKind"]["enum"]
         .as_array()
         .unwrap();
-    assert_eq!(kinds.len(), 10);
+    assert_eq!(kinds.len(), 11);
+    assert!(kinds.contains(&serde_json::json!("friend_request_auto_accepted")));
     assert!(kinds.contains(&serde_json::json!("member_joined")));
     for name in ["MessageResponse", "MessagePreview"] {
         assert!(document["components"]["schemas"][name]["properties"]["systemKind"].is_object());

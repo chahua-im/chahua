@@ -30,7 +30,7 @@ describe('Friend verification unsaved question', () => {
   afterEach(() => peer.verify());
   async function page() {
     const fixture = TestBed.createComponent(FriendVerificationSettings);
-    peer.expect('friends.getSettings').flush({ mode: Mode.need_message });
+    peer.expect('friends.getSettings').flush({ mode: Mode.require_message });
     await fixture.whenStable();
     fixture.detectChanges();
     return fixture.componentInstance;
@@ -39,7 +39,7 @@ describe('Friend verification unsaved question', () => {
     const component = await page();
     expect(await component.canDismiss()).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
-    component['chooseMode'](Mode.question);
+    component['chooseMode'](Mode.require_answer);
     component['verification'].update((value) => ({ ...value, question: '问题' }));
     expect(await component.canDismiss()).toBe(false);
     expect(component['verification']().question).toBe('问题');
@@ -58,23 +58,23 @@ describe('Friend verification unsaved question', () => {
     expect(await component.canDismiss()).toBe(false);
     confirm.mockResolvedValueOnce({ role: 'destructive' });
     expect(await component.canDismiss()).toBe(true);
-    expect(component['verification']().mode).toBe(Mode.need_message);
+    expect(component['verification']().mode).toBe(Mode.require_message);
   });
 
   it('keeps a failed question editable and closes only after a successful retry', async () => {
     const component = await page();
-    component['chooseMode'](Mode.question);
+    component['chooseMode'](Mode.require_answer);
     component['verification'].update((value) => ({ ...value, question: ' 问题 ' }));
     const failure = component['saveVerification']();
     expect(await component.canDismiss()).toBe(false);
-    peer.expect('friends.updateSettings', { mode: Mode.question, question: '问题' }).error(1503);
+    peer.expect('friends.updateSettings', { mode: Mode.require_answer, question: '问题' }).error(1503);
     await failure;
     expect(component['verification']().question).toBe(' 问题 ');
     expect(component['dirty']()).toBe(true);
     expect(dismiss).not.toHaveBeenCalled();
     const success = component['saveVerification']();
-    peer.expect('friends.updateSettings', { mode: Mode.question, question: '问题' }).flush({
-      mode: Mode.question,
+    peer.expect('friends.updateSettings', { mode: Mode.require_answer, question: '问题' }).flush({
+      mode: Mode.require_answer,
       question: '问题',
     });
     await success;

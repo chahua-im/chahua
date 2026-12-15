@@ -60,7 +60,7 @@ impl TokenGenerationService {
                 user_extra::first_seen_at.eq(now),
                 user_extra::last_seen_at.eq(chrono::DateTime::UNIX_EPOCH.naive_utc()),
                 user_extra::sticker_pack_order.eq(serde_json::json!([])),
-                user_extra::verification_mode.eq(FriendAddVerificationMode::Direct),
+                user_extra::verification_mode.eq(FriendAddVerificationMode::RequireApproval),
                 user_extra::token_gen.eq(1),
                 user_extra::presence_visibility.eq(PresenceVisibility::Everyone),
             ))

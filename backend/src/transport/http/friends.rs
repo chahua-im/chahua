@@ -108,7 +108,7 @@ async fn delete_friend(
     request_body = CreateFriendRequestBody,
     responses(
         (status = 201, description = "Friend request created", body = FriendRequestResponse),
-        (status = 200, description = "Reciprocal request auto-accepted", body = FriendRequestResponse),
+        (status = 200, description = "Friend request automatically accepted", body = FriendRequestResponse),
         (status = 409, description = "Already pending or already friends")
     ),
     security(("bearer_jwt" = []), ("service_token_bearer" = [])),

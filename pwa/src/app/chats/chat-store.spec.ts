@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { firstValueFrom, Subject, switchMap, take } from 'rxjs';
 import { vi } from 'vitest';
 import {
+  FriendRequestStatus,
   GroupKind,
   GroupRole,
   MembershipMessageVisibility,
@@ -103,6 +104,31 @@ describe('ChatStore', () => {
       vi.useRealTimers();
       TestBed.resetTestingModule();
     }
+  });
+
+  it.each([true, false])('refreshes the peer after automatic acceptance (recipient: %s)', async (recipient) => {
+    const query = store.relationship(2);
+    const release = query.activate();
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({
+      peerUid: 2,
+      isFriend: false,
+      canDm: false,
+    });
+    await vi.waitFor(() => expect(query.loading()).toBe(false));
+    events.next({
+      type: ServerWsMessageType.friendRequestResolved,
+      payload: {
+        requestId: encodeId('42'),
+        fromUid: recipient ? 2 : testUser.uid,
+        byUid: recipient ? testUser.uid : 2,
+        status: FriendRequestStatus.accepted,
+      },
+    });
+    const refresh = await peer.expectAsync('friends.getRelationship', { uid: 2 });
+    expect(query.value()?.isFriend).toBe(false);
+    refresh.flush({ peerUid: 2, isFriend: true, canDm: true });
+    await vi.waitFor(() => expect(query.value()?.canDm).toBe(true));
+    release();
   });
 
   it('accepts newer chat and thread previews after the target of a cached pin notice is edited', () => {

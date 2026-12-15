@@ -211,7 +211,7 @@ fn membership_filter_skips_long_tails_using_explicit_kinds() {
             (Kind::MemberAdded, true), (Kind::MemberRemoved, true),
             (Kind::MessagePinned, false), (Kind::MessageUnpinned, false),
             (Kind::ThreadMessagePinned, false), (Kind::ThreadMessageUnpinned, false),
-            (Kind::FriendRequestAccepted, false), (Kind::Unknown, false),
+            (Kind::FriendRequestAccepted, false), (Kind::FriendRequestAutoAccepted, false), (Kind::Unknown, false),
         ] {
             // Neither a changed body nor a misleading legacy phrase can override the kind.
             for text in ["arbitrary new wording", "joined the chat", "{invalid json}"] {

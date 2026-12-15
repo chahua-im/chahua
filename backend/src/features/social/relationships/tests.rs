@@ -74,3 +74,74 @@ fn presence_override_enum_round_trips_through_nullable_storage() {
         assert_eq!(friend_presence_override_from_db(stored), override_value);
     }
 }
+
+#[test]
+fn automatic_acceptance_preserves_history_and_reuses_the_dm() {
+    use super::*;
+    use diesel::connection::SimpleConnection;
+    use FriendAddVerificationMode as Mode;
+
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        return;
+    };
+    let mut conn = PgConnection::establish(&url).unwrap();
+    conn.test_transaction::<_, AppError, _>(|conn| {
+        let (a, b) = (16702191, 16702192);
+        conn.batch_execute(
+            "INSERT INTO discuz.common_member (uid, username, loginname, groupid)
+             VALUES (16702191, 'fm16702191', 'fm16702191', 1),
+                    (16702192, 'fm16702192', 'fm16702192', 1);",
+        )?;
+        assert_eq!(get_friend_settings(conn, b)?, (Mode::RequireApproval, None));
+        assert!(matches!(
+            create_request(conn, a, b, None, 16702191, 16702191)?,
+            RequestOutcome::Pending(_)
+        ));
+        upsert_friend_settings(conn, b, Mode::AutoAccept, None)?;
+        assert_eq!(count_pending_incoming_requests(conn, b)?, 1);
+        assert!(matches!(
+            create_request(conn, a, b, None, 16702192, 16702192),
+            Err(AppError::Conflict(_))
+        ));
+        resolve_friend_request(conn, b, 16702191, None)?;
+
+        block_user(conn, b, a)?;
+        assert!(matches!(
+            create_request(conn, a, b, None, 16702193, 16702193),
+            Err(AppError::Forbidden(_))
+        ));
+        unblock_user(conn, b, a)?;
+        for id in [16702194, 16702195] {
+            let RequestOutcome::Accepted { request, dm } =
+                create_request(conn, a, b, Some("ignored".into()), id, id)?
+            else {
+                panic!("expected immediate friendship");
+            };
+            assert_eq!(dm, (16702194, GroupKind::Dm));
+            assert_eq!(request.status, FriendRequestStatus::Accepted);
+            assert_eq!(request.decided_at, Some(request.created_at));
+            assert_eq!((request.message, request.question), (None, None));
+            assert!(are_mutual_friends(conn, a, b)?);
+            assert_eq!(count_pending_incoming_requests(conn, b)?, 0);
+            assert!(matches!(
+                create_request(conn, b, a, None, 16702196, 16702196),
+                Err(AppError::Conflict(_))
+            ));
+            assert!(remove_friendship(conn, a, b)?);
+        }
+        assert_eq!(list_friend_request_history(conn, b, Some(true))?.len(), 3);
+        upsert_friend_settings(conn, b, Mode::RequireApproval, None)?;
+        assert!(matches!(
+            create_request(conn, a, b, None, 16702197, 16702197)?,
+            RequestOutcome::Pending(_)
+        ));
+        let RequestOutcome::Accepted { request, dm } =
+            create_request(conn, b, a, None, 16702198, 16702198)?
+        else {
+            panic!("expected reciprocal acceptance");
+        };
+        assert_eq!(request.id, 16702197);
+        assert_eq!(dm.0, 16702194);
+        Ok(())
+    });
+}

@@ -8,8 +8,8 @@
 
 export interface CreateFriendRequestBody {
   /**
-   * Verification message (mode 1) or the answer to the target's question (mode 3).
-   * Ignored for `direct` mode; required for `need_message` / `question` modes.
+   * Verification message or the answer to the target's question.
+   * Required for `require_message` and `require_answer`, ignored otherwise.
    * @maxLength 200
    */
   message?: string;

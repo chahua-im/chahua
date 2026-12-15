@@ -136,7 +136,7 @@ describe('Settings', () => {
     vi.unstubAllGlobals();
   });
 
-  async function load(settings: FriendSettingsResponse = { mode: Mode.direct }) {
+  async function load(settings: FriendSettingsResponse = { mode: Mode.require_approval }) {
     peer.expect('friends.getSettings').flush(settings);
     await fixture.whenStable();
     fixture.detectChanges();
@@ -160,7 +160,7 @@ describe('Settings', () => {
       TestBed.tick();
       peer.expect('blocks.list').flush({ blocks: [] });
       peer.expect('privacy.getReadReceiptSettings').flush({ visibility: 'friends' });
-      peer.expect('friends.getSettings').flush({ mode: Mode.direct });
+      peer.expect('friends.getSettings').flush({ mode: Mode.require_approval });
       peer.expect('privacy.getPresenceSettings').flush({ visibility: PresenceVisibility.everyone });
       await fixture.whenStable();
     }
@@ -428,19 +428,31 @@ describe('Settings', () => {
     expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('未读位置');
   });
 
+  it('saves automatic acceptance immediately and explains direct messaging', async () => {
+    await openPage('好友验证');
+    await load();
+    await choose(Mode.auto_accept);
+    peer.expect('friends.updateSettings', { mode: Mode.auto_accept }).flush({ mode: Mode.auto_accept });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page.textContent).toContain('可以直接给你发消息');
+    expect(friendPage()['dirty']()).toBe(false);
+  });
+
   it('saves the question from the toolbar and closes only after success', async () => {
     await openPage('好友验证');
-    await load({ mode: Mode.need_message });
+    await load({ mode: Mode.require_message });
     expect(Array.from(page.querySelectorAll('ion-radio')).map((radio) => radio.value)).toEqual([
-      Mode.direct,
-      Mode.need_message,
-      Mode.question,
+      Mode.auto_accept,
+      Mode.require_approval,
+      Mode.require_message,
+      Mode.require_answer,
       Mode.forbid,
     ]);
     expect(
       Array.from(page.querySelectorAll('ion-button')).some((button) => button.textContent?.trim() === '保存'),
     ).toBe(false);
-    await choose(Mode.question);
+    await choose(Mode.require_answer);
     await enterQuestion('   ');
     const apply = Array.from(page.querySelectorAll('ion-button')).find(
       (button) => button.textContent?.trim() === '保存',
@@ -457,8 +469,8 @@ describe('Settings', () => {
     expect(page.querySelector('.save-status')).toBeNull();
     expect(page.querySelector<HTMLElement>('ion-toolbar ion-buttons[slot="end"]')?.inert).toBe(true);
     peer
-      .expect('friends.updateSettings', { mode: Mode.question, question: '我们在哪里认识的？' })
-      .flush({ mode: Mode.question, question: '我们在哪里认识的？' });
+      .expect('friends.updateSettings', { mode: Mode.require_answer, question: '我们在哪里认识的？' })
+      .flush({ mode: Mode.require_answer, question: '我们在哪里认识的？' });
     await fixture.whenStable();
     await vi.waitFor(() => expect(dismiss).toHaveBeenCalledWith());
     fixture.detectChanges();
@@ -500,8 +512,8 @@ describe('Settings', () => {
       button.textContent?.includes('重试'),
     )!;
     retry.click();
-    await load({ mode: Mode.question, question: '旧问题' });
-    expect(friendPage()['verification']()).toEqual({ mode: Mode.question, question: '旧问题' });
+    await load({ mode: Mode.require_answer, question: '旧问题' });
+    expect(friendPage()['verification']()).toEqual({ mode: Mode.require_answer, question: '旧问题' });
     await choose(Mode.forbid);
     expect(page.querySelector('ion-textarea')).toBeNull();
     expect(
@@ -517,7 +529,7 @@ describe('Settings', () => {
     await load();
     const toolbarAction = page.querySelector('ion-buttons[slot="end"] .action-content')!;
     expect(page.querySelector('.save-status')).toBeNull();
-    await choose(Mode.need_message);
+    await choose(Mode.require_message);
     expect(page.querySelector('ion-buttons[slot="end"] .action-content')).toBe(toolbarAction);
     expect(page.querySelector('ion-list')?.inert).toBe(true);
     expect(Array.from(page.querySelectorAll('ion-radio')).every((radio) => !radio.disabled)).toBe(true);
@@ -527,20 +539,20 @@ describe('Settings', () => {
       expect(toolbarAction.querySelector('ion-spinner')).not.toBeNull();
     });
     await friendPage()['saveVerification']();
-    peer.expect('friends.updateSettings', { mode: Mode.need_message }).error(1503);
+    peer.expect('friends.updateSettings', { mode: Mode.require_message }).error(1503);
     await fixture.whenStable();
     await vi.waitFor(() => {
       fixture.detectChanges();
       expect(page.textContent).toContain('保存失败，请重试');
     });
-    expect(friendPage()['verification']().mode).toBe(Mode.need_message);
+    expect(friendPage()['verification']().mode).toBe(Mode.require_message);
     const errorRow = page.querySelector('.save-status');
     Array.from(page.querySelectorAll('ion-button'))
       .find((button) => button.textContent?.includes('重试'))!
       .click();
     fixture.detectChanges();
     expect(page.querySelector('.save-status')).toBe(errorRow);
-    peer.expect('friends.updateSettings', { mode: Mode.need_message }).flush({ mode: Mode.need_message });
+    peer.expect('friends.updateSettings', { mode: Mode.require_message }).flush({ mode: Mode.require_message });
     await fixture.whenStable();
     await vi.waitFor(() => {
       fixture.detectChanges();

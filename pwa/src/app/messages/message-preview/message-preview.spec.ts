@@ -29,6 +29,12 @@ describe('MessagePreview', () => {
     return fixture.nativeElement.textContent.replace(/\s+/g, ' ').trim();
   }
 
+  it('announces automatic acceptance without attributing approval to the recipient', () => {
+    expect(
+      render({ messageType: MessageType.system, systemKind: SystemMessageKind.friend_request_auto_accepted }),
+    ).toBe('你们已成为好友，可以开始聊天了。');
+  });
+
   it.each([
     [SystemMessageKind.member_joined, 'joined the chat', '测试用户 加入了群聊'],
     [

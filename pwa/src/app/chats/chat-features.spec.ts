@@ -148,7 +148,7 @@ describe('Chat feature requests', () => {
     peer.expectNone('friends.getAddInfo');
     peer.expectNone('friends.createRequest');
     const sending = fixture.componentInstance['addFriend']();
-    (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'need_message' });
+    (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'require_message' });
     (await peer.expectAsync('friends.createRequest', { toUid: 2, message: '我是小明' })).flush({
       id: 1,
       status: 'pending',
@@ -160,6 +160,32 @@ describe('Chat feature requests', () => {
     });
     await sending;
     expect(fixture.componentInstance['relationship']()?.hasPendingOutgoingRequest).toBe(true);
+  });
+
+  it('adds an auto-accepting friend without a verification field and refreshes the relationship', async () => {
+    const alert = vi.mocked(TestBed.inject(AlertController).create);
+    alert.mockResolvedValue({
+      present: async () => undefined,
+      onDidDismiss: async () => ({ role: 'confirm' }),
+    } as unknown as HTMLIonAlertElement);
+    const fixture = TestBed.createComponent(ChatDetails);
+    fixture.componentRef.setInput('user', { uid: 2, username: '朋友', gender: 0 });
+    fixture.detectChanges();
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({
+      peerUid: 2,
+      isFriend: false,
+      canDm: false,
+    });
+    await fixture.whenStable();
+    const adding = fixture.componentInstance['addFriend']();
+    (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'auto_accept' });
+    (await peer.expectAsync('friends.createRequest', { toUid: 2 })).flush({ id: 1, status: 'accepted' });
+    expect(alert).toHaveBeenCalledWith(expect.objectContaining({ inputs: [] }));
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: true, canDm: true });
+    await adding;
+    expect(fixture.componentInstance['relationship']()?.canDm).toBe(true);
+    (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({ override: 'inherit' });
+    (await peer.expectAsync('friends.getReadReceiptSettings', { uid: 2 })).flush({ override: 'inherit' });
   });
 
   it('does not send a friend request when its confirmation is cancelled', async () => {
@@ -178,7 +204,7 @@ describe('Chat feature requests', () => {
     await fixture.whenStable();
     expect(fixture.componentInstance['relationship']()).toBeTruthy();
     const adding = fixture.componentInstance['addFriend']();
-    (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'direct' });
+    (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'require_approval' });
     await adding;
     peer.expectNone('friends.createRequest');
     expect(fixture.componentInstance['busy']()).toBe(false);

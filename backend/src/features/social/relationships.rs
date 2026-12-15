@@ -231,7 +231,7 @@ pub fn is_blocked_either_direction(conn: &mut PgConnection, a: i32, b: i32) -> Q
 }
 
 /// An unresolved friend request between the pair, in either direction.
-pub(super) fn find_unresolved_request_between(
+fn find_unresolved_request_between(
     conn: &mut PgConnection,
     a: i32,
     b: i32,
@@ -757,7 +757,7 @@ fn insert_friendship(
     Ok(())
 }
 
-/// A user's friend-acceptance settings. No `user_extra` row means the default (`Direct`).
+/// A user's friend-acceptance settings. No `user_extra` row means the default (`RequireApproval`).
 pub fn get_friend_settings(
     conn: &mut PgConnection,
     uid: i32,
@@ -772,7 +772,7 @@ pub fn get_friend_settings(
         .optional()?;
     match row {
         Some((mode, question)) => Ok((mode, question)),
-        None => Ok((FriendAddVerificationMode::Direct, None)),
+        None => Ok((FriendAddVerificationMode::RequireApproval, None)),
     }
 }
 
@@ -810,53 +810,86 @@ pub fn upsert_friend_settings(
     Ok(result)
 }
 
-/// Atomically claim the matching reverse request and create or reuse the pair's DM.
-pub(super) fn accept_reciprocal_request(
-    conn: &mut PgConnection,
-    request_id: i64,
-    dm_group_id: i64,
-    from: i32,
-    to: i32,
-    now: chrono::DateTime<Utc>,
-) -> Result<(FriendRequest, (i64, GroupKind)), AppError> {
-    conn.transaction(|conn| {
-        let updated = diesel::update(
-            friend_requests::table
-                .filter(friend_requests::id.eq(request_id))
-                .filter(friend_requests::from_uid.eq(to))
-                .filter(friend_requests::to_uid.eq(from))
-                .filter(friend_requests::status.eq_any(UNRESOLVED_FRIEND_REQUEST_STATUSES)),
-        )
-        .set((
-            friend_requests::status.eq(FriendRequestStatus::Accepted),
-            friend_requests::decided_at.eq(now),
-        ))
-        .returning(FriendRequest::as_returning())
-        .get_result::<FriendRequest>(conn)
-        .optional()?
-        .ok_or(AppError::Conflict("Friend request is no longer pending"))?;
-        insert_friendship(conn, from, to, from, now)?;
-        let dm_chat_id = create_dm_for_friendship(conn, dm_group_id, from, to, now)?;
-        Ok((updated, dm_chat_id))
-    })
+pub(super) enum RequestOutcome {
+    Pending(FriendRequest),
+    Accepted {
+        request: FriendRequest,
+        dm: (i64, GroupKind),
+    },
 }
 
-pub(super) fn insert_request(
+pub(super) fn create_request(
     conn: &mut PgConnection,
-    request: NewFriendRequest,
-) -> Result<FriendRequest, AppError> {
+    from: i32,
+    to: i32,
+    message: Option<String>,
+    request_id: i64,
+    dm_group_id: i64,
+) -> Result<RequestOutcome, AppError> {
     conn.transaction(|conn| {
-        diesel::insert_into(friend_requests::table)
-            .values(&request)
+        // Accepted requests bypass the partial unique index for pending pairs.
+        // Serialize both directions before checking for a friendship or a reverse request.
+        let (low, high) = canonical_pair(from, to);
+        diesel::sql_query("SELECT pg_advisory_xact_lock($1, $2)")
+            .bind::<diesel::sql_types::Integer, _>(low)
+            .bind::<diesel::sql_types::Integer, _>(high)
+            .execute(conn)?;
+        if is_blocked_either_direction(conn, from, to)? {
+            return Err(AppError::Forbidden(
+                "Cannot send a friend request to a blocked user",
+            ));
+        }
+        if are_mutual_friends(conn, from, to)? {
+            return Err(AppError::Conflict("Already friends"));
+        }
+        let now = Utc::now();
+        let request = if let Some(existing) = find_unresolved_request_between(conn, from, to)? {
+            if existing.from_uid == from {
+                return Err(AppError::Conflict("Friend request already pending"));
+            }
+            diesel::update(
+                friend_requests::table
+                    .find(existing.id)
+                    .filter(friend_requests::status.eq_any(UNRESOLVED_FRIEND_REQUEST_STATUSES)),
+            )
+            .set((
+                friend_requests::status.eq(FriendRequestStatus::Accepted),
+                friend_requests::decided_at.eq(now),
+            ))
             .returning(FriendRequest::as_returning())
             .get_result(conn)
-            .map_err(|err| match err {
-                diesel::result::Error::DatabaseError(
-                    diesel::result::DatabaseErrorKind::UniqueViolation,
-                    _,
-                ) => AppError::Conflict("Friend request already pending"),
-                other => AppError::from(other),
-            })
+            .optional()?
+            .ok_or(AppError::Conflict("Friend request is no longer pending"))?
+        } else {
+            let (mode, target_question) = get_friend_settings(conn, to)?;
+            let (message, question) =
+                policy::normalize_request_message(mode, message, target_question)?;
+            let auto_accept = mode == FriendAddVerificationMode::AutoAccept;
+            let request = diesel::insert_into(friend_requests::table)
+                .values(NewFriendRequest {
+                    id: request_id,
+                    from_uid: from,
+                    to_uid: to,
+                    status: if auto_accept {
+                        FriendRequestStatus::Accepted
+                    } else {
+                        FriendRequestStatus::Pending
+                    },
+                    created_at: now,
+                    decided_at: auto_accept.then_some(now),
+                    message,
+                    question,
+                })
+                .returning(FriendRequest::as_returning())
+                .get_result(conn)?;
+            if !auto_accept {
+                return Ok(RequestOutcome::Pending(request));
+            }
+            request
+        };
+        insert_friendship(conn, from, to, from, now)?;
+        let dm = create_dm_for_friendship(conn, dm_group_id, from, to, now)?;
+        Ok(RequestOutcome::Accepted { request, dm })
     })
 }
 
