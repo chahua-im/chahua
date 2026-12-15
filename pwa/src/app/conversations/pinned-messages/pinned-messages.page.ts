@@ -16,7 +16,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { IonButtons, IonContent, IonHeader, IonSpinner, IonTitle, IonToolbar } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
-import type { MessageResponse } from '../../../generated/models';
+import { GroupKind, type MessageResponse } from '../../../generated/models';
 import { Connection } from '../../api/connection';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { conversationRoute, ConversationNavigation } from '../conversation-navigation';
@@ -53,6 +53,9 @@ import { messageRows } from '../message-rows';
   ],
 })
 export class PinnedMessagesPage {
+  protected readonly profileGroupId = computed(() =>
+    this.chatInfo.conversationInfo(this.id(), this.threadId())?.kind === GroupKind.group ? this.id() : undefined,
+  );
   readonly id = input.required<SnowflakeID, string>({ transform: encodeId });
   readonly threadId = input<SnowflakeID | undefined, string | undefined>(undefined, {
     transform: (id) => (id ? encodeId(id) : undefined),

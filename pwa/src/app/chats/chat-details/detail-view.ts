@@ -4,4 +4,10 @@ export enum DetailView {
   Privacy,
   Management,
   Review,
+  Threads,
+  Members,
+  MembershipVisibility,
+  Speaking,
+  MemberManagement,
+  MemberSpeaking,
 }

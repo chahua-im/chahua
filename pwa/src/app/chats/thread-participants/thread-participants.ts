@@ -1,3 +1,4 @@
+import { profileRoute } from '../../navigation/profile-route';
 import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { ChatAvatar } from '../chat-avatar/chat-avatar';
 import { RouterLink } from '@angular/router';
@@ -36,6 +37,8 @@ import { LoadError } from '../../ui/load-error/load-error';
   ],
 })
 export class ThreadParticipants {
+  protected readonly profileRoute = profileRoute;
+  readonly groupId = input<SnowflakeID>();
   readonly chatId = input.required<SnowflakeID>();
   readonly rootId = input.required<SnowflakeID>();
   private readonly api = inject(RpcApi);

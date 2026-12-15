@@ -1,3 +1,4 @@
+import { ChatStore } from '../chat-store';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
@@ -81,6 +82,18 @@ describe('ChatMembers management', () => {
       .dispatchEvent(new CustomEvent('ionInput', { detail: { value: query } }));
     fixture.detectChanges();
   }
+
+  it('keeps a member removed from their profile out of a delayed search', async () => {
+    const fixture = await open();
+    search(fixture, '成员');
+    const read = peer.expect('groups.listMembers', membersParams({ q: '成员' }));
+    const removal = TestBed.inject(ChatStore).removeMember(testChat.id, member.uid);
+    peer.expect('groups.removeMember', { chatId: wireChat.id, uid: member.uid }).flush(null);
+    await removal;
+    read.flush({ members: [member] });
+    await fixture.whenStable();
+    expect(fixture.componentInstance['members']()).toEqual([]);
+  });
 
   it('applies member restrictions and protects live updates from delayed searches and saves', async () => {
     const fixture = await open();

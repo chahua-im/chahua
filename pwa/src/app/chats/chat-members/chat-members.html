@@ -5,7 +5,7 @@
   (ionInput)="query.set($event.detail.value ?? '')" />
 <ion-list>
   @for (member of members(); track member.uid) {
-    <ion-item [button]="true" [detail]="false" [routerLink]="['/profile', member.uid]">
+    <ion-item [button]="true" [detail]="false" [routerLink]="profileRoute(member.uid, chatId())">
       <app-chat-avatar
         slot="start"
         [size]="40"

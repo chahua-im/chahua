@@ -1,3 +1,5 @@
+import type { SnowflakeID } from '../../api/snowflake-id';
+import { profileRoute } from '../../navigation/profile-route';
 import { messageLinkSummary } from '../link-summary';
 import { Component, computed, input } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -59,8 +61,10 @@ type PreviewSource = Pick<MessageResponse, 'message' | 'messageType'> &
   `,
 })
 export class MessagePreview {
+  protected readonly profileRoute = profileRoute;
   readonly message = input.required<PreviewSource>();
   readonly emptyText = input('');
+  readonly groupId = input<SnowflakeID>();
   readonly interactive = input(false);
   protected readonly linkSummary = computed(() => messageLinkSummary(this.message()));
   protected readonly MessageType = MessageType;

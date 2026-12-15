@@ -1,6 +1,6 @@
 <ion-list>
   @for (user of participants(); track user.uid) {
-    <ion-item [button]="true" [detail]="false" [routerLink]="['/profile', user.uid]">
+    <ion-item [button]="true" [detail]="false" [routerLink]="profileRoute(user.uid, groupId())">
       <app-chat-avatar
         slot="start"
         [size]="40"

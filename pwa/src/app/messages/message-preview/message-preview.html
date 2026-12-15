@@ -21,7 +21,7 @@
       @if (message().sender; as sender) {
         @let name = sender.name ?? ('chats.content.userWithUid' | transloco: { uid: sender.uid });
         @if (interactive()) {
-          <a [routerLink]="['/profile', sender.uid]" (click)="$event.stopPropagation()">{{ name }}</a>
+          <a [routerLink]="profileRoute(sender.uid, groupId())" (click)="$event.stopPropagation()">{{ name }}</a>
         } @else {
           <ng-container>{{ name }}</ng-container>
         }
@@ -36,7 +36,7 @@
       @if (system.target != null) {
         @if (interactive() && message().systemLinks?.uid != null) {
           <a
-            [routerLink]="['/profile', message().systemLinks!.uid]"
+            [routerLink]="profileRoute(message().systemLinks!.uid!, groupId())"
             (click)="$event.stopPropagation()"
             [textContent]="system.target"></a>
         } @else {

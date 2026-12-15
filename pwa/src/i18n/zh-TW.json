@@ -511,7 +511,8 @@
       "loadFailed": "詳細資料載入失敗",
       "tabs": {
         "threads": "話題",
-        "members": "成員",
+        "members": "群組成員",
+        "participants": "話題參與者",
         "images": "圖片",
         "videos": "影片",
         "files": "檔案"
@@ -528,9 +529,11 @@
       "blockTitle": "封鎖使用者",
       "unblockTitle": "解除封鎖",
       "membershipMessages": "成員變動訊息",
-      "membershipMembers": "全體成員可見",
-      "membershipAdmins": "僅管理員可見",
-      "membershipNobody": "所有人不可見",
+      "membershipVisibility": {
+        "members": "全體成員可見",
+        "admins": "僅管理員可見",
+        "nobody": "所有人不可見"
+      },
       "membershipNote": "適用於歷史和新的進退群訊息。有查看權限時，仍遵循個人的顯示偏好。",
       "privacySettings": "隱私設定",
       "manageGroup": "群組管理"
@@ -572,6 +575,8 @@
       "openFailed": "無法開啟媒體，請重試。"
     },
     "members": {
+      "manage": "成員管理",
+      "group": "所屬群組：{{name}}",
       "admin": "管理員",
       "promote": "設為管理員",
       "demote": "解除管理員",

@@ -1,3 +1,4 @@
+import { DetailView } from '../chat-details/detail-view';
 import { PanelUrlSerializer } from '../../navigation/panel-url';
 import { Location, NgTemplateOutlet } from '@angular/common';
 import { provideLocationMocks } from '@angular/common/testing';
@@ -72,6 +73,25 @@ describe('Panel route history', () => {
       expect(router.parseUrl(router.url).fragment).toBe('section');
       expect(panels.paths().at(-1)).toBe(path);
     }
+  });
+
+  it('keeps the source group on a member panel and drops it for a plain profile', async () => {
+    await RouterTestingHarness.create('/chats/chat/100');
+    await router.navigateByUrl('/profile/2/group/9007199254740993');
+    expect(router.url).toBe('/chats/chat/100?profile=2/group/9007199254740993');
+    await panels.updatePage(DetailView.MemberManagement);
+    expect(router.url).toBe('/chats/chat/100?profile=2/group/9007199254740993/manage');
+    await router.navigateByUrl('/profile/2');
+    expect(router.url).toBe('/chats/chat/100?profile=2');
+    await panels.back();
+    await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100?profile=2/group/9007199254740993/manage'));
+  });
+
+  it('supports opening a member management URL without a conversation underneath', async () => {
+    await RouterTestingHarness.create('/profile/2/group/456/manage');
+    expect(router.url).toBe('/chats?profile=2/group/456/manage');
+    await panels.back();
+    expect(router.url).toBe('/chats?profile=2/group/456');
   });
 
   it('checks conversation edits on page changes while allowing panels and message anchors', async () => {

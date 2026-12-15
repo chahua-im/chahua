@@ -1,4 +1,5 @@
 @let chatId = id()!;
+@let membersLabel = threadId() ? 'chats.details.tabs.participants' : 'chats.details.tabs.members';
 @let chatOverview = this.chatId() != null;
 @if (chatOverview) {
   <ion-header [inert]="page() !== View.Info">
@@ -50,9 +51,6 @@
           @if (chat()?.description) {
             <p>{{ chat()?.description }}</p>
           }
-          @if (chat()?.kind === Kind.group) {
-            <app-group-presence [chatId]="id()" />
-          }
         }
       </div>
       @if (friendRequest(); as request) {
@@ -78,7 +76,7 @@
           </ion-item>
         </ion-list>
       }
-      @if (person() || threadId() || canManage()) {
+      @if (person() || threadId()) {
         <div class="quick-actions ion-padding-horizontal">
           @if (person(); as user) {
             <ion-button
@@ -114,29 +112,15 @@
               }
             }
           }
-          @if (canManage()) {
-            <ion-button fill="clear" [disabled]="busy()" (click)="openPage(View.Management)">
-              <span>
-                <ion-icon [icon]="icons.settingsOutline" />
-                {{ 'chats.details.manageGroup' | transloco }}
-              </span>
-            </ion-button>
-            <ion-button fill="clear" [disabled]="busy()" (click)="openPage(View.Invites)">
-              <span>
-                <ion-icon [icon]="icons.linkOutline" />
-                {{ 'chats.invites.manage' | transloco }}
-              </span>
-            </ion-button>
-          }
-          @if (canManage() || (otherUser() && relationship()?.isFriend)) {
+          @if (otherUser() && relationship()?.isFriend) {
             <ion-button fill="clear" class="destructive" [disabled]="busy()" (click)="leave()">
               <span>
                 @if (pending() === Action.Leave) {
                   <ion-spinner />
                 } @else {
-                  <ion-icon [icon]="person() ? icons.personRemoveOutline : icons.exitOutline" />
+                  <ion-icon [icon]="icons.personRemoveOutline" />
                 }
-                {{ (person() ? 'chats.details.unfriend' : 'chats.details.leaveGroup') | transloco }}
+                {{ 'chats.details.unfriend' | transloco }}
               </span>
             </ion-button>
           }
@@ -179,6 +163,20 @@
           }
         </div>
       }
+      @if (membership.member()) {
+        <ion-list [inset]="true">
+          <ion-item
+            [button]="true"
+            [detail]="true"
+            lines="none"
+            [disabled]="busy()"
+            (click)="openPage(View.MemberManagement)">
+            <ion-icon slot="start" [icon]="icons.shieldCheckmarkOutline" color="primary" />
+            <ion-label>{{ 'chats.members.manage' | transloco }}</ion-label>
+            <ion-note slot="end">{{ membership.group()?.name }}</ion-note>
+          </ion-item>
+        </ion-list>
+      }
       @if (otherUser() && relationship()?.isFriend) {
         <ion-list [inset]="true">
           @if (otherUser() && relationship()?.isFriend) {
@@ -187,43 +185,6 @@
               <ion-label>{{ 'chats.details.privacySettings' | transloco }}</ion-label>
             </ion-item>
           }
-        </ion-list>
-      }
-      @if (!threadId() && chat()?.kind === Kind.group && !canManage()) {
-        <ion-list [inset]="true">
-          @if (chat()?.speakingMode; as mode) {
-            <ion-item>
-              <ion-label>{{ 'speaking.groupTitle' | transloco }}</ion-label>
-              <ion-note slot="end">{{ 'speaking.modes.' + mode | transloco }}</ion-note>
-            </ion-item>
-          }
-          <ion-item lines="none">
-            <ion-label>{{ 'chats.details.membershipMessages' | transloco }}</ion-label>
-            <ion-note slot="end">
-              @switch (membershipVisibility()) {
-                @case (MembershipVisibility.members) {
-                  {{ 'chats.details.membershipMembers' | transloco }}
-                }
-                @case (MembershipVisibility.admins) {
-                  {{ 'chats.details.membershipAdmins' | transloco }}
-                }
-                @case (MembershipVisibility.nobody) {
-                  {{ 'chats.details.membershipNobody' | transloco }}
-                }
-              }
-            </ion-note>
-          </ion-item>
-        </ion-list>
-      }
-      @if (!threadId() && chat()?.kind === Kind.group && !canManage()) {
-        <ion-list [inset]="true">
-          <ion-item [button]="true" [detail]="false" lines="none" [disabled]="busy()" (click)="leave()">
-            <ion-icon slot="start" color="danger" [icon]="icons.exitOutline" />
-            <ion-label color="danger">{{ 'chats.details.leaveGroup' | transloco }}</ion-label>
-            @if (pending() === Action.Leave) {
-              <ion-spinner slot="end" />
-            }
-          </ion-item>
         </ion-list>
       }
     } @else if (loading()) {
@@ -237,7 +198,34 @@
     }
     @if (id()) {
       <div class="details-content" [class.pending]="loading() && !chat() && !person()">
+        @if (threadId() || chat()?.kind === Kind.group) {
+          <ion-list class="members" [inset]="true">
+            @if (canManage()) {
+              <ion-item [button]="true" [detail]="true" [disabled]="busy()" (click)="openPage(View.Management)">
+                <ion-icon slot="start" color="primary" [icon]="icons.settingsOutline" />
+                <ion-label>{{ 'chats.details.manageGroup' | transloco }}</ion-label>
+              </ion-item>
+            }
+            <ion-item [button]="true" [detail]="true" lines="none" (click)="openPage(View.Members)">
+              <ion-icon slot="start" color="primary" [icon]="icons.peopleOutline" />
+              <ion-label>
+                <div>
+                  <span>{{ membersLabel | transloco }}</span>
+                  @if (!threadId()) {
+                    <app-group-presence [chatId]="chatId" />
+                  }
+                </div>
+              </ion-label>
+            </ion-item>
+          </ion-list>
+        }
         <ion-list class="media-links" [inset]="true">
+          @if (!threadId()) {
+            <ion-item [button]="true" [detail]="true" (click)="openPage(View.Threads)">
+              <ion-icon slot="start" color="primary" [icon]="icons.chatbubblesOutline" />
+              <ion-label>{{ 'chats.details.tabs.threads' | transloco }}</ion-label>
+            </ion-item>
+          }
           <ion-item [button]="true" [detail]="true" (click)="openPage(AttachmentKind.image)">
             <ion-icon slot="start" color="primary" [icon]="icons.imageOutline" />
             <ion-label>{{ 'chats.details.tabs.images' | transloco }}</ion-label>
@@ -251,36 +239,17 @@
             <ion-label>{{ 'chats.details.tabs.files' | transloco }}</ion-label>
           </ion-item>
         </ion-list>
-        <div class="attachments">
-          @if (!threadId() && chat()?.kind === Kind.group) {
-            <ion-segment [value]="tab()" (ionChange)="changeTab($event.detail.value)">
-              <ion-segment-button [value]="InfoTab.Threads">
-                <ion-label>{{ 'chats.details.tabs.threads' | transloco }}</ion-label>
-              </ion-segment-button>
-              <ion-segment-button [value]="InfoTab.Members">
-                <ion-label>{{ 'chats.details.tabs.members' | transloco }}</ion-label>
-              </ion-segment-button>
-            </ion-segment>
-          } @else {
-            <ion-list-header>
-              <ion-label>
-                {{ (threadId() ? 'chats.details.tabs.members' : 'chats.details.tabs.threads') | transloco }}
-              </ion-label>
-            </ion-list-header>
-          }
-          @switch (tab()) {
-            @case (InfoTab.Threads) {
-              <app-chat-threads [chatId]="chatId" />
-            }
-            @case (InfoTab.Members) {
-              @if (threadId(); as rootId) {
-                <app-thread-participants [chatId]="chatId" [rootId]="rootId" />
-              } @else {
-                <app-chat-members [chatId]="chatId" [canManage]="canManage()" />
+        @if (!threadId() && chat()?.kind === Kind.group) {
+          <ion-list [inset]="true">
+            <ion-item [button]="true" [detail]="false" lines="none" [disabled]="busy()" (click)="leave()">
+              <ion-icon slot="start" color="danger" [icon]="icons.exitOutline" />
+              <ion-label color="danger">{{ 'chats.details.leaveGroup' | transloco }}</ion-label>
+              @if (pending() === Action.Leave) {
+                <ion-spinner slot="end" />
               }
-            }
-          }
-        </div>
+            </ion-item>
+          </ion-list>
+        }
       </div>
     }
   }
@@ -298,6 +267,18 @@
           </ion-buttons>
           <ion-title>
             @switch (section) {
+              @case (View.MemberManagement) {
+                {{ 'chats.members.manage' | transloco }}
+              }
+              @case (View.MemberSpeaking) {
+                {{ 'speaking.memberTitle' | transloco }}
+              }
+              @case (View.Members) {
+                {{ membersLabel | transloco }}
+              }
+              @case (View.Threads) {
+                {{ 'chats.details.tabs.threads' | transloco }}
+              }
               @case (AttachmentKind.image) {
                 {{ 'chats.details.tabs.images' | transloco }}
               }
@@ -309,6 +290,12 @@
               }
               @case (View.Privacy) {
                 {{ 'chats.details.privacySettings' | transloco }}
+              }
+              @case (View.MembershipVisibility) {
+                {{ 'chats.details.membershipMessages' | transloco }}
+              }
+              @case (View.Speaking) {
+                {{ 'speaking.groupTitle' | transloco }}
               }
               @case (View.Management) {
                 {{ 'chats.details.manageGroup' | transloco }}
@@ -351,6 +338,94 @@
           </div>
         }
         @switch (section) {
+          @case (View.MemberManagement) {
+            @if (membership.member(); as member) {
+              <div class="profile ion-text-center ion-padding">
+                <div class="profile-avatar"><app-chat-avatar [entry]="avatarEntry()" [size]="88" /></div>
+                <h2>{{ member.username || member.uid }}</h2>
+                <p>{{ 'chats.members.group' | transloco: { name: membership.group()?.name } }}</p>
+              </div>
+              <ion-list class="group-policies" [inset]="true">
+                @if (member.role !== Role.admin) {
+                  <ion-item [button]="true" [detail]="true" [disabled]="busy()" (click)="openPage(View.MemberSpeaking)">
+                    <ion-icon slot="start" color="primary" [icon]="icons.chatbubbleOutline" />
+                    <ion-label class="ion-text-wrap">{{ 'speaking.memberTitle' | transloco }}</ion-label>
+                    <ion-note slot="end" class="ion-text-wrap ion-text-end">
+                      {{ 'speaking.modes.' + member.speakingMode | transloco }}
+                    </ion-note>
+                  </ion-item>
+                }
+                <ion-item
+                  [button]="true"
+                  [detail]="false"
+                  lines="none"
+                  [disabled]="busy()"
+                  (click)="manageMember(MemberAction.Role)">
+                  <ion-icon slot="start" color="primary" [icon]="icons.shieldCheckmarkOutline" />
+                  <ion-label>
+                    {{ (member.role === Role.admin ? 'chats.members.demote' : 'chats.members.promote') | transloco }}
+                  </ion-label>
+                </ion-item>
+              </ion-list>
+              <ion-list [inset]="true">
+                <ion-item
+                  [button]="true"
+                  [detail]="false"
+                  lines="none"
+                  [disabled]="busy()"
+                  (click)="manageMember(MemberAction.Remove)">
+                  <ion-icon slot="start" color="danger" [icon]="icons.personRemoveOutline" />
+                  <ion-label color="danger">{{ 'chats.members.remove' | transloco }}</ion-label>
+                </ion-item>
+              </ion-list>
+              @if (pending() === Action.Member) {
+                <div class="ion-text-center"><ion-spinner /></div>
+              }
+            } @else if (membership.member() === undefined) {
+              <div class="page-loading"><ion-spinner /></div>
+            }
+          }
+          @case (View.MemberSpeaking) {
+            @if (membership.member(); as member) {
+              <ion-list [inset]="true">
+                <ion-radio-group
+                  #memberModes
+                  [value]="member.speakingMode"
+                  (ionChange)="changeMemberMode(memberModes, $event.detail.value)">
+                  @for (option of speakingOptions; track option) {
+                    <ion-item [lines]="$last ? 'none' : 'inset'">
+                      <ion-radio [value]="option" [disabled]="busy()">
+                        {{ 'speaking.modes.' + option | transloco }}
+                      </ion-radio>
+                    </ion-item>
+                  }
+                </ion-radio-group>
+              </ion-list>
+              <ion-note class="list-note policy-note">
+                <span>{{ 'speaking.memberNote' | transloco }}</span>
+                @if (pending() === Action.Member) {
+                  <ion-spinner />
+                }
+              </ion-note>
+            }
+          }
+          @case (View.Members) {
+            @if (threadId(); as rootId) {
+              <app-thread-participants
+                [groupId]="chat()?.kind === Kind.group ? chatId : undefined"
+                [chatId]="chatId"
+                [rootId]="rootId" />
+            } @else if (chat()?.kind === Kind.group) {
+              <app-chat-members [chatId]="chatId" [canManage]="canManage()" />
+            } @else if (loading()) {
+              <div class="page-loading"><ion-spinner /></div>
+            }
+          }
+          @case (View.Threads) {
+            @if (id() && !threadId()) {
+              <app-chat-threads [chatId]="chatId" />
+            }
+          }
           @case (AttachmentKind.image) {
             <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.image" />
           }
@@ -361,9 +436,9 @@
             <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.other" />
           }
           @case (View.Privacy) {
-            <ion-list [inset]="true">
-              @if (otherUser() && relationship()?.isFriend) {
-                <ion-item class="presence-settings">
+            @if (otherUser() && relationship()?.isFriend) {
+              <ion-list [inset]="true">
+                <ion-item class="presence-settings" lines="none">
                   <ion-select
                     [label]="'settings.presence.friendTitle' | transloco"
                     labelPlacement="stacked"
@@ -385,16 +460,16 @@
                     <ion-spinner slot="end"></ion-spinner>
                   }
                 </ion-item>
-                <ion-item lines="none">
-                  <ion-note class="ion-text-wrap">{{ 'settings.presence.reciprocalNote' | transloco }}</ion-note>
-                </ion-item>
                 @if (presenceOverrideError()) {
                   <app-load-error
                     compact
                     [message]="'settings.presence.friendLoadFailed' | transloco"
                     (retry)="loadFriendPresenceSettings()" />
                 }
-                <ion-item class="presence-settings">
+              </ion-list>
+              <ion-note class="list-note">{{ 'settings.presence.reciprocalNote' | transloco }}</ion-note>
+              <ion-list [inset]="true">
+                <ion-item class="presence-settings" lines="none">
                   <ion-select
                     [label]="'settings.readReceipt.friendTitle' | transloco"
                     labelPlacement="stacked"
@@ -416,24 +491,26 @@
                     <ion-spinner slot="end"></ion-spinner>
                   }
                 </ion-item>
-                <ion-item lines="none">
-                  <ion-note class="ion-text-wrap">{{ 'settings.readReceipt.reciprocalNote' | transloco }}</ion-note>
-                </ion-item>
                 @if (receiptOverrideError()) {
                   <app-load-error
                     compact
                     [message]="'settings.readReceipt.friendLoadFailed' | transloco"
                     (retry)="loadFriendReadReceiptSettings()" />
                 }
-              } @else if (relationshipQuery()?.error()) {
-                <app-load-error
-                  compact
-                  [message]="'chats.details.loadFailed' | transloco"
-                  (retry)="relationshipQuery()?.refresh()" />
-              } @else {
-                <ion-item lines="none"><ion-spinner /></ion-item>
-              }
-            </ion-list>
+              </ion-list>
+              <ion-note class="list-note">{{ 'settings.readReceipt.reciprocalNote' | transloco }}</ion-note>
+            } @else {
+              <ion-list [inset]="true">
+                @if (relationshipQuery()?.error()) {
+                  <app-load-error
+                    compact
+                    [message]="'chats.details.loadFailed' | transloco"
+                    (retry)="relationshipQuery()?.refresh()" />
+                } @else {
+                  <ion-item lines="none"><ion-spinner /></ion-item>
+                }
+              </ion-list>
+            }
           }
           @case (View.Management) {
             @if (canManage()) {
@@ -521,58 +598,94 @@
                 </p>
               </div>
               <ion-list [inset]="true">
-                @if (!threadId() && chat()?.kind === Kind.group) {
-                  <ion-item>
-                    <ion-select
-                      [label]="'chats.details.membershipMessages' | transloco"
-                      labelPlacement="stacked"
-                      interface="popover"
-                      [value]="membershipVisibility()"
-                      [disabled]="!canManage() || busy() || !membershipVisibility()"
-                      (ionChange)="saveMembershipVisibility($event.detail.value)">
-                      <ion-select-option [value]="MembershipVisibility.members">
-                        {{ 'chats.details.membershipMembers' | transloco }}
-                      </ion-select-option>
-                      <ion-select-option [value]="MembershipVisibility.admins">
-                        {{ 'chats.details.membershipAdmins' | transloco }}
-                      </ion-select-option>
-                      <ion-select-option [value]="MembershipVisibility.nobody">
-                        {{ 'chats.details.membershipNobody' | transloco }}
-                      </ion-select-option>
-                    </ion-select>
-                    @if (pending() === Action.MembershipVisibility) {
-                      <ion-spinner slot="end" />
-                    }
-                  </ion-item>
-                  <ion-item lines="none">
-                    <ion-note class="ion-text-wrap">{{ 'chats.details.membershipNote' | transloco }}</ion-note>
-                  </ion-item>
-                }
-                @if (!threadId() && chat()?.kind === Kind.group && chat()?.speakingMode; as mode) {
-                  <ion-item>
-                    @if (canManage()) {
-                      <app-speaking-mode-select
-                        [label]="'speaking.groupTitle' | transloco"
-                        [value]="speakingMode()"
-                        [disabled]="busy()"
-                        (valueChange)="saveSpeakingMode($event)" />
-                      @if (pending() === Action.Speaking) {
-                        <ion-spinner slot="end" />
-                      }
-                    } @else {
-                      <ion-label>{{ 'speaking.groupTitle' | transloco }}</ion-label>
-                      <ion-note slot="end">{{ 'speaking.modes.' + mode | transloco }}</ion-note>
-                    }
-                  </ion-item>
-                  @if (canManage()) {
-                    <ion-item lines="none">
-                      <ion-note class="ion-text-wrap">{{ 'speaking.adminNote' | transloco }}</ion-note>
-                    </ion-item>
+                <ion-item
+                  [button]="true"
+                  [detail]="true"
+                  lines="none"
+                  [disabled]="busy()"
+                  (click)="openPage(View.Invites)">
+                  <ion-icon slot="start" color="primary" [icon]="icons.linkOutline" />
+                  <ion-label>{{ 'chats.invites.manage' | transloco }}</ion-label>
+                  @if (joinRequests.countFor(chatId); as count) {
+                    <ion-badge slot="end">{{ count }}</ion-badge>
                   }
-                }
+                </ion-item>
+              </ion-list>
+              <ion-list class="group-policies" [inset]="true">
+                <ion-item
+                  [button]="true"
+                  [detail]="true"
+                  [disabled]="busy() || !membershipVisibility()"
+                  (click)="openPage(View.MembershipVisibility)">
+                  <ion-icon slot="start" color="primary" [icon]="icons.notificationsOutline" />
+                  <ion-label class="ion-text-wrap">{{ 'chats.details.membershipMessages' | transloco }}</ion-label>
+                  @if (membershipVisibility(); as value) {
+                    <ion-note slot="end" class="ion-text-wrap ion-text-end">
+                      {{ 'chats.details.membershipVisibility.' + value | transloco }}
+                    </ion-note>
+                  }
+                </ion-item>
+                <ion-item
+                  [button]="true"
+                  [detail]="true"
+                  [disabled]="busy() || !speakingMode()"
+                  (click)="openPage(View.Speaking)">
+                  <ion-icon slot="start" color="primary" [icon]="icons.chatbubbleOutline" />
+                  <ion-label class="ion-text-wrap">{{ 'speaking.groupTitle' | transloco }}</ion-label>
+                  @if (speakingMode(); as value) {
+                    <ion-note slot="end" class="ion-text-wrap ion-text-end">
+                      {{ 'speaking.modes.' + value | transloco }}
+                    </ion-note>
+                  }
+                </ion-item>
               </ion-list>
             }
           }
+          @case (View.MembershipVisibility) {
+            @if (canManage()) {
+              <ion-list [inset]="true">
+                <ion-radio-group
+                  [value]="membershipVisibility()"
+                  (ionChange)="saveMembershipVisibility($event.detail.value)">
+                  @for (option of visibilityOptions; track option) {
+                    <ion-item [lines]="$last ? 'none' : 'inset'">
+                      <ion-radio [value]="option" [disabled]="busy()">
+                        {{ 'chats.details.membershipVisibility.' + option | transloco }}
+                      </ion-radio>
+                    </ion-item>
+                  }
+                </ion-radio-group>
+              </ion-list>
+            }
+          }
+          @case (View.Speaking) {
+            @if (canManage()) {
+              <ion-list [inset]="true">
+                <ion-radio-group [value]="speakingMode()" (ionChange)="saveSpeakingMode($event.detail.value)">
+                  @for (option of speakingOptions; track option) {
+                    <ion-item [lines]="$last ? 'none' : 'inset'">
+                      <ion-radio [value]="option" [disabled]="busy()">
+                        {{ 'speaking.modes.' + option | transloco }}
+                      </ion-radio>
+                    </ion-item>
+                  }
+                </ion-radio-group>
+              </ion-list>
+            }
+          }
+        }
+        @if (canManage() && (section === View.MembershipVisibility || section === View.Speaking)) {
+          <ion-note class="list-note policy-note">
+            <span>
+              {{
+                (section === View.MembershipVisibility ? 'chats.details.membershipNote' : 'speaking.adminNote')
+                  | transloco
+              }}
+            </span>
+            @if (pending() === Action.MembershipVisibility || pending() === Action.Speaking) {
+              <ion-spinner />
+            }
+          </ion-note>
         }
         @if (error()) {
           <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="load()" />

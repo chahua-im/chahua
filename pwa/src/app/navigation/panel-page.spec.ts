@@ -150,6 +150,17 @@ describe('Panel preloading', () => {
     },
   );
 
+  it('keeps the group source separate from the profile DM and user ID', async () => {
+    const fixture = TestBed.createComponent(PanelPage);
+    fixture.componentRef.setInput('path', '/profile/2/group/9007199254740993');
+    fixture.detectChanges();
+    peer.expect('users.get', { uid: 2 }).flush({ uid: 2, username: 'Alice', gender: 0 });
+    await fixture.whenStable();
+    const props = fixture.componentInstance['inputs']();
+    expect(props).toMatchObject({ sourceGroupId: encodeId('9007199254740993'), user: { uid: 2 } });
+    expect(props?.['chatId']).toBeUndefined();
+  });
+
   it('ignores a late profile lookup after its panel is removed', async () => {
     const fixture = TestBed.createComponent(PanelPage);
     fixture.componentRef.setInput('path', '/profile/2');

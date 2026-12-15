@@ -1,3 +1,4 @@
+import type { DeleteMessages } from './member-management';
 import { JoinRequestInbox } from './join-requests/join-request-inbox';
 import { mentionsUser } from '../markdown/mentions';
 import { computed, DestroyRef, effect, inject, linkedSignal, Service, signal } from '@angular/core';
@@ -15,6 +16,7 @@ import {
   SpeakingMode,
   type GroupSpeakingModeResponse,
   type MemberSpeakingModeResponse,
+  type MemberResponse,
   NotificationSettingMode,
   type NotificationSettingsResponse,
   type UpdateNotificationSettingRequest,
@@ -204,9 +206,13 @@ export class ChatStore {
     this.mentionAccount();
     return new Map<SnowflakeID, { value: SpeakingState; groupVersion: number; memberVersion: number }>();
   });
-  private readonly memberSpeakingChanges = new Subject<MemberSpeakingModeResponse>();
-  readonly memberSpeakingChanges$ = this.memberSpeakingChanges.asObservable();
-  private readonly memberSpeakingVersions = linkedSignal(() => {
+  private readonly memberChanges = new Subject<{
+    chatId: SnowflakeID;
+    uid: number;
+    state?: Pick<MemberResponse, 'role' | 'speakingMode'>;
+  }>();
+  readonly memberChanges$ = this.memberChanges.asObservable();
+  private readonly memberVersions = linkedSignal(() => {
     this.mentionAccount();
     return new Map<string, number>();
   });
@@ -1080,8 +1086,8 @@ export class ChatStore {
   }
   private acceptMemberSpeakingMode(state: MemberSpeakingModeResponse, version = this.snapshot()) {
     const key = `${state.chatId}/${state.uid}`;
-    if ((this.memberSpeakingVersions().get(key) ?? 0) > version) return;
-    this.memberSpeakingVersions().set(key, version);
+    if ((this.memberVersions().get(key) ?? 0) > version) return;
+    this.memberVersions().set(key, version);
     this.applySpeakingState(
       state.chatId,
       {
@@ -1090,7 +1096,27 @@ export class ChatStore {
       },
       version,
     );
-    this.memberSpeakingChanges.next(state);
+    this.memberChanges.next({
+      chatId: state.chatId,
+      uid: state.uid,
+      state: { role: state.role, speakingMode: state.speakingMode },
+    });
+  }
+  async setMemberRole(chatId: SnowflakeID, uid: number, role: GroupRole) {
+    const account = this.session.user()?.uid;
+    const version = this.snapshot();
+    const member = await this.response(this.membersApi.updateMember({ chatId, uid, role }));
+    const key = `${chatId}/${uid}`;
+    if (account !== this.session.user()?.uid || (this.memberVersions().get(key) ?? 0) > version) return;
+    this.memberVersions().set(key, version);
+    this.memberChanges.next({ chatId, uid, state: { role: member.role, speakingMode: member.speakingMode } });
+  }
+  async removeMember(chatId: SnowflakeID, uid: number, deleteMessages?: DeleteMessages) {
+    const account = this.session.user()?.uid;
+    await this.response(this.membersApi.removeMember({ chatId, uid, deleteMessages }));
+    if (account !== this.session.user()?.uid) return;
+    this.memberVersions().set(`${chatId}/${uid}`, this.snapshot());
+    this.memberChanges.next({ chatId, uid });
   }
   async setSpeakingMode(chatId: SnowflakeID, speakingMode: SpeakingMode) {
     const uid = this.session.user()?.uid;

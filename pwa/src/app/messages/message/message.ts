@@ -1,3 +1,4 @@
+import { profileRoute } from '../../navigation/profile-route';
 import { NgTemplateOutlet } from '@angular/common';
 import { Router } from '@angular/router';
 import {
@@ -116,13 +117,14 @@ export class Message<T extends MessageContent = MessageResponse> {
   protected async profile() {
     if (!this.canInteract() || this.record()) return;
     const sender = this.message().sender;
-    await this.router.navigate(['/profile', sender.uid]);
+    await this.router.navigate(profileRoute(sender.uid, this.groupId()));
   }
   protected readonly messageId = computed(() => {
     const id = this.message().id;
     return id != null ? decodeId(id) : undefined;
   });
   readonly message = input.required<T>();
+  readonly groupId = input<SnowflakeID>();
   protected readonly system = MessageType.system;
   protected readonly isPinNotice = isPinNotice;
   protected readonly Type = MessageType;

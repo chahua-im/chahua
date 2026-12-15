@@ -73,6 +73,21 @@ describe('MessagePreview', () => {
     expect(render({ ...message, sender: { uid: 2, gender: 0 } })).toBe('用户 2 加入了群聊');
   });
 
+  it('carries a group source on both system message profiles', () => {
+    fixture.componentRef.setInput('groupId', encodeId('9007199254740993'));
+    fixture.componentRef.setInput('interactive', true);
+    render({
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.member_added,
+      message: 'added 小花',
+      systemLinks: { uid: 42 },
+    });
+    expect([...fixture.nativeElement.querySelectorAll('a')].map((a: Element) => a.getAttribute('href'))).toEqual([
+      '/profile/1/group/9007199254740993',
+      '/profile/42/group/9007199254740993',
+    ]);
+  });
+
   it('opens the actor profile only when the system message is interactive', async () => {
     const message = {
       messageType: MessageType.system,
