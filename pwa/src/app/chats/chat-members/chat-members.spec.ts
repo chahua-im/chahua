@@ -320,8 +320,14 @@ describe('ChatMembers management', () => {
 
   it('removes only after confirmation and retains other members', async () => {
     const fixture = await open();
-    alert.onDidDismiss.mockResolvedValueOnce({ role: 'cancel' });
+    alert.onDidDismiss.mockResolvedValueOnce({ role: 'cancel', data: { values: 'all' } });
     await fixture.componentInstance['remove'](member);
+    const [options] = vi.mocked(TestBed.inject(AlertController).create).mock.calls[0];
+    expect(options?.inputs?.map(({ type, checked, value }) => [type, !!checked, value])).toEqual([
+      ['radio', true, undefined],
+      ['radio', false, 'last24h'],
+      ['radio', false, 'all'],
+    ]);
     peer.expectNone('groups.removeMember');
     const operation = fixture.componentInstance['remove'](member);
     const request = await peer.expectAsync('groups.removeMember', { chatId: wireChat.id, uid: member.uid });
@@ -329,6 +335,19 @@ describe('ChatMembers management', () => {
     request.flush(null);
     await operation;
     expect(fixture.componentInstance['members']().map((item) => item.uid)).toEqual([self.uid, admin.uid]);
+  });
+
+  it.each(['last24h', 'all'])('requests %s recall together with removal', async (deleteMessages) => {
+    const fixture = await open();
+    alert.onDidDismiss.mockResolvedValueOnce({ role: 'confirm', data: { values: deleteMessages } });
+    const operation = fixture.componentInstance['remove'](member);
+    const request = await peer.expectAsync('groups.removeMember', {
+      chatId: wireChat.id,
+      uid: member.uid,
+      deleteMessages,
+    });
+    request.flush(null);
+    await operation;
   });
 
   it('rechecks permissions after the removal confirmation', async () => {
