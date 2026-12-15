@@ -2,7 +2,6 @@ import { ChatStore } from '../chat-store';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
-import { AlertController, IonPopover, IonToast } from '@ionic/angular';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 import {
@@ -37,25 +36,18 @@ const membersParams = (params: Record<string, unknown> = {}) => ({
   ...params,
 });
 
-describe('ChatMembers management', () => {
+describe('ChatMembers', () => {
   let peer: RpcTestPeer;
   let events: Subject<ServerWsMessage>;
   let resync: Subject<void>;
-  const alert = { present: vi.fn(), onDidDismiss: vi.fn() };
-
   beforeEach(() => {
     events = new Subject();
     resync = new Subject();
-    alert.onDidDismiss.mockReset().mockResolvedValue({ role: 'confirm' });
-    vi.spyOn(IonPopover.prototype, 'present').mockResolvedValue();
-    vi.spyOn(IonPopover.prototype, 'dismiss').mockResolvedValue(true);
-    vi.spyOn(IonToast.prototype, 'present').mockResolvedValue();
     TestBed.configureTestingModule({
       providers: [
         provideRpcTesting(),
         { provide: Connection, useValue: mockRealtime({ events$: events, resync$: resync }) },
         { provide: SessionStore, useValue: { user: signal(testUser) } },
-        { provide: AlertController, useValue: { create: vi.fn().mockResolvedValue(alert) } },
       ],
     });
     peer = TestBed.inject(RpcTestPeer);
@@ -66,7 +58,6 @@ describe('ChatMembers management', () => {
   async function open(canManage = true) {
     const fixture = TestBed.createComponent(ChatMembers);
     fixture.componentRef.setInput('chatId', testChat.id);
-    fixture.componentRef.setInput('canManage', canManage);
     fixture.detectChanges();
     peer
       .expect('groups.listMembers', membersParams())
@@ -114,7 +105,7 @@ describe('ChatMembers management', () => {
     read.flush({ members: [member] });
     await fixture.whenStable();
     expect(component['members']()[0].speakingMode).toBe(SpeakingMode.readOnly);
-    const saving = component['changeSpeakingMode'](component['members']()[0], SpeakingMode.unrestricted);
+    const saving = TestBed.inject(ChatStore).setMemberSpeakingMode(testChat.id, member.uid, SpeakingMode.unrestricted);
     const request = peer.expect('groups.updateMemberSpeakingMode', {
       chatId: wireChat.id,
       uid: member.uid,
@@ -143,12 +134,9 @@ describe('ChatMembers management', () => {
     expect(component['members']()[0].speakingMode).toBe(SpeakingMode.repliesOnly);
   });
 
-  it('refreshes loaded members on reconnect without clearing rows and rejects administrator restrictions', async () => {
+  it('refreshes loaded members on reconnect without clearing rows', async () => {
     const fixture = await open();
-    const component = fixture.componentInstance;
     const row = fixture.nativeElement.querySelectorAll('ion-list > ion-item')[1];
-    await component['changeSpeakingMode'](admin, SpeakingMode.readOnly);
-    peer.expectNone('groups.updateMemberSpeakingMode');
     resync.next();
     peer.expect('users.getNotificationSettings', {}).flush({});
     const refresh = peer.expect('groups.listMembers', membersParams());
@@ -175,7 +163,9 @@ describe('ChatMembers management', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('ion-list > ion-item')).toBe(row);
-    expect(row.querySelector('ion-button')).not.toBeNull();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    row.click();
+    expect(navigate.mock.calls[0][0].toString()).toBe('/profile/2/group/' + wireChat.id);
     const more = fixture.componentInstance['load'](true);
     const next = peer.expect('groups.listMembers', membersParams({ q: '成员', after: member.uid }));
     expect(next.params?.['q']).toBe('成员');
@@ -225,23 +215,6 @@ describe('ChatMembers management', () => {
     expect(fixture.nativeElement.querySelector('app-load-error')).toBeNull();
   });
 
-  it('defers the latest search until a management request completes', async () => {
-    const fixture = await open();
-    const operation = fixture.componentInstance['changeRole'](member);
-    const update = peer.expect('groups.updateMember', { chatId: wireChat.id, uid: member.uid, role: GroupRole.admin });
-    search(fixture, '甲');
-    search(fixture, '成员');
-    peer.expectNone('groups.listMembers');
-    update.flush({ ...member, role: GroupRole.admin });
-    await operation;
-    fixture.detectChanges();
-    const request = peer.expect('groups.listMembers', membersParams({ q: '成员' }));
-    expect(request.params?.['q']).toBe('成员');
-    request.flush({ members: [{ ...member, role: GroupRole.admin }] });
-    await fixture.whenStable();
-    expect(fixture.componentInstance['members']()[0].role).toBe(GroupRole.admin);
-  });
-
   it('resets the search and cancels old reads when changing groups', async () => {
     const fixture = await open();
     search(fixture, '甲');
@@ -262,33 +235,20 @@ describe('ChatMembers management', () => {
     expect(fixture.componentInstance['members']()).toEqual([admin]);
   });
 
-  it('only manages other members and opens the menu without profile navigation', async () => {
-    const fixture = await open();
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl');
-    const rows = fixture.nativeElement.querySelectorAll('ion-list > ion-item');
-    expect(rows[0].querySelector('ion-button')).toBeNull();
-    expect(fixture.nativeElement.querySelectorAll('ion-button')).toHaveLength(2);
-    rows[1].querySelector('ion-button').click();
-    fixture.detectChanges();
-    expect(fixture.componentInstance['selected']()?.uid).toBe(member.uid);
-    expect(IonPopover.prototype.present).toHaveBeenCalled();
-    expect(navigate).not.toHaveBeenCalled();
-    fixture.componentRef.setInput('canManage', false);
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('ion-button')).toBeNull();
-    expect(fixture.componentInstance['selected']()).toBeUndefined();
-    await fixture.componentInstance['changeRole'](member);
-    peer.expectNone('groups.updateMember');
-  });
-
-  it('retains profile navigation for ordinary members without management buttons', async () => {
-    const fixture = await open(false);
-    expect(fixture.nativeElement.querySelectorAll('ion-list > ion-item')).toHaveLength(3);
-    expect(fixture.nativeElement.querySelector('ion-button')).toBeNull();
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
-    fixture.nativeElement.querySelectorAll('ion-list > ion-item')[1].click();
-    expect(navigate).toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    'opens group profiles from the entire row without a menu (canManageMembers=%s)',
+    async (canManage) => {
+      const fixture = await open(canManage);
+      const rows = fixture.nativeElement.querySelectorAll('ion-list > ion-item');
+      expect(rows).toHaveLength(3);
+      expect(fixture.nativeElement.querySelector('ion-button, ion-popover')).toBeNull();
+      expect(rows[2].querySelector('ion-note').textContent).toContain('管理员');
+      const router = TestBed.inject(Router);
+      const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+      rows[1].click();
+      expect(navigate.mock.calls[0][0].toString()).toBe('/profile/2/group/' + wireChat.id);
+    },
+  );
 
   it.each([
     [member, GroupRole.admin],
@@ -296,12 +256,8 @@ describe('ChatMembers management', () => {
   ])('updates roles in place after confirmation (%j)', async (target, role) => {
     const fixture = await open();
     const row = fixture.nativeElement.querySelectorAll('ion-list > ion-item')[target.uid - 1];
-    const operation = fixture.componentInstance['changeRole'](target);
-    fixture.detectChanges();
-    expect(fixture.componentInstance['pending']()).toBe(target.uid);
-    expect(row.querySelector('ion-spinner')).not.toBeNull();
+    const operation = TestBed.inject(ChatStore).setMemberRole(testChat.id, target.uid, role);
     expect(fixture.componentInstance['members']().find((item) => item.uid === target.uid)?.role).toBe(target.role);
-    await fixture.componentInstance['changeRole'](target);
     const request = peer.expect('groups.updateMember', { chatId: wireChat.id, uid: target.uid, role });
     expect(request.params).toEqual({ chatId: wireChat.id, uid: target.uid, role });
     request.flush({ ...target, role });
@@ -309,75 +265,12 @@ describe('ChatMembers management', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance['members']().find((item) => item.uid === target.uid)?.role).toBe(role);
     expect(fixture.nativeElement.querySelectorAll('ion-list > ion-item')[target.uid - 1]).toBe(row);
-    expect(fixture.componentInstance['pending']()).toBeUndefined();
     peer.expectNone('groups.listMembers');
-  });
-
-  it('preserves a failed role change and allows retry', async () => {
-    const fixture = await open();
-    const operation = fixture.componentInstance['changeRole'](member);
-    peer
-      .expect('groups.updateMember', { chatId: wireChat.id, uid: member.uid, role: GroupRole.admin })
-      .error(RpcErrorCode.Forbidden);
-    await operation;
-    expect(fixture.componentInstance['members']()[1]).toEqual(member);
-    expect(fixture.componentInstance['pending']()).toBeUndefined();
-    expect(IonToast.prototype.present).toHaveBeenCalled();
-    const retry = fixture.componentInstance['changeRole'](member);
-    peer
-      .expect('groups.updateMember', { chatId: wireChat.id, uid: member.uid, role: GroupRole.admin })
-      .flush({ ...member, role: GroupRole.admin });
-    await retry;
-    expect(fixture.componentInstance['members']()[1].role).toBe(GroupRole.admin);
-  });
-
-  it('removes only after confirmation and retains other members', async () => {
-    const fixture = await open();
-    alert.onDidDismiss.mockResolvedValueOnce({ role: 'cancel', data: { values: 'all' } });
-    await fixture.componentInstance['remove'](member);
-    const [options] = vi.mocked(TestBed.inject(AlertController).create).mock.calls[0];
-    expect(options?.inputs?.map(({ type, checked, value }) => [type, !!checked, value])).toEqual([
-      ['radio', true, undefined],
-      ['radio', false, 'last24h'],
-      ['radio', false, 'all'],
-    ]);
-    peer.expectNone('groups.removeMember');
-    const operation = fixture.componentInstance['remove'](member);
-    const request = await peer.expectAsync('groups.removeMember', { chatId: wireChat.id, uid: member.uid });
-    expect(fixture.componentInstance['pending']()).toBe(member.uid);
-    request.flush(null);
-    await operation;
-    expect(fixture.componentInstance['members']().map((item) => item.uid)).toEqual([self.uid, admin.uid]);
-  });
-
-  it.each(['last24h', 'all'])('requests %s recall together with removal', async (deleteMessages) => {
-    const fixture = await open();
-    alert.onDidDismiss.mockResolvedValueOnce({ role: 'confirm', data: { values: deleteMessages } });
-    const operation = fixture.componentInstance['remove'](member);
-    const request = await peer.expectAsync('groups.removeMember', {
-      chatId: wireChat.id,
-      uid: member.uid,
-      deleteMessages,
-    });
-    request.flush(null);
-    await operation;
-  });
-
-  it('rechecks permissions after the removal confirmation', async () => {
-    const fixture = await open();
-    alert.onDidDismiss.mockImplementationOnce(async () => {
-      fixture.componentRef.setInput('canManage', false);
-      fixture.detectChanges();
-      return { role: 'confirm' };
-    });
-    await fixture.componentInstance['remove'](member);
-    expect(alert.onDidDismiss).toHaveBeenCalledOnce();
-    peer.expectNone('groups.removeMember');
   });
 
   it('ignores a delayed response after switching groups', async () => {
     const fixture = await open();
-    const operation = fixture.componentInstance['changeRole'](member);
+    const operation = TestBed.inject(ChatStore).setMemberRole(testChat.id, member.uid, GroupRole.admin);
     const request = peer.expect('groups.updateMember', { chatId: wireChat.id, uid: member.uid, role: GroupRole.admin });
     fixture.componentRef.setInput('chatId', encodeId('9007199254740995'));
     fixture.detectChanges();
@@ -388,6 +281,5 @@ describe('ChatMembers management', () => {
     request.flush({ ...member, role: GroupRole.admin });
     await operation;
     expect(fixture.componentInstance['members']()).toEqual([member]);
-    expect(fixture.componentInstance['pending']()).toBeUndefined();
   });
 });

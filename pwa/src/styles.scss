@@ -583,6 +583,15 @@ ion-alert.invite-revoke-confirmation {
   }
 }
 
+ion-alert.member-removal-confirmation .alert-button.confirm-action,
+ion-alert.member-removal-confirmation .alert-radio-button.recall-option .alert-radio-label {
+  color: var(--ion-color-danger);
+}
+
+ion-alert.member-removal-confirmation .alert-radio-button.recall-option {
+  --ion-color-primary: var(--ion-color-danger);
+}
+
 // Browsing panels share the mobile page surface; task forms remain sheets.
 @media (max-width: 767px) {
   ion-modal.route-panel.panel-page {

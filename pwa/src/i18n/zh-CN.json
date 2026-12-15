@@ -585,7 +585,6 @@
       "keepMessages": "保留消息",
       "recallLast24Hours": "撤回最近 24 小时的消息",
       "recallAll": "撤回全部消息",
-      "actionFailed": "操作失败，请重试",
       "search": "搜索群成员",
       "noResults": "没有找到匹配的群成员"
     },
