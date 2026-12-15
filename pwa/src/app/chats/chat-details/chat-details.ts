@@ -824,7 +824,9 @@ export class ChatDetails {
           : relation.blockedBy || info.mode === FriendAddVerificationMode.forbid
             ? this.transloco.translate('chats.details.notAccepting')
             : undefined;
-      const needsMessage = !unavailable && info.mode !== FriendAddVerificationMode.direct;
+      const needsMessage =
+        !unavailable &&
+        (info.mode === FriendAddVerificationMode.need_message || info.mode === FriendAddVerificationMode.question);
       const alert = await this.alerts.create({
         header: unavailable ?? this.transloco.translate('chats.details.addFriend'),
         message: needsMessage

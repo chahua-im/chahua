@@ -11,6 +11,7 @@ const labels: Partial<Record<SystemMessageKind, string>> = {
   [SystemMessageKind.message_unpinned]: 'unpinned',
   [SystemMessageKind.thread_message_pinned]: 'threadPinned',
   [SystemMessageKind.thread_message_unpinned]: 'threadUnpinned',
+  [SystemMessageKind.friend_request_auto_accepted]: 'autoAccepted',
   [SystemMessageKind.friend_request_accepted]: 'accepted',
 };
 

@@ -175,6 +175,8 @@
     "friendVerification": {
       "title": "加我好友時的驗證方式",
       "loadFailed": "好友驗證設定載入失敗",
+      "autoAccept": "允許任何人直接加我為好友",
+      "autoAcceptHint": "開啟後，對方加你時會自動成為你的好友，可以直接傳訊息給你。",
       "requireApproval": "需要我確認",
       "needMessage": "需要驗證訊息並由我確認",
       "needQuestion": "需要回答問題並由我確認",
@@ -664,6 +666,7 @@
         "unpinned": "{{ actor }} 取消置頂了{{ message }}",
         "threadPinned": "{{ actor }} 在本話題中置頂了{{ message }}",
         "threadUnpinned": "{{ actor }} 在本話題中取消置頂了{{ message }}",
+        "autoAccepted": "你們已成為好友，可以開始聊天了。",
         "accepted": "{{ actor }} 接受了 {{ target }} 的好友申請",
         "message": "訊息"
       },

@@ -9,8 +9,9 @@ import type { FriendRequestStatus } from './friends/friendRequestStatus';
 import type { SnowflakeID } from './snowflakeID';
 
 export interface FriendRequestResolvedPayload {
-  /** The uid of the user who accepted/rejected the request. */
+  /** Recipient who resolved the request manually or through their policy. */
   byUid: number;
+  fromUid: number;
   requestId: SnowflakeID;
   status: FriendRequestStatus;
 }

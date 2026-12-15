@@ -290,7 +290,7 @@ Ionic 会缓存页面实例。群聊进入其话题时保留群聊区间、消�
 | conversationReadStateChanged                              | 跨设备合并消息已读、标记未读与表态已读，和本机确认回包按相同版本规则处理                                                                                                |
 | threadUpdate                                              | 更新已加载根消息统计；新订阅话题补列表头部，未读由 WS 推送                                                                                                              |
 | threadMembershipChanged                                   | 用 status 快照更新订阅与归档；旧事件无 status 时补读，列表按项更新                                                                                                      |
-| friendRequestReceived / friendRequestResolved             | 请求列表失效；接受时刷新聊天，相关好友关系查询失效                                                                                                                      |
+| friendRequestReceived / friendRequestResolved             | 请求列表失效，通过时刷新聊天。自动通过只向双方发送 friendRequestResolved，按 fromUid 和 byUid 刷新对方的好友关系查询。                                                  |
 | friendshipRemoved                                         | 刷新相关关系查询和聊天归档计数                                                                                                                                          |
 | chatArchiveStateChanged                                   | 更新归档/静音字段并迁移已知列表项，未知项按 ID 校准                                                                                                                     |
 | readReceiptChanged                                        | 已授权的游标按会话和版本更新；`privacyChanged` 先清除已知回执，无游标时重新校准                                                                                         |

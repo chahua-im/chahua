@@ -228,6 +228,7 @@ pub enum SystemMessageKind {
     ThreadMessagePinned,
     ThreadMessageUnpinned,
     FriendRequestAccepted,
+    FriendRequestAutoAccepted,
     Unknown,
 }
 
@@ -1135,8 +1136,6 @@ pub enum FriendRequestStatus {
 }
 
 /// How a user wants incoming friend requests to be gated.
-/// `Direct` is the default (switch off); the other variants are the three
-/// "switch on" sub-modes.
 #[derive(
     diesel_derive_enum::DbEnum,
     Debug,
@@ -1151,14 +1150,12 @@ pub enum FriendRequestStatus {
 #[ExistingTypePath = "crate::schema::sql_types::FriendAddVerificationMode"]
 #[serde(rename_all = "snake_case")]
 pub enum FriendAddVerificationMode {
-    /// Default (switch off): anyone may request; no verification message allowed.
+    AutoAccept,
+    /// Default for both existing and new accounts.
     Direct,
-    /// Switch on, mode 1: requester must attach a verification message.
     NeedMessage,
-    /// Switch on, mode 2: no friend requests accepted.
-    Forbid,
-    /// Switch on, mode 3: requester must answer a pre-set question (manual review).
     Question,
+    Forbid,
 }
 
 /// Global policy controlling who can see an individual's online and last-seen presence.
@@ -1250,9 +1247,9 @@ pub struct FriendRequest {
     pub status: FriendRequestStatus,
     pub created_at: DateTime<Utc>,
     pub decided_at: Option<DateTime<Utc>>,
-    /// Verification message (mode 1) or the requester's answer (mode 3); null for direct.
+    /// Verification message or the requester's answer.
     pub message: Option<String>,
-    /// Snapshot of the target's question (mode 3 only); null otherwise.
+    /// Snapshot of the target's question; null otherwise.
     pub question: Option<String>,
 }
 
@@ -1264,6 +1261,7 @@ pub struct NewFriendRequest {
     pub to_uid: i32,
     pub status: FriendRequestStatus,
     pub created_at: DateTime<Utc>,
+    pub decided_at: Option<DateTime<Utc>>,
     pub message: Option<String>,
     pub question: Option<String>,
 }

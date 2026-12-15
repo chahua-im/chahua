@@ -15,9 +15,9 @@ export type FriendRequestHistoryEntry = {
   decidedAt?: string;
   from: MemberSummary;
   id: SnowflakeID;
-  /** Verification message (mode 1) or the requester's answer (mode 3); absent for direct. */
+  /** Verification message or the requester's answer. */
   message?: string;
-  /** Snapshot of the target's question (mode 3 only); absent otherwise. */
+  /** Snapshot of the target's question; absent otherwise. */
   question?: string;
   status: FriendRequestStatus;
   to: MemberSummary;

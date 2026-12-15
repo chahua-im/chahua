@@ -175,6 +175,8 @@
     "friendVerification": {
       "title": "Friend Verification",
       "loadFailed": "Could not load friend verification settings",
+      "autoAccept": "Allow anyone to add me",
+      "autoAcceptHint": "Anyone who adds you will become your friend immediately and can message you directly.",
       "requireApproval": "Require my approval",
       "needMessage": "Require a verification message and my approval",
       "needQuestion": "Require an answer to a question and my approval",
@@ -664,6 +666,7 @@
         "unpinned": "{{ actor }} unpinned {{ message }}",
         "threadPinned": "In this thread, {{ actor }} pinned {{ message }}",
         "threadUnpinned": "In this thread, {{ actor }} unpinned {{ message }}",
+        "autoAccepted": "You are now friends and can start chatting.",
         "accepted": "{{ actor }} accepted {{ target }}'s friend request",
         "message": "a message"
       },

@@ -59,8 +59,8 @@ pub struct ListFriendsResponse {
 #[serde(rename_all = "camelCase")]
 pub struct CreateFriendRequestBody {
     pub to_uid: i32,
-    /// Verification message (mode 1) or the answer to the target's question (mode 3).
-    /// Ignored for `direct` mode; required for `need_message` / `question` modes.
+    /// Verification message or the answer to the target's question.
+    /// Required for `need_message` and `question`, ignored otherwise.
     #[serde(default)]
     #[schema(max_length = 200)]
     pub message: Option<String>,
@@ -82,9 +82,9 @@ pub struct FriendRequestResponse {
     pub status: FriendRequestStatus,
     pub created_at: DateTime<Utc>,
     pub decided_at: Option<DateTime<Utc>>,
-    /// Verification message (mode 1) or the requester's answer (mode 3); absent for direct.
+    /// Verification message or the requester's answer.
     pub message: Option<String>,
-    /// Snapshot of the target's question (mode 3 only); absent otherwise.
+    /// Snapshot of the target's question; absent otherwise.
     pub question: Option<String>,
 }
 
@@ -245,7 +245,8 @@ pub struct FriendRequestResolvedPayload {
     #[schema(value_type = String)]
     pub request_id: i64,
     pub status: FriendRequestStatus,
-    /// The uid of the user who accepted/rejected the request.
+    pub from_uid: i32,
+    /// Recipient who resolved the request manually or through their policy.
     pub by_uid: i32,
 }
 

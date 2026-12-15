@@ -75,7 +75,7 @@ pub(super) fn normalize_question(
 
 /// Apply the target's verification mode to a prospective request, returning the
 /// `(message, question)` to persist. `question` is the snapshot of the target's
-/// question (mode 3 only).
+/// question.
 pub(super) fn normalize_request_message(
     mode: FriendAddVerificationMode,
     message: Option<String>,
@@ -84,7 +84,9 @@ pub(super) fn normalize_request_message(
     let trimmed = message.and_then(trim_nonempty);
     match mode {
         FriendAddVerificationMode::Forbid => Err(AppError::Forbidden("对方已设置拒绝添加好友")),
-        FriendAddVerificationMode::Direct => Ok((None, None)),
+        FriendAddVerificationMode::AutoAccept | FriendAddVerificationMode::Direct => {
+            Ok((None, None))
+        }
         FriendAddVerificationMode::NeedMessage => {
             let m = trimmed.ok_or_else(|| AppError::BadRequest("验证消息不能为空"))?;
             Ok((Some(m), None))

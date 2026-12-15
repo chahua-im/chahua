@@ -47,6 +47,12 @@
       <div>
         <ion-radio-group [value]="verification().mode" (ionChange)="chooseMode($event.detail.value)">
           <ion-item>
+            <ion-icon slot="start" [icon]="autoAcceptIcon" color="primary"></ion-icon>
+            <ion-radio [value]="Mode.auto_accept" justify="space-between">
+              <span class="ion-text-wrap">{{ 'settings.friendVerification.autoAccept' | transloco }}</span>
+            </ion-radio>
+          </ion-item>
+          <ion-item>
             <ion-icon slot="start" [icon]="allowIcon" color="primary"></ion-icon>
             <ion-radio [value]="Mode.direct" justify="space-between">
               <span class="ion-text-wrap">{{ 'settings.friendVerification.requireApproval' | transloco }}</span>
@@ -72,7 +78,13 @@
           </ion-item>
         </ion-radio-group>
       </div>
-      @if (verification().mode === Mode.question) {
+      @if (verification().mode === Mode.auto_accept) {
+        <ion-item lines="none">
+          <ion-label class="ion-text-wrap" color="medium">
+            {{ 'settings.friendVerification.autoAcceptHint' | transloco }}
+          </ion-label>
+        </ion-item>
+      } @else if (verification().mode === Mode.question) {
         <ion-item>
           <ion-textarea
             appScrollbars

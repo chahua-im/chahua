@@ -37,6 +37,9 @@
         @if (verification.hasValue()) {
           <ion-note class="ion-text-wrap">
             @switch (verification.value().mode) {
+              @case (Mode.auto_accept) {
+                {{ 'settings.friendVerification.autoAccept' | transloco }}
+              }
               @case (Mode.direct) {
                 {{ 'settings.friendVerification.requireApproval' | transloco }}
               }

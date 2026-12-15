@@ -428,10 +428,22 @@ describe('Settings', () => {
     expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('未读位置');
   });
 
+  it('saves automatic acceptance immediately and explains direct messaging', async () => {
+    await openPage('好友验证');
+    await load();
+    await choose(Mode.auto_accept);
+    peer.expect('friends.updateSettings', { mode: Mode.auto_accept }).flush({ mode: Mode.auto_accept });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page.textContent).toContain('可以直接给你发消息');
+    expect(friendPage()['dirty']()).toBe(false);
+  });
+
   it('saves the question from the toolbar and closes only after success', async () => {
     await openPage('好友验证');
     await load({ mode: Mode.need_message });
     expect(Array.from(page.querySelectorAll('ion-radio')).map((radio) => radio.value)).toEqual([
+      Mode.auto_accept,
       Mode.direct,
       Mode.need_message,
       Mode.question,

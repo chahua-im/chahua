@@ -94,3 +94,32 @@ fn can_dm_requires_friendship_without_blocks() {
     assert!(!derive_can_dm(true, true, false));
     assert!(!derive_can_dm(true, false, true));
 }
+
+#[test]
+fn verification_modes_keep_their_wire_values_and_input_requirements() {
+    use super::{normalize_question, normalize_request_message};
+    use crate::models::FriendAddVerificationMode as Mode;
+
+    for (mode, wire) in [
+        (Mode::AutoAccept, "auto_accept"),
+        (Mode::Direct, "direct"),
+        (Mode::NeedMessage, "need_message"),
+        (Mode::Question, "question"),
+        (Mode::Forbid, "forbid"),
+    ] {
+        assert_eq!(serde_json::to_value(mode).unwrap(), wire);
+        assert_eq!(
+            normalize_question(mode, Some("Who?".into())).is_ok(),
+            mode == Mode::Question
+        );
+        assert_eq!(
+            normalize_request_message(mode, None, None).is_ok(),
+            matches!(mode, Mode::AutoAccept | Mode::Direct)
+        );
+    }
+    assert_eq!(
+        normalize_request_message(Mode::Question, Some(" Me ".into()), Some("Who?".into()))
+            .unwrap(),
+        (Some("Me".into()), Some("Who?".into()))
+    );
+}

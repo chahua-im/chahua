@@ -818,9 +818,12 @@ export class ChatStore {
         case ServerWsMessageType.friendshipRemoved:
           void this.relationships.get(event.payload.actorUid)?.refresh();
           break;
-        case ServerWsMessageType.friendRequestResolved:
-          void this.relationships.get(event.payload.byUid)?.refresh();
+        case ServerWsMessageType.friendRequestResolved: {
+          const { fromUid, byUid } = event.payload;
+          const peerUid = byUid === this.session.user()?.uid ? fromUid : byUid;
+          void this.relationships.get(peerUid)?.refresh();
           break;
+        }
         case ServerWsMessageType.message:
           this.rememberMentions([event.payload]);
           if (event.payload.replyRootId) {

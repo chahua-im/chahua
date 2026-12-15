@@ -8,12 +8,11 @@
 
 /**
  * How a user wants incoming friend requests to be gated.
- * `Direct` is the default (switch off); the other variants are the three
- * "switch on" sub-modes.
  */
 export enum FriendAddVerificationMode {
+  auto_accept = 'auto_accept',
   direct = 'direct',
   need_message = 'need_message',
-  forbid = 'forbid',
   question = 'question',
+  forbid = 'forbid',
 }

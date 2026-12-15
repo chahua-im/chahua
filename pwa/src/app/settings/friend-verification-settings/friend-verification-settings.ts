@@ -19,7 +19,13 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
-import { banOutline, chatbubbleOutline, helpCircleOutline, personAddOutline } from 'ionicons/icons';
+import {
+  banOutline,
+  chatbubbleOutline,
+  checkmarkCircleOutline,
+  helpCircleOutline,
+  personAddOutline,
+} from 'ionicons/icons';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
 import { FriendAddVerificationMode } from '../../../generated/models';
@@ -64,7 +70,8 @@ export class FriendVerificationSettings {
   private readonly alerts = inject(AlertController);
   private readonly transloco = inject(TranslocoService);
   protected readonly panels = inject(PanelNavigation);
-  protected readonly allowIcon = personAddOutline;
+  protected readonly autoAcceptIcon = personAddOutline;
+  protected readonly allowIcon = checkmarkCircleOutline;
   protected readonly messageIcon = chatbubbleOutline;
   protected readonly questionIcon = helpCircleOutline;
   protected readonly forbidIcon = banOutline;

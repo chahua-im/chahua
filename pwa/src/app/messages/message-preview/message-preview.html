@@ -17,19 +17,21 @@
     @if (parts[0]) {
       <span class="notice-action">{{ parts[0] }}</span>
     }
-    <span class="notice-actor">
-      @if (message().sender; as sender) {
-        @let name = sender.name ?? ('chats.content.userWithUid' | transloco: { uid: sender.uid });
-        @if (interactive()) {
-          <a [routerLink]="['/profile', sender.uid]" (click)="$event.stopPropagation()">{{ name }}</a>
+    @if (parts.length > 1) {
+      <span class="notice-actor">
+        @if (message().sender; as sender) {
+          @let name = sender.name ?? ('chats.content.userWithUid' | transloco: { uid: sender.uid });
+          @if (interactive()) {
+            <a [routerLink]="['/profile', sender.uid]" (click)="$event.stopPropagation()">{{ name }}</a>
+          } @else {
+            <ng-container>{{ name }}</ng-container>
+          }
         } @else {
-          <ng-container>{{ name }}</ng-container>
+          <ng-container>{{ 'messages.preview.someone' | transloco }}</ng-container>
         }
-      } @else {
-        <ng-container>{{ 'messages.preview.someone' | transloco }}</ng-container>
-      }
-    </span>
-    <span class="notice-action">{{ parts[1] }}</span>
+      </span>
+      <span class="notice-action">{{ parts[1] }}</span>
+    }
   </span>
   @if (system && parts.length > 2) {
     <span class="notice-target">

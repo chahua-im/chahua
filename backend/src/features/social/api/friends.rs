@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::Utc;
 use diesel::PgConnection;
 
 use super::dto::friends::{
@@ -10,7 +9,7 @@ use super::dto::friends::{
     FriendSettingsResponse, ListFriendRequestHistoryResponse, ListFriendRequestsQuery,
     ListFriendsResponse, PendingFriendRequestCountResponse, UpdateFriendSettingsBody,
 };
-use super::relationships::{self, Resolution};
+use super::relationships::{self, RequestOutcome, Resolution};
 use super::{
     missing_user_summary, policy, CreateFriendRequestResult, FriendRequestDecision, SocialApi,
 };
@@ -28,7 +27,7 @@ use crate::features::messages::{
     system_messages,
 };
 use crate::metrics::Metrics;
-use crate::models::{FriendRequest, FriendRequestStatus, GroupKind, MessageType, NewFriendRequest};
+use crate::models::{FriendRequest, GroupKind, MessageType, SystemMessageKind};
 use crate::utils::ids;
 use crate::{
     features::social::dto::friends::{
@@ -166,54 +165,23 @@ impl SocialApi {
                 "Cannot send a friend request to yourself",
             ));
         }
-        let now = Utc::now();
-        if relationships::is_blocked_either_direction(conn, from, to)? {
-            return Err(AppError::Forbidden(
-                "Cannot send a friend request to a blocked user",
-            ));
-        }
-        if relationships::are_mutual_friends(conn, from, to)? {
-            return Err(AppError::Conflict("Already friends"));
-        }
-        if let Some(existing) = relationships::find_unresolved_request_between(conn, from, to)? {
-            if existing.from_uid == from {
-                return Err(AppError::Conflict("Friend request already pending"));
-            }
-            let dm_group_id = self.next_dm_id().await?;
-            let (request, dm) = relationships::accept_reciprocal_request(
-                conn,
-                existing.id,
-                dm_group_id,
-                from,
-                to,
-                now,
-            )?;
-            self.publish_friendship(conn, &request, [from, to], dm, metrics)
-                .await;
-            self.publish_resolution(&request);
-            return Ok(CreateFriendRequestResult::AutoAccepted(
-                self.build_request_response(conn, request)?,
-            ));
-        }
-        let (mode, target_question) = relationships::get_friend_settings(conn, to)?;
-        let (message, question) =
-            policy::normalize_request_message(mode, body.message, target_question)?;
         let id = ids::next_id(&self.id_gen).await.map_err(|err| {
             tracing::error!("failed to generate friend request id: {:?}", err);
             AppError::Internal("Failed to generate id")
         })?;
-        let request = relationships::insert_request(
-            conn,
-            NewFriendRequest {
-                id,
-                from_uid: from,
-                to_uid: to,
-                status: FriendRequestStatus::Pending,
-                created_at: now,
-                message,
-                question,
-            },
-        )?;
+        let dm_id = self.next_dm_id().await?;
+        let request = match relationships::create_request(conn, from, to, body.message, id, dm_id)?
+        {
+            RequestOutcome::Pending(request) => request,
+            RequestOutcome::Accepted { request, dm } => {
+                self.publish_friendship(conn, &request, from, dm, metrics)
+                    .await;
+                self.publish_resolution(&request, &[from, to]);
+                return Ok(CreateFriendRequestResult::AutoAccepted(
+                    self.build_request_response(conn, request)?,
+                ));
+            }
+        };
         self.ws_registry.broadcast_to_uids(
             &[request.to_uid],
             Arc::new(ServerWsMessage::FriendRequestReceived(
@@ -247,23 +215,17 @@ impl SocialApi {
                     chat_id,
                     chat_kind,
                 } => {
-                    self.publish_friendship(
-                        conn,
-                        &request,
-                        [request.from_uid, request.to_uid],
-                        (chat_id, chat_kind),
-                        metrics,
-                    )
-                    .await;
+                    self.publish_friendship(conn, &request, uid, (chat_id, chat_kind), metrics)
+                        .await;
                     request
                 }
                 Resolution::Rejected(request) => request,
                 Resolution::RejectedWhileFriends(request) => {
-                    self.publish_resolution(&request);
+                    self.publish_resolution(&request, &[request.from_uid]);
                     return Err(AppError::Conflict("You are already friends with this user"));
                 }
             };
-        self.publish_resolution(&request);
+        self.publish_resolution(&request, &[request.from_uid]);
         self.build_request_response(conn, request)
     }
 
@@ -274,13 +236,14 @@ impl SocialApi {
         })
     }
 
-    fn publish_resolution(&self, request: &FriendRequest) {
+    fn publish_resolution(&self, request: &FriendRequest, recipients: &[i32]) {
         self.ws_registry.broadcast_to_uids(
-            &[request.from_uid],
+            recipients,
             Arc::new(ServerWsMessage::FriendRequestResolved(
                 FriendRequestResolvedPayload {
                     request_id: request.id,
                     status: request.status,
+                    from_uid: request.from_uid,
                     by_uid: request.to_uid,
                 },
             )),
@@ -293,18 +256,33 @@ impl SocialApi {
         &self,
         conn: &mut PgConnection,
         request: &FriendRequest,
-        participants: [i32; 2],
+        sender_uid: i32,
         (chat_id, chat_kind): (i64, GroupKind),
         metrics: &Arc<Metrics>,
     ) {
+        let participants = [request.from_uid, request.to_uid];
         self.ws_registry.wake_message_sync(&participants, chat_id);
         self.presence
             .pair_policy_changed(participants[0], participants[1]);
-        let sender_uid = request.to_uid;
-        let peer_uid = request.from_uid;
-        let peer_username = load_username_by_uid(conn, peer_uid)
-            .unwrap_or_default()
-            .unwrap_or_else(|| "Someone".to_string());
+        // The requester triggers automatic acceptance. The recipient should see
+        // the new DM as incoming, without attributing a manual action to them.
+        let (kind, text) = if sender_uid == request.from_uid {
+            (
+                SystemMessageKind::FriendRequestAutoAccepted,
+                "You are now friends and can start chatting.".to_owned(),
+            )
+        } else {
+            let peer_username = load_username_by_uid(conn, request.from_uid)
+                .unwrap_or_default()
+                .unwrap_or_else(|| "Someone".to_string());
+            (
+                SystemMessageKind::FriendRequestAccepted,
+                system_messages::with_user(
+                    format!("accepted {peer_username}'s friend request"),
+                    request.from_uid,
+                ),
+            )
+        };
         if let Ok(SendMessageOutcome::Created(send_result)) = send_prepared_message(
             conn,
             SendPreparedMessageDeps {
@@ -314,16 +292,13 @@ impl SocialApi {
                 metrics,
             },
             PreparedMessageSend {
-                system_kind: Some(crate::models::SystemMessageKind::FriendRequestAccepted),
+                system_kind: Some(kind),
                 forwarded_from_message_id: None,
                 metadata: None,
                 chat_id,
                 chat_kind,
                 sender_uid,
-                message: Some(system_messages::with_user(
-                    format!("accepted {peer_username}'s friend request"),
-                    peer_uid,
-                )),
+                message: Some(text),
                 message_type: MessageType::System,
                 sticker_id: None,
                 reply_to_id: None,
