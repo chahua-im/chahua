@@ -2,6 +2,7 @@ import { ManagedGroups } from '../managed-groups';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
+import { MediaKind } from '../../messages/message-attachments/media-kind';
 import { AlertController, IonToast, ModalController } from '@ionic/angular';
 import { archive, archiveOutline, notificationsOutline } from 'ionicons/icons';
 import { Subject } from 'rxjs';
@@ -92,6 +93,7 @@ describe('ChatDetails', () => {
   async function open(
     chat: typeof wireChat & {
       mutedUntil?: string;
+      avatar?: string;
       myRole?: GroupRole;
       description?: string;
       speakingMode?: SpeakingMode;
@@ -195,10 +197,12 @@ describe('ChatDetails', () => {
     component['back']();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.detail-page').textContent).toContain('禁止发言');
+    alert.onDidDismiss.mockResolvedValueOnce({ role: 'confirm' });
     const promote = component['manageMember'](component['MemberAction'].Role);
-    peer
-      .expect('groups.updateMember', { chatId: wireChat.id, uid: 2, role: GroupRole.admin })
-      .flush({ ...target, role: GroupRole.admin });
+    (await peer.expectAsync('groups.updateMember', { chatId: wireChat.id, uid: 2, role: GroupRole.admin })).flush({
+      ...target,
+      role: GroupRole.admin,
+    });
     await promote;
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.detail-page').textContent).toContain('解除管理员');
@@ -212,6 +216,43 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     expect(component['page']()).toBe(DetailView.Info);
     expect(fixture.nativeElement.textContent).not.toContain('成员管理');
+  });
+
+  it.each([
+    [GroupRole.member, '普通成员', '将 小李 设为管理员？'],
+    [GroupRole.admin, '管理员', '解除 小李 的管理员身份？'],
+  ] as const)('shows the current role and confirms changing %s before writing', async (role, label, title) => {
+    const fixture = await profile(DetailView.MemberManagement);
+    (await memberRead()).flush({ canManageMembers: true, members: [{ ...target, role }] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.detail-page ion-note').textContent.trim()).toBe(label);
+    alert.onDidDismiss.mockResolvedValueOnce({ role: 'cancel' });
+    const component = fixture.componentInstance;
+    await component['manageMember'](component['MemberAction'].Role);
+    const [options] = vi.mocked(TestBed.inject(AlertController).create).mock.calls[0];
+    expect(options?.header).toBe(title);
+    expect(options?.message).toBeUndefined();
+    peer.expectNone('groups.updateMember');
+  });
+
+  it('combines group and personal restrictions and updates the explanation on group changes', async () => {
+    const fixture = await profile(DetailView.MemberSpeaking);
+    (await memberRead()).flush({
+      canManageMembers: true,
+      members: [{ ...target, speakingMode: SpeakingMode.threadsOnly }],
+    });
+    await fixture.whenStable();
+    const change = (speakingMode: SpeakingMode) => {
+      events.next({
+        type: ServerWsMessageType.groupSpeakingModeChanged,
+        payload: { chatId: testChat.id, speakingMode },
+      });
+      fixture.detectChanges();
+      return fixture.nativeElement.querySelector('.detail-page .policy-note').textContent;
+    };
+    expect(change(SpeakingMode.repliesOnly)).toContain('实际发言权限为「仅回复已有话题」');
+    expect(change(SpeakingMode.unrestricted)).toContain('实际发言权限为「仅限话题内发言」');
   });
 
   it.each([undefined, 'last24h', 'all'])('confirms profile removal with recall choice %s', async (deleteMessages) => {
@@ -245,6 +286,31 @@ describe('ChatDetails', () => {
     ).flush(null);
     await operation;
     expect(component['membership'].member()).toBeNull();
+  });
+
+  it('discards a role confirmation if permissions change while the alert is open', async () => {
+    const fixture = await profile(DetailView.MemberManagement);
+    (await memberRead()).flush({ canManageMembers: true, members: [target] });
+    await fixture.whenStable();
+    const component = fixture.componentInstance;
+    alert.onDidDismiss.mockImplementationOnce(async () => {
+      events.next({
+        type: ServerWsMessageType.memberSpeakingModeChanged,
+        payload: {
+          chatId: testChat.id,
+          uid: testUser.uid,
+          role: GroupRole.member,
+          speakingMode: SpeakingMode.unrestricted,
+          groupSpeakingMode: SpeakingMode.unrestricted,
+          effectiveSpeakingMode: SpeakingMode.unrestricted,
+        },
+      });
+      return { role: 'confirm' };
+    });
+    await component['manageMember'](component['MemberAction'].Role);
+    fixture.detectChanges();
+    peer.expectNone('groups.updateMember');
+    expect(component['page']()).toBe(DetailView.Info);
   });
 
   it('discards a removal confirmation after leaving the source group profile', async () => {
@@ -560,6 +626,16 @@ describe('ChatDetails', () => {
     peer.expectNone('groups.updateSpeakingMode');
   });
 
+  it('opens a group avatar in the existing viewer without exposing the URL in the route', async () => {
+    const url = 'https://example.com/group.jpg';
+    const fixture = await open({ ...wireChat, avatar: url, myRole: GroupRole.member });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    fixture.nativeElement.querySelector('.avatar-preview').click();
+    expect(navigate).toHaveBeenCalledWith(['/media'], {
+      state: { media: [{ kind: MediaKind.Image, url }], initial: 0 },
+    });
+  });
+
   it('groups management with members and places leave below media for admins', async () => {
     const fixture = await open({ ...wireChat, myRole: GroupRole.admin });
     const overview = fixture.nativeElement.querySelector('.details-content');
@@ -597,10 +673,17 @@ describe('ChatDetails', () => {
   });
 
   it('opens invitations inside management and returns through both pages without stacking a modal', async () => {
+    const count = signal(0);
+    vi.spyOn(TestBed.inject(JoinRequestInbox), 'countFor').mockImplementation((id) =>
+      id === testChat.id ? count() : 0,
+    );
     const fixture = await open({ ...wireChat, myRole: GroupRole.admin });
     const component = fixture.componentInstance;
     const createModal = vi.spyOn(TestBed.inject(ModalController), 'create');
-    vi.spyOn(TestBed.inject(JoinRequestInbox), 'countFor').mockReturnValue(3);
+    expect(fixture.nativeElement.querySelector('.members ion-badge')).toBeNull();
+    count.set(3);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.members ion-badge').textContent).toContain('3');
     fixture.nativeElement.querySelector('.members ion-item').click();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -609,6 +692,9 @@ describe('ChatDetails', () => {
     const invite = fixture.nativeElement.querySelector('.detail-page ion-item:has(ion-badge)');
     expect(invite.textContent).toContain('入群管理');
     expect(invite.querySelector('ion-badge').textContent).toContain('3');
+    count.set(0);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.members ion-badge, .detail-page ion-badge')).toBeNull();
     invite.click();
     await fixture.whenStable();
     fixture.detectChanges();

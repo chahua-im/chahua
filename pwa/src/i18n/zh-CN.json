@@ -577,6 +577,10 @@
     "members": {
       "manage": "成员管理",
       "group": "所属群：{{name}}",
+      "role": "身份",
+      "regular": "普通成员",
+      "promoteTitle": "将 {{name}} 设为管理员？",
+      "demoteTitle": "解除 {{name}} 的管理员身份？",
       "admin": "管理员",
       "promote": "设为管理员",
       "demote": "解除管理员",
@@ -1028,7 +1032,7 @@
     "groupTitle": "全群发言权限",
     "memberTitle": "个人发言限制",
     "adminNote": "管理员不受发言限制。群权限与个人限制取更严格的一项。",
-    "memberNote": "不限制个人发言时仍遵循群权限。设为管理员会清除个人限制。",
+    "memberNote": "全群设置为「{{group}}」，该成员在本群的实际发言权限为「{{effective}}」。",
     "destinationRestricted": "你目前不能向此会话发送消息，请选择其他群聊或话题。",
     "modes": {
       "unrestricted": "不限制发言",

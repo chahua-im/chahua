@@ -65,6 +65,7 @@ import {
   notificationsOutline,
   peopleOutline,
   personAddOutline,
+  personOutline,
   personRemoveOutline,
   settingsOutline,
   shieldCheckmarkOutline,
@@ -90,6 +91,8 @@ import {
 } from '../../../generated/models';
 import { Connection } from '../../api/connection';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
+import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
+import { MediaKind } from '../../messages/message-attachments/media-kind';
 import { mediaDimensions } from '../../messages/media-processing/prepare-media';
 import { MessagePreview } from '../../messages/message-preview/message-preview';
 import { uploadBlob } from '../../messages/upload';
@@ -109,6 +112,7 @@ import { ChatInvites } from '../chat-invites/chat-invites';
 import { ChatListStore } from '../chat-list-store';
 import { profileMembership } from '../profile-membership';
 import { confirmMemberRemoval } from '../member-management';
+import { effectiveSpeakingMode } from '../speaking';
 import { ChatMembers } from '../chat-members/chat-members';
 import { ChatStore } from '../chat-store';
 import { ChatThreads } from '../chat-threads/chat-threads';
@@ -214,6 +218,7 @@ export class ChatDetails {
     archiveOutline,
     notificationsOutline,
     exitOutline,
+    personOutline,
     personRemoveOutline,
     linkOutline,
     createOutline,
@@ -266,6 +271,18 @@ export class ChatDetails {
   private readonly transloco = inject(TranslocoService);
   private readonly injector = inject(Injector);
   protected readonly chat = computed(() => (this.id() ? this.store.get(this.id()!) : undefined));
+  protected readonly groupAvatar = computed(() =>
+    !this.threadId() && this.chat()?.kind === GroupKind.group ? this.chat()?.avatar : undefined,
+  );
+  protected previewGroupAvatar(url: string) {
+    return openMediaViewer(this.router, [{ kind: MediaKind.Image, url }], 0);
+  }
+  protected readonly memberPermissions = computed(() => {
+    const member = this.membership.member();
+    const group = this.membership.group()?.speakingMode;
+    if (!member || !group) return;
+    return { group, effective: effectiveSpeakingMode(member.role, group, member.speakingMode) };
+  });
   protected readonly speakingMode = linkedSignal(() => this.chat()?.speakingMode);
   protected async saveSpeakingMode(mode: SpeakingMode | undefined) {
     if (!mode || mode === this.speakingMode() || !this.canManage() || this.busy()) return;
@@ -809,6 +826,18 @@ export class ChatDetails {
       if (page !== DetailView.MemberManagement) return;
     } else if (page !== DetailView.MemberSpeaking || member.role === GroupRole.admin || action === member.speakingMode)
       return;
+    if (action === MemberAction.Role) {
+      const key = member.role === GroupRole.admin ? 'chats.members.demoteTitle' : 'chats.members.promoteTitle';
+      const alert = await this.alerts.create({
+        header: this.transloco.translate(key, { name: member.username || member.uid }),
+        buttons: [
+          { text: this.transloco.translate('common.cancel'), role: 'cancel' },
+          { text: this.transloco.translate('common.confirm'), role: 'confirm' },
+        ],
+      });
+      await alert.present();
+      if ((await alert.onDidDismiss()).role !== 'confirm') return;
+    }
     const removal =
       action === MemberAction.Remove ? await confirmMemberRemoval(this.alerts, this.transloco, member) : undefined;
     if (

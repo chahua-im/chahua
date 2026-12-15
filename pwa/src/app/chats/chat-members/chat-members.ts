@@ -51,6 +51,7 @@ import { SessionStore } from '../../session/session-store';
 export class ChatMembers {
   protected readonly profileRoute = profileRoute;
   readonly chatId = input.required<SnowflakeID>();
+  readonly canManage = input(false);
   protected readonly Role = GroupRole;
   protected readonly Mode = SpeakingMode;
   private readonly store = inject(ChatStore);

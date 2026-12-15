@@ -577,6 +577,10 @@
     "members": {
       "manage": "成員管理",
       "group": "所屬群組：{{name}}",
+      "role": "身分",
+      "regular": "一般成員",
+      "promoteTitle": "將 {{name}} 設為管理員？",
+      "demoteTitle": "解除 {{name}} 的管理員身分？",
       "admin": "管理員",
       "promote": "設為管理員",
       "demote": "解除管理員",
@@ -1028,7 +1032,7 @@
     "groupTitle": "全群發言權限",
     "memberTitle": "個人發言限制",
     "adminNote": "管理員不受發言限制。群組權限與個人限制取較嚴格的一項。",
-    "memberNote": "不限制個人發言時仍遵循群組權限。設為管理員會清除個人限制。",
+    "memberNote": "全群設定為「{{group}}」，此成員在本群組的實際發言權限為「{{effective}}」。",
     "destinationRestricted": "你目前不能向此對話傳送訊息，請選擇其他群組或話題。",
     "modes": {
       "unrestricted": "不限制發言",

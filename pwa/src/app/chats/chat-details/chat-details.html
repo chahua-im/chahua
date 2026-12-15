@@ -26,7 +26,12 @@
   @if (overviewVisited() || page() === View.Info) {
     @if (chat() || person()) {
       <div class="profile ion-text-center ion-padding">
-        <div class="profile-avatar"><app-chat-avatar [entry]="avatarEntry()" [size]="88" /></div>
+        <div class="profile-avatar">
+          <app-chat-avatar [entry]="avatarEntry()" [size]="88" />
+          @if (groupAvatar(); as url) {
+            <button type="button" class="avatar-preview" (click)="previewGroupAvatar(url)"></button>
+          }
+        </div>
         <h2>
           <span class="profile-title">
             @if (threadId()) {
@@ -204,6 +209,9 @@
               <ion-item [button]="true" [detail]="true" [disabled]="busy()" (click)="openPage(View.Management)">
                 <ion-icon slot="start" color="primary" [icon]="icons.settingsOutline" />
                 <ion-label>{{ 'chats.details.manageGroup' | transloco }}</ion-label>
+                @if (joinRequests.countFor(chatId); as count) {
+                  <ion-badge slot="end">{{ count }}</ion-badge>
+                }
               </ion-item>
             }
             <ion-item [button]="true" [detail]="true" lines="none" (click)="openPage(View.Members)">
@@ -346,8 +354,20 @@
                 <p>{{ 'chats.members.group' | transloco: { name: membership.group()?.name } }}</p>
               </div>
               <ion-list class="group-policies" [inset]="true">
+                <ion-item [lines]="member.role === Role.admin ? 'none' : 'inset'">
+                  <ion-icon slot="start" color="primary" [icon]="icons.personOutline" />
+                  <ion-label>{{ 'chats.members.role' | transloco }}</ion-label>
+                  <ion-note slot="end">
+                    {{ (member.role === Role.admin ? 'chats.members.admin' : 'chats.members.regular') | transloco }}
+                  </ion-note>
+                </ion-item>
                 @if (member.role !== Role.admin) {
-                  <ion-item [button]="true" [detail]="true" [disabled]="busy()" (click)="openPage(View.MemberSpeaking)">
+                  <ion-item
+                    [button]="true"
+                    [detail]="true"
+                    lines="none"
+                    [disabled]="busy()"
+                    (click)="openPage(View.MemberSpeaking)">
                     <ion-icon slot="start" color="primary" [icon]="icons.chatbubbleOutline" />
                     <ion-label class="ion-text-wrap">{{ 'speaking.memberTitle' | transloco }}</ion-label>
                     <ion-note slot="end" class="ion-text-wrap ion-text-end">
@@ -355,6 +375,8 @@
                     </ion-note>
                   </ion-item>
                 }
+              </ion-list>
+              <ion-list [inset]="true">
                 <ion-item
                   [button]="true"
                   [detail]="false"
@@ -402,7 +424,18 @@
                 </ion-radio-group>
               </ion-list>
               <ion-note class="list-note policy-note">
-                <span>{{ 'speaking.memberNote' | transloco }}</span>
+                @if (memberPermissions(); as modes) {
+                  <span>
+                    {{
+                      'speaking.memberNote'
+                        | transloco
+                          : {
+                              group: ('speaking.modes.' + modes.group | transloco),
+                              effective: ('speaking.modes.' + modes.effective | transloco),
+                            }
+                    }}
+                  </span>
+                }
                 @if (pending() === Action.Member) {
                   <ion-spinner />
                 }
@@ -416,7 +449,7 @@
                 [chatId]="chatId"
                 [rootId]="rootId" />
             } @else if (chat()?.kind === Kind.group) {
-              <app-chat-members [chatId]="chatId" />
+              <app-chat-members [chatId]="chatId" [canManage]="canManage()" />
             } @else if (loading()) {
               <div class="page-loading"><ion-spinner /></div>
             }
