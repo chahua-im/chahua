@@ -585,7 +585,6 @@
       "keepMessages": "Keep messages",
       "recallLast24Hours": "Recall messages from the last 24 hours",
       "recallAll": "Recall all messages",
-      "actionFailed": "Operation failed. Please try again.",
       "search": "Search group members",
       "noResults": "No matching group members"
     },

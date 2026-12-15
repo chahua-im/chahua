@@ -19,49 +19,9 @@
       @if (member.role === Role.admin) {
         <ion-note slot="end">{{ 'chats.members.admin' | transloco }}</ion-note>
       }
-      @if (canManage() && member.uid !== currentUid()) {
-        <ion-button slot="end" fill="clear" [disabled]="busy()" (click)="openMenu($event, member)">
-          @if (pending() === member.uid) {
-            <ion-spinner slot="icon-only" class="action-icon" />
-          } @else {
-            <ion-icon slot="icon-only" [icon]="moreIcon" />
-          }
-        </ion-button>
-      }
     </ion-item>
   }
 </ion-list>
-<ion-popover #menu side="bottom" alignment="end" [arrow]="false" (didDismiss)="selectedUid.set(undefined)">
-  <ng-template>
-    @if (canManage()) {
-      @if (selected(); as member) {
-        <ion-list>
-          @if (member.role !== Role.admin) {
-            <ion-item>
-              <app-speaking-mode-select
-                [label]="'speaking.memberTitle' | transloco"
-                [value]="member.speakingMode"
-                [disabled]="busy()"
-                (valueChange)="changeSpeakingMode(member, $event)" />
-            </ion-item>
-            <ion-item lines="none">
-              <ion-note class="ion-text-wrap">{{ 'speaking.memberNote' | transloco }}</ion-note>
-            </ion-item>
-          }
-          <ion-item [button]="true" [detail]="false" [disabled]="busy()" (click)="changeRole(member)">
-            <ion-label>
-              {{ (member.role === Role.admin ? 'chats.members.demote' : 'chats.members.promote') | transloco }}
-            </ion-label>
-          </ion-item>
-          <ion-item [button]="true" [detail]="false" [disabled]="busy()" (click)="remove(member)">
-            <ion-label color="danger">{{ 'chats.members.remove' | transloco }}</ion-label>
-          </ion-item>
-        </ion-list>
-      }
-    }
-  </ng-template>
-</ion-popover>
-<ion-toast #failure [message]="'chats.members.actionFailed' | transloco" [duration]="3000" />
 @if (cursor() != null && !error()) {
   <ion-infinite-scroll threshold="100px" (ionInfinite)="more($event)">
     <ion-infinite-scroll-content />

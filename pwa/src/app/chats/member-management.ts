@@ -13,6 +13,7 @@ export async function confirmMemberRemoval(
   member: MemberResponse,
 ) {
   const alert = await alerts.create({
+    cssClass: 'member-removal-confirmation',
     header: transloco.translate('chats.members.removeTitle', { name: member.username || member.uid }),
     inputs: [
       { type: 'radio', label: transloco.translate('chats.members.keepMessages'), checked: true },
@@ -20,12 +21,18 @@ export async function confirmMemberRemoval(
         type: 'radio',
         label: transloco.translate('chats.members.recallLast24Hours'),
         value: DeleteMessages.Last24Hours,
+        cssClass: 'recall-option',
       },
-      { type: 'radio', label: transloco.translate('chats.members.recallAll'), value: DeleteMessages.All },
+      {
+        type: 'radio',
+        label: transloco.translate('chats.members.recallAll'),
+        value: DeleteMessages.All,
+        cssClass: 'recall-option',
+      },
     ],
     buttons: [
       { text: transloco.translate('common.cancel'), role: 'cancel' },
-      { text: transloco.translate('chats.members.remove'), role: 'confirm' },
+      { text: transloco.translate('chats.members.remove'), role: 'confirm', cssClass: 'confirm-action' },
     ],
   });
   await alert.present();

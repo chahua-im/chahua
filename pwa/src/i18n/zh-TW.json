@@ -585,7 +585,6 @@
       "keepMessages": "保留訊息",
       "recallLast24Hours": "收回最近 24 小時的訊息",
       "recallAll": "收回全部訊息",
-      "actionFailed": "操作失敗，請重試",
       "search": "搜尋群組成員",
       "noResults": "找不到符合的群組成員"
     },

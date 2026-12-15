@@ -416,7 +416,7 @@
                 [chatId]="chatId"
                 [rootId]="rootId" />
             } @else if (chat()?.kind === Kind.group) {
-              <app-chat-members [chatId]="chatId" [canManage]="canManage()" />
+              <app-chat-members [chatId]="chatId" />
             } @else if (loading()) {
               <div class="page-loading"><ion-spinner /></div>
             }

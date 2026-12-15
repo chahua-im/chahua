@@ -214,6 +214,39 @@ describe('ChatDetails', () => {
     expect(fixture.nativeElement.textContent).not.toContain('成员管理');
   });
 
+  it.each([undefined, 'last24h', 'all'])('confirms profile removal with recall choice %s', async (deleteMessages) => {
+    const fixture = await profile(DetailView.MemberManagement);
+    (await memberRead()).flush({ canManageMembers: true, members: [target] });
+    await fixture.whenStable();
+    const component = fixture.componentInstance;
+    const remove = () => component['manageMember'](component['MemberAction'].Remove);
+    alert.onDidDismiss.mockResolvedValueOnce({ role: 'cancel', data: { values: 'all' } });
+    await remove();
+    const [options] = vi.mocked(TestBed.inject(AlertController).create).mock.calls[0];
+    expect(options?.cssClass).toBe('member-removal-confirmation');
+    expect(options?.buttons?.map((button) => (typeof button === 'string' ? undefined : button.cssClass))).toEqual([
+      undefined,
+      'confirm-action',
+    ]);
+    expect(options?.inputs?.map(({ type, checked, value, cssClass }) => [type, !!checked, value, cssClass])).toEqual([
+      ['radio', true, undefined, undefined],
+      ['radio', false, 'last24h', 'recall-option'],
+      ['radio', false, 'all', 'recall-option'],
+    ]);
+    peer.expectNone('groups.removeMember');
+    alert.onDidDismiss.mockResolvedValueOnce({ role: 'confirm', data: { values: deleteMessages } });
+    const operation = remove();
+    (
+      await peer.expectAsync('groups.removeMember', {
+        chatId: wireChat.id,
+        uid: target.uid,
+        ...(deleteMessages ? { deleteMessages } : {}),
+      })
+    ).flush(null);
+    await operation;
+    expect(component['membership'].member()).toBeNull();
+  });
+
   it('discards a removal confirmation after leaving the source group profile', async () => {
     const fixture = await profile(DetailView.MemberManagement);
     (await memberRead()).flush({ canManageMembers: true, members: [target] });
