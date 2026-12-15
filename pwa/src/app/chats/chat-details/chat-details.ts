@@ -476,9 +476,11 @@ export class ChatDetails {
           !this.presenceSettingsUid() &&
           (this.relationship() || (this.chat() && !this.person()) || (this.person() && !this.otherUser()))) ||
         (managementPages.has(page) &&
-          this.chat() &&
-          (this.chat()!.kind !== GroupKind.group || this.threadId() != null || this.chat()!.myRole != null) &&
-          !this.canManage())
+          !this.canManage() &&
+          (this.chat()?.kind === GroupKind.dm ||
+            this.threadId() != null ||
+            this.chat()?.myRole != null ||
+            (this.chatId() != null && this.store.groupReadDenied(this.chatId()!))))
       ) {
         this.page.set(DetailView.Info);
         this.edits.set({ name: undefined, description: undefined });

@@ -58,7 +58,11 @@ describe('ChatMembers', () => {
   async function open(canManage = true) {
     const fixture = TestBed.createComponent(ChatMembers);
     fixture.componentRef.setInput('chatId', testChat.id);
-    fixture.componentRef.setInput('canManage', canManage);
+    const details = TestBed.inject(ChatStore).ensureDetails(testChat.id);
+    peer
+      .expect('groups.get', { chatId: wireChat.id })
+      .flush({ ...wireChat, myRole: canManage ? GroupRole.admin : GroupRole.member });
+    await details;
     fixture.detectChanges();
     peer
       .expect('groups.listMembers', membersParams())
@@ -148,11 +152,48 @@ describe('ChatMembers', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('ion-list > ion-item')[1]).toBe(row);
     expect(row.textContent).toContain('禁止发言');
-    fixture.componentRef.setInput('canManage', false);
+    search(fixture, '成员');
+    peer.expect('groups.listMembers', membersParams({ q: '成员' })).flush({
+      members: [{ ...member, speakingMode: SpeakingMode.readOnly }, admin],
+      canManageMembers: false,
+    });
+    await fixture.whenStable();
+    expect(TestBed.inject(ChatStore).get(testChat.id)?.myRole).toBe(GroupRole.member);
     fixture.detectChanges();
-    expect(row.textContent).not.toContain('禁止发言');
+    expect(fixture.nativeElement.textContent).not.toContain('禁止发言');
+    peer.expectNone('groups.get');
     expect(fixture.nativeElement.querySelector('ion-note').textContent).toContain('管理员');
     peer.expectNone('groups.listMembers');
+  });
+
+  it('clears cached management permissions when a member search is forbidden', async () => {
+    const fixture = await open();
+    search(fixture, '成员');
+    peer.expect('groups.listMembers', membersParams({ q: '成员' })).error(RpcErrorCode.Forbidden);
+    await fixture.whenStable();
+    expect(TestBed.inject(ChatStore).get(testChat.id)?.myRole).toBeUndefined();
+    peer.expectNone('groups.get');
+  });
+
+  it.each([false, true])('ignores a delayed denial after a newer promotion (RPC error: %s)', async (rejected) => {
+    const fixture = await open(false);
+    search(fixture, '成员');
+    const read = peer.expect('groups.listMembers', membersParams({ q: '成员' }));
+    events.next({
+      type: ServerWsMessageType.memberSpeakingModeChanged,
+      payload: {
+        chatId: testChat.id,
+        uid: testUser.uid,
+        role: GroupRole.admin,
+        speakingMode: SpeakingMode.unrestricted,
+        groupSpeakingMode: SpeakingMode.unrestricted,
+        effectiveSpeakingMode: SpeakingMode.unrestricted,
+      },
+    });
+    if (rejected) read.error(RpcErrorCode.Forbidden);
+    else read.flush({ members: [member], canManageMembers: false });
+    await fixture.whenStable();
+    expect(TestBed.inject(ChatStore).get(testChat.id)?.myRole).toBe(GroupRole.admin);
   });
 
   it('searches all group members like mentions and keeps rows until the response arrives', async () => {

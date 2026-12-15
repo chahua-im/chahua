@@ -1,7 +1,6 @@
 import { computed, DestroyRef, effect, inject, linkedSignal, untracked, type Signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { RpcError, RpcErrorCode } from '../api/rpc-error';
 import {
   GroupKind,
   GroupRole,
@@ -55,6 +54,7 @@ export function profileMembership(groupId: Signal<SnowflakeID | undefined>, user
     if (!target) return;
     const current = ++version;
     const valid = () => !destroy.destroyed && current === version && target === scope();
+    let readVersion: number | undefined;
     try {
       await store.ensureDetails(target.chatId);
       if (!valid()) return;
@@ -63,6 +63,7 @@ export function profileMembership(groupId: Signal<SnowflakeID | undefined>, user
         return;
       }
       // The exclusive UID cursor is ordered ascending. A different first row means the user left.
+      readVersion = store.snapshot();
       const page = await firstValueFrom(
         api.groups
           .listMembers({
@@ -73,14 +74,12 @@ export function profileMembership(groupId: Signal<SnowflakeID | undefined>, user
           .pipe(takeUntilDestroyed(destroy)),
       );
       if (!valid()) return;
-      if (!page.canManageMembers) managed.remove(target.chatId);
+      if (!page.canManageMembers) store.acceptManagementDenial(target.chatId, readVersion, GroupRole.member);
       member.set(page.canManageMembers && page.members[0]?.uid === target.uid ? page.members[0] : null);
     } catch (error) {
       if (!valid()) return;
-      const denied =
-        error instanceof RpcError && (error.code === RpcErrorCode.Forbidden || error.code === RpcErrorCode.NotFound);
-      if (denied) managed.remove(target.chatId);
-      if (!member() || denied) member.set(null);
+      if (readVersion != null) store.acceptGroupReadError(target.chatId, readVersion, error);
+      if (!member()) member.set(null);
     }
   }
   effect((onCleanup) => {

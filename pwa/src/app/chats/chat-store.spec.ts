@@ -9,6 +9,7 @@ import {
   MembershipMessageVisibility,
   MessageType,
   ServerWsMessageType,
+  SpeakingMode,
   SystemMessageKind,
   UnreadCategory,
   type ChatListItem,
@@ -1105,6 +1106,37 @@ describe('ChatStore', () => {
     expect(store.get(testChat.id)?.myRole).toBe(GroupRole.admin);
     await store.ensureDetails(testChat.id);
     peer.expectNone('groups.get');
+  });
+
+  it('keeps a newer management denial while accepting speaking restrictions from pending details', async () => {
+    const details = store.ensureDetails(testChat.id);
+    store.acceptManagementDenial(testChat.id, store.snapshot(), GroupRole.member);
+    peer.expect('groups.get', { chatId: wireChat.id }).flush({
+      ...response,
+      myRole: GroupRole.admin,
+      speakingMode: SpeakingMode.readOnly,
+    });
+    await details;
+    expect(store.get(testChat.id)?.myRole).toBe(GroupRole.member);
+    expect(store.speakingMode(testChat.id)).toBe(SpeakingMode.readOnly);
+    await store.ensureDetails(testChat.id);
+    peer.expectNone('groups.get');
+    peer.expectNone('invites.pendingChats');
+  });
+
+  it('drops management on denied details and accepts a later authorized read', async () => {
+    const initial = store.ensureDetails(testChat.id);
+    peer.expect('groups.get', { chatId: wireChat.id }).flush(response);
+    await initial;
+    store.invalidate();
+    const refresh = store.ensureDetails(testChat.id);
+    peer.expect('groups.get', { chatId: wireChat.id }).error(RpcErrorCode.Forbidden);
+    await expect(refresh).rejects.toMatchObject({ code: RpcErrorCode.Forbidden });
+    expect(store.get(testChat.id)?.myRole).toBeUndefined();
+    const retry = store.ensureDetails(testChat.id);
+    peer.expect('groups.get', { chatId: wireChat.id }).flush(response);
+    await retry;
+    expect(store.get(testChat.id)?.myRole).toBe(GroupRole.admin);
   });
 
   it('shares a details lookup with display loading and refreshes permissions after invalidation', async () => {

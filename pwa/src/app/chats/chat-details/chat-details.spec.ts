@@ -378,6 +378,29 @@ describe('ChatDetails', () => {
     },
   );
 
+  it.each([RpcErrorCode.Forbidden, RpcErrorCode.NotFound])(
+    'forgets a cached administrator after a rejected member read and skips the next profile (%i)',
+    async (code) => {
+      const fixture = await profile(DetailView.MemberManagement);
+      (await memberRead()).error(code);
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(fixture.componentInstance['page']()).toBe(DetailView.Info);
+      expect(TestBed.inject(ChatStore).get(testChat.id)?.myRole).toBeUndefined();
+      expect(TestBed.inject(ManagedGroups).has(testChat.id)).toBe(false);
+      fixture.destroy();
+
+      const next = createDetails();
+      next.componentRef.setInput('user', { ...target, uid: 3 });
+      next.componentRef.setInput('sourceGroupId', testChat.id);
+      next.detectChanges();
+      (await peer.expectAsync('friends.getRelationship', { uid: 3 })).flush({ peerUid: 3, isFriend: false });
+      await next.whenStable();
+      peer.expectNone('groups.get');
+      peer.expectNone('groups.listMembers');
+    },
+  );
+
   it('does not query the target for non-admins, even on a direct management link', async () => {
     const fixture = await profile(DetailView.MemberManagement);
     peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, myRole: GroupRole.member });
@@ -399,6 +422,10 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance['page']()).toBe(DetailView.Info);
     expect(fixture.nativeElement.textContent).not.toContain('成员管理');
+    expect(TestBed.inject(ChatStore).get(testChat.id)?.myRole).toBe(
+      canManageMembers ? GroupRole.admin : GroupRole.member,
+    );
+    expect(TestBed.inject(ManagedGroups).has(testChat.id)).toBe(canManageMembers);
     peer.expectNone('groups.removeMember');
   });
 
@@ -452,6 +479,21 @@ describe('ChatDetails', () => {
     expect(fixture.componentInstance['canManage']()).toBe(true);
     expect(fixture.componentInstance['page']()).toBe(DetailView.Management);
     peer.expectNone('threads.listForChat');
+  });
+
+  it('exits group management when a details refresh confirms access loss', async () => {
+    const fixture = await open({ ...wireChat, myRole: GroupRole.admin });
+    const component = fixture.componentInstance;
+    await component['openPage'](DetailView.Management);
+    fixture.detectChanges();
+    TestBed.inject(ChatStore).invalidate();
+    const refresh = component['load']();
+    peer.expect('groups.get', { chatId: wireChat.id }).error(RpcErrorCode.Forbidden);
+    await refresh;
+    fixture.detectChanges();
+    expect(component['page']()).toBe(DetailView.Info);
+    expect(component['canManage']()).toBe(false);
+    peer.expectNone('groups.get');
   });
 
   it('returns a revoked management view to the overview in both the component and panel URL', async () => {

@@ -204,7 +204,10 @@ export class ChatStore {
   private readonly membersApi = this.rpc.groups;
   private readonly speakingStates = linkedSignal(() => {
     this.mentionAccount();
-    return new Map<SnowflakeID, { value: SpeakingState; groupVersion: number; memberVersion: number }>();
+    return new Map<
+      SnowflakeID,
+      { value: SpeakingState; groupVersion: number; memberVersion: number; roleVersion: number }
+    >();
   });
   private readonly memberChanges = new Subject<{
     chatId: SnowflakeID;
@@ -1068,18 +1071,44 @@ export class ChatStore {
     const previous = this.speakingStates().get(chatId);
     const value = { ...previous?.value };
     let groupVersion = previous?.groupVersion ?? 0;
+    let roleVersion = previous?.roleVersion ?? 0;
     let memberVersion = previous?.memberVersion ?? 0;
     if ('speakingMode' in patch && version >= groupVersion && !(fromRead && this.pendingSpeakingWrites().has(chatId))) {
       value.speakingMode = patch.speakingMode;
       groupVersion = version;
     }
-    if ('myRole' in patch && version >= memberVersion) {
+    if ('myRole' in patch && version >= roleVersion) {
       value.myRole = patch.myRole;
+      roleVersion = version;
+    }
+    if (('mySpeakingMode' in patch || fromRead) && version >= memberVersion) {
       value.mySpeakingMode = patch.mySpeakingMode;
       memberVersion = version;
     }
     value.effectiveSpeakingMode = effectiveSpeakingMode(value.myRole, value.speakingMode, value.mySpeakingMode);
-    this.speakingStates.update((states) => new Map(states).set(chatId, { value, groupVersion, memberVersion }));
+    this.speakingStates.update((states) =>
+      new Map(states).set(chatId, { value, groupVersion, memberVersion, roleVersion }),
+    );
+  }
+  groupReadDenied(chatId: SnowflakeID) {
+    const state = this.speakingStates().get(chatId);
+    return (
+      !!state && state.roleVersion > 0 && state.value.myRole == null && this.acceptsSnapshot(chatId, state.roleVersion)
+    );
+  }
+
+  // A rejected group read does not establish membership. Access sync owns removal and rejoin.
+  acceptGroupReadError(chatId: SnowflakeID, version: number, error: unknown) {
+    if (error instanceof RpcError && (error.code === RpcErrorCode.Forbidden || error.code === RpcErrorCode.NotFound))
+      this.acceptManagementDenial(chatId, version, undefined);
+  }
+
+  acceptManagementDenial(chatId: SnowflakeID, version: number, myRole: GroupRole.member | undefined) {
+    if (!this.acceptsSnapshot(chatId, version) || (this.speakingStates().get(chatId)?.roleVersion ?? 0) > version)
+      return;
+    if (myRole == null) this.detailsFresh.delete(chatId);
+    this.applySpeakingState(chatId, { myRole }, version);
+    this.joinRequests.removeChat(chatId);
   }
   private acceptGroupSpeakingMode(state: GroupSpeakingModeResponse, version = this.snapshot()) {
     this.applySpeakingState(state.chatId, { speakingMode: state.speakingMode }, version);
@@ -1195,7 +1224,14 @@ export class ChatStore {
         const cached = this.entries().get(id);
         const version = this.snapshot();
         const uid = this.session.user()?.uid;
-        const chat = await firstValueFrom(this.groupsApi.get({ chatId: id }).pipe(takeUntilDestroyed(this.destroyRef)));
+        let chat: GroupInfoResponse;
+        try {
+          chat = await firstValueFrom(this.groupsApi.get({ chatId: id }).pipe(takeUntilDestroyed(this.destroyRef)));
+        } catch (error) {
+          if (uid === this.session.user()?.uid && revision === this.revision)
+            this.acceptGroupReadError(id, version, error);
+          throw error;
+        }
         if (!this.isAccessible(id) || (this.accessVersions().get(id) ?? 0) > version) return;
         if (uid !== this.session.user()?.uid) return;
         if (revision !== this.revision) continue;
