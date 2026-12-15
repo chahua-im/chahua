@@ -51,7 +51,7 @@ import { SessionStore } from '../../session/session-store';
 export class ChatMembers {
   protected readonly profileRoute = profileRoute;
   readonly chatId = input.required<SnowflakeID>();
-  readonly canManage = input(false);
+  protected readonly canManage = computed(() => this.store.get(this.chatId())?.myRole === GroupRole.admin);
   protected readonly Role = GroupRole;
   protected readonly Mode = SpeakingMode;
   private readonly store = inject(ChatStore);
@@ -118,10 +118,12 @@ export class ChatMembers {
     }
     this.loading.set(true);
     this.error.set(false);
+    let readVersion: number;
     try {
       const loaded: MemberResponse[] = [];
       let cursor = more ? this.cursor() : undefined;
       do {
+        readVersion = this.store.snapshot();
         const page = await firstValueFrom(
           this.api.groups
             .listMembers({
@@ -134,6 +136,8 @@ export class ChatMembers {
             .pipe(takeUntil(this.cancelLoad), takeUntilDestroyed(this.destroy)),
         );
         if (version !== this.version || search !== this.search()) return;
+        if (page.canManageMembers === false)
+          this.store.acceptManagementDenial(search.scope.chatId, readVersion, GroupRole.member);
         loaded.push(...page.members);
         cursor = page.nextCursor;
       } while (cursor != null && loaded.length < targetCount);
@@ -144,8 +148,10 @@ export class ChatMembers {
       });
       this.members.update((items) => (more ? [...items, ...members] : members));
       this.cursor.set(cursor);
-    } catch {
-      if (version === this.version) this.error.set(true);
+    } catch (error) {
+      if (version !== this.version || search !== this.search()) return;
+      this.store.acceptGroupReadError(search.scope.chatId, readVersion!, error);
+      this.error.set(true);
     } finally {
       if (version === this.version) this.loading.set(false);
     }
