@@ -1,3 +1,5 @@
+import { ManagedGroups } from '../chats/managed-groups';
+import { encodeId } from '../api/snowflake-id';
 import { delayNextGetAll, stubIndexedDB } from './testing';
 import { computed } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -40,6 +42,28 @@ describe('account persistence and migration', () => {
     TestBed.resetTestingModule();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('keeps exact managed group IDs per account across reloads and removes only revoked groups', async () => {
+    const storage = TestBed.inject(AccountStorage);
+    const managed = TestBed.inject(ManagedGroups);
+    const group = encodeId('9007199254740997');
+    const other = encodeId('9007199254740998');
+    await storage.activate(7);
+    managed.add(group, other);
+    managed.add(group);
+    expect(storage.read(AccountStore.Usage, 'managedGroupIds', [])).toEqual(['9007199254740997', '9007199254740998']);
+    await storage.activate(8);
+    expect(managed.hasAny()).toBe(false);
+    await storage.activate(7);
+    expect(managed.has(group)).toBe(true);
+    managed.remove(group);
+    storage.deactivate();
+    await storage.activate(7);
+    expect(managed.has(group)).toBe(false);
+    expect(managed.has(other)).toBe(true);
+    managed.remove(other);
+    expect(managed.hasAny()).toBe(false);
   });
 
   it('stores migrated and newly written values with inline keys in database version 1', async () => {

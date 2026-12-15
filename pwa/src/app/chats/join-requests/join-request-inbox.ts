@@ -1,4 +1,4 @@
-import { AccountStorage, AccountStore } from '../../storage/account-storage';
+import { ManagedGroups } from '../managed-groups';
 import { computed, DestroyRef, effect, inject, Service, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
@@ -27,8 +27,7 @@ export class JoinRequestInbox {
   private timer?: ReturnType<typeof setTimeout>;
   private loading = false;
   private queued = false;
-  private readonly storage = inject(AccountStorage);
-  private readonly knownAdmin = computed(() => this.storage.read(AccountStore.Usage, 'hasManagedGroup', false));
+  private readonly managed = inject(ManagedGroups);
   private readonly started = signal(false);
   private readonly result = signal<{ uid: number; chats: PendingInviteChat[] } | undefined>(undefined);
   private readonly errorUid = signal<number | undefined>(undefined);
@@ -47,39 +46,36 @@ export class JoinRequestInbox {
         this.loading = this.queued = false;
         this.result.set(undefined);
         this.errorUid.set(undefined);
-        if (uid != null && this.knownAdmin()) this.refresh();
+        if (uid != null && this.managed.hasAny()) this.refresh();
       });
     });
     this.destroy.onDestroy(() => this.cancelTimer());
     this.connection.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
-      if (reason === ResyncReason.Connected ? this.knownAdmin() : this.error()) this.refresh();
+      if (reason === ResyncReason.Connected ? this.managed.hasAny() : this.error()) this.refresh();
     });
     inject(MessageSync)
       .revoked$.pipe(takeUntilDestroyed())
       .subscribe(({ chatId }) => this.removeChat(chatId));
     this.connection.events$.pipe(takeUntilDestroyed()).subscribe((event) => {
-      if (!this.started()) return;
+      if (this.uid() == null) return;
       if (event.type === ServerWsMessageType.inviteJoinRequestsChanged) {
-        this.rememberAdmin();
+        this.managed.add(event.payload.chatId);
         this.schedule(3000);
       } else if (event.type === ServerWsMessageType.memberSpeakingModeChanged && event.payload.uid === this.uid()) {
         const { chatId, role } = event.payload;
         if (role === GroupRole.admin) {
-          this.rememberAdmin();
+          this.managed.add(chatId);
           this.refresh();
         } else this.removeChat(chatId);
       }
     });
   }
 
-  private rememberAdmin() {
-    if (this.uid() != null && !this.knownAdmin()) this.storage.set(AccountStore.Usage, 'hasManagedGroup', true);
-  }
-
-  discoveredAdmin() {
-    if (this.knownAdmin()) return;
-    this.rememberAdmin();
-    this.refresh();
+  discoveredAdmin(chatId: SnowflakeID) {
+    if (this.uid() == null || this.managed.has(chatId)) return;
+    const first = !this.managed.hasAny();
+    this.managed.add(chatId);
+    if (first) this.refresh();
   }
 
   start() {
@@ -131,16 +127,24 @@ export class JoinRequestInbox {
       )
       .subscribe({
         next: ({ chats }) => {
-          if (current())
-            this.result.set({ uid, chats: chats.filter((chat) => !this.removedDuringLoad.has(chat.chatId)) });
+          if (!current()) return;
+          const remaining = chats.filter((chat) => !this.removedDuringLoad.has(chat.chatId));
+          this.managed.add(...remaining.map((chat) => chat.chatId));
+          this.result.set({ uid, chats: remaining });
         },
         error: () => {
-          if (current()) this.errorUid.set(uid);
+          if (current() && this.managed.hasAny()) this.errorUid.set(uid);
         },
       });
   }
 
   removeChat(chatId: SnowflakeID) {
+    this.managed.remove(chatId);
+    if (!this.managed.hasAny()) {
+      this.cancelTimer();
+      this.queued = false;
+      this.errorUid.set(undefined);
+    }
     if (this.loading) this.removedDuringLoad.add(chatId);
     this.result.update(
       (result) => result && { ...result, chats: result.chats.filter((chat) => chat.chatId !== chatId) },
