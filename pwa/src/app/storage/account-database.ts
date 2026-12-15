@@ -36,7 +36,7 @@ export interface AccountData {
     skinTone: SkinTone;
   };
   [AccountStore.Usage]: {
-    hasManagedGroup: boolean;
+    managedGroupIds: readonly string[];
     recentReactions: readonly string[];
     favoriteStickerOrder: readonly Readonly<{ stickerId: string | SnowflakeID; lastUsedOn: number }>[];
     emojiRecents: readonly RecentEmoji[];

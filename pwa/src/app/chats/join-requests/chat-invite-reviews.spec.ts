@@ -86,7 +86,7 @@ it('uses one refresh for a decision and its delayed echo, and skips healthy fore
   const peer = TestBed.inject(RpcTestPeer);
   peer.authenticate();
   const inbox = TestBed.inject(JoinRequestInbox);
-  TestBed.inject(AccountStorage).set(AccountStore.Usage, 'hasManagedGroup', true);
+  TestBed.inject(AccountStorage).set(AccountStore.Usage, 'managedGroupIds', ['80']);
   inbox.start();
   const fixture = TestBed.createComponent(ChatInviteReviews);
   const chatId = encodeId('80');

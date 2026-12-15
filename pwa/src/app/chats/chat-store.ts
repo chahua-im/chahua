@@ -504,7 +504,10 @@ export class ChatStore {
       const regainedAccess = accessible && this.inaccessible().has(key);
       const restored = regainedAccess && threadId == null;
       if (!accessible) {
-        if (this.isAccessible(chatId, threadId)) this.removeAccess(chatId, threadId);
+        if (this.isAccessible(chatId, threadId)) {
+          this.removeAccess(chatId, threadId);
+          if (threadId == null) this.joinRequests.removeChat(chatId);
+        }
         continue;
       }
       if (regainedAccess) {
@@ -1144,8 +1147,11 @@ export class ChatStore {
     if (!this.isAccessible(chat.id) || (this.accessVersions().get(chat.id) ?? 0) > version) return;
     const { id, myRole, description, visibility } = chat;
     this.applySpeakingState(id, chat, version, true);
-    if (chat.kind === GroupKind.group && this.speakingStates().get(id)?.value.myRole === GroupRole.admin)
-      this.joinRequests.discoveredAdmin();
+    if (chat.kind === GroupKind.group) {
+      const role = this.speakingStates().get(id)?.value.myRole;
+      if (role === GroupRole.admin) this.joinRequests.discoveredAdmin(id);
+      else if (role === GroupRole.member) this.joinRequests.removeChat(id);
+    }
     this.applyChatStates([[id, chat]], version, true);
     this.entries.update((entries) =>
       new Map(entries).set(id, { ...entries.get(id)!, myRole, description, visibility }),
