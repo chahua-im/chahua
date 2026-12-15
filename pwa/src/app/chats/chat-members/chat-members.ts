@@ -46,6 +46,12 @@ import { SpeakingModeSelect } from '../speaking-mode-select';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
 import { LoadError } from '../../ui/load-error/load-error';
 import { SessionStore } from '../../session/session-store';
+
+enum DeleteMessages {
+  Last24Hours = 'last24h',
+  All = 'all',
+}
+
 @Component({
   selector: 'app-chat-members',
   templateUrl: './chat-members.html',
@@ -149,7 +155,7 @@ export class ChatMembers {
     void this.menu().present(event);
   }
   protected changeRole(member: MemberResponse) {
-    return this.perform(member, member.role === GroupRole.admin ? GroupRole.member : GroupRole.admin);
+    return this.perform(member, { role: member.role === GroupRole.admin ? GroupRole.member : GroupRole.admin });
   }
   protected async changeSpeakingMode(member: MemberResponse, mode: SpeakingMode | undefined) {
     if (!mode || member.role === GroupRole.admin || this.busy() || !this.canManage()) return;
@@ -182,28 +188,40 @@ export class ChatMembers {
     await this.menu().dismiss();
     const alert = await this.alerts.create({
       header: this.transloco.translate('chats.members.removeTitle', { name: member.username || member.uid }),
+      inputs: [
+        { type: 'radio', label: this.transloco.translate('chats.members.keepMessages'), checked: true },
+        {
+          type: 'radio',
+          label: this.transloco.translate('chats.members.recallLast24Hours'),
+          value: DeleteMessages.Last24Hours,
+        },
+        { type: 'radio', label: this.transloco.translate('chats.members.recallAll'), value: DeleteMessages.All },
+      ],
       buttons: [
         { text: this.transloco.translate('common.cancel'), role: 'cancel' },
         { text: this.transloco.translate('chats.members.remove'), role: 'confirm' },
       ],
     });
     await alert.present();
-    if ((await alert.onDidDismiss()).role === 'confirm' && this.isCurrent(scope)) await this.perform(member);
+    const result = await alert.onDidDismiss<{ values?: DeleteMessages }>();
+    if (result.role === 'confirm' && this.isCurrent(scope)) {
+      await this.perform(member, { deleteMessages: result.data?.values });
+    }
   }
   private isCurrent(scope: ReturnType<typeof this.scope>) {
     return !this.destroy.destroyed && this.scope() === scope;
   }
-  private async perform(member: MemberResponse, role?: GroupRole) {
+  private async perform(member: MemberResponse, action: { role: GroupRole } | { deleteMessages?: DeleteMessages }) {
     if (this.busy() || !this.canManage() || member.uid === this.currentUid()) return;
     const scope = this.scope();
     const revision = this.memberRevision;
     this.pending.set(member.uid);
     void this.menu().dismiss();
     try {
-      if (role != null) {
+      if ('role' in action) {
         const updated = await firstValueFrom(
           this.api.groups
-            .updateMember({ chatId: scope.chatId, uid: member.uid, role })
+            .updateMember({ chatId: scope.chatId, uid: member.uid, ...action })
             .pipe(takeUntilDestroyed(this.destroy)),
         );
         if (this.isCurrent(scope))
@@ -213,7 +231,7 @@ export class ChatMembers {
       } else {
         await firstValueFrom(
           this.api.groups
-            .removeMember({ chatId: scope.chatId, uid: member.uid })
+            .removeMember({ chatId: scope.chatId, uid: member.uid, ...action })
             .pipe(takeUntilDestroyed(this.destroy)),
         );
         if (this.isCurrent(scope)) this.members.update((items) => items.filter((item) => item.uid !== member.uid));
