@@ -114,7 +114,7 @@ describe('StickerFromMessage', () => {
     fixture.debugElement.query(By.directive(IonModal)).nativeElement.dispatchEvent(new CustomEvent('ionMount'));
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('img.preview').getAttribute('src')).toBe(image.url);
-    expect(fixture.nativeElement.querySelectorAll('ion-select-option')).toHaveLength(2);
+    expect(fixture.nativeElement.querySelector('ion-select').querySelectorAll('ion-select-option')).toHaveLength(2);
     expect(
       fixture.nativeElement.querySelector('ion-select').closest('ion-item').querySelector('ion-button'),
     ).not.toBeNull();
@@ -188,12 +188,13 @@ describe('StickerFromMessage', () => {
       expect(preferences.upsertPackOrderItem).toHaveBeenCalledWith(
         expect.objectContaining({ stickerPackId: created.id }),
       );
-      await component['save'](values);
+      await component['save']({ ...values, names: { en: values.name } });
       expect(api.createFromMessage).toHaveBeenCalledExactlyOnceWith({
         packId: created.id,
         chatId: source.chatId,
         messageId: source.id,
-        ...values,
+        emoji: values.emoji,
+        name: { en: values.name },
       });
       expect(api.listOwnedPacks).not.toHaveBeenCalled();
     },
@@ -245,15 +246,16 @@ describe('StickerFromMessage', () => {
     const saved = vi.fn();
     component.saved.subscribe(saved);
     const values = { emoji: '👩🏽‍💻', name: 'Tea' };
-    const pending = component['save'](values);
-    await component['save'](values);
+    const pending = component['save']({ ...values, names: { en: values.name } });
+    await component['save']({ ...values, names: { en: values.name } });
     fixture.detectChanges();
     expect(editor.busy()).toBe(true);
     expect(api.createFromMessage).toHaveBeenCalledExactlyOnceWith({
       packId: pack.id,
       chatId: source.chatId,
       messageId: source.id,
-      ...values,
+      emoji: values.emoji,
+      name: { en: values.name },
     });
     response.next(sticker);
     await pending;

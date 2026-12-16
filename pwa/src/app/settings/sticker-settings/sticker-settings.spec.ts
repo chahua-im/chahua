@@ -109,6 +109,43 @@ describe('StickerSettings', () => {
     return fixture;
   }
 
+  it('applies a pushed summary over a delayed list without fetching either list again', async () => {
+    const component = page().componentInstance;
+    peer.notify('events.stickerPackChanged', {
+      packId: '202',
+      name: '新名字',
+      deleted: false,
+      visibility: 'public',
+      stickerCount: 5,
+      previewStickers: [],
+      updatedAt: subscribed.updatedAt,
+      contentChanged: true,
+    });
+    replyPacks();
+    await vi.waitFor(() => expect(component['loading']()).toBe(false));
+    expect(component['orderedPacks']().find((p) => p.id === subscribed.id)).toMatchObject({
+      name: '新名字',
+      stickerCount: 5,
+      isSubscribed: subscribed.isSubscribed,
+    });
+    peer.expectNone('stickers.listSubscribedPacks');
+    peer.expectNone('stickers.listOwnedPacks');
+  });
+
+  it('removes remote unsubscriptions immediately and updates the list on resubscription', async () => {
+    const fixture = await loaded();
+    const ids = () => fixture.componentInstance['orderedPacks']().map((pack) => pack.id);
+    const change = (isSubscribed: boolean) =>
+      peer.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId: '202', isSubscribed } });
+    change(false);
+    await vi.waitFor(() => expect(ids()).not.toContain(subscribed.id));
+    peer.expectNone('stickers.listSubscribedPacks');
+    change(true);
+    (await peer.expectAsync('stickers.listOwnedPacks')).flush({ packs: [wirePack(ownedPack)] });
+    (await peer.expectAsync('stickers.listSubscribedPacks')).flush({ packs: [wirePack(subscribed), wirePack(other)] });
+    await vi.waitFor(() => expect(ids()).toContain(subscribed.id));
+  });
+
   it('keeps loaded rows and their DOM during a failed resume refresh and retry', async () => {
     const fixture = await loaded();
     fixture.detectChanges();

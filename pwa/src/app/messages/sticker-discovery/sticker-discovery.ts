@@ -34,7 +34,13 @@ import {
 import { TranslocoPipe } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
-import { StickerPackSort, type SnowflakeID, type StickerPackDiscoveryItem } from '../../../generated/models';
+import {
+  StickerPackVisibility,
+  StickerPackSort,
+  type SnowflakeID,
+  type StickerPackDiscoveryItem,
+  type StickerPackChangedPayload,
+} from '../../../generated/models';
 import { decodeId } from '../../api/snowflake-id';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
@@ -44,7 +50,7 @@ import { StickerPreferences } from '../../settings/sticker-preferences';
 import { StickerEditor, type StickerEditorValue } from '../../settings/sticker-editor/sticker-editor';
 import { LoadError } from '../../ui/load-error/load-error';
 import { StickerMedia } from '../sticker-media';
-import { StickerUpdates } from '../sticker-updates';
+import { applyPackChange, StickerUpdates } from '../sticker-updates';
 
 @Component({
   selector: 'app-sticker-discovery',
@@ -105,6 +111,7 @@ export class StickerDiscovery {
   private readonly injector = inject(Injector);
   private readonly content = viewChild(IonContent);
   private readonly subscriptionOverrides = new Map<SnowflakeID, boolean>();
+  private readonly changes = new Map<SnowflakeID, StickerPackChangedPayload>();
   private readonly deleted = new Set<SnowflakeID>();
   private version = 0;
   private displayedQuery = '';
@@ -112,6 +119,16 @@ export class StickerDiscovery {
 
   constructor() {
     fillScrollViewport(this.loading, this.error, this.cursor, () => this.load(true));
+    this.updates.remote.pipe(takeUntilDestroyed()).subscribe((change) => {
+      if (this.loading()) this.changes.set(change.packId, change);
+      this.packs.update((packs) =>
+        packs.flatMap((pack) => (pack.id === change.packId ? this.applyChange(pack, change) : [pack])),
+      );
+    });
+    this.updates.reconnect.pipe(takeUntilDestroyed()).subscribe(() => void this.load());
+    this.updates.membership.pipe(takeUntilDestroyed()).subscribe(({ packId, isSubscribed }) => {
+      if (isSubscribed) this.setSubscribed(packId, true);
+    });
     this.updates.subscribed.pipe(takeUntilDestroyed()).subscribe((pack) => this.setSubscribed(pack.id, true));
     this.updates.removed.pipe(takeUntilDestroyed()).subscribe(({ id, deleted }) => {
       if (deleted) {
@@ -149,6 +166,11 @@ export class StickerDiscovery {
 
   protected retry() {
     return this.load(this.pageRequest());
+  }
+
+  private applyChange(pack: StickerPackDiscoveryItem, change: StickerPackChangedPayload) {
+    if (change.deleted || change.visibility === StickerPackVisibility.private || !change.stickerCount) return [];
+    return [{ ...applyPackChange(pack, change), previewStickers: change.previewStickers }];
   }
 
   protected createPack() {
@@ -198,6 +220,7 @@ export class StickerDiscovery {
     this.subscriptionOverrides.clear();
     for (const id of this.adding()) this.subscriptionOverrides.set(id, true);
     this.deleted.clear();
+    this.changes.clear();
     // Retain known rows while replacing a search or ranking, but disable old pagination.
     if (!more) this.cursor.set(undefined);
     this.loading.set(true);
@@ -217,6 +240,10 @@ export class StickerDiscovery {
       if (version !== this.version || this.uid() !== uid || this.destroy.destroyed) return;
       const packs = page.packs
         .filter((pack) => !this.deleted.has(pack.id))
+        .flatMap((pack) => {
+          const change = this.changes.get(pack.id);
+          return change ? this.applyChange(pack, change) : [pack];
+        })
         .map((pack) => ({
           ...pack,
           isSubscribed: this.subscriptionOverrides.get(pack.id) ?? pack.isSubscribed,

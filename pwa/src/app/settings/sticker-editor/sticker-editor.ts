@@ -1,3 +1,6 @@
+import { Localization } from '../../i18n/localization';
+import { localeLabels, supportedLocales, isAppLocale } from '../locale';
+import type { StickerSummary } from '../../../generated/models';
 import { NgTemplateOutlet } from '@angular/common';
 import {
   Component,
@@ -38,6 +41,7 @@ import {
 
 export interface StickerEditorValue {
   name: string;
+  names?: Record<string, string>;
   emoji: string;
   visibility?: StickerPackVisibility;
 }
@@ -104,11 +108,31 @@ export interface StickerEditorValue {
                 </ion-button>
               </ion-item>
             }
+            @if (withEmoji()) {
+              <ion-item>
+                <ion-select
+                  [label]="'settings.language.title' | transloco"
+                  [disabled]="busy()"
+                  [value]="language()"
+                  (ionChange)="selectLanguage($event.detail.value)"
+                >
+                  @for (tag of languages(); track tag) {
+                    <ion-select-option [value]="tag">{{ label(tag) }}{{ names()[tag] ? ' ✓' : '' }}</ion-select-option>
+                  }
+                </ion-select>
+              </ion-item>
+            }
             <ion-item lines="none"
               ><ion-input
+                [maxlength]="255"
                 [label]="(withEmoji() ? 'stickers.optionalName' : 'common.name') | transloco"
                 [formField]="fields.name"
             /></ion-item>
+            @if (withEmoji() && !sticker()) {
+              <ion-item lines="none"
+                ><ion-note>{{ 'stickers.requiredHint' | transloco }}</ion-note></ion-item
+              >
+            }
             @if (initialVisibility() != null) {
               <ion-item>
                 <ion-select
@@ -166,6 +190,38 @@ export class StickerEditor {
   readonly title = input.required<string>();
   readonly initialName = input('');
   readonly initialVisibility = input<StickerPackVisibility>();
+  readonly sticker = input<StickerSummary>();
+  private readonly initialLanguage = inject(Localization).locale();
+  protected readonly language = signal<string>(this.initialLanguage);
+  protected readonly languages = computed(() => [
+    ...new Set([...supportedLocales, ...Object.keys(this.sticker()?.name ?? {})]),
+  ]);
+  protected label(tag: string) {
+    return isAppLocale(tag) ? localeLabels[tag] : tag;
+  }
+  private readonly translations = linkedSignal<Record<string, string>>(() => this.sticker()?.name ?? {});
+  protected readonly names = computed(() => {
+    const result = { ...this.translations() };
+    const name = this.value().name.trim();
+    if (name) result[this.language()] = name;
+    else delete result[this.language()];
+    return result;
+  });
+  protected selectLanguage(tag: string) {
+    const names = this.names();
+    this.translations.set(names);
+    this.language.set(tag);
+    this.value.update((value) => ({ ...value, name: names[tag] ?? '' }));
+  }
+  private readonly stickerChanged = computed(() => {
+    const names = this.names(),
+      original = this.sticker()?.name ?? {};
+    return (
+      this.value().emoji.trim() !== (this.sticker()?.emoji ?? '') ||
+      Object.keys(names).length !== Object.keys(original).length ||
+      Object.keys(names).some((tag) => names[tag] !== original[tag])
+    );
+  });
   readonly withEmoji = input(false);
   readonly busy = input(false);
   readonly error = input<string>();
@@ -180,7 +236,9 @@ export class StickerEditor {
       return true;
     if (this.busy()) return false;
     const value = this.value();
-    const changed = value.name !== this.initialName() || !!value.emoji || value.visibility !== this.initialVisibility();
+    const changed = this.withEmoji()
+      ? this.stickerChanged()
+      : value.name !== this.initialName() || !!value.emoji || value.visibility !== this.initialVisibility();
     return !changed || this.discardChanges.confirm();
   };
 
@@ -202,8 +260,8 @@ export class StickerEditor {
 
   protected readonly Visibility = StickerPackVisibility;
   protected readonly value = linkedSignal<StickerEditorValue>(() => ({
-    name: this.initialName(),
-    emoji: '',
+    name: this.sticker()?.name?.[this.initialLanguage] ?? this.initialName(),
+    emoji: this.sticker()?.emoji ?? '',
     ...(this.initialVisibility() != null ? { visibility: this.initialVisibility() } : {}),
   }));
   protected setVisibility(visibility: StickerPackVisibility) {
@@ -212,6 +270,7 @@ export class StickerEditor {
   protected readonly validEmoji = computed(() => {
     if (!this.withEmoji()) return true;
     const value = this.value().emoji.trim();
+    if (!value) return !!this.sticker() || Object.keys(this.names()).length > 0;
     const emojis = extractEmojiSequences(value);
     return emojis.length >= 1 && emojis.length <= 4 && emojis.join('') === value;
   });
@@ -225,16 +284,9 @@ export class StickerEditor {
         pattern(f.name, /\S/);
       },
     );
-    applyWhen(
-      fields,
-      () => this.withEmoji(),
-      (f) => {
-        required(f.emoji);
-        pattern(f.emoji, /\S/);
-      },
-    );
   });
   protected unchanged() {
+    if (this.sticker()) return !this.stickerChanged();
     return (
       !this.withEmoji() &&
       !!this.initialName() &&
@@ -251,6 +303,11 @@ export class StickerEditor {
       !this.validEmoji()
     )
       return;
-    this.confirmed.emit({ ...this.value(), name: this.value().name.trim(), emoji: this.value().emoji.trim() });
+    this.confirmed.emit({
+      ...this.value(),
+      ...(this.withEmoji() ? { names: this.names() } : {}),
+      name: this.value().name.trim(),
+      emoji: this.value().emoji.trim(),
+    });
   }
 }

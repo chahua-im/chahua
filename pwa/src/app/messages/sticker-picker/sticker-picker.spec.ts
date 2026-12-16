@@ -50,7 +50,7 @@ describe('StickerPicker selection during requests', () => {
     getMySubscribedPacks: vi.fn(() => of({ packs: [pack] })),
     getMyOwnedPacks: vi.fn(() => of({ packs: [] as StickerPackDetailResponse[] })),
     getPack: vi.fn((_id: SnowflakeID) => of(pack)),
-    getSticker: vi.fn((_id: SnowflakeID) => of({ ...sticker, packs: [pack] })),
+    getSticker: vi.fn((_id: SnowflakeID) => of({ ...sticker, pack: pack as StickerPackDetailResponse | undefined })),
     deleteSubscription: vi.fn((_id: SnowflakeID) => of(undefined)),
     putFavorite: vi.fn((_id: SnowflakeID) => of(undefined)),
     deleteFavorite: vi.fn((_id: SnowflakeID) => of(undefined)),
@@ -98,7 +98,7 @@ describe('StickerPicker selection during requests', () => {
     api.getMySubscribedPacks.mockReset().mockReturnValue(of({ packs: [pack] }));
     api.getMyOwnedPacks.mockReset().mockReturnValue(of({ packs: [] }));
     api.getPack.mockReset().mockReturnValue(of(pack));
-    api.getSticker.mockReset().mockReturnValue(of({ ...sticker, packs: [pack] }));
+    api.getSticker.mockReset().mockReturnValue(of({ ...sticker, pack: pack as StickerPackDetailResponse | undefined }));
     api.deleteSubscription.mockReset().mockReturnValue(of(undefined));
     api.putFavorite.mockReset().mockReturnValue(of(undefined));
     api.deleteFavorite.mockReset().mockReturnValue(of(undefined));
@@ -431,16 +431,13 @@ describe('StickerPicker selection during requests', () => {
     api.getMySubscribedPacks.mockReturnValue(of({ packs: [currentPack] }));
     const { fixture } = await render();
     const picker = fixture.componentInstance;
-    const read = new Subject<StickerPackDetailResponse>();
-    api.getPack.mockReturnValueOnce(read);
+    const reads = api.getPack.mock.calls.length;
     response.next(undefined);
     await removal;
     expect(picker['packs']()[0].stickerCount).toBe(1);
     expect(picker['packs']()[0].previewSticker?.id).toBe(remaining.id);
-    read.next(currentPack);
-    await fixture.whenStable();
-    expect(picker['packs']()[0].stickerCount).toBe(1);
-    expect(picker['contents']().get(pack.id)?.stickers).toEqual([remaining]);
+    expect(api.getPack).toHaveBeenCalledTimes(reads);
+    expect(picker['contents']().has(pack.id)).toBe(false);
   });
 
   it('replaces a removed cover in an unloaded pack and keeps it after opening the pack', async () => {
@@ -467,7 +464,7 @@ describe('StickerPicker selection during requests', () => {
     const reads = api.getPack.mock.calls.length;
     await detail.componentInstance['removeSticker'](sticker);
     await fixture.whenStable();
-    expect(api.getPack).toHaveBeenCalledTimes(reads + 1);
+    expect(api.getPack).toHaveBeenCalledTimes(reads);
     expect(picker['packs']()[0].previewSticker?.id).toBe(remaining.id);
     expect(fixture.nativeElement.querySelector('.pack-tab img')?.getAttribute('src')).toBe(remaining.media.url);
     await picker['selectPack'](pack.id);
@@ -1666,14 +1663,13 @@ describe('StickerPicker selection during requests', () => {
   }
 
   it('opens the whole pack, selects the message sticker and changes selection without sending', async () => {
-    const described = { ...sticker, description: '喝茶时间', name: '茶杯' };
+    const described = { ...sticker, name: { 'zh-CN': '喝茶时间' } };
     const other = {
       ...sticker,
       id: encodeId('104'),
       isFavorited: true,
       emoji: '😼',
-      description: ' ',
-      name: '偷乐',
+      name: { 'zh-CN': '偷乐' },
       media: { ...sticker.media, url: 'https://example.test/other.png' },
     };
     api.getPack.mockReturnValueOnce(of({ ...pack, stickers: [other, described], stickerCount: 2 }));
@@ -1780,7 +1776,7 @@ describe('StickerPicker selection during requests', () => {
   });
 
   it('keeps an ungrouped sticker available for individual favorites', async () => {
-    api.getSticker.mockReturnValueOnce(of({ ...sticker, packs: [] }));
+    api.getSticker.mockReturnValueOnce(of({ ...sticker, pack: undefined }));
     const fixture = await renderDetails();
     expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
     expect(api.getPack).not.toHaveBeenCalled();
@@ -2094,7 +2090,7 @@ describe('StickerPicker selection during requests', () => {
     await picker['openStickerPreview']({ dismiss: vi.fn().mockResolvedValue(true) } as unknown as IonPopover);
     expect(navigate).toHaveBeenCalledExactlyOnceWith('/sticker/101', { state: { stickerPreviewPath: '/sticker/101' } });
 
-    const response = new Subject<{ packs: StickerPackDetailResponse[] } & StickerSummary>();
+    const response = new Subject<{ pack: StickerPackDetailResponse | undefined } & StickerSummary>();
     api.getSticker.mockReturnValueOnce(response);
     const details = TestBed.createComponent(StickerPicker);
     details.componentRef.setInput('selectable', false);

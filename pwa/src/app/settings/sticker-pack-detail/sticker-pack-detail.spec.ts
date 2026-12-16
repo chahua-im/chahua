@@ -41,6 +41,16 @@ const pack: StickerPackDetailResponse = {
 };
 const wireSticker = { ...sticker, id: '101', media: { ...sticker.media, id: '102' } };
 const wirePack = { ...pack, id: '201', stickers: [wireSticker] };
+const wireChange = {
+  packId: '201',
+  name: pack.name,
+  updatedAt: pack.updatedAt,
+  previewStickers: [],
+  stickerCount: 1,
+  contentChanged: true,
+  deleted: false,
+  visibility: 'public' as const,
+};
 const wireSummary = (value: StickerPackSummary) => ({
   ...value,
   id: decodeId(value.id),
@@ -115,6 +125,63 @@ describe('StickerPackDetail', () => {
     expect(fixture.nativeElement.querySelector('.cell.add')).not.toBeNull();
   });
 
+  it('discards an initial public response when the pack became private during the read', async () => {
+    const component = page().componentInstance;
+    const initial = peer.expect('stickers.getPack');
+    peer.notify('events.stickerPackChanged', {
+      ...wireChange,
+      visibility: 'private',
+      contentChanged: false,
+      stickerCount: 0,
+    });
+    initial.flush({ ...wirePack, ownerUid: 2 });
+    const current = await peer.expectAsync('stickers.getPack');
+    expect(component['pack']()).toBeUndefined();
+    current.flush({ ...wirePack, ownerUid: 2, visibility: 'private', stickerCount: 0, stickers: [] });
+    await vi.waitFor(() => expect(component['pack']()?.stickers).toEqual([]));
+  });
+
+  it('refreshes private pack edits from another owner device without first removing the tiles', async () => {
+    const fixture = await loaded();
+    const component = fixture.componentInstance;
+    peer.notify('events.stickerPackChanged', { ...wireChange, visibility: 'private', deleted: false });
+    const read = await peer.expectAsync('stickers.getPack', { packId: '201' });
+    expect(component['pack']()?.stickers).toEqual([sticker]);
+    read.flush({ ...wirePack, visibility: 'private', name: '新名称', stickers: [] });
+    await vi.waitFor(() => expect(component['pack']()?.name).toBe('新名称'));
+    expect(component['pack']()?.stickers).toEqual([]);
+    peer.notify('events.stickerPackChanged', { ...wireChange, visibility: 'private', deleted: true });
+    await vi.waitFor(() => expect(component['pack']()).toBeUndefined());
+    peer.expectNone('stickers.getPack');
+  });
+
+  it('waits for a local rename before refreshing a concurrent pack change', async () => {
+    const component = (await loaded()).componentInstance;
+    component['rename']();
+    const saving = component['saveName']({ name: 'New', emoji: '' });
+    const write = peer.expect('stickers.updatePack');
+    peer.notify('events.stickerPackChanged', { ...wireChange, visibility: 'public', deleted: false });
+    peer.expectNone('stickers.getPack');
+    write.flush({ ...wirePack, name: 'New' });
+    await saving;
+    expect(component['pack']()?.name).toBe('New');
+    expect(component['renaming']()).toBe(false);
+    (await peer.expectAsync('stickers.getPack')).flush({ ...wirePack, name: 'New', stickers: [] });
+    await vi.waitFor(() => expect(component['pack']()?.stickers).toEqual([]));
+  });
+
+  it('warns about losing access to a deleted public pack before unsubscribing', async () => {
+    const fixture = page();
+    peer.expect('stickers.getPack').flush({ ...wirePack, ownerUid: 2, deletedAt: sticker.createdAt });
+    await vi.waitFor(() => expect(fixture.componentInstance['pack']()).toBeDefined());
+    const unsubscribe = fixture.componentInstance['unsubscribe']();
+    const request = await peer.expectAsync('stickers.unsubscribeFromPack');
+    expect(alerts.create.mock.calls[0][0].message).toContain('无法重新订阅');
+    request.flush(null);
+    await unsubscribe;
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
   it('keeps the sticker cell mounted while its media settles', async () => {
     const fixture = await loaded();
     const image: HTMLImageElement = fixture.nativeElement.querySelector('.grid .cell img');
@@ -125,6 +192,19 @@ describe('StickerPackDetail', () => {
     expect(fixture.nativeElement.querySelector('.grid .cell img.loaded')).toBe(image);
   });
 
+  it('edits the original sticker in place and explicitly clears its metadata', async () => {
+    const fixture = await loaded();
+    const component = fixture.componentInstance;
+    component['editSticker'](sticker);
+    const saving = component['updateSticker']({ name: '', names: {}, emoji: '' });
+    peer
+      .expect('stickers.update', { stickerId: '101', name: null, emoji: null })
+      .flush({ ...wireSticker, emoji: null, name: null });
+    await saving;
+    expect(component['pack']()?.stickers).toHaveLength(1);
+    expect(component['pack']()?.stickers[0].id).toBe(sticker.id);
+    expect(component['pack']()?.stickers[0].emoji).toBeNull();
+  });
   it('renames through the pack endpoint and updates the title signal', async () => {
     const changed = vi.spyOn(TestBed.inject(StickerUpdates).changed, 'next');
     const fixture = await loaded();
@@ -315,15 +395,19 @@ describe('StickerPackDetail', () => {
     const file = new File(['png-bytes'], 'tea.png', { type: 'image/png' });
     await component['upload']({ target: { files: [file], value: '' } } as unknown as Event);
     expect(component['uploadFile']()).toBeDefined();
-    const saving = component['saveSticker']({ emoji: '🍵', name: '茶' });
+    const saving = component['saveSticker']({ emoji: '🍵', name: '茶', names: { 'zh-CN': '茶' } });
     const request = http.expectOne('/_api/stickers/packs/201/stickers');
     expect(request.request.method).toBe('POST');
     const body = request.request.body as FormData;
     expect(body.get('emoji')).toBe('🍵');
-    expect(body.get('name')).toBe('茶');
+    expect(body.get('name')).toBe(JSON.stringify({ 'zh-CN': '茶' }));
+    peer.notify('events.stickerPackChanged', { ...wireChange, stickerCount: 2 });
+    await vi.waitFor(() => expect(component['pack']()?.stickerCount).toBe(2));
     request.flush({ ...sticker, id: encodeId('105') });
     await saving;
     expect(component['pack']()?.stickers).toHaveLength(2);
+    expect(component['pack']()?.stickerCount).toBe(2);
+    peer.expectNone('stickers.getPack');
     expect(added).toHaveBeenCalledExactlyOnceWith({ pack, sticker: component['pack']()?.stickers[1] });
     expect(component['uploadFile']()).toBeUndefined();
   });
@@ -401,13 +485,13 @@ describe('StickerPackDetail', () => {
     const file = new File(['png-bytes'], 'tea.png', { type: 'image/png' });
     await component['upload']({ target: { files: [file], value: '' } } as unknown as Event);
     const selected = component['uploadFile']();
-    const failed = component['saveSticker']({ emoji: '🍵', name: '茶' });
+    const failed = component['saveSticker']({ emoji: '🍵', name: '茶', names: { 'zh-CN': '茶' } });
     http.expectOne('/_api/stickers/packs/201/stickers').error(new ProgressEvent('error'));
     await failed;
     expect(component['uploadFile']()).toBe(selected);
     expect(component['editorError']()).toBeTruthy();
     expect(component['pack']()?.stickers).toHaveLength(1);
-    const retry = component['saveSticker']({ emoji: '🍵', name: '茶' });
+    const retry = component['saveSticker']({ emoji: '🍵', name: '茶', names: { 'zh-CN': '茶' } });
     http.expectOne('/_api/stickers/packs/201/stickers').flush({ ...sticker, id: encodeId('105') });
     await retry;
     expect(component['uploadFile']()).toBeUndefined();

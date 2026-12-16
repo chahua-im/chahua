@@ -5,12 +5,13 @@
  * Real-time chat application backend API supporting groups, messaging, threads, stickers, invites, and push notifications.
  * OpenAPI spec version: 0.1.0
  */
+import type { SavedStickerSnapshotName } from './savedStickerSnapshotName';
 import type { SnowflakeID } from './snowflakeID';
 
 export interface SavedStickerSnapshot {
-  emoji: string;
+  emoji?: string;
   id: SnowflakeID;
   mediaContentType: string;
   mediaUrl: string;
-  name?: string;
+  name?: SavedStickerSnapshotName;
 }

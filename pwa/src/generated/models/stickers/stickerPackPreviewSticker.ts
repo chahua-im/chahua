@@ -9,7 +9,7 @@ import type { SnowflakeID } from '../snowflakeID';
 import type { StickersStickerMediaResponse } from '../stickersStickerMediaResponse';
 
 export interface StickerPackPreviewSticker {
-  emoji: string;
+  emoji?: string;
   id: SnowflakeID;
   media: StickersStickerMediaResponse;
 }

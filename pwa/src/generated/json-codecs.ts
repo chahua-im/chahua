@@ -444,7 +444,11 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   StickerDetailResponse: {
     id: 1,
     media: 'StickersStickerMediaResponse',
-    packs: ['StickerPackSummary'],
+    pack: 'StickerPackSummary',
+  },
+  StickerPackChangedPayload: {
+    packId: 1,
+    previewStickers: ['StickerPackPreviewSticker'],
   },
   StickerPackDetailResponse: {
     id: 1,
@@ -467,10 +471,14 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   },
   StickerPackOrderUpdatePayload: {
     order: ['StickerPackOrderItem'],
+    subscription: 'StickerPackSubscriptionChange',
   },
   StickerPackPreviewSticker: {
     id: 1,
     media: 'StickersStickerMediaResponse',
+  },
+  StickerPackSubscriptionChange: {
+    packId: 1,
   },
   StickerPackSummary: {
     id: 1,
@@ -1204,6 +1212,12 @@ export const jsonOperations: JsonOperationCodec[] = [
     response: 'StickerDetailResponse',
   },
   {
+    method: 'PATCH',
+    path: '/stickers/{sticker_id}',
+    body: 'UpdateStickerBody',
+    response: 'StickerSummary',
+  },
+  {
     method: 'GET',
     path: '/threads',
     response: 'ListThreadsResponse',
@@ -1329,6 +1343,7 @@ export const wsPayloadCodecs: Record<string, JsonCodec> = {
   threadPinAdded: 'PinUpdatePayload',
   pinRemoved: 'PinUpdatePayload',
   threadPinRemoved: 'PinUpdatePayload',
+  stickerPackChanged: 'StickerPackChangedPayload',
   stickerPackOrderUpdated: 'StickerPackOrderUpdatePayload',
   friendRequestReceived: 'FriendRequestReceivedPayload',
   friendRequestResolved: 'FriendRequestResolvedPayload',

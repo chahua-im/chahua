@@ -1,3 +1,5 @@
+import { stickerName } from '../sticker-name';
+import { Localization } from '../../i18n/localization';
 import { ModalButton } from '../../ui/modal-button';
 import { Router } from '@angular/router';
 import {
@@ -87,6 +89,7 @@ export type MessageAttachmentSource = Pick<
   },
 })
 export class MessageAttachments {
+  private readonly locale = inject(Localization).locale;
   private readonly router = inject(Router);
   private readonly playback = inject(VoicePlayback);
   protected async view(key: SnowflakeID | string, event: Event) {
@@ -179,7 +182,7 @@ export class MessageAttachments {
             id: sticker.id,
             kind: sticker.media.contentType,
             state: AttachmentState.available,
-            fileName: sticker.name || sticker.emoji,
+            fileName: stickerName(sticker.name, this.locale()) || sticker.emoji || 'sticker',
           },
         ]
       : message.attachments;

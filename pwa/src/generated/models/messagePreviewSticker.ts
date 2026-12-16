@@ -7,5 +7,5 @@
  */
 
 export interface MessagePreviewSticker {
-  emoji: string;
+  emoji?: string;
 }

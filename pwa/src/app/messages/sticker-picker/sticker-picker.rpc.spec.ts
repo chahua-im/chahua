@@ -13,6 +13,7 @@ import { RpcErrorCode } from '../../api/rpc-error';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { PanelNavigation } from '../../navigation/panel-navigation';
+import { SessionStore } from '../../session/session-store';
 import { StickerPreferences } from '../../settings/sticker-preferences';
 import { StickerUpdates } from '../sticker-updates';
 import { StickerPicker } from './sticker-picker';
@@ -37,6 +38,16 @@ const pack: StickerPackDetailResponse = {
 };
 const wireSticker = { ...sticker, id: '101', media: { ...sticker.media, id: '102' } };
 const wirePack = { ...pack, id: '103', stickers: [wireSticker] };
+const wireChange = {
+  packId: '103',
+  name: pack.name,
+  updatedAt: pack.updatedAt,
+  previewStickers: [],
+  stickerCount: 1,
+  contentChanged: true,
+  deleted: false,
+  visibility: 'public' as const,
+};
 const wireSummary = (value: StickerPackSummary) => ({
   ...value,
   id: decodeId(value.id),
@@ -151,7 +162,7 @@ describe('StickerPicker selection during RPC requests', () => {
     fixture.componentRef.setInput('selectable', false);
     fixture.componentRef.setInput('stickerId', sticker.id);
     fixture.detectChanges();
-    rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, packs: [wireSummary(pack)] });
+    rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, pack: wireSummary(pack) });
     (await rpc.expectAsync('stickers.getPack', { packId: '103' })).flush(wirePack);
     await fixture.whenStable();
     await vi.waitFor(() => expect(fixture.componentInstance['busy']()).toBe(false));
@@ -159,6 +170,195 @@ describe('StickerPicker selection during RPC requests', () => {
     return { fixture, rpc };
   }
 
+  it('links owners to pack management and never sends a subscription request', async () => {
+    TestBed.overrideProvider(SessionStore, { useValue: { user: () => ({ uid: pack.ownerUid }) } });
+    const { fixture, rpc } = await renderDetails();
+    const button = fixture.nativeElement.querySelector('ion-footer ion-button');
+    expect(button.textContent).toContain('管理贴纸包');
+    expect(button.getAttribute('href')).toContain('/settings/stickers/103');
+    await fixture.componentInstance['subscribe']();
+    rpc.expectNone('stickers.subscribeToPack');
+  });
+
+  it('keeps a deleted public pack usable if the subscriber cancels the warning', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const opening = picker['openPack'](pack.id);
+    rpc.expect('stickers.getPack').flush({ ...wirePack, isSubscribed: true, deletedAt: sticker.createdAt });
+    await opening;
+    const confirm = vi.spyOn(TestBed.inject(AlertController), 'create');
+    await picker['subscribe']();
+    expect(confirm.mock.calls[0][0]?.message).toContain('无法重新订阅');
+    rpc.expectNone('stickers.unsubscribeFromPack');
+    expect(picker['pack']()?.isSubscribed).toBe(true);
+    expect(picker['stickers']()).toEqual([sticker]);
+  });
+
+  it('applies subscription changes from another device without treating reorder events as subscriptions', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const packs = () => picker['packs']().map((item) => item.id);
+    rpc.notify('events.stickerPackOrderUpdated', { order: [] });
+    expect(packs()).toEqual([pack.id]);
+    const packId = '9007199254740993';
+    rpc.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId, isSubscribed: true } });
+    (await rpc.expectAsync('stickers.getPack', { packId })).flush({ ...wirePack, id: packId, isSubscribed: true });
+    await vi.waitFor(() => expect(packs()).toContain(encodeId(packId)));
+    rpc.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId, isSubscribed: false } });
+    await vi.waitFor(() => expect(packs()).toEqual([pack.id]));
+    expect(picker['stickers']()).toEqual([sticker]);
+    rpc.expectNone('stickers.listFavorites');
+  });
+
+  it('updates an open public detail without replacing the selected sticker', async () => {
+    const { fixture, rpc } = await renderDetails();
+    const picker = fixture.componentInstance;
+    for (const isSubscribed of [true, false]) {
+      rpc.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId: '103', isSubscribed } });
+      await vi.waitFor(() => expect(picker['pack']()?.isSubscribed).toBe(isSubscribed));
+      expect(picker['chosen']()?.id).toBe(sticker.id);
+    }
+    rpc.expectNone('stickers.getPack');
+  });
+
+  it('updates inactive covers and defers invalidated tiles until the next visit', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const change = { ...wireChange, name: '新版', previewStickers: [wireSticker] };
+    rpc.notify('events.stickerPackChanged', change);
+    await vi.waitFor(() => expect(picker['packs']()[0].previewSticker?.id).toBe(sticker.id));
+    rpc.expectNone('stickers.getPack');
+    const opening = picker['openPack'](pack.id);
+    rpc.expect('stickers.getPack').flush(wirePack);
+    await opening;
+    picker['selectFavorites']();
+    picker['hasTouchInput'].set(true);
+    fixture.detectChanges();
+    rpc.notify('events.stickerPackChanged', change);
+    await vi.waitFor(() => expect(picker['packs']()[0].name).toBe('新版'));
+    fixture.detectChanges();
+    rpc.expectNone('stickers.getPack');
+    const visit = picker['loadGroup'](pack.id);
+    rpc.expect('stickers.getPack').flush({ ...wirePack, name: '新版', stickers: [{ ...wireSticker, emoji: '🍊' }] });
+    await visit;
+    expect(picker['contents']().get(pack.id)?.stickers[0].emoji).toBe('🍊');
+  });
+
+  it('merges the latest rename into an in-flight pack read without restarting it', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const opening = picker['openPack'](pack.id);
+    const pending = rpc.expect('stickers.getPack');
+    for (const name of ['First', 'Second'])
+      rpc.notify('events.stickerPackChanged', { ...wireChange, name, contentChanged: false });
+    await vi.waitFor(() => expect(picker['packs']()[0].name).toBe('Second'));
+    rpc.expectNone('stickers.getPack');
+    pending.flush(wirePack);
+    await opening;
+    expect(picker['pack']()?.name).toBe('Second');
+    expect(picker['stickers']()).toEqual([sticker]);
+  });
+
+  it('drops a pending read when an inactive pack changes and fetches on the next visit', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const opening = picker['openPack'](pack.id);
+    const pending = rpc.expect('stickers.getPack');
+    picker['selectFavorites']();
+    rpc.notify('events.stickerPackChanged', { ...wireChange, name: 'Updated' });
+    await vi.waitFor(() => expect(picker['packs']()[0].name).toBe('Updated'));
+    rpc.expectNone('stickers.getPack');
+    pending.flush(wirePack);
+    await opening;
+    expect(picker['contents']().has(pack.id)).toBe(false);
+    const visit = picker['loadGroup'](pack.id);
+    rpc.expect('stickers.getPack').flush({ ...wirePack, name: 'Updated' });
+    await visit;
+    expect(picker['contents']().get(pack.id)?.stickers).toEqual([sticker]);
+  });
+
+  it.each(['failed', 'pending'])('replaces a %s read with the private notice without a retry', async (state) => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const opening = picker['openPack'](pack.id);
+    const pending = rpc.expect('stickers.getPack');
+    if (state === 'failed') {
+      pending.error(1503);
+      await opening;
+      expect(picker['groupErrors']().has(pack.id)).toBe(true);
+    }
+    rpc.notify('events.stickerPackChanged', {
+      ...wireChange,
+      visibility: 'private',
+      stickerCount: 0,
+      contentChanged: false,
+    });
+    await vi.waitFor(() => expect(picker['pack']()?.visibility).toBe(StickerPackVisibility.private));
+    if (state === 'pending') pending.flush(wirePack);
+    await opening;
+    fixture.detectChanges();
+    expect(picker['stickers']()).toEqual([]);
+    expect(picker['groupErrors']().has(pack.id)).toBe(false);
+    expect(picker['error']()).toBe(false);
+    expect(fixture.nativeElement.querySelector('app-load-error')).toBeNull();
+    rpc.expectNone('stickers.getPack');
+  });
+
+  it('keeps the current pack usable across metadata-only events and deletion without rereading it', async () => {
+    const { fixture, rpc } = await renderDetails();
+    rpc.notify('events.stickerPackChanged', {
+      ...wireChange,
+      contentChanged: false,
+      deleted: true,
+      deletedAt: sticker.createdAt,
+    });
+    await vi.waitFor(() => expect(fixture.componentInstance['pack']()?.deletedAt).toBe(sticker.createdAt));
+    expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
+    rpc.expectNone('stickers.getPack');
+  });
+
+  it('does not count the same sticker twice if the remote pack arrives before the upload response', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const opening = picker['openPack'](pack.id);
+    rpc.expect('stickers.getPack').flush(wirePack);
+    await opening;
+    const added = { ...sticker, id: encodeId('104') };
+    rpc.notify('events.stickerPackChanged', { ...wireChange, stickerCount: 2 });
+    (await rpc.expectAsync('stickers.getPack')).flush({
+      ...wirePack,
+      stickerCount: 2,
+      stickers: [wireSticker, { ...wireSticker, id: '104' }],
+    });
+    await vi.waitFor(() => expect(picker['stickers']()).toHaveLength(2));
+    TestBed.inject(StickerUpdates).added.next({ pack, sticker: added });
+    expect(picker['stickers']()).toHaveLength(2);
+    expect(picker['packs']()[0].stickerCount).toBe(2);
+  });
+
+  it('retains a private subscription without exposing its old tiles, then restores it on publication', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const pending = picker['openPack'](pack.id);
+    rpc.expect('stickers.getPack', { packId: '103' }).flush({ ...wirePack, isSubscribed: true });
+    await pending;
+    rpc.notify('events.stickerPackChanged', {
+      ...wireChange,
+      visibility: 'private',
+      stickerCount: 0,
+      contentChanged: false,
+    });
+    await vi.waitFor(() => expect(picker['stickers']()).toEqual([]));
+    rpc.expectNone('stickers.getPack');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('取消订阅');
+    expect(picker['packs']().map((p) => p.id)).toContain(pack.id);
+    rpc.notify('events.stickerPackChanged', { ...wireChange, visibility: 'public', deleted: false });
+    (await rpc.expectAsync('stickers.getPack', { packId: '103' })).flush({ ...wirePack, isSubscribed: true });
+    await fixture.whenStable();
+    expect(picker['stickers']()[0].id).toBe(sticker.id);
+  });
   it('keeps local additions when an older pack RPC response arrives', async () => {
     const { fixture, rpc } = await renderDetails();
     const picker = fixture.componentInstance;
@@ -244,7 +444,7 @@ describe('StickerPicker selection during RPC requests', () => {
       ...wireSticker,
       id: '104',
       emoji: '😼',
-      description: '偷乐',
+      name: { 'zh-CN': '偷乐' },
       media: { ...wireSticker.media, id: '105', url: '/other.png' },
     };
     rpc.expect('stickers.getPack', { packId: '103' }).flush({
@@ -277,7 +477,7 @@ describe('StickerPicker selection during RPC requests', () => {
     expect(tiles[1].classList.contains('selected')).toBe(true);
     expect(hero.querySelector('img:not(.loaded)')?.getAttribute('src')).toBe(other.media.url);
     expect(hero.querySelector('.sticker-hero-caption')?.textContent).toContain(other.emoji);
-    expect(hero.querySelector('.sticker-hero-description')?.textContent?.trim()).toBe(other.description);
+    expect(hero.querySelector('.sticker-hero-description')?.textContent?.trim()).toBe(other.name['zh-CN']);
     expect(modals.dismiss).not.toHaveBeenCalled();
     const [favorite, send] = hero.querySelectorAll<HTMLIonButtonElement>('ion-button');
     expect(favorite.fill).toBe('outline');
@@ -303,7 +503,7 @@ describe('StickerPicker selection during RPC requests', () => {
     fixture.componentRef.setInput('selectable', false);
     fixture.componentRef.setInput('stickerId', sticker.id);
     fixture.detectChanges();
-    rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, packs: [wireSummary(pack)] });
+    rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, pack: wireSummary(pack) });
     const packRequest = await rpc.expectAsync('stickers.getPack', { packId: '103' });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.sticker-hero img').src).toBe(sticker.media.url);
@@ -332,7 +532,7 @@ describe('StickerPicker selection during RPC requests', () => {
     fixture.componentRef.setInput('selectable', false);
     fixture.componentRef.setInput('stickerId', sticker.id);
     fixture.detectChanges();
-    rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, packs: [] });
+    rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, pack: null });
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
@@ -349,7 +549,7 @@ describe('StickerPicker selection during RPC requests', () => {
     const fixture = TestBed.createComponent(StickerPicker);
     fixture.componentRef.setInput('selectable', false);
     fixture.componentRef.setInput('stickerId', sticker.id);
-    const favorite = { ...sticker, isFavorited: true, name: '茶杯' };
+    const favorite = { ...sticker, isFavorited: true, name: { 'zh-CN': '茶杯' } };
     fixture.componentRef.setInput('initialPreview', { sticker: favorite, recordUsage: vi.fn() });
     const send = vi.fn().mockReturnValue(true);
     const close = vi.spyOn(TestBed.inject(PanelNavigation), 'close').mockResolvedValue(true);
@@ -377,7 +577,7 @@ describe('StickerPicker selection during RPC requests', () => {
       ...wireSticker,
       name: favorite.name,
       isFavorited: true,
-      packs: [],
+      pack: null,
     });
     await fixture.whenStable();
     fixture.detectChanges();
@@ -398,49 +598,20 @@ describe('StickerPicker selection during RPC requests', () => {
     rpc.expectNone('stickers.listFavorites');
   });
 
-  it('keeps the pack switcher and the opened sticker when moving between its packs', async () => {
+  it('opens the only associated pack without a switcher and retains the sticker on removal', async () => {
     const rpc = peer();
     const fixture = TestBed.createComponent(StickerPicker);
     fixture.componentRef.setInput('selectable', false);
     fixture.componentRef.setInput('stickerId', sticker.id);
     fixture.detectChanges();
-    const otherPack = { ...pack, id: encodeId('104'), name: 'Tea time' };
-    rpc.expect('stickers.get', { stickerId: '101' }).flush({
-      ...wireSticker,
-      packs: [wireSummary(pack), wireSummary(otherPack)],
-    });
+    rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, pack: wireSummary(pack) });
     (await rpc.expectAsync('stickers.getPack', { packId: '103' })).flush(wirePack);
     await fixture.whenStable();
+    fixture.detectChanges();
     const element: HTMLElement = fixture.nativeElement;
-    const tabs = await vi.waitFor(() => {
-      fixture.detectChanges();
-      const buttons = element.querySelectorAll<HTMLButtonElement>('.pack-bar .pack-tab');
-      expect(buttons).toHaveLength(2);
-      expect(buttons[1].disabled).toBe(false);
-      return buttons;
-    });
-    expect(tabs[0].classList.contains('selected')).toBe(true);
-    tabs[1].click();
-    (await rpc.expectAsync('stickers.getPack', { packId: '104' })).flush({
-      ...wirePack,
-      id: '104',
-      name: otherPack.name,
-    });
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(element.querySelector('ion-title')?.textContent).toContain(otherPack.name);
-    expect(element.querySelector('.pack-bar .pack-tab')).toBe(tabs[0]);
-    expect(tabs[1].classList.contains('selected')).toBe(true);
+    expect(element.querySelector('.pack-bar')).toBeNull();
     expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
-    rpc.expectNone('stickers.get');
-
     const updates = TestBed.inject(StickerUpdates);
-    updates.removed.next({ id: otherPack.id, deleted: true });
-    (await rpc.expectAsync('stickers.getPack', { packId: '103' })).flush(wirePack);
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(element.querySelector('ion-title')?.textContent).toContain(pack.name);
-    expect(element.querySelector('.sticker-pack-status')).toBeNull();
     updates.removed.next({ id: pack.id, deleted: true });
     fixture.detectChanges();
     expect(element.querySelector('.sticker-pack-status')?.textContent).toContain('暂无可查看的贴纸包');
@@ -477,7 +648,7 @@ describe('StickerPicker selection during RPC requests', () => {
       const sendButton = element.querySelectorAll<HTMLIonButtonElement>('.sticker-hero-actions ion-button')[1];
       expect(sendButton.disabled).toBe(true);
 
-      if (available) detail.flush({ ...wireSticker, packs: [] });
+      if (available) detail.flush({ ...wireSticker, pack: null });
       else detail.error(RpcErrorCode.NotFound);
       await fixture.whenStable();
       fixture.detectChanges();
@@ -511,14 +682,14 @@ describe('StickerPicker selection during RPC requests', () => {
       fixture.detectChanges();
       const element: HTMLElement = fixture.nativeElement;
       const hero = element.querySelector('.sticker-hero img');
-      rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, packs: [wireSummary(pack)] });
+      rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, pack: wireSummary(pack) });
       (await rpc.expectAsync('stickers.getPack', { packId: '103' })).error(RpcErrorCode.NotFound);
 
       const lookup = await rpc.expectAsync('stickers.get', { stickerId: '101' });
       fixture.detectChanges();
       expect(element.querySelector('.sticker-hero img')).toBe(hero);
       const other = { ...pack, id: encodeId('104'), name: 'Tea time' };
-      lookup.flush({ ...wireSticker, packs: hasAnother ? [wireSummary(other)] : [] });
+      lookup.flush({ ...wireSticker, pack: hasAnother ? wireSummary(other) : null });
       if (hasAnother)
         (await rpc.expectAsync('stickers.getPack', { packId: '104' })).flush({
           ...wirePack,

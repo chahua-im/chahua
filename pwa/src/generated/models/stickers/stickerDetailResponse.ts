@@ -11,12 +11,11 @@ import type { StickerPackSummary } from './stickerPackSummary';
 
 export type StickerDetailResponse = {
   createdAt: string;
-  description?: string;
-  emoji: string;
+  emoji?: string;
   id: SnowflakeID;
   isFavorited: boolean;
   media: StickersStickerMediaResponse;
-  name?: string;
+  name?: { [key: string]: string };
 } & {
-  packs: StickerPackSummary[];
+  pack?: StickerPackSummary;
 };

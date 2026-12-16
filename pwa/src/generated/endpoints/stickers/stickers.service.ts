@@ -22,6 +22,7 @@ import type {
   StickerPackListResponse,
   StickerPackSummary,
   StickerSummary,
+  UpdateStickerBody,
   UpdateStickerPackBody,
 } from '../../models';
 import type { HttpHeaders, HttpResponse as AngularHttpResponse } from '@angular/common/http';
@@ -391,10 +392,9 @@ export class StickersService {
     options?: HttpClientObserveOptions,
   ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
     const formData = new FormData();
-    if (postStickerMultipart.description !== undefined) {
-      formData.append(`description`, postStickerMultipart.description);
+    if (postStickerMultipart.emoji !== undefined) {
+      formData.append(`emoji`, postStickerMultipart.emoji);
     }
-    formData.append(`emoji`, postStickerMultipart.emoji);
     postStickerMultipart.file.forEach((value) => formData.append(`file`, value.toString()));
     if (postStickerMultipart.name !== undefined) {
       formData.append(`name`, postStickerMultipart.name);
@@ -415,55 +415,6 @@ export class StickersService {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
     });
-  }
-  putPackSticker<TData = void>(
-    packId: SnowflakeID,
-    stickerId: SnowflakeID,
-    options?: HttpClientBodyOptions,
-  ): Observable<TData>;
-  putPackSticker<TData = void>(
-    packId: SnowflakeID,
-    stickerId: SnowflakeID,
-    options?: HttpClientEventOptions,
-  ): Observable<HttpEvent<TData>>;
-  putPackSticker<TData = void>(
-    packId: SnowflakeID,
-    stickerId: SnowflakeID,
-    options?: HttpClientResponseOptions,
-  ): Observable<AngularHttpResponse<TData>>;
-  putPackSticker<TData = void>(
-    packId: SnowflakeID,
-    stickerId: SnowflakeID,
-    options?: HttpClientObserveOptions,
-  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
-    if (options?.observe === 'events') {
-      return this.http.put<TData>(
-        `${this.baseUrl}/stickers/packs/${decodeId(packId)}/stickers/${decodeId(stickerId)}`,
-        undefined,
-        {
-          ...(options as Omit<NonNullable<typeof options>, 'observe'>),
-          observe: 'events',
-        },
-      );
-    }
-    if (options?.observe === 'response') {
-      return this.http.put<TData>(
-        `${this.baseUrl}/stickers/packs/${decodeId(packId)}/stickers/${decodeId(stickerId)}`,
-        undefined,
-        {
-          ...(options as Omit<NonNullable<typeof options>, 'observe'>),
-          observe: 'response',
-        },
-      );
-    }
-    return this.http.put<TData>(
-      `${this.baseUrl}/stickers/packs/${decodeId(packId)}/stickers/${decodeId(stickerId)}`,
-      undefined,
-      {
-        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
-        observe: 'body',
-      },
-    );
   }
   deletePackSticker<TData = void>(
     packId: SnowflakeID,
@@ -591,6 +542,43 @@ export class StickersService {
       });
     }
     return this.http.get<TData>(`${this.baseUrl}/stickers/${decodeId(stickerId)}`, {
+      ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+      observe: 'body',
+    });
+  }
+  patchSticker<TData = StickerSummary>(
+    stickerId: SnowflakeID,
+    updateStickerBody: UpdateStickerBody,
+    options?: HttpClientBodyOptions,
+  ): Observable<TData>;
+  patchSticker<TData = StickerSummary>(
+    stickerId: SnowflakeID,
+    updateStickerBody: UpdateStickerBody,
+    options?: HttpClientEventOptions,
+  ): Observable<HttpEvent<TData>>;
+  patchSticker<TData = StickerSummary>(
+    stickerId: SnowflakeID,
+    updateStickerBody: UpdateStickerBody,
+    options?: HttpClientResponseOptions,
+  ): Observable<AngularHttpResponse<TData>>;
+  patchSticker<TData = StickerSummary>(
+    stickerId: SnowflakeID,
+    updateStickerBody: UpdateStickerBody,
+    options?: HttpClientObserveOptions,
+  ): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.patch<TData>(`${this.baseUrl}/stickers/${decodeId(stickerId)}`, updateStickerBody, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+      });
+    }
+    if (options?.observe === 'response') {
+      return this.http.patch<TData>(`${this.baseUrl}/stickers/${decodeId(stickerId)}`, updateStickerBody, {
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+      });
+    }
+    return this.http.patch<TData>(`${this.baseUrl}/stickers/${decodeId(stickerId)}`, updateStickerBody, {
       ...(options as Omit<NonNullable<typeof options>, 'observe'>),
       observe: 'body',
     });
