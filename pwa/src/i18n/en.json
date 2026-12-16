@@ -894,6 +894,8 @@
         "hint": "Unsubscribe to remove it from your sticker bar."
       }
     },
+    "invalidName": "Use Chinese characters, Japanese kana, Korean, Zhuyin, printable ASCII or its fullwidth forms in the name. Enter emoji in the emoji field.",
+    "nameTooLong": "The name can contain up to 6 Chinese characters or 12 English letters.",
     "requiredHint": "Enter a name or emoji",
     "loadFailed": "Could not load stickers",
     "empty": "No stickers yet",

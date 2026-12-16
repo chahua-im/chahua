@@ -647,11 +647,32 @@ fn edits_require_an_active_owned_pack_and_support_explicit_clear() {
     assert!(edit(&mut conn, 1, json!({"emoji":"🍵"})).is_err());
 }
 
+#[test]
+fn sticker_names_match_pwa_width_cases() {
+    let cases: std::collections::BTreeMap<String, Option<usize>> =
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../pwa/src/app/messages/sticker-name-cases.json"
+        )))
+        .unwrap();
+    for (text, width) in cases {
+        assert_eq!(name_width(&text), width, "{text}");
+        let result = normalize_name(Some(text.clone()));
+        assert_eq!(result.is_ok(), matches!(width, Some(0..=12)), "{text}");
+    }
+}
+
 #[tokio::test]
-async fn invalid_caption_never_downloads_source_image() {
-    let Some(pool) = pooled_fixture() else { return };
+async fn invalid_caption_is_rejected_before_source_lookup_or_download() {
+    let pool = DbPool::builder()
+        .max_size(1)
+        .min_idle(Some(0))
+        .connection_timeout(std::time::Duration::from_millis(200))
+        .build_unchecked(diesel::r2d2::ConnectionManager::<PgConnection>::new(
+            "unused_sticker_caption_test",
+        ));
     let storage = fake_storage().await;
-    for name in [None, Some("茶".repeat(256))] {
+    for name in [None, Some("超过六个汉字了".into())] {
         let result = create_sticker_from_message(
             &pool,
             &storage.store,

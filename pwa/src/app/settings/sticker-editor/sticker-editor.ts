@@ -1,3 +1,4 @@
+import { stickerNameWidth } from '../../messages/sticker-name';
 import type { StickerSummary } from '../../../generated/models';
 import { NgTemplateOutlet } from '@angular/common';
 import {
@@ -111,13 +112,22 @@ export interface StickerEditorValue {
             }
             <ion-item lines="none"
               ><ion-input
-                [maxlength]="255"
+                [maxlength]="withEmoji() ? undefined : 255"
                 [label]="'common.name' | transloco"
                 [placeholder]="
                   withEmoji() && !sticker() && !value().emoji.trim() ? ('stickers.requiredHint' | transloco) : undefined
                 "
                 [formField]="fields.name"
-            /></ion-item>
+              />
+              @if (withEmoji()) {
+                <ion-note slot="end">{{ nameWidth() ?? '—' }}/12</ion-note>
+              }
+            </ion-item>
+            @if (nameError(); as invalid) {
+              <ion-item lines="none"
+                ><ion-note color="danger">{{ invalid | transloco }}</ion-note></ion-item
+              >
+            }
             @if (initialVisibility() != null) {
               <ion-item>
                 <ion-select
@@ -268,7 +278,18 @@ export class StickerEditor {
     emoji: this.sticker()?.emoji ?? '',
     ...(this.initialVisibility() != null ? { visibility: this.initialVisibility() } : {}),
   }));
-  private readonly name = computed(() => this.value().name.trim());
+  private readonly name = computed(() =>
+    this.withEmoji()
+      ? this.value().name.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
+      : this.value().name.trim(),
+  );
+  protected readonly nameWidth = computed(() => stickerNameWidth(this.name()));
+  protected readonly nameError = computed(() => {
+    if (!this.withEmoji()) return;
+    const width = this.nameWidth();
+    if (width == null) return 'stickers.invalidName';
+    return width > 12 ? 'stickers.nameTooLong' : undefined;
+  });
   private readonly stickerChanged = computed(
     () => this.value().emoji.trim() !== (this.sticker()?.emoji ?? '') || this.name() !== (this.sticker()?.name ?? ''),
   );
@@ -308,7 +329,8 @@ export class StickerEditor {
       this.fields().invalid() ||
       this.unchanged() ||
       this.saveDisabled() ||
-      !this.validEmoji(),
+      !this.validEmoji() ||
+      !!this.nameError(),
   );
   protected submit() {
     if (this.cannotSave()) return;
