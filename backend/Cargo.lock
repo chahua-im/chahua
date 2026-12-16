@@ -5603,6 +5603,7 @@ dependencies = [
  "html5ever",
  "http 0.2.12",
  "icu_locale_core",
+ "icu_properties",
  "image",
  "ipnet",
  "jsonwebtoken",

@@ -1,3 +1,4 @@
+import { stickerNameWidth } from '../../messages/sticker-name';
 import { Localization } from '../../i18n/localization';
 import { localeLabels, supportedLocales, isAppLocale } from '../locale';
 import type { StickerSummary } from '../../../generated/models';
@@ -80,10 +81,7 @@ export interface StickerEditorValue {
             </ion-buttons>
             <ion-title>{{ title() }}</ion-title>
             <ion-buttons slot="end">
-              <ion-button
-                [disabled]="fields().disabled() || fields().invalid() || unchanged() || saveDisabled() || !validEmoji()"
-                (click)="submit()"
-              >
+              <ion-button [disabled]="cannotSave()" (click)="submit()">
                 @if (busy()) {
                   <ion-spinner />
                 } @else {
@@ -124,10 +122,21 @@ export interface StickerEditorValue {
             }
             <ion-item lines="none"
               ><ion-input
-                [maxlength]="255"
+                [maxlength]="withEmoji() ? undefined : 255"
                 [label]="(withEmoji() ? 'stickers.optionalName' : 'common.name') | transloco"
                 [formField]="fields.name"
-            /></ion-item>
+              />
+              @if (withEmoji()) {
+                <ion-note slot="end">{{ nameWidth() ?? '—' }}/12</ion-note>
+              }
+            </ion-item>
+            @if (nameError(); as invalid) {
+              <ion-item lines="none"
+                ><ion-note color="danger">{{
+                  invalid.key | transloco: { language: label(invalid.tag) }
+                }}</ion-note></ion-item
+              >
+            }
             @if (withEmoji() && !sticker()) {
               <ion-item lines="none"
                 ><ion-note>{{ 'stickers.requiredHint' | transloco }}</ion-note></ion-item
@@ -202,10 +211,23 @@ export class StickerEditor {
   private readonly translations = linkedSignal<Record<string, string>>(() => this.sticker()?.name ?? {});
   protected readonly names = computed(() => {
     const result = { ...this.translations() };
-    const name = this.value().name.trim();
+    const raw = this.value().name;
+    const name =
+      raw === this.sticker()?.name?.[this.language()] ? raw : raw.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
     if (name) result[this.language()] = name;
     else delete result[this.language()];
     return result;
+  });
+  protected readonly nameWidth = computed(() => stickerNameWidth(this.names()[this.language()] ?? ''));
+  protected readonly nameError = computed(() => {
+    if (!this.withEmoji()) return;
+    for (const [tag, text] of Object.entries(this.names())) {
+      if (text === this.sticker()?.name?.[tag]) continue;
+      const width = stickerNameWidth(text);
+      if (width == null) return { tag, key: 'stickers.invalidName' };
+      if (width > 12) return { tag, key: 'stickers.nameTooLong' };
+    }
+    return;
   });
   protected selectLanguage(tag: string) {
     const names = this.names();
@@ -294,15 +316,17 @@ export class StickerEditor {
       this.value().visibility === this.initialVisibility()
     );
   }
-  protected submit() {
-    if (
+  protected readonly cannotSave = computed(
+    () =>
       this.fields().disabled() ||
       this.fields().invalid() ||
       this.unchanged() ||
       this.saveDisabled() ||
-      !this.validEmoji()
-    )
-      return;
+      !this.validEmoji() ||
+      !!this.nameError(),
+  );
+  protected submit() {
+    if (this.cannotSave()) return;
     this.confirmed.emit({
       ...this.value(),
       ...(this.withEmoji() ? { names: this.names() } : {}),

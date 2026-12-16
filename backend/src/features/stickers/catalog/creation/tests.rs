@@ -611,10 +611,10 @@ fn localized_names_are_canonical_and_omit_empty_translations() {
     let translations =
         serde_json::from_value(serde_json::json!({"zh-cn":" 茶 ","en":" "})).unwrap();
     assert_eq!(
-        normalize_name(Some(translations)).unwrap(),
+        normalize_name(Some(translations), None).unwrap(),
         Some(serde_json::json!({"zh-CN":"茶"}))
     );
-    assert!(normalize_name(Some([("bad tag".into(), "x".into())].into())).is_err());
+    assert!(normalize_name(Some([("bad tag".into(), "x".into())].into()), None).is_err());
     assert_eq!(normalize_emoji(Some(" ".to_string())).unwrap(), None);
 }
 
@@ -647,6 +647,36 @@ fn edits_require_an_active_owned_pack_and_support_explicit_clear() {
     assert!(edit(&mut conn, 1, json!({"emoji":"🍵"})).is_err());
 }
 
+#[test]
+fn sticker_names_match_pwa_width_cases() {
+    let cases: std::collections::BTreeMap<String, Option<usize>> =
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../pwa/src/app/messages/sticker-name-cases.json"
+        )))
+        .unwrap();
+    for (text, width) in cases {
+        assert_eq!(name_width(&text), width, "{text}");
+        let result = normalize_name(Some([("en".into(), text.clone())].into()), None);
+        assert_eq!(result.is_ok(), matches!(width, Some(0..=12)), "{text}");
+    }
+}
+
+#[test]
+fn editing_another_translation_preserves_legacy_names() {
+    let old = serde_json::json!({"en":"Long legacy name ☕"});
+    let names = serde_json::json!({"en":"Long legacy name ☕","zh-CN":"茶"});
+    assert_eq!(
+        normalize_name(serde_json::from_value(names.clone()).unwrap(), Some(&old)).unwrap(),
+        Some(names)
+    );
+    assert!(normalize_name(
+        Some([("en".into(), "Changed ☕".into())].into()),
+        Some(&old)
+    )
+    .is_err());
+}
+
 #[tokio::test]
 async fn invalid_caption_never_downloads_source_image() {
     let Some(pool) = pooled_fixture() else { return };
@@ -655,7 +685,7 @@ async fn invalid_caption_never_downloads_source_image() {
         None,
         Some(std::collections::BTreeMap::from([(
             "zh-CN".into(),
-            "茶".repeat(256),
+            "超过六个汉字了".into(),
         )])),
     ] {
         let result = create_sticker_from_message(

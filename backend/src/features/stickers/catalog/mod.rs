@@ -159,8 +159,7 @@ pub(super) fn update_sticker(
     body: super::dto::UpdateStickerBody,
 ) -> Result<(i64, (Sticker, Media)), AppError> {
     let emoji = body.emoji.map(creation::normalize_emoji).transpose()?;
-    let name = body.name.map(creation::normalize_name).transpose()?;
-    if emoji.is_none() && name.is_none() {
+    if emoji.is_none() && body.name.is_none() {
         return Err(AppError::BadRequest("Missing changes"));
     }
     conn.transaction::<_, AppError, _>(|conn| {
@@ -175,6 +174,17 @@ pub(super) fn update_sticker(
         let target = stickers::table
             .find(sticker_id)
             .filter(stickers::pack_id.eq(pack_id));
+        let name = if let Some(value) = body.name {
+            let original = target
+                .select(stickers::name)
+                .for_update()
+                .first::<Option<serde_json::Value>>(conn)
+                .optional()?
+                .ok_or(AppError::NotFound("Sticker not found"))?;
+            Some(creation::normalize_name(value, original.as_ref())?)
+        } else {
+            None
+        };
         let updated = diesel::update(target)
             .set((
                 emoji.map(|v| stickers::emoji.eq(v)),

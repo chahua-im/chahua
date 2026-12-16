@@ -872,6 +872,8 @@
     "privateNotice": "This pack is private. Unsubscribe to remove it from the sticker bar.",
     "deletedNotice": "The author deleted this pack. You can still use it, but you cannot resubscribe if you unsubscribe.",
     "unavailableNotice": "This pack has been deleted and is unavailable. Unsubscribe to remove it from the sticker bar.",
+    "invalidName": "Use Chinese characters, Japanese kana, Korean, Zhuyin, printable ASCII or its fullwidth forms in the {{language}} name. Enter emoji in the emoji field.",
+    "nameTooLong": "The {{language}} name can contain up to 6 Chinese characters or 12 English letters.",
     "requiredHint": "Enter a name or at least one emoji.",
     "optionalName": "Name (optional)",
     "loadFailed": "Could not load stickers",

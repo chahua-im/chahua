@@ -872,6 +872,8 @@
     "privateNotice": "本贴纸包已转为私有，暂时无法使用。取消订阅后将从贴纸包栏移除。",
     "deletedNotice": "作者已删除此贴纸包，你仍可继续使用。取消订阅后将无法重新订阅。",
     "unavailableNotice": "本贴纸包已删除，无法使用。取消订阅后将从贴纸包栏移除。",
+    "invalidName": "{{language}}名称支持汉字、日文假名、韩文、注音、可打印的 ASCII 字符及其全角形式。表情请填入表情栏。",
+    "nameTooLong": "{{language}}名称最多可输入 6 个汉字或 12 个英文字母。",
     "requiredHint": "至少填写一个表情或名称。",
     "optionalName": "名称（选填）",
     "loadFailed": "贴纸加载失败",
