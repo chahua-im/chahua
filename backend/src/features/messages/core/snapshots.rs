@@ -110,7 +110,6 @@ fn load_forwarded_sticker_snapshots(
                         media_storage_key: media.storage_key,
                         emoji: sticker.emoji,
                         name: sticker.name,
-                        description: sticker.description,
                         created_at: sticker.created_at,
                         content_type: media.content_type,
                         size: media.size,

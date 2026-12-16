@@ -13,9 +13,8 @@ pub struct CreateStickerFromMessageBody {
     #[serde(deserialize_with = "crate::serde_i64_string::deserialize_str")]
     #[schema(schema_with = crate::serde_i64_string::schema)]
     pub message_id: i64,
-    pub emoji: String,
-    pub name: Option<String>,
-    pub description: Option<String>,
+    pub emoji: Option<String>,
+    pub name: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -46,11 +45,9 @@ pub struct PostStickerMultipart {
     /// Sticker image file
     pub file: Vec<u8>,
     /// Emoji for the sticker
-    pub emoji: String,
+    pub emoji: Option<String>,
     /// Optional sticker name
     pub name: Option<String>,
-    /// Optional sticker description
-    pub description: Option<String>,
 }
 
 fn deserialize_visibility_update<'de, D: serde::Deserializer<'de>>(
@@ -80,9 +77,13 @@ pub struct StickerSummary {
     #[schema(value_type = String)]
     pub id: i64,
     pub media: StickerMediaResponse,
-    pub emoji: String,
-    pub name: Option<String>,
-    pub description: Option<String>,
+    pub emoji: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::features::stickers::dto::snapshot_name"
+    )]
+    #[schema(value_type = Option<std::collections::BTreeMap<String,String>>)]
+    pub name: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub is_favorited: bool,
 }
@@ -94,7 +95,7 @@ pub struct StickerPackPreviewSticker {
     #[schema(value_type = String)]
     pub id: i64,
     pub media: StickerMediaResponse,
-    pub emoji: String,
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, utoipa::ToSchema)]
@@ -110,6 +111,7 @@ pub struct StickerPackSummary {
     pub visibility: StickerPackVisibility,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
     pub sticker_count: i64,
     pub is_subscribed: bool,
     pub preview_sticker: Option<StickerPackPreviewSticker>,
@@ -130,7 +132,7 @@ pub struct StickerDetailResponse {
     #[serde(flatten)]
     #[schema(inline)]
     pub sticker: StickerSummary,
-    pub packs: Vec<StickerPackSummary>,
+    pub pack: Option<StickerPackSummary>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -200,8 +202,79 @@ pub struct StickerPackDiscoveryResponse {
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct StickerPackSubscriptionChange {
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub pack_id: i64,
+    pub is_subscribed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct StickerPackOrderUpdatePayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<StickerPackSubscriptionChange>,
     pub order: Vec<StickerPackOrderItem>,
+}
+
+pub(crate) fn snapshot_name<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    Ok(
+        Option::<serde_json::Value>::deserialize(d)?.map(|v| match v {
+            serde_json::Value::String(name) => serde_json::json!({"zh-CN":name}),
+            other => other,
+        }),
+    )
+}
+
+fn patch_field<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateStickerBody {
+    #[serde(default, deserialize_with = "patch_field")]
+    #[schema(value_type=Option<String>,required=false)]
+    pub emoji: Option<Option<String>>,
+    #[serde(default, deserialize_with = "patch_field")]
+    #[schema(value_type=Option<std::collections::BTreeMap<String,String>>,required=false)]
+    pub name: Option<Option<std::collections::BTreeMap<String, String>>>,
+}
+#[derive(Debug, Serialize, Clone, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StickerPackChangedPayload {
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub pack_id: i64,
+    pub visibility: StickerPackVisibility,
+    pub deleted: bool,
+    pub deleted_at: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
+    pub name: String,
+    pub description: Option<String>,
+    pub sticker_count: i64,
+    pub preview_stickers: Vec<StickerPackPreviewSticker>,
+    pub content_changed: bool,
+}
+
+impl StickerPackChangedPayload {
+    pub(super) fn private_notice(&self) -> Self {
+        Self {
+            pack_id: self.pack_id,
+            visibility: self.visibility,
+            name: self.name.clone(),
+            updated_at: self.updated_at,
+            deleted: self.deleted,
+            deleted_at: self.deleted_at,
+            description: None,
+            sticker_count: 0,
+            preview_stickers: Vec::new(),
+            content_changed: false,
+        }
+    }
 }
 
 #[cfg(test)]

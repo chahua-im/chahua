@@ -36,9 +36,9 @@ fn forwarded_sticker_snapshot() -> ForwardedStickerSnapshot {
         details: Some(ForwardedStickerSnapshotDetails {
             media_id: 2,
             media_storage_key: "stickers/smile.webp".to_owned(),
-            emoji: "🙂".to_owned(),
-            name: Some("smile".to_owned()),
-            description: None,
+            emoji: Some("🙂".to_owned()),
+            name: Some(serde_json::json!({"en":"smile"})),
+
             created_at: Utc.with_ymd_and_hms(2026, 11, 23, 0, 0, 0).unwrap(),
             content_type: "image/webp".to_owned(),
             size: 456,
@@ -114,7 +114,7 @@ fn unavailable_forwarded_snapshots_project_tombstones_without_source_lookup() {
 }
 
 #[test]
-fn forwarded_sticker_writes_the_legacy_shape_and_reads_id_only_records() {
+fn forwarded_sticker_writes_translations_and_reads_legacy_names_and_id_only_records() {
     let source = message(10, |message| {
         message.message_type = MessageType::Sticker;
         message.message = None;
@@ -137,8 +137,7 @@ fn forwarded_sticker_writes_the_legacy_shape_and_reads_id_only_records() {
             "mediaId": "2",
             "mediaStorageKey": "stickers/smile.webp",
             "emoji": "🙂",
-            "name": "smile",
-            "description": null,
+            "name": {"en":"smile"},
             "createdAt": "2026-11-23T00:00:00Z",
             "contentType": "image/webp",
             "size": 456,
@@ -148,6 +147,14 @@ fn forwarded_sticker_writes_the_legacy_shape_and_reads_id_only_records() {
     );
     let restored: ForwardedMessageSnapshot = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(restored).unwrap(), value);
+    let mut legacy = value.clone();
+    legacy["sticker"]["name"] = json!("微笑");
+    legacy["sticker"]["description"] = json!("旧描述");
+    let old: ForwardedMessageSnapshot = serde_json::from_value(legacy).unwrap();
+    assert_eq!(
+        old.sticker.unwrap().details.unwrap().name,
+        Some(json!({"zh-CN":"微笑"}))
+    );
     let mut reference = value.clone();
     reference["sticker"] = json!({ "id": "1" });
     let restored: ForwardedMessageSnapshot = serde_json::from_value(reference).unwrap();
@@ -155,13 +162,13 @@ fn forwarded_sticker_writes_the_legacy_shape_and_reads_id_only_records() {
     assert_eq!(sticker.id, 1);
     assert!(sticker.details.is_none());
     let mut current = sticker_response();
-    current.emoji = "🎉".to_owned();
+    current.emoji = Some("🎉".to_owned());
     let preview = super::preview_snapshot_from_item(
         &ForwardedBundlePayloadItem::MessageSnapshot { snapshot: restored },
         &HashMap::from([(1, current)]),
         &|_| None,
     );
-    assert_eq!(preview.sticker.unwrap().emoji, "🎉");
+    assert_eq!(preview.sticker.unwrap().emoji.as_deref(), Some("🎉"));
     assert!(value["reply"].is_null());
     assert_eq!(value["attachments"], json!([{"id": "1"}]));
 }

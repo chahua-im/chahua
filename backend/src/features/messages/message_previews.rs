@@ -65,7 +65,8 @@ pub fn load_message_previews(
     } else {
         stickers::table
             .filter(stickers::id.eq_any(&sticker_ids))
-            .select((stickers::id, stickers::emoji))
+            .filter(stickers::emoji.is_not_null())
+            .select((stickers::id, stickers::emoji.assume_not_null()))
             .load::<(i64, String)>(conn)
             .unwrap_or_default()
             .into_iter()

@@ -18,8 +18,13 @@ pub struct SavedStickerSnapshot {
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub id: i64,
-    pub emoji: String,
-    pub name: Option<String>,
+    pub emoji: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::features::stickers::dto::snapshot_name"
+    )]
+    #[schema(value_type = Option<std::collections::BTreeMap<String,String>>)]
+    pub name: Option<serde_json::Value>,
     pub media_url: String,
     pub media_content_type: String,
 }

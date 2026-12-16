@@ -86,7 +86,6 @@ pub(super) fn build_message_sticker_response(
         id: sticker.id,
         emoji: sticker.emoji.clone(),
         name: sticker.name.clone(),
-        description: sticker.description.clone(),
         created_at: sticker.created_at,
         is_favorited,
         media: StickerMediaResponse {
@@ -201,9 +200,11 @@ pub fn build_message_preview(
         sender,
         message: if is_deleted { None } else { message },
         message_type,
-        sticker: sticker_emoji
+        sticker: sticker_id
             .filter(|_| !is_deleted)
-            .map(|emoji| MessagePreviewSticker { emoji }),
+            .map(|_| MessagePreviewSticker {
+                emoji: sticker_emoji,
+            }),
         attachments: if is_deleted { vec![] } else { attachments },
         is_deleted,
         mentions: mention_source

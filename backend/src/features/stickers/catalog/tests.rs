@@ -17,7 +17,7 @@ fn fixture() -> Option<PgConnection> {
     // Session-local tables retain production types, defaults and CHECK constraints.
     conn.batch_execute(
         "CREATE TEMP TABLE sticker_packs (LIKE public.sticker_packs INCLUDING ALL);
-         CREATE TEMP TABLE sticker_pack_stickers (LIKE public.sticker_pack_stickers INCLUDING ALL);
+         CREATE TEMP TABLE stickers (pack_id bigint,id bigint);
          CREATE TEMP TABLE user_sticker_pack_subscriptions (LIKE public.user_sticker_pack_subscriptions INCLUDING ALL);
          CREATE TEMP TABLE user_extra (LIKE public.user_extra INCLUDING ALL);
          CREATE TEMP TABLE user_favorite_stickers (LIKE public.user_favorite_stickers INCLUDING ALL);
@@ -28,8 +28,8 @@ fn fixture() -> Option<PgConnection> {
              (40, 1, '猫私有', NULL, 'private'),
              (50, 1, '猫空包', NULL, 'public'),
              (60, 1, '猫零订阅', NULL, 'public');
-         INSERT INTO sticker_pack_stickers (pack_id, sticker_id) VALUES
-             (10, 100), (20, 100), (30, 100), (40, 100), (60, 100);
+         INSERT INTO stickers (pack_id,id) VALUES
+             (10, 100), (20, 200), (30, 300), (40, 400), (60, 600);
          INSERT INTO user_sticker_pack_subscriptions (uid, pack_id, subscribed_at) VALUES
              (1, 10, '2026-10-26T08:00:00Z'),
              (2, 10, '2026-09-01T08:00:00Z'),
@@ -194,23 +194,21 @@ fn order_ids(conn: &mut PgConnection, uid: i32) -> Vec<String> {
 fn private_packs_are_author_only_but_single_sticker_associations_remain_usable() {
     let Some(mut conn) = fixture() else { return };
     assert!(visible_pack(&mut conn, 1, 40).is_ok());
-    assert!(matches!(
-        visible_pack(&mut conn, 2, 40),
-        Err(AppError::NotFound(_))
-    ));
+    assert!(visible_pack(&mut conn, 2, 40).is_ok());
+    assert!(visible_pack(&mut conn, 3, 40).is_err());
     assert!(matches!(
         subscribe(&mut conn, 2, 40),
         Err(AppError::NotFound(_))
     ));
     assert!(subscribe(&mut conn, 1, 40).is_ok());
     let associated = packs_for_sticker(&mut conn, 2, 100).unwrap();
-    assert_eq!(associated.len(), 4);
+    assert_eq!(associated.len(), 1);
     assert!(!associated.iter().any(|pack| pack.id == 40));
-    assert!(packs_for_sticker(&mut conn, 1, 100)
+    assert!(packs_for_sticker(&mut conn, 1, 400)
         .unwrap()
         .iter()
         .any(|pack| pack.id == 40));
-    assert!(!subscribed_packs(&mut conn, 2)
+    assert!(subscribed_packs(&mut conn, 2)
         .unwrap()
         .iter()
         .any(|pack| pack.id == 40));
@@ -230,14 +228,47 @@ fn private_packs_are_author_only_but_single_sticker_associations_remain_usable()
 }
 
 #[test]
-fn privatization_removes_other_subscriptions_and_order_but_keeps_favorites() {
+fn private_pack_only_notifies_subscribers_on_access_changes() {
+    let Some(mut conn) = fixture() else { return };
+    let targets = |conn: &mut PgConnection, access_changed| {
+        let (mut uids, payload) = notification_targets(conn, 10, access_changed).unwrap();
+        uids.sort_unstable();
+        (uids, payload)
+    };
+    assert_eq!(targets(&mut conn, false).0, [1, 2, 3, 4]);
+    let set_visibility = |conn: &mut PgConnection, visibility| {
+        let (_, changed) = update_pack(conn, 1, 10, visibility_update(visibility)).unwrap();
+        targets(conn, changed).0
+    };
+    assert_eq!(
+        set_visibility(&mut conn, StickerPackVisibility::Private),
+        [1, 2, 3, 4]
+    );
+    assert_eq!(
+        set_visibility(&mut conn, StickerPackVisibility::Private),
+        [1]
+    );
+    assert_eq!(targets(&mut conn, false).0, [1]);
+    assert_eq!(
+        set_visibility(&mut conn, StickerPackVisibility::Public),
+        [1, 2, 3, 4]
+    );
+    set_visibility(&mut conn, StickerPackVisibility::Private);
+    delete_pack(&mut conn, 1, 10).unwrap();
+    let (uids, payload) = targets(&mut conn, true);
+    assert_eq!(uids, [1, 2, 3, 4]);
+    assert!(payload.deleted_at.is_some());
+}
+
+#[test]
+fn privatization_preserves_subscriptions_order_and_favorites() {
     let Some(mut conn) = fixture() else { return };
     subscribe(&mut conn, 1, 10).unwrap();
     subscribe(&mut conn, 2, 10).unwrap();
     subscribe(&mut conn, 2, 20).unwrap();
     conn.batch_execute("INSERT INTO user_favorite_stickers (uid, sticker_id) VALUES (2, 100)")
         .unwrap();
-    let change = update_pack(
+    let (pack, visibility_changed) = update_pack(
         &mut conn,
         1,
         10,
@@ -245,20 +276,11 @@ fn privatization_removes_other_subscriptions_and_order_but_keeps_favorites() {
     )
     .unwrap();
     assert_eq!(
-        change.pack.visibility,
+        pack.visibility,
         crate::models::StickerPackVisibility::Private
     );
-    assert!(change.orders.iter().any(|item| item.uid == 2));
-    assert!(order_ids(&mut conn, 1).contains(&"10".to_owned()));
-    assert_eq!(order_ids(&mut conn, 2), ["20"]);
-    assert_eq!(
-        crate::schema::user_sticker_pack_subscriptions::table
-            .filter(crate::schema::user_sticker_pack_subscriptions::pack_id.eq(10))
-            .select(crate::schema::user_sticker_pack_subscriptions::uid)
-            .load::<i32>(&mut conn)
-            .unwrap(),
-        [1]
-    );
+    assert!(visibility_changed);
+    assert!(order_ids(&mut conn, 2).contains(&"10".to_owned()));
     assert_eq!(
         crate::schema::user_favorite_stickers::table
             .count()
@@ -266,7 +288,7 @@ fn privatization_removes_other_subscriptions_and_order_but_keeps_favorites() {
             .unwrap(),
         1
     );
-    // Repeated privacy changes and cancellation are harmless. Reopening does not restore subscribers.
+    // Only explicit cancellation removes a subscription.
     update_pack(
         &mut conn,
         1,
@@ -288,7 +310,7 @@ fn privatization_removes_other_subscriptions_and_order_but_keeps_favorites() {
             .count()
             .get_result::<i64>(&mut conn)
             .unwrap(),
-        1
+        3
     );
     assert!(matches!(
         unsubscribe(&mut conn, 1, 10),
@@ -363,7 +385,7 @@ fn order_item(pack_id: i64) -> crate::features::identity::dto::users::UpdateStic
 }
 
 #[test]
-fn stale_order_requests_cannot_restore_a_privatized_pack() {
+fn subscribers_can_reorder_private_placeholders() {
     let Some(mut conn) = fixture() else { return };
     subscribe(&mut conn, 2, 10).unwrap();
     subscribe(&mut conn, 2, 20).unwrap();
@@ -380,13 +402,8 @@ fn stale_order_requests_cannot_restore_a_privatized_pack() {
         vec![order_item(10), order_item(20)],
     )
     .unwrap();
-    assert_eq!(
-        order
-            .iter()
-            .map(|item| item.sticker_pack_id.as_str())
-            .collect::<Vec<_>>(),
-        ["20"]
-    );
+    assert_eq!(order.len(), 2);
+    assert!(order.iter().any(|item| item.sticker_pack_id == "10"));
 }
 
 struct SharedFixture {
@@ -517,16 +534,13 @@ fn subscription_and_privacy_transactions_serialize_in_both_orders() {
             })
             .unwrap();
         worker.unwrap().join().unwrap();
-        assert!(matches!(
-            visible_pack(&mut holder, 2, 1),
-            Err(AppError::NotFound(_))
-        ));
+        assert_eq!(visible_pack(&mut holder, 2, 1).is_err(), private_first);
         let count = crate::schema::user_sticker_pack_subscriptions::table
             .find((2_i32, 1_i64))
             .count()
             .get_result::<i64>(&mut holder)
             .unwrap();
-        assert_eq!(count, 0);
+        assert_eq!(count, i64::from(!private_first));
         let orders = crate::schema::user_extra::table
             .find(2)
             .select(crate::schema::user_extra::sticker_pack_order)
@@ -534,7 +548,7 @@ fn subscription_and_privacy_transactions_serialize_in_both_orders() {
             .optional()
             .unwrap();
         if let Some(orders) = orders {
-            assert!(!orders
+            assert!(orders
                 .as_array()
                 .unwrap()
                 .iter()
@@ -600,8 +614,8 @@ fn order_and_privacy_transactions_serialize_in_both_orders() {
             })
             .unwrap();
         worker.unwrap().join().unwrap();
-        assert_eq!(order_ids(&mut holder, 2), ["2"]);
-        assert!(!subscribed_packs(&mut holder, 2)
+        assert_eq!(order_ids(&mut holder, 2).len(), 2);
+        assert!(subscribed_packs(&mut holder, 2)
             .unwrap()
             .iter()
             .any(|pack| pack.id == 1));
@@ -612,7 +626,7 @@ fn order_and_privacy_transactions_serialize_in_both_orders() {
 fn creating_and_deleting_a_pack_keep_subscription_and_order_consistent() {
     let Some(mut conn) = fixture() else { return };
     let now = Utc::now();
-    let created = create_pack(
+    let (created, order) = create_pack(
         &mut conn,
         crate::models::NewStickerPack {
             id: 70,
@@ -625,16 +639,12 @@ fn creating_and_deleting_a_pack_keep_subscription_and_order_consistent() {
         },
     )
     .unwrap();
-    assert_eq!(created.pack.id, 70);
+    assert_eq!(created.id, 70);
     assert_eq!(
-        created.pack.visibility,
+        created.visibility,
         crate::models::StickerPackVisibility::Private
     );
-    assert!(created
-        .orders
-        .iter()
-        .any(|change| change.uid == 2
-            && change.order.iter().any(|item| item.sticker_pack_id == "70")));
+    assert!(order.iter().any(|item| item.sticker_pack_id == "70"));
     assert!(subscribed_packs(&mut conn, 2)
         .unwrap()
         .iter()
@@ -653,8 +663,13 @@ fn creating_and_deleting_a_pack_keep_subscription_and_order_consistent() {
     subscribe(&mut conn, 3, 70).unwrap();
     subscribe(&mut conn, 3, 20).unwrap();
     let orders = delete_pack(&mut conn, 2, 70).unwrap();
-    assert!(orders.iter().any(|change| change.uid == 3));
-    assert_eq!(order_ids(&mut conn, 3), ["20"]);
+    assert!(orders.iter().all(|item| item.sticker_pack_id != "70"));
+    assert!(order_ids(&mut conn, 3).contains(&"70".into()));
+    assert!(visible_pack(&mut conn, 3, 70).unwrap().deleted_at.is_some());
+    assert!(subscribe(&mut conn, 4, 70).is_err());
+    unsubscribe(&mut conn, 3, 70).unwrap();
+    assert!(visible_pack(&mut conn, 3, 70).is_err());
+    assert!(subscribe(&mut conn, 3, 70).is_err());
     assert!(matches!(
         visible_pack(&mut conn, 2, 70),
         Err(AppError::NotFound(_))
@@ -708,39 +723,6 @@ fn visibility_migration_preserves_existing_public_packs_and_can_round_trip() {
         );
         Ok(())
     });
-}
-
-#[test]
-fn bulk_order_revocation_crosses_batches_and_preserves_other_preferences() {
-    let Some(mut conn) = fixture() else { return };
-    conn.batch_execute(
-        r#"INSERT INTO user_extra (uid, first_seen_at, last_seen_at, token_gen, mute_group_chats_by_default, sticker_pack_order)
-           VALUES
-               (1, '2020-01-01', '2020-02-01', 11, TRUE, '[{"stickerPackId":"10","lastUsedOn":123}]'),
-               (2, '2020-01-01', '2020-02-01', 17, TRUE, '[{"stickerPackId":"20","lastUsedOn":456},{"stickerPackId":"10","lastUsedOn":123}]');"#,
-    ).unwrap();
-    let mut uids: Vec<i32> = (2..=1003).rev().collect();
-    uids.push(2);
-    let updates = conn
-        .transaction::<_, AppError, _>(|conn| {
-            crate::features::stickers::order::remove_pack(conn, &uids, 10)
-        })
-        .unwrap();
-    assert_eq!(updates.len(), 1002);
-    assert_eq!(updates.first().unwrap().0, 2);
-    assert_eq!(updates.last().unwrap().0, 1003);
-    assert_eq!(order_ids(&mut conn, 2), ["20"]);
-    assert_eq!(order_ids(&mut conn, 1), ["10"]);
-    let extra = crate::schema::user_extra::table
-        .find(2)
-        .select(crate::models::UserExtra::as_select())
-        .first::<crate::models::UserExtra>(&mut conn)
-        .unwrap();
-    assert_eq!(extra.token_gen, 17);
-    assert!(extra.mute_group_chats_by_default);
-    assert_eq!(extra.first_seen_at.to_string(), "2020-01-01 00:00:00");
-    assert_eq!(extra.last_seen_at.to_string(), "2020-02-01 00:00:00");
-    assert!(updates.iter().skip(1).all(|(_, order)| order.is_empty()));
 }
 
 #[test]

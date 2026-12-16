@@ -69,8 +69,8 @@ const DISCOVERY_SQL: &str = r#"
         FROM sticker_packs p
         LEFT JOIN user_sticker_pack_subscriptions s
             ON s.pack_id = p.id AND s.uid <> p.owner_uid
-        WHERE p.visibility = 'public'
-          AND EXISTS (SELECT 1 FROM sticker_pack_stickers ps WHERE ps.pack_id = p.id)
+        WHERE p.deleted_at IS NULL AND p.visibility = 'public'
+          AND EXISTS (SELECT 1 FROM stickers ps WHERE ps.pack_id = p.id)
           AND ($1::text IS NULL OR p.name ILIKE $1 OR p.description ILIKE $1)
         GROUP BY p.id
     ) ranked
@@ -118,7 +118,7 @@ pub fn load_preview_stickers(
     if pack_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    // LATERAL's per-pack LIMIT uses the existing (pack_id, added_at, sticker_id)
+    // LATERAL's per-pack LIMIT uses the existing (pack_id, created_at, id)
     // index, fetching at most four rows per pack instead of loading entire packs.
     // The typed Diesel DSL does not expose a lateral join.
     let ids = diesel::sql_query(
@@ -126,13 +126,13 @@ pub fn load_preview_stickers(
         SELECT requested.pack_id, preview.sticker_id
         FROM unnest($1::bigint[]) AS requested(pack_id)
         CROSS JOIN LATERAL (
-            SELECT sticker_id, added_at
-            FROM sticker_pack_stickers
+            SELECT id AS sticker_id, created_at
+            FROM stickers
             WHERE pack_id = requested.pack_id
-            ORDER BY added_at, sticker_id
+            ORDER BY created_at, sticker_id
             LIMIT 4
         ) preview
-        ORDER BY requested.pack_id, preview.added_at, preview.sticker_id
+        ORDER BY requested.pack_id, preview.created_at, preview.sticker_id
         "#,
     )
     .bind::<Array<BigInt>, _>(pack_ids)
