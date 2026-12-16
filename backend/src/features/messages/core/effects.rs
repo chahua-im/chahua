@@ -146,11 +146,11 @@ fn build_push_preview_bundle(response: &MessageResponse) -> PushPreviewBundle {
             (Some(text), offsets)
         })
         .unwrap_or_default();
-    let sticker = response.sticker.as_ref().and_then(|sticker| {
-        (!sticker.emoji.trim().is_empty()).then(|| PushMessagePreviewSticker {
-            emoji: sticker.emoji.clone(),
-        })
-    });
+    let sticker = response
+        .sticker
+        .as_ref()
+        .and_then(|s| s.emoji.clone())
+        .map(|emoji| PushMessagePreviewSticker { emoji });
     let push_attachments: Vec<MessagePreviewAttachment> = response
         .attachments
         .iter()
@@ -167,7 +167,7 @@ fn build_push_preview_bundle(response: &MessageResponse) -> PushPreviewBundle {
         match response.message_type {
             MessageType::Invite => Some("sent an invite".to_string()),
             MessageType::Sticker => Some(sticker_preview_text(
-                response.sticker.as_ref().map(|s| s.emoji.as_str()),
+                response.sticker.as_ref().and_then(|s| s.emoji.as_deref()),
             )),
             MessageType::File => Some(
                 attachment_preview_text(

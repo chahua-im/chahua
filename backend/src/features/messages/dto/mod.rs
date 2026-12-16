@@ -20,7 +20,7 @@ use crate::{
                 MessageMetadataInput, MessageMetadataResponse, StoredMessageMetadata,
             },
         },
-        stickers::dto::StickerSummary,
+        stickers::dto::{serialize_sticker_text, StickerSummary},
     },
     models::MessageType,
 };
@@ -347,9 +347,8 @@ pub struct ForwardedStickerSnapshotDetails {
     #[schema(value_type = String)]
     pub media_id: i64,
     pub media_storage_key: String,
-    pub emoji: String,
+    pub emoji: Option<String>,
     pub name: Option<String>,
-    pub description: Option<String>,
     pub created_at: DateTime<Utc>,
     pub content_type: String,
     pub size: i64,
@@ -535,7 +534,9 @@ pub struct ReactionDetailResponse {
 #[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePreviewSticker {
-    pub emoji: String,
+    #[serde(serialize_with = "serialize_sticker_text")]
+    #[schema(value_type = String, required = true)]
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, utoipa::ToSchema)]

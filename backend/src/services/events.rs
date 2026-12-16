@@ -48,6 +48,7 @@ macro_rules! server_ws_messages {
             PinRemoved(crate::features::messages::dto::pins::PinUpdatePayload) => "pinRemoved",
             /// Thread-scoped pin event. Old clients ignore this unknown event type.
             ThreadPinRemoved(crate::features::messages::dto::pins::PinUpdatePayload) => "threadPinRemoved",
+            StickerPackChanged(crate::features::stickers::dto::StickerPackChangedPayload) => "stickerPackChanged",
             StickerPackOrderUpdated(crate::features::stickers::dto::StickerPackOrderUpdatePayload) => "stickerPackOrderUpdated",
             FriendRequestReceived(crate::features::social::dto::friends::FriendRequestReceivedPayload) => "friendRequestReceived",
             FriendRequestResolved(crate::features::social::dto::friends::FriendRequestResolvedPayload) => "friendRequestResolved",
