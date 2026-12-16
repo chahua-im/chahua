@@ -29,24 +29,25 @@
     </ion-buttons>
   </ion-toolbar>
   <ion-toolbar>
-    <ion-segment
-      [value]="sort()"
-      (ionChange)="sort.set($event.detail.value === Sort.subscribers ? Sort.subscribers : Sort.trending)">
+    <ion-segment [value]="sort()" (ionChange)="changeSort($event.detail.value)">
       <ion-segment-button [value]="Sort.trending">
         <ion-label>{{ 'stickers.discovery.trending' | transloco }}</ion-label>
       </ion-segment-button>
       <ion-segment-button [value]="Sort.subscribers">
         <ion-label>{{ 'stickers.discovery.popular' | transloco }}</ion-label>
       </ion-segment-button>
+      <ion-segment-button [value]="Sort.latest">
+        <ion-label>{{ 'stickers.discovery.latest' | transloco }}</ion-label>
+      </ion-segment-button>
     </ion-segment>
-    @if (loading() && loaded() && !pageRequest()) {
+    @if (loading() && loaded()) {
       <ion-progress-bar type="indeterminate" />
     }
   </ion-toolbar>
 </ion-header>
 <ion-content [class.load-error-page]="error() && !loaded()" appScrollbars>
-  @if (error() && !pageRequest()) {
-    <app-load-error [compact]="loaded()" [message]="'stickers.packLoadFailed' | transloco" (retry)="retry()" />
+  @if (error()) {
+    <app-load-error [compact]="loaded()" [message]="'stickers.packLoadFailed' | transloco" (retry)="load()" />
   }
   @for (pack of loading() && !loaded() ? [null, null, null, null] : packs(); track pack?.id ?? $index) {
     <section class="pack" [class.pack-skeleton]="!pack">
@@ -91,7 +92,9 @@
       <p class="pack-meta">
         @if (pack) {
           {{ 'stickers.count' | transloco: { count: pack.stickerCount } }} ·
-          @if (sort() === Sort.trending) {
+          @if (displayedSort() === Sort.latest) {
+            {{ 'stickers.discovery.created' | transloco: { time: createdAgo(pack.createdAt) } }}
+          } @else if (displayedSort() === Sort.trending) {
             {{
               'stickers.discovery.recentSubscribers'
                 | transloco: { count: pack.recentSubscriberCount, days: recentWindowDays() }
@@ -118,20 +121,13 @@
       </button>
     </section>
   }
-  @if (error() && pageRequest()) {
-    <app-load-error [compact]="loaded()" [message]="'stickers.packLoadFailed' | transloco" (retry)="retry()" />
-  } @else if (!error() && loaded() && !loading() && !packs().length) {
+  @if (!error() && loaded() && !loading() && !packs().length) {
     <div class="ion-padding ion-text-center">
       <p>{{ (query().trim() ? 'stickers.discovery.empty' : 'stickers.discovery.noPacks') | transloco }}</p>
       @if (query().trim()) {
         <ion-button fill="clear" (click)="query.set('')">{{ 'stickers.discovery.clearSearch' | transloco }}</ion-button>
       }
     </div>
-  }
-  @if (cursor() != null && !error()) {
-    <ion-infinite-scroll threshold="100px" (ionInfinite)="more($event)">
-      <ion-infinite-scroll-content />
-    </ion-infinite-scroll>
   }
 </ion-content>
 @if (createOpen()) {

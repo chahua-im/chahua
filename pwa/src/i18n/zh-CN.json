@@ -927,6 +927,8 @@
       "trending": "近期热门",
       "popular": "最多订阅",
       "subscribers": "{{count}} 人订阅",
+      "latest": "最新",
+      "created": "{{time}}创建",
       "recentSubscribers": "近 {{days}} 天 {{count}} 人订阅",
       "empty": "没有找到贴纸包",
       "viewPack": "查看全部",

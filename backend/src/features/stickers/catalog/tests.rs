@@ -71,6 +71,30 @@ fn query(
 }
 
 #[test]
+fn discovery_latest_pages_by_creation_time_then_id_regardless_of_popularity() {
+    let Some(mut conn) = fixture() else { return };
+    conn.batch_execute(
+        "UPDATE sticker_packs SET created_at = '2026-10-01' WHERE id IN (10, 30, 60);
+         UPDATE sticker_packs SET created_at = '2026-10-02' WHERE id = 20;
+         UPDATE sticker_packs SET deleted_at = now() WHERE id = 30;",
+    )
+    .unwrap();
+    for (offset, expected, more) in [(0, vec![20, 60], true), (2, vec![10], false)] {
+        let page = discover_packs(
+            &mut conn,
+            &query(Some("猫"), StickerPackSort::Latest, 2, offset),
+            as_of(),
+        )
+        .unwrap();
+        assert_eq!(
+            page.rows.iter().map(|p| p.pack_id).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(page.has_more, more);
+    }
+}
+
+#[test]
 fn discovery_counts_exclude_owner_and_include_both_recent_boundaries() {
     let Some(mut conn) = fixture() else { return };
     let total = discover_packs(
