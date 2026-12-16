@@ -444,9 +444,17 @@ pub async fn hydrate_messages(
             });
     }
 
-    let sticker_emojis = sticker_rows
+    let sticker_previews = sticker_rows
         .iter()
-        .filter_map(|(&id, (sticker, _))| Some((id, sticker.emoji.clone()?)))
+        .map(|(&id, (sticker, _))| {
+            (
+                id,
+                crate::features::messages::dto::MessagePreviewSticker {
+                    emoji: sticker.emoji.clone(),
+                    name: sticker.name.clone(),
+                },
+            )
+        })
         .collect();
     let mut responses = Vec::with_capacity(messages_to_process.len());
     for (idx, m) in messages_to_process.into_iter().enumerate() {
@@ -489,7 +497,7 @@ pub async fn hydrate_messages(
                         mention_source: reply_msg.message.clone(),
                         mention_uids: None,
                     },
-                    &sticker_emojis,
+                    &sticker_previews,
                     &user_avatars,
                     &user_profiles,
                 );
@@ -538,7 +546,7 @@ pub async fn hydrate_messages(
                 &m,
                 &user_avatars,
                 &user_profiles,
-                &sticker_emojis,
+                &sticker_previews,
                 &message_attachments_map,
             )
         });

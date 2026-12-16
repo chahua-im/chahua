@@ -6,6 +6,10 @@ export function stickerName(names: Record<string, string> | string | undefined, 
   );
 }
 
+export function stickerCaption(sticker: { emoji?: string; name?: Record<string, string> } | undefined, locale: string) {
+  return [sticker?.emoji?.trim(), stickerName(sticker?.name, locale)?.trim()].filter(Boolean).join(' ');
+}
+
 const wide =
   /[\p{Unified_Ideograph}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Hangul}\p{Script_Extensions=Bopomofo}]/u;
 

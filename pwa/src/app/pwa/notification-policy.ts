@@ -1,6 +1,7 @@
 import { allMentionOffsets, mentionsUser } from '../markdown/mentions';
 import { notificationMuted } from '../chats/notification-setting';
 import type { NotificationSettingsResponse } from '../../generated/models';
+import { stickerCaption } from '../messages/sticker-name';
 import { placeholderLabel } from '../messages/forward-placeholder';
 import {
   GroupKind,
@@ -29,7 +30,7 @@ export function shouldNotify(
 }
 
 /** System notifications need plain text, including expanded mentions and media-only messages. */
-export function notificationText(message: MessageResponse, translate: (key: string) => string): string {
+export function notificationText(message: MessageResponse, translate: (key: string) => string, locale = 'en'): string {
   if (message.isDeleted) return translate('messages.preview.deleted');
   if (message.messageType === MessageType.placeholder) return translate(placeholderLabel(message.message));
   if (message.messageType === MessageType.forwarded) return translate('messages.preview.forwarded');
@@ -46,7 +47,7 @@ export function notificationText(message: MessageResponse, translate: (key: stri
   }
   switch (message.messageType) {
     case MessageType.sticker:
-      return message.sticker?.emoji ?? translate('pwa.notification.sticker');
+      return [translate('pwa.notification.sticker'), stickerCaption(message.sticker, locale)].filter(Boolean).join(' ');
     case MessageType.audio:
       return translate('pwa.notification.audio');
     case MessageType.file:

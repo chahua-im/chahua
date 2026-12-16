@@ -118,7 +118,13 @@ fn attribution_preserves_root_author_and_complete_nested_reply_preview() {
         })
         .collect();
     let avatars = HashMap::new();
-    let emojis = HashMap::from([(50, "🙂".into())]);
+    let stickers = HashMap::from([(
+        50,
+        crate::features::messages::dto::MessagePreviewSticker {
+            emoji: Some("🙂".into()),
+            name: Some(serde_json::json!({"en":"Smile"})),
+        },
+    )]);
     let attachments = HashMap::from([(
         2,
         vec![Attachment {
@@ -135,7 +141,7 @@ fn attribution_preserves_root_author_and_complete_nested_reply_preview() {
         }],
     )]);
     let info = origins
-        .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+        .info_for(&forwarded, &avatars, &profiles, &stickers, &attachments)
         .unwrap();
     assert_eq!(info.sender.uid, 8);
     assert_eq!(info.original_message_id, 1);
@@ -152,7 +158,7 @@ fn attribution_preserves_root_author_and_complete_nested_reply_preview() {
     reply.message_type = MessageType::Sticker;
     reply.sticker_id = Some(50);
     let info = origins
-        .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+        .info_for(&forwarded, &avatars, &profiles, &stickers, &attachments)
         .unwrap();
     let preview = info.original_reply_to.as_ref().unwrap();
     assert_eq!(
@@ -162,13 +168,17 @@ fn attribution_preserves_root_author_and_complete_nested_reply_preview() {
             .and_then(|sticker| sticker.emoji.as_deref()),
         Some("🙂")
     );
+    assert_eq!(
+        preview.sticker.as_ref().unwrap().name,
+        Some(serde_json::json!({"en":"Smile"}))
+    );
     assert!(preview.forwarded_from_name.is_none());
 
     origins.replies.get_mut(&2).unwrap().deleted_at = Some(Utc::now());
     assert!(!preview.is_deleted);
     assert!(!origins.can_jump_to_original_reply(&forwarded, &info));
     let info = origins
-        .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+        .info_for(&forwarded, &avatars, &profiles, &stickers, &attachments)
         .unwrap();
     let preview = info.original_reply_to.unwrap();
     assert!(preview.is_deleted);
@@ -179,7 +189,7 @@ fn attribution_preserves_root_author_and_complete_nested_reply_preview() {
 
     origins.replies.get_mut(&2).unwrap().reply_root_id = Some(50);
     assert!(origins
-        .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+        .info_for(&forwarded, &avatars, &profiles, &stickers, &attachments)
         .unwrap()
         .original_reply_to
         .is_none());
@@ -187,16 +197,16 @@ fn attribution_preserves_root_author_and_complete_nested_reply_preview() {
     // Removing the original content does not remove attribution on copies.
     origins.originals.get_mut(&1).unwrap().deleted_at = Some(Utc::now());
     assert!(origins
-        .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+        .info_for(&forwarded, &avatars, &profiles, &stickers, &attachments)
         .is_some());
     forwarded.message_type = MessageType::Sticker;
     assert!(origins
-        .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+        .info_for(&forwarded, &avatars, &profiles, &stickers, &attachments)
         .is_none());
     forwarded.message_type = MessageType::Text;
     forwarded.deleted_at = Some(Utc::now());
     assert!(origins
-        .info_for(&forwarded, &avatars, &profiles, &emojis, &attachments)
+        .info_for(&forwarded, &avatars, &profiles, &stickers, &attachments)
         .is_none());
 }
 

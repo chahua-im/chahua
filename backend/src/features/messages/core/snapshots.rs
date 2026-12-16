@@ -452,13 +452,16 @@ pub(super) fn preview_snapshot_from_item(
                     .filter_map(|attachment| attachment_preview(attachment.id))
                     .collect(),
                 sticker: snapshot.sticker.as_ref().and_then(|sticker| {
-                    let emoji = stickers
-                        .get(&sticker.id)
-                        .map(|current| &current.emoji)
-                        .or_else(|| sticker.details.as_ref().map(|details| &details.emoji))?;
-                    Some(MessagePreviewSticker {
-                        emoji: emoji.clone(),
-                    })
+                    if let Some(current) = stickers.get(&sticker.id) {
+                        return Some(current.into());
+                    }
+                    sticker
+                        .details
+                        .as_ref()
+                        .map(|details| MessagePreviewSticker {
+                            emoji: details.emoji.clone(),
+                            name: details.name.clone(),
+                        })
                 }),
                 mention_uids: snapshot.mention_uids.clone(),
             }

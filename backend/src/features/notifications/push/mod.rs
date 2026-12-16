@@ -18,7 +18,7 @@ pub use payload::{PushMessagePreview, PushMessagePreviewSticker};
 use crate::models::PushProvider;
 use crate::services::ws_registry::ConnectionRegistry;
 use delivery::ApnsSender;
-pub(crate) use payload::{ALL_MENTION_FALLBACK, MESSAGE_PREVIEW_MAX};
+pub(crate) use payload::{sticker_caption, ALL_MENTION_FALLBACK, MESSAGE_PREVIEW_MAX};
 use worker::supervise_push_worker;
 
 const CHANNEL_BUFFER: usize = 1024;

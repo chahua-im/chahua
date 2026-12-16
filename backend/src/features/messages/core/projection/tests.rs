@@ -185,7 +185,13 @@ fn system_message_previews_decode_storage_and_redact_deleted_links() {
 
 #[test]
 fn build_message_preview_deleted_message_clears_sensitive_data() {
-    let sticker_map = HashMap::from([(42, "🙂".to_string())]);
+    let sticker_map = HashMap::from([(
+        42,
+        crate::features::messages::dto::MessagePreviewSticker {
+            emoji: Some("🙂".into()),
+            name: Some(serde_json::json!({"en":"Smile"})),
+        },
+    )]);
     let preview = build_message_preview(
         MessagePreviewInput {
             metadata: Some(

@@ -23,6 +23,7 @@ export * from './linkPreviewImageResponse';
 export * from './linkPreviewStatus';
 export * from './linkPreviewResponse';
 export * from './messageMetadataResponse';
+export * from './messagePreviewStickerName';
 export * from './messagePreviewSticker';
 export * from './systemMessageKind';
 export * from './systemMessageLinks';

@@ -456,7 +456,7 @@ impl ForwardOrigins {
         message: &Message,
         avatars: &HashMap<i32, Option<String>>,
         profiles: &HashMap<i32, UserProfile>,
-        sticker_emojis: &HashMap<i64, String>,
+        sticker_previews: &HashMap<i64, super::dto::MessagePreviewSticker>,
         attachments: &HashMap<i64, Vec<Attachment>>,
     ) -> Option<ForwardedFromInfo> {
         if message.deleted_at.is_some() || message.message_type == MessageType::Sticker {
@@ -498,7 +498,7 @@ impl ForwardOrigins {
                         mention_source: reply.message.clone(),
                         mention_uids: None,
                     },
-                    sticker_emojis,
+                    sticker_previews,
                     avatars,
                     profiles,
                 ))

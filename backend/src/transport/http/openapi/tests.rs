@@ -64,7 +64,7 @@ fn sticker_discovery_and_visibility_contract() {
     let schemas = &document["components"]["schemas"];
     assert_eq!(
         schemas["StickerPackSort"]["enum"],
-        serde_json::json!(["subscribers", "trending"])
+        serde_json::json!(["subscribers", "trending", "latest"])
     );
     assert_eq!(
         schemas["StickerPackVisibility"]["enum"],
@@ -89,6 +89,10 @@ fn sticker_discovery_and_visibility_contract() {
         .unwrap()
         .contains(&serde_json::json!("visibility")));
     assert!(schemas["StickerPackSummary"]["properties"]["visibility"].is_object());
+    assert_eq!(
+        schemas["MessagePreviewSticker"]["properties"]["name"]["additionalProperties"]["type"],
+        "string"
+    );
     assert!(document["paths"]["/stickers/packs/{pack_id}"]["get"]["responses"]["404"].is_object());
     assert!(
         document["paths"]["/stickers/packs/{pack_id}/subscription"]["put"]["responses"]["404"]

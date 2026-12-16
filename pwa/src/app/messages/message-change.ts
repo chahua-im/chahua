@@ -167,7 +167,7 @@ export function toMessagePreview(message: MessageResponse): MessagePreview {
     messageType: message.messageType,
     systemKind: message.systemKind,
     systemLinks: message.systemLinks,
-    sticker: message.sticker ? { emoji: message.sticker.emoji } : message.sticker,
+    sticker: message.sticker ? { emoji: message.sticker.emoji, name: message.sticker.name } : message.sticker,
     attachments: message.attachments.map(({ kind }) => ({ kind })),
     isDeleted: message.isDeleted,
     mentions: message.mentions ?? [],

@@ -168,7 +168,9 @@ fn forwarded_sticker_writes_translations_and_reads_legacy_names_and_id_only_reco
         &HashMap::from([(1, current)]),
         &|_| None,
     );
-    assert_eq!(preview.sticker.unwrap().emoji.as_deref(), Some("🎉"));
+    let sticker = preview.sticker.unwrap();
+    assert_eq!(sticker.emoji.as_deref(), Some("🎉"));
+    assert_eq!(sticker.name, Some(json!({"en":"smile"})));
     assert!(value["reply"].is_null());
     assert_eq!(value["attachments"], json!([{"id": "1"}]));
 }
@@ -345,7 +347,10 @@ fn forwarded_preview_items_are_compact_and_limited() {
     let restored: Vec<super::ForwardedMessagePreviewSnapshot> =
         serde_json::from_value(preview.clone()).unwrap();
     assert_eq!(serde_json::to_value(restored).unwrap(), preview);
-    assert_eq!(preview[0]["sticker"], json!({ "emoji": "🙂" }));
+    assert_eq!(
+        preview[0]["sticker"],
+        json!({ "emoji": "🙂", "name": {"en":"smile"} })
+    );
     assert!(preview[0].get("reply").is_none());
     assert!(!preview.to_string().contains("private/storage-key"));
     assert!(!preview.to_string().contains("private.png"));

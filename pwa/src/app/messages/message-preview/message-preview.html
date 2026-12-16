@@ -66,8 +66,8 @@
   <ng-container>{{ 'messages.preview.invite' | transloco }}</ng-container>
 } @else if (message().messageType === MessageType.sticker) {
   <ng-container>{{ 'messages.preview.sticker' | transloco }}</ng-container>
-  @if (message().sticker?.emoji?.trim(); as emoji) {
-    <ng-container>{{ ' ' + emoji }}</ng-container>
+  @if (caption(); as text) {
+    <ng-container>{{ ' ' + text }}</ng-container>
   }
 } @else if (linkSummary()?.title; as title) {
   <ng-container>{{ 'messages.preview.share' | transloco }}{{ title }}</ng-container>
