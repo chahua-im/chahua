@@ -62,7 +62,7 @@ fn last_message_previews_preserve_display_data_and_redact_deleted_content() {
         assert_eq!(text.attachments.iter().map(|attachment| attachment.kind.as_str()).collect::<Vec<_>>(),
                    ["image/jpeg", "image/gif", "image/png"]);
         let sticker = &previews[&11];
-        assert_eq!(sticker.sticker.as_ref().unwrap().emoji, "🙂");
+        assert_eq!(sticker.sticker.as_ref().unwrap().emoji.as_deref(), Some("🙂"));
         assert!(sticker.forwarded_from_name.is_none());
         let forwarded = &previews[&12];
         assert_eq!(forwarded.forwarded_from_name.as_deref(), Some("preview-origin"));

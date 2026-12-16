@@ -8,6 +8,7 @@ use crate::{
             attachments::dto::AttachmentResponse, link_previews::dto::MessageMetadataResponse,
         },
         messages::dto::MentionInfo,
+        stickers::dto::serialize_sticker_text,
     },
     models::MessageType,
 };
@@ -18,7 +19,11 @@ pub struct SavedStickerSnapshot {
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub id: i64,
-    pub emoji: String,
+    #[serde(serialize_with = "serialize_sticker_text")]
+    #[schema(value_type = String, required = true)]
+    pub emoji: Option<String>,
+    #[serde(serialize_with = "serialize_sticker_text")]
+    #[schema(value_type = String, required = true)]
     pub name: Option<String>,
     pub media_url: String,
     pub media_content_type: String,

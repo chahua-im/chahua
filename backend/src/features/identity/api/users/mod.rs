@@ -37,6 +37,7 @@ impl IdentityApi {
         let msg = Arc::new(ServerWsMessage::StickerPackOrderUpdated(
             StickerPackOrderUpdatePayload {
                 order: current_order,
+                subscription: None,
             },
         ));
         self.ws_registry.broadcast_to_uids(&[uid], msg);

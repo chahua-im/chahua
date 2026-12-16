@@ -446,7 +446,7 @@ pub async fn hydrate_messages(
 
     let sticker_emojis = sticker_rows
         .iter()
-        .map(|(&id, (sticker, _))| (id, sticker.emoji.clone()))
+        .filter_map(|(&id, (sticker, _))| Some((id, sticker.emoji.clone()?)))
         .collect();
     let mut responses = Vec::with_capacity(messages_to_process.len());
     for (idx, m) in messages_to_process.into_iter().enumerate() {

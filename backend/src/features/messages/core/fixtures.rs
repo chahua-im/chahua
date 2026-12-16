@@ -84,9 +84,9 @@ pub(super) fn attachment_response() -> AttachmentResponse {
 pub(super) fn sticker_response() -> StickerSummary {
     StickerSummary {
         id: 1,
-        emoji: "🙂".to_string(),
-        name: Some("smile".to_string()),
-        description: None,
+        emoji: Some("🙂".to_string()),
+        name: Some("smile".into()),
+
         created_at: Utc::now(),
         is_favorited: false,
         media: StickerMediaResponse {

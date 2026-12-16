@@ -582,6 +582,7 @@ pub struct StickerPack {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub visibility: StickerPackVisibility,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Insertable)]
@@ -610,9 +611,9 @@ pub struct UpdateStickerPack {
 pub struct Sticker {
     pub id: i64,
     pub media_id: i64,
-    pub emoji: String,
+    pub emoji: Option<String>,
     pub name: Option<String>,
-    pub description: Option<String>,
+    pub pack_id: Option<i64>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -621,18 +622,10 @@ pub struct Sticker {
 pub struct NewSticker {
     pub id: i64,
     pub media_id: i64,
-    pub emoji: String,
+    pub emoji: Option<String>,
     pub name: Option<String>,
-    pub description: Option<String>,
+    pub pack_id: Option<i64>,
     pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Queryable, Selectable, Insertable)]
-#[diesel(table_name = schema::sticker_pack_stickers)]
-pub struct StickerPackSticker {
-    pub pack_id: i64,
-    pub sticker_id: i64,
-    pub added_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable)]

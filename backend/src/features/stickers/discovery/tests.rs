@@ -64,8 +64,10 @@ fn discovery_parameters_are_optional_in_openapi_and_http_queries() {
 }
 
 #[test]
-fn previews_are_limited_per_pack_and_preserve_shared_stickers_and_order() {
-    use diesel::connection::SimpleConnection;
+fn previews_are_limited_per_pack_and_ordered_by_creation_time_then_id() {
+    use crate::features::stickers::{catalog::notification_targets, summaries::load_pack_previews};
+    use diesel::connection::{InstrumentationEvent, SimpleConnection};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
     let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
@@ -74,7 +76,11 @@ fn previews_are_limited_per_pack_and_preserve_shared_stickers_and_order() {
     };
     let mut conn = PgConnection::establish(&url).unwrap();
     conn.batch_execute(
-        "CREATE TEMP TABLE sticker_pack_stickers (LIKE public.sticker_pack_stickers INCLUDING ALL);
+        "
+         CREATE TEMP TABLE sticker_packs (LIKE public.sticker_packs INCLUDING ALL);
+         CREATE TEMP TABLE user_sticker_pack_subscriptions (LIKE public.user_sticker_pack_subscriptions INCLUDING ALL);
+         INSERT INTO sticker_packs (id, owner_uid, name, visibility) VALUES (10, 1, 'Tea', 'public');
+         INSERT INTO user_sticker_pack_subscriptions (uid, pack_id) SELECT n, 10 FROM generate_series(1, 50) n;
          CREATE TEMP TABLE stickers (LIKE public.stickers INCLUDING ALL);
          CREATE TEMP TABLE media (LIKE public.media INCLUDING ALL);
          INSERT INTO media (id, content_type, storage_key, size, purpose, created_at)
@@ -82,11 +88,8 @@ fn previews_are_limited_per_pack_and_preserve_shared_stickers_and_order() {
              FROM generate_series(1, 8) n;
          INSERT INTO stickers (id, media_id, emoji)
              SELECT n, n, '🙂' FROM generate_series(1, 8) n;
-         INSERT INTO sticker_pack_stickers (pack_id, sticker_id, added_at) VALUES
-             (10, 6, '2026-01-01'), (10, 5, '2026-01-01'),
-             (10, 4, '2026-01-01'), (10, 3, '2026-01-01'),
-             (10, 2, '2026-01-01'), (10, 1, '2026-01-02'),
-             (20, 3, '2026-01-01'), (20, 8, '2025-12-31');",
+         UPDATE stickers SET pack_id = CASE WHEN id<=6 THEN 10 ELSE 20 END,
+         created_at= CASE id WHEN 1 THEN '2026-01-02' WHEN 8 THEN '2025-12-31' ELSE '2026-01-01' END::timestamptz;",
     )
     .unwrap();
     let store = MediaStore::new(
@@ -111,7 +114,7 @@ fn previews_are_limited_per_pack_and_preserve_shared_stickers_and_order() {
     );
     assert_eq!(
         previews[&20].iter().map(|p| p.id).collect::<Vec<_>>(),
-        vec![8, 3]
+        vec![8, 7]
     );
     assert!(!previews.contains_key(&30));
     assert_eq!(
@@ -121,4 +124,22 @@ fn previews_are_limited_per_pack_and_preserve_shared_stickers_and_order() {
     assert!(load_preview_stickers(&mut conn, &store, &[])
         .unwrap()
         .is_empty());
+
+    // A notification uses the same ordered previews with a fixed number of reads.
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = reads.clone();
+    conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+        if matches!(event, InstrumentationEvent::StartQuery { .. }) {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    let (uids, _, count) = notification_targets(&mut conn, 10, false).unwrap();
+    let notification = load_pack_previews(&mut conn, &store, 10).unwrap();
+    assert_eq!(reads.load(Ordering::Relaxed), 3);
+    assert_eq!(uids.len(), 50);
+    assert_eq!(count, 6);
+    assert_eq!(
+        serde_json::to_value(notification).unwrap(),
+        serde_json::to_value(&previews[&10]).unwrap()
+    );
 }

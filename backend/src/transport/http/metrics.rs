@@ -256,7 +256,7 @@ fn canonical_api(method: &Method, path: Option<&str>) -> &'static str {
         ("PUT", "/stickers/packs/{pack_id}/subscription") => "stickers.subscribeToPack",
         ("DELETE", "/stickers/packs/{pack_id}/subscription") => "stickers.unsubscribeFromPack",
         ("POST", "/stickers/packs/{pack_id}/stickers") => "stickers.uploadToPack",
-        ("PUT", "/stickers/packs/{pack_id}/stickers/{sticker_id}") => "stickers.addToPack",
+        ("PATCH", "/stickers/{sticker_id}") => "stickers.update",
         ("DELETE", "/stickers/packs/{pack_id}/stickers/{sticker_id}") => "stickers.removeFromPack",
         ("GET", "/stickers/{sticker_id}") => "stickers.get",
         ("PUT", "/stickers/{sticker_id}/favorite") => "stickers.favorite",

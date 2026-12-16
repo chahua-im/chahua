@@ -5,7 +5,7 @@ use diesel::prelude::*;
 
 use crate::errors::AppError;
 use crate::features::identity::dto::users::{StickerPackOrderItem, UpdateStickerPackOrderItem};
-use crate::models::{NewUserExtra, StickerPackVisibility};
+use crate::models::NewUserExtra;
 use crate::schema::{sticker_packs, user_extra, user_sticker_pack_subscriptions};
 
 /// Call inside a transaction, after locking any packs involved in the operation.
@@ -38,72 +38,6 @@ pub fn save(
         .set(user_extra::sticker_pack_order.eq(value))
         .execute(conn)?;
     Ok(())
-}
-
-/// Revoke a pack from many accounts inside the caller's pack-locked transaction.
-/// All row locks are acquired in UID order before any order is replaced.
-pub fn remove_pack(
-    conn: &mut PgConnection,
-    uids: &[i32],
-    pack_id: i64,
-) -> Result<Vec<(i32, Vec<StickerPackOrderItem>)>, AppError> {
-    const BATCH_SIZE: usize = 1000;
-    if uids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut uids = uids.to_vec();
-    uids.sort_unstable();
-    uids.dedup();
-    let now = chrono::Utc::now().naive_utc();
-    for batch in uids.chunks(BATCH_SIZE) {
-        let users: Vec<_> = batch
-            .iter()
-            .map(|uid| NewUserExtra::new(*uid, now))
-            .collect();
-        diesel::insert_into(user_extra::table)
-            .values(&users)
-            .on_conflict(user_extra::uid)
-            .do_nothing()
-            .execute(conn)?;
-    }
-
-    let rows: Vec<(i32, serde_json::Value)> = user_extra::table
-        .filter(user_extra::uid.eq_any(&uids))
-        .order(user_extra::uid.asc())
-        .select((user_extra::uid, user_extra::sticker_pack_order))
-        .for_update()
-        .load(conn)?;
-    let pack_id = pack_id.to_string();
-    let mut updates = Vec::with_capacity(rows.len());
-    for (uid, value) in rows {
-        let mut order: Vec<StickerPackOrderItem> = serde_json::from_value(value)
-            .map_err(|_| AppError::Internal("Invalid sticker pack order"))?;
-        order.retain(|item| item.sticker_pack_id != pack_id);
-        updates.push((uid, order));
-    }
-    for batch in updates.chunks(BATCH_SIZE) {
-        let users = batch
-            .iter()
-            .map(|(uid, order)| {
-                Ok::<_, AppError>(NewUserExtra {
-                    sticker_pack_order: serde_json::to_value(order).map_err(|_| {
-                        AppError::Internal("Failed to serialize sticker pack order")
-                    })?,
-                    ..NewUserExtra::new(*uid, now)
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        diesel::insert_into(user_extra::table)
-            .values(&users)
-            .on_conflict(user_extra::uid)
-            .do_update()
-            .set(
-                user_extra::sticker_pack_order
-                    .eq(diesel::upsert::excluded(user_extra::sticker_pack_order)),
-            )
-            .execute(conn)?;
-    }
-    Ok(updates)
 }
 
 pub fn update_order(
@@ -157,9 +91,8 @@ fn accessible_pack_ids(
         .filter(
             sticker_packs::owner_uid
                 .eq(uid)
-                .or(sticker_packs::visibility
-                    .eq(StickerPackVisibility::Public)
-                    .and(sticker_packs::id.eq_any(subscribed))),
+                .and(sticker_packs::deleted_at.is_null())
+                .or(sticker_packs::id.eq_any(subscribed)),
         )
         .select(sticker_packs::id)
         .load(conn)?;

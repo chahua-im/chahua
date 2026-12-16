@@ -155,7 +155,7 @@ async fn post_pack_sticker(
     let mut upload = StickerUpload {
         emoji: None,
         name: None,
-        description: None,
+
         file_bytes: None,
         file_name: None,
         content_type: None,
@@ -182,14 +182,6 @@ async fn post_pack_sticker(
                         .map_err(|_| AppError::BadRequest("Invalid name"))?,
                 )
             }
-            "description" => {
-                upload.description = Some(
-                    field
-                        .text()
-                        .await
-                        .map_err(|_| AppError::BadRequest("Invalid description"))?,
-                )
-            }
             "file" => {
                 upload.content_type = field.content_type().map(ToString::to_string);
                 upload.file_name = field.file_name().map(ToString::to_string);
@@ -209,16 +201,18 @@ async fn post_pack_sticker(
     Ok((StatusCode::CREATED, AxumJson(summary)))
 }
 
-#[utoipa::path(put, path = "/packs/{pack_id}/stickers/{sticker_id}", tag = "stickers", params(("pack_id" = String, Path, description = "Sticker pack ID"), ("sticker_id" = String, Path, description = "Sticker ID")), responses((status = 204, description = "Sticker added to pack")), security(("bearer_jwt" = [])))]
-async fn put_pack_sticker(
+#[utoipa::path(patch, path = "/{sticker_id}", tag = "stickers", request_body=crate::features::stickers::dto::UpdateStickerBody, params(("sticker_id" = String, Path, description = "Sticker ID")), responses((status = 200, description = "Sticker updated", body = StickerSummary)), security(("bearer_jwt" = [])))]
+async fn patch_sticker(
     State(stickers): State<Arc<StickersApi>>,
     actor: Actor,
-    Path((pack_id, sticker_id)): Path<(i64, i64)>,
+    Path(id): Path<i64>,
     conn: DbConn,
-) -> Result<StatusCode, AppError> {
+    Json(body): Json<crate::features::stickers::dto::UpdateStickerBody>,
+) -> Result<AxumJson<StickerSummary>, AppError> {
     conn.run(move |mut conn| async move {
-        stickers.put_pack_sticker(&actor, pack_id, sticker_id, &mut conn)?;
-        Ok(StatusCode::NO_CONTENT)
+        Ok(AxumJson(
+            stickers.update_sticker(&actor, id, body, &mut conn)?,
+        ))
     })
     .await
 }
@@ -301,8 +295,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(utoipa_axum::routes!(get_pack, patch_pack, delete_pack))
         .routes(utoipa_axum::routes!(put_subscription, delete_subscription))
         .routes(utoipa_axum::routes!(post_pack_sticker))
-        .routes(utoipa_axum::routes!(put_pack_sticker, delete_pack_sticker))
-        .routes(utoipa_axum::routes!(get_sticker))
+        .routes(utoipa_axum::routes!(delete_pack_sticker))
+        .routes(utoipa_axum::routes!(get_sticker, patch_sticker))
         .routes(utoipa_axum::routes!(put_favorite, delete_favorite))
         .layer(axum::extract::DefaultBodyLimit::max(
             MAX_STICKER_UPLOAD_BYTES,

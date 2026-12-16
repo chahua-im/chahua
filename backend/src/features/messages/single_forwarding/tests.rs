@@ -159,7 +159,7 @@ fn attribution_preserves_root_author_and_complete_nested_reply_preview() {
         preview
             .sticker
             .as_ref()
-            .map(|sticker| sticker.emoji.as_str()),
+            .and_then(|sticker| sticker.emoji.as_deref()),
         Some("🙂")
     );
     assert!(preview.forwarded_from_name.is_none());
