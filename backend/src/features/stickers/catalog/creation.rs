@@ -1,6 +1,11 @@
 use aws_sdk_s3::primitives::ByteStream;
 use chrono::Utc;
 use diesel::prelude::*;
+use icu_properties::{
+    props::{DefaultIgnorableCodePoint, Script, UnifiedIdeograph},
+    script::ScriptWithExtensions,
+    CodePointSetData,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
@@ -154,11 +159,38 @@ pub fn normalize_emoji(value: Option<String>) -> Result<Option<String>, AppError
         .transpose()
 }
 
+fn name_width(text: &str) -> Option<usize> {
+    let ignored = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    let han = CodePointSetData::new::<UnifiedIdeograph>();
+    let scripts = ScriptWithExtensions::new();
+    let wide = [
+        Script::Hiragana,
+        Script::Katakana,
+        Script::Hangul,
+        Script::Bopomofo,
+    ];
+
+    text.chars().try_fold(0, |width, ch| {
+        if (' '..='~').contains(&ch) {
+            Some(width + 1)
+        } else if ignored.contains(ch) {
+            None
+        } else if ('！'..='～').contains(&ch)
+            || han.contains(ch)
+            || wide.iter().any(|&script| scripts.has_script(ch, script))
+        {
+            Some(width + 2)
+        } else {
+            None
+        }
+    })
+}
+
 pub fn normalize_name(value: Option<String>) -> Result<Option<String>, AppError> {
     let Some(text) = value.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    if text.chars().count() > 255 {
+    if !matches!(name_width(text), Some(1..=12)) {
         return Err(AppError::BadRequest("Invalid sticker name"));
     }
     Ok(Some(text.to_owned()))

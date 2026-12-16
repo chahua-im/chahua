@@ -76,6 +76,19 @@ describe('StickerEditor dismissal', () => {
     editor['submit']();
     expect(confirmed).toHaveBeenCalledExactlyOnceWith({ emoji: '', name: '茶 Tea' });
   });
+  it('validates the width and characters of the sticker name', () => {
+    const fixture = TestBed.createComponent(StickerEditor);
+    fixture.componentRef.setInput('withEmoji', true);
+    const editor = fixture.componentInstance;
+    editor['value'].set({ name: '这也太好笑了吧', emoji: '' });
+    expect(editor['nameWidth']()).toBe(14);
+    expect(editor['nameError']()).toBe('stickers.nameTooLong');
+    expect(editor['cannotSave']()).toBe(true);
+    editor['value'].set({ name: '这也太好笑了', emoji: '' });
+    expect(editor['cannotSave']()).toBe(false);
+    editor['value'].set({ name: 'New 🍵', emoji: '' });
+    expect(editor['cannotSave']()).toBe(true);
+  });
   it('allows clearing all fields only in edit mode', () => {
     using modal = vi.spyOn(IonModal.prototype, 'isOpen', 'set').mockImplementation(() => {});
     const fixture = TestBed.createComponent(StickerEditor);
