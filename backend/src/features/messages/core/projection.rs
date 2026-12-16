@@ -166,7 +166,7 @@ pub struct MessagePreviewInput {
 /// Decode stored system links and suppress sensitive fields for deleted targets.
 pub fn build_message_preview(
     input: MessagePreviewInput,
-    sticker_emoji_map: &std::collections::HashMap<i64, String>,
+    sticker_previews: &std::collections::HashMap<i64, MessagePreviewSticker>,
     user_avatars: &std::collections::HashMap<i32, Option<String>>,
     user_profiles: &std::collections::HashMap<i32, UserProfile>,
 ) -> MessagePreview {
@@ -192,7 +192,6 @@ pub fn build_message_preview(
             attachment.file_name = None;
         }
     }
-    let sticker_emoji = sticker_id.and_then(|sid| sticker_emoji_map.get(&sid).cloned());
     let (message, system_links) = system_messages::decode(&message_type, message);
     MessagePreview {
         pin_target_preview: None,
@@ -208,9 +207,7 @@ pub fn build_message_preview(
         message_type,
         sticker: sticker_id
             .filter(|_| !is_deleted)
-            .map(|_| MessagePreviewSticker {
-                emoji: sticker_emoji,
-            }),
+            .map(|id| sticker_previews.get(&id).cloned().unwrap_or_default()),
         attachments: if is_deleted { vec![] } else { attachments },
         is_deleted,
         mentions: mention_source

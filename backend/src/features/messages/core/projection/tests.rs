@@ -230,7 +230,13 @@ fn only_single_file_previews_include_a_name() {
 
 #[test]
 fn build_message_preview_deleted_message_clears_sensitive_data() {
-    let sticker_map = HashMap::from([(42, "🙂".to_string())]);
+    let sticker_map = HashMap::from([(
+        42,
+        crate::features::messages::dto::MessagePreviewSticker {
+            emoji: Some("🙂".into()),
+            name: Some("Smile".into()),
+        },
+    )]);
     let preview = build_message_preview(
         MessagePreviewInput {
             metadata: Some(

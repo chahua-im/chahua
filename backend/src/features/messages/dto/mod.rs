@@ -531,12 +531,24 @@ pub struct ReactionDetailResponse {
     pub reactions: Vec<ReactionDetailGroup>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePreviewSticker {
     #[serde(serialize_with = "serialize_sticker_text")]
     #[schema(value_type = String, required = true)]
     pub emoji: Option<String>,
+    #[serde(serialize_with = "serialize_sticker_text")]
+    #[schema(value_type = String, required = true)]
+    pub name: Option<String>,
+}
+
+impl From<&crate::features::stickers::dto::StickerSummary> for MessagePreviewSticker {
+    fn from(value: &crate::features::stickers::dto::StickerSummary) -> Self {
+        Self {
+            emoji: value.emoji.clone(),
+            name: value.name.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, utoipa::ToSchema)]

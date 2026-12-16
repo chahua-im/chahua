@@ -89,6 +89,28 @@ fn sticker_discovery_and_visibility_contract() {
         .unwrap()
         .contains(&serde_json::json!("visibility")));
     assert!(schemas["StickerPackSummary"]["properties"]["visibility"].is_object());
+    for model in [
+        "StickerSummary",
+        "StickerPackPreviewSticker",
+        "MessagePreviewSticker",
+        "SavedStickerSnapshot",
+    ] {
+        let schema = &schemas[model];
+        let required = schema["required"].as_array().unwrap();
+        for field in ["emoji", "name"] {
+            if model == "StickerPackPreviewSticker" && field == "name" {
+                continue;
+            }
+            assert_eq!(
+                schema["properties"][field]["type"], "string",
+                "{model}.{field}"
+            );
+            assert!(
+                required.contains(&serde_json::json!(field)),
+                "{model}.{field}"
+            );
+        }
+    }
     assert!(document["paths"]["/stickers/packs/{pack_id}"]["get"]["responses"]["404"].is_object());
     assert!(
         document["paths"]["/stickers/packs/{pack_id}/subscription"]["put"]["responses"]["404"]

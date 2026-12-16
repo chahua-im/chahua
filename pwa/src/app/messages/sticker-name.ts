@@ -1,3 +1,9 @@
+import type { MessagePreviewSticker } from '../../generated/models';
+
+export function stickerCaption(sticker: MessagePreviewSticker | undefined) {
+  return [sticker?.emoji?.trim(), sticker?.name?.trim()].filter(Boolean).join(' ');
+}
+
 const wide =
   /[\p{Unified_Ideograph}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Hangul}\p{Script_Extensions=Bopomofo}]/u;
 

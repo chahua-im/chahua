@@ -21,7 +21,7 @@ fn last_message_previews_preserve_display_data_and_redact_deleted_content() {
                (16665900, 'preview-sender', 'preview-sender'),
                (16665901, 'preview-mention', 'preview-mention'),
                (16665902, 'preview-origin', 'preview-origin');
-             INSERT INTO stickers(id, media_id, emoji) VALUES (77, 88, '🙂');
+             INSERT INTO stickers(id, media_id, emoji, name) VALUES (77, 88, '🍵', 'Tea');
              INSERT INTO messages(id, chat_id, sender_uid, message_type, system_kind, message,
                                   client_generated_id, created_at) VALUES
                (1, 99, 16665902, 'text', NULL, 'origin @[uid:16665902]', 'preview-origin', NOW()),
@@ -32,6 +32,7 @@ fn last_message_previews_preserve_display_data_and_redact_deleted_content() {
                (14, 14, 16665900, 'text', NULL, 'secret @[uid:16665902]', 'preview-deleted', NOW());
              UPDATE messages SET forwarded_from_message_id = 1 WHERE id IN (11, 12, 14);
              UPDATE messages SET sticker_id = 77 WHERE id IN (11, 14);
+             UPDATE stickers SET emoji = '🙂', name = 'Smile' WHERE id = 77;
              UPDATE messages SET has_attachments = true WHERE id IN (10, 14);
              UPDATE messages SET deleted_at = NOW() WHERE id = 14;
              INSERT INTO attachments(id, kind, external_reference, size,
@@ -63,6 +64,7 @@ fn last_message_previews_preserve_display_data_and_redact_deleted_content() {
                    ["image/jpeg", "image/gif", "image/png"]);
         let sticker = &previews[&11];
         assert_eq!(sticker.sticker.as_ref().unwrap().emoji.as_deref(), Some("🙂"));
+        assert_eq!(sticker.sticker.as_ref().unwrap().name,Some("Smile".into()));
         assert!(sticker.forwarded_from_name.is_none());
         let forwarded = &previews[&12];
         assert_eq!(forwarded.forwarded_from_name.as_deref(), Some("preview-origin"));

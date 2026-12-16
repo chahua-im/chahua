@@ -72,6 +72,10 @@ impl SyncFixture {
             "../../migrations/2026-12-12-172431-0000_split_list_sync_revisions/up.sql"
         ))
         .unwrap();
+        conn.batch_execute(include_str!(
+            "../../migrations/2026-12-16-072348-0000_drop_sticker_list_sync_trigger/up.sql"
+        ))
+        .unwrap();
         Some(fixture)
     }
 

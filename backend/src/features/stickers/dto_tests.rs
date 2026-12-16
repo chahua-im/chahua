@@ -37,7 +37,9 @@ fn sticker_patch_distinguishes_omission_clear_and_name() {
 
 #[test]
 fn sticker_responses_use_empty_strings_for_missing_captions() {
-    use crate::features::saved_messages::dto::SavedStickerSnapshot;
+    use crate::features::{
+        messages::dto::MessagePreviewSticker, saved_messages::dto::SavedStickerSnapshot,
+    };
 
     let sticker: StickerSummary = serde_json::from_value(json!({
         "id": "1", "createdAt": Utc::now(), "isFavorited": false,
@@ -45,6 +47,7 @@ fn sticker_responses_use_empty_strings_for_missing_captions() {
         "emoji": null, "name": "茶 Tea"
     }))
     .unwrap();
+    let preview = MessagePreviewSticker::from(&sticker);
     let thumbnail = StickerPackPreviewSticker {
         id: sticker.id,
         media: sticker.media.clone(),
@@ -54,9 +57,13 @@ fn sticker_responses_use_empty_strings_for_missing_captions() {
         sticker,
         pack: None,
     };
-    let value = serde_json::to_value(detail).unwrap();
-    assert_eq!(value["emoji"], "");
-    assert_eq!(value["name"], "茶 Tea");
+    for value in [
+        serde_json::to_value(detail).unwrap(),
+        serde_json::to_value(preview).unwrap(),
+    ] {
+        assert_eq!(value["emoji"], "");
+        assert_eq!(value["name"], "茶 Tea");
+    }
     assert_eq!(serde_json::to_value(thumbnail).unwrap()["emoji"], "");
 
     let saved: SavedStickerSnapshot = serde_json::from_value(json!({

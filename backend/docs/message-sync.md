@@ -223,10 +223,10 @@ Sort chats by `lastMessageAt` descending (nulls last), then chat ID descending.
 This timestamp includes system activity even when the preview hides it.
 Use `lastMessage.createdAt` for the preview's own time.
 A list response neither advances a message checkpoint nor forms another
-message history protocol. Nested message-only changes, sticker
-favorite status, provider display names, group tags, and user-avatar lookups do
-not alone invalidate list rows. They refresh when a row is next projected or
-the client requests a manual baseline.
+message history protocol. Nested message-only changes, edits to sticker names
+or emoji, sticker favorite status, provider display names, group tags, and
+user-avatar lookups do not alone invalidate list rows. They refresh when a row
+is next projected or the client requests a manual baseline.
 
 Personal removal stamps are retained for 30 days by default. Set
 `[list_sync].retention_days` or override it with `LIST_SYNC_RETENTION_DAYS`

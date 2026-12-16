@@ -24,6 +24,7 @@ use crate::{
         },
     },
     metrics::Metrics,
+    models::MessageType,
     services::{sync_cursor::CursorKey, sync_test_support::SyncFixture},
 };
 
@@ -148,8 +149,14 @@ fn as_preview(mut message: Value) -> Value {
     if message.get("mentions").is_none() {
         message["mentions"] = json!([]);
     }
-    // Deserialize only preview fields, including sticker emoji and attachment kinds.
-    serde_json::to_value(serde_json::from_value::<MessagePreview>(message).unwrap()).unwrap()
+    let mut preview: MessagePreview = serde_json::from_value(message).unwrap();
+    // Full messages include file names for every attachment, previews only for a single file.
+    if preview.message_type != MessageType::File || preview.attachments.len() != 1 {
+        for attachment in &mut preview.attachments {
+            attachment.file_name = None;
+        }
+    }
+    serde_json::to_value(preview).unwrap()
 }
 
 fn assert_legacy_parity(
