@@ -927,6 +927,8 @@
       "trending": "Trending",
       "popular": "Most subscribed",
       "subscribers": "{{count}} subscribers",
+      "latest": "Latest",
+      "created": "Created {{time}}",
       "recentSubscribers": "{{count}} subscribed in the last {{days}} days",
       "empty": "No sticker packs found",
       "viewPack": "View all",

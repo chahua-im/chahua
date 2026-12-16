@@ -9,4 +9,5 @@
 export enum StickerPackSort {
   subscribers = 'subscribers',
   trending = 'trending',
+  latest = 'latest',
 }

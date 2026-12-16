@@ -64,7 +64,7 @@ fn sticker_discovery_and_visibility_contract() {
     let schemas = &document["components"]["schemas"];
     assert_eq!(
         schemas["StickerPackSort"]["enum"],
-        serde_json::json!(["subscribers", "trending"])
+        serde_json::json!(["subscribers", "trending", "latest"])
     );
     assert_eq!(
         schemas["StickerPackVisibility"]["enum"],

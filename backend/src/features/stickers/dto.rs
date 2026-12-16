@@ -163,6 +163,7 @@ pub enum StickerPackSort {
     Subscribers,
     #[default]
     Trending,
+    Latest,
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams, utoipa::ToSchema)]
@@ -172,7 +173,7 @@ pub struct StickerPackDiscoveryQuery {
     /// Literal substring of the name or description, trimmed; at most 255 characters.
     #[param(max_length = 255)]
     pub q: Option<String>,
-    /// Sort by current subscribers or subscribers added within the last 30 days.
+    /// Sort by current subscribers, subscriptions in the last 30 days, or pack creation time.
     #[serde(default)]
     #[param(default = "trending")]
     pub sort: StickerPackSort,
