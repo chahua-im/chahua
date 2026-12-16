@@ -1,6 +1,7 @@
 import { mentionTokens, mentionsUser } from '../markdown/mentions';
 import { notificationMuted } from '../chats/notification-setting';
 import type { NotificationSettingsResponse } from '../../generated/models';
+import { stickerCaption } from '../messages/sticker-name';
 import { placeholderLabel } from '../messages/forward-placeholder';
 import {
   GroupKind,
@@ -50,7 +51,7 @@ export function notificationText(message: MessageResponse, translate: (key: stri
   }
   switch (message.messageType) {
     case MessageType.sticker:
-      return message.sticker?.emoji ?? translate('pwa.notification.sticker');
+      return [translate('pwa.notification.sticker'), stickerCaption(message.sticker)].filter(Boolean).join(' ');
     case MessageType.audio:
       return translate('pwa.notification.audio');
     case MessageType.file:

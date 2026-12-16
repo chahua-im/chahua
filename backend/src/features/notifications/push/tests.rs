@@ -55,7 +55,8 @@ fn build_push_payload_includes_structured_preview_and_legacy_body() {
             message: None,
             message_type: MessageType::Sticker,
             sticker: Some(PushMessagePreviewSticker {
-                emoji: "🙂".to_string(),
+                emoji: Some("🙂".to_string()),
+                name: None,
             }),
             attachments: Vec::new(),
             is_deleted: false,
@@ -74,7 +75,8 @@ fn build_push_payload_includes_structured_preview_and_legacy_body() {
     assert_eq!(
         payload.message_preview.sticker,
         Some(PushMessagePreviewSticker {
-            emoji: "🙂".to_string(),
+            emoji: Some("🙂".to_string()),
+            name: None,
         })
     );
     assert_eq!(payload.data.chat_id, "10");
@@ -85,6 +87,7 @@ fn build_push_payload_includes_structured_preview_and_legacy_body() {
     assert_eq!(serialized["type"], "newMessage");
     assert_eq!(serialized["senderName"], "alice");
     assert_eq!(serialized["messagePreview"]["messageType"], "sticker");
+    assert_eq!(serialized["messagePreview"]["sticker"]["name"], "");
     assert!(serialized["messagePreview"]
         .get("allMentionOffsets")
         .is_none());
@@ -443,7 +446,7 @@ fn build_apns_notification_audio_message() {
 
 #[test]
 fn build_apns_notification_sticker_with_emoji() {
-    let job = PushJob {
+    let mut job = PushJob {
         chat_id: 5,
         sender_uid: 1,
         sender_username: "bob".to_string(),
@@ -453,12 +456,13 @@ fn build_apns_notification_sticker_with_emoji() {
             message: None,
             message_type: MessageType::Sticker,
             sticker: Some(PushMessagePreviewSticker {
-                emoji: "🎉".to_string(),
+                emoji: Some("🎉".to_string()),
+                name: Some("庆祝".into()),
             }),
             attachments: Vec::new(),
             is_deleted: false,
         },
-        body_preview: Some("[Sticker] 🎉".to_string()),
+        body_preview: Some("[Sticker] 🎉 庆祝".to_string()),
         message_id: 51,
         thread_root_id: None,
         mentioned_uids: Default::default(),
@@ -467,7 +471,13 @@ fn build_apns_notification_sticker_with_emoji() {
 
     let n = build_apns_notification(&job, Some(0), 42);
     assert_eq!(n.body_loc_key, APNS_BODY_LOC_KEY_STICKER_EMOJI);
-    assert_eq!(n.body_loc_args, vec!["bob".to_string(), "🎉".to_string()]);
+    assert_eq!(
+        n.body_loc_args,
+        vec!["bob".to_string(), "🎉 庆祝".to_string()]
+    );
+    job.reply_target_uid = Some(42);
+    let reply = build_apns_notification(&job, None, 42);
+    assert_eq!(reply.body_loc_args[1], "[Sticker] 🎉 庆祝");
 }
 
 #[test]

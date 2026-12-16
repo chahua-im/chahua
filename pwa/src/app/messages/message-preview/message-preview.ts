@@ -5,11 +5,17 @@ import { Component, computed, input } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { MessageType, type MessagePreviewAttachment, type MessageResponse } from '../../../generated/models';
+import {
+  MessageType,
+  type MessagePreviewAttachment,
+  type MessagePreviewSticker,
+  type MessageResponse,
+} from '../../../generated/models';
 import { MediaKind, attachmentKind } from '../message-attachments/media-kind';
 import { messageLink } from '../message-link';
 import { placeholderLabel } from '../forward-placeholder';
 import { systemMessagePresentation } from '../system-message';
+import { stickerCaption } from '../sticker-name';
 import { MarkdownSummary } from './markdown-summary';
 
 type PreviewSource = Pick<MessageResponse, 'message' | 'messageType'> &
@@ -20,7 +26,7 @@ type PreviewSource = Pick<MessageResponse, 'message' | 'messageType'> &
     >
   > & {
     attachments: readonly MessagePreviewAttachment[];
-    sticker?: Pick<NonNullable<MessageResponse['sticker']>, 'emoji'>;
+    sticker?: MessagePreviewSticker;
   };
 
 @Component({
@@ -63,6 +69,7 @@ type PreviewSource = Pick<MessageResponse, 'message' | 'messageType'> &
 export class MessagePreview {
   protected readonly profileRoute = profileRoute;
   readonly message = input.required<PreviewSource>();
+  protected readonly caption = computed(() => stickerCaption(this.message().sticker));
   readonly emptyText = input('');
   readonly groupId = input<SnowflakeID>();
   readonly interactive = input(false);

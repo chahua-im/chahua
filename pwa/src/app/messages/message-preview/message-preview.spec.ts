@@ -404,12 +404,25 @@ describe('MessagePreview', () => {
     expect(render({ message: undefined, attachments: [attachment] })).toBe('[图片]');
     expect(render({ message: '图片说明', attachments: [attachment] })).toContain('图片说明');
   });
+  it('keeps the sticker name when the interface language changes', async () => {
+    const transloco = TestBed.inject(TranslocoService);
+    expect(render({ messageType: MessageType.sticker, sticker: { emoji: '', name: '喝茶' } })).toBe('[贴纸] 喝茶');
+    await firstValueFrom(transloco.load('en'));
+    transloco.setActiveLang('en');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent.trim()).toBe('[Sticker] 喝茶');
+  });
+
   it('appends the full sticker emoji to the localized label when available', () => {
     const preview = { messageType: MessageType.sticker, message: undefined };
-    const sticker = { emoji: '🧑🏽‍🚀🌙' };
+    const sticker = { emoji: '🧑🏽‍🚀🌙', name: '' };
     expect(render({ ...preview, sticker })).toBe('[贴纸] 🧑🏽‍🚀🌙');
+    const name = '茶';
+    expect(render({ ...preview, sticker: { emoji: '', name } })).toBe('[贴纸] 茶');
+    expect(render({ ...preview, sticker: { name, emoji: '🍵' } })).toBe('[贴纸] 🍵 茶');
+    expect(render({ ...preview, sticker: { emoji: '', name: 'Tea' } })).toBe('[贴纸] Tea');
     expect(render(preview)).toBe('[贴纸]');
-    expect(render({ ...preview, sticker: { emoji: '' } })).toBe('[贴纸]');
+    expect(render({ ...preview, sticker: { emoji: '', name: '' } })).toBe('[贴纸]');
     expect(render({ ...preview, sticker, isDeleted: true })).toBe('消息已删除');
   });
   it('groups media in first appearance order and resolves mentions in the caption', () => {

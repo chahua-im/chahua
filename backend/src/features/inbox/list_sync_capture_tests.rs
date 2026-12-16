@@ -201,10 +201,11 @@ fn list_sync_capture_tracks_projection_dependencies_and_effective_defaults() {
          END $$;
          SET CONSTRAINTS message_sync_flush, list_sync_flush IMMEDIATE;
          SET CONSTRAINTS message_sync_flush, list_sync_flush DEFERRED;
+         UPDATE stickers SET name='茶' WHERE id=9876862102;
          UPDATE stickers SET emoji='y' WHERE id=9876862102;
          DO $$ BEGIN
-             IF NOT (SELECT count(*)=2 FROM list_sync_pending WHERE txid=txid_current() AND chat_id=9876862000)
-             THEN RAISE EXCEPTION 'sticker scopes missing'; END IF;
+             IF EXISTS (SELECT FROM list_sync_pending WHERE txid=txid_current())
+             THEN RAISE EXCEPTION 'sticker edits invalidated list previews'; END IF;
          END $$;
          ROLLBACK;",
     )

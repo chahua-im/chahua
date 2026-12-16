@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use diesel::prelude::*;
 
 use crate::{
-    features::messages::dto::{MessagePreview, MessagePreviewAttachment},
+    features::messages::dto::{MessagePreview, MessagePreviewAttachment, MessagePreviewSticker},
     features::{
         identity::{avatars::AvatarService, user::lookup_user_profiles},
         messages::{
@@ -60,6 +60,24 @@ fn attachment_preview_map(
     previews
 }
 
+pub(super) fn load_sticker_previews(
+    conn: &mut PgConnection,
+    ids: impl IntoIterator<Item = i64>,
+) -> HashMap<i64, MessagePreviewSticker> {
+    let ids: Vec<_> = ids.into_iter().collect();
+    if ids.is_empty() {
+        return HashMap::new();
+    }
+    stickers::table
+        .filter(stickers::id.eq_any(ids))
+        .select((stickers::id, stickers::emoji, stickers::name))
+        .load::<(i64, Option<String>, Option<String>)>(conn)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, emoji, name)| (id, MessagePreviewSticker { emoji, name }))
+        .collect()
+}
+
 /// Batch the display fields shared by chat-list summaries and captured external quotes.
 pub fn load_message_previews(
     conn: &mut PgConnection,
@@ -103,18 +121,7 @@ pub fn load_message_previews(
     origins.collect_uids(&mut uids);
     let profiles =
         lookup_user_profiles(conn, &uids.into_iter().collect::<Vec<_>>()).unwrap_or_default();
-    let sticker_emojis = if sticker_ids.is_empty() {
-        HashMap::new()
-    } else {
-        stickers::table
-            .filter(stickers::id.eq_any(&sticker_ids))
-            .filter(stickers::emoji.is_not_null())
-            .select((stickers::id, stickers::emoji.assume_not_null()))
-            .load::<(i64, String)>(conn)
-            .unwrap_or_default()
-            .into_iter()
-            .collect()
-    };
+    let sticker_previews = load_sticker_previews(conn, sticker_ids);
     let mut attachment_previews = load_attachment_previews(conn, &message_ids);
     messages
         .into_iter()
@@ -143,7 +150,7 @@ pub fn load_message_previews(
                         mention_source: None,
                         mention_uids: Some(mentions),
                     },
-                    &sticker_emojis,
+                    &sticker_previews,
                     &user_avatars,
                     &profiles,
                 ),

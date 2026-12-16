@@ -8,4 +8,5 @@
 
 export interface MessagePreviewSticker {
   emoji: string;
+  name: string;
 }
