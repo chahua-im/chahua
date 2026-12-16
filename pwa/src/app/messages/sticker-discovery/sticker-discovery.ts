@@ -18,8 +18,6 @@ import {
   IonButtons,
   IonContent,
   IonHeader,
-  IonInfiniteScroll,
-  IonInfiniteScrollContent,
   IonLabel,
   IonProgressBar,
   IonSearchbar,
@@ -29,7 +27,6 @@ import {
   IonTitle,
   IonToast,
   IonToolbar,
-  type InfiniteScrollCustomEvent,
 } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
@@ -42,9 +39,9 @@ import {
   type StickerPackChangedPayload,
 } from '../../../generated/models';
 import { decodeId } from '../../api/snowflake-id';
+import { Localization } from '../../i18n/localization';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
-import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
 import { SessionStore } from '../../session/session-store';
 import { StickerPreferences } from '../../settings/sticker-preferences';
 import { StickerEditor, type StickerEditorValue } from '../../settings/sticker-editor/sticker-editor';
@@ -69,8 +66,6 @@ import { applyPackChange, StickerUpdates } from '../sticker-updates';
     IonButtons,
     IonContent,
     IonHeader,
-    IonInfiniteScroll,
-    IonInfiniteScrollContent,
     IonLabel,
     IonProgressBar,
     IonSearchbar,
@@ -90,10 +85,8 @@ export class StickerDiscovery {
   protected readonly decodeId = decodeId;
   protected readonly packs = signal<StickerPackDiscoveryItem[]>([]);
   protected readonly loading = signal(false);
-  protected readonly pageRequest = signal(false);
   protected readonly loaded = signal(false);
   protected readonly error = signal(false);
-  protected readonly cursor = signal<number | undefined>(undefined);
   protected readonly recentWindowDays = signal(30);
   protected readonly adding = signal(new Set<SnowflakeID>());
   protected readonly addFailed = signal(false);
@@ -115,10 +108,26 @@ export class StickerDiscovery {
   private readonly deleted = new Set<SnowflakeID>();
   private version = 0;
   private displayedQuery = '';
-  private displayedSort = StickerPackSort.trending;
+  protected readonly displayedSort = signal(StickerPackSort.trending);
+  private readonly statsTime = signal(0);
+  private readonly locale = inject(Localization).locale;
+  private readonly relativeTime = computed(() => new Intl.RelativeTimeFormat(this.locale(), { numeric: 'auto' }));
+
+  protected changeSort(value: string | number | undefined) {
+    if (value === StickerPackSort.latest || value === StickerPackSort.trending || value === StickerPackSort.subscribers)
+      this.sort.set(value);
+  }
+
+  protected createdAgo(createdAt: string) {
+    const minutes = Math.max(0, Math.floor((this.statsTime() - Date.parse(createdAt)) / 60000));
+    const format = this.relativeTime();
+    if (!minutes) return format.format(0, 'second');
+    if (minutes < 60) return format.format(-minutes, 'minute');
+    if (minutes < 1440) return format.format(-Math.floor(minutes / 60), 'hour');
+    return format.format(-Math.floor(minutes / 1440), 'day');
+  }
 
   constructor() {
-    fillScrollViewport(this.loading, this.error, this.cursor, () => this.load(true));
     this.updates.remote.pipe(takeUntilDestroyed()).subscribe((change) => {
       if (this.loading()) this.changes.set(change.packId, change);
       this.packs.update((packs) =>
@@ -143,7 +152,6 @@ export class StickerDiscovery {
         this.packs.set([]);
         this.loaded.set(false);
         this.error.set(false);
-        this.cursor.set(undefined);
         this.adding.set(new Set());
         this.addFailed.set(false);
         this.createOpen.set(false);
@@ -162,10 +170,6 @@ export class StickerDiscovery {
         else this.loading.set(false);
       });
     });
-  }
-
-  protected retry() {
-    return this.load(this.pageRequest());
   }
 
   private applyChange(pack: StickerPackDiscoveryItem, change: StickerPackChangedPayload) {
@@ -200,32 +204,19 @@ export class StickerDiscovery {
     }
   }
 
-  protected async more(event: InfiniteScrollCustomEvent) {
-    try {
-      await this.load(true);
-    } finally {
-      await event.target.complete();
-    }
-  }
-
-  protected async load(more = false) {
-    if (more && (this.loading() || this.cursor() == null)) return;
+  protected async load() {
     const version = ++this.version;
     const uid = this.uid();
     const q = this.query().trim();
     const sort = this.sort();
-    const changedQuery = q !== this.displayedQuery || sort !== this.displayedSort;
-    const offset = more ? this.cursor()! : 0;
+    const changedQuery = q !== this.displayedQuery || sort !== this.displayedSort();
     // Only changes overlapping this read override the server's subscription snapshot.
     this.subscriptionOverrides.clear();
     for (const id of this.adding()) this.subscriptionOverrides.set(id, true);
     this.deleted.clear();
     this.changes.clear();
-    // Retain known rows while replacing a search or ranking, but disable old pagination.
-    if (!more) this.cursor.set(undefined);
     this.loading.set(true);
     this.error.set(false);
-    this.pageRequest.set(more);
     try {
       const page = await firstValueFrom(
         this.api.stickers
@@ -233,7 +224,7 @@ export class StickerDiscovery {
             q: q || undefined,
             sort,
             limit: 20,
-            offset,
+            offset: 0,
           })
           .pipe(takeUntilDestroyed(this.destroy)),
       );
@@ -248,20 +239,18 @@ export class StickerDiscovery {
           ...pack,
           isSubscribed: this.subscriptionOverrides.get(pack.id) ?? pack.isSubscribed,
         }));
-      this.packs.update((current) =>
-        more ? [...new Map([...current, ...packs].map((pack) => [pack.id, pack])).values()] : packs,
-      );
-      this.cursor.set(page.hasMore ? offset + page.packs.length : undefined);
+      this.packs.set(packs);
       this.recentWindowDays.set(page.recentWindowDays);
       this.loaded.set(true);
       this.displayedQuery = q;
-      this.displayedSort = sort;
+      this.displayedSort.set(sort);
+      this.statsTime.set(Date.parse(page.statsUpdatedAt));
     } catch {
       if (version === this.version && this.uid() === uid && !this.destroy.destroyed) this.error.set(true);
     } finally {
       if (version === this.version && this.uid() === uid && !this.destroy.destroyed) {
         this.loading.set(false);
-        if (!more && changedQuery)
+        if (changedQuery)
           afterNextRender(
             () => {
               if (version === this.version) void this.content()?.scrollToTop(0);

@@ -906,6 +906,8 @@
       "trending": "近期熱門",
       "popular": "最多訂閱",
       "subscribers": "{{count}} 人訂閱",
+      "latest": "最新",
+      "created": "{{time}}建立",
       "recentSubscribers": "近 {{days}} 天 {{count}} 人訂閱",
       "empty": "找不到貼紙包",
       "viewPack": "查看全部",

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
 use diesel::prelude::*;
-use diesel::sql_types::{Array, BigInt, Bool, Nullable, Text, Timestamptz};
+use diesel::sql_types::{Array, BigInt, Nullable, Text, Timestamptz};
 
 use crate::errors::AppError;
 use crate::features::media::storage::MediaStore;
@@ -61,7 +61,7 @@ fn search_pattern(query: &StickerPackDiscoveryQuery) -> Result<Option<String>, A
 const DISCOVERY_SQL: &str = r#"
     SELECT pack_id, subscriber_count, recent_subscriber_count
     FROM (
-        SELECT p.id AS pack_id,
+        SELECT p.id AS pack_id, p.created_at,
                count(s.uid) AS subscriber_count,
                count(s.uid) FILTER (
                    WHERE s.subscribed_at >= $2 AND s.subscribed_at <= $3
@@ -74,8 +74,10 @@ const DISCOVERY_SQL: &str = r#"
           AND ($1::text IS NULL OR p.name ILIKE $1 OR p.description ILIKE $1)
         GROUP BY p.id
     ) ranked
-    ORDER BY CASE WHEN $4 THEN recent_subscriber_count ELSE 0 END DESC,
-             subscriber_count DESC, pack_id DESC
+    ORDER BY CASE WHEN $4 = 'latest' THEN created_at END DESC,
+             CASE WHEN $4 = 'trending' THEN recent_subscriber_count END DESC,
+             CASE WHEN $4 <> 'latest' THEN subscriber_count END DESC,
+             pack_id DESC
     LIMIT $5 OFFSET $6
 "#;
 
@@ -89,7 +91,11 @@ pub fn discover_packs(
         .bind::<Nullable<Text>, _>(pattern)
         .bind::<Timestamptz, _>(as_of - Duration::days(RECENT_WINDOW_DAYS))
         .bind::<Timestamptz, _>(as_of)
-        .bind::<Bool, _>(matches!(query.sort, StickerPackSort::Trending))
+        .bind::<Text, _>(match query.sort {
+            StickerPackSort::Trending => "trending",
+            StickerPackSort::Subscribers => "subscribers",
+            StickerPackSort::Latest => "latest",
+        })
         .bind::<BigInt, _>(query.limit + 1)
         .bind::<BigInt, _>(query.offset)
         .load::<RankedStickerPack>(conn)?;
