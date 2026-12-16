@@ -92,7 +92,11 @@
                 }
                 <span class="pack-name">{{ pack.name }}</span>
               </h2>
-              <p>{{ 'stickers.count' | transloco: { count: pack.stickerCount } }}</p>
+              @if (!ownedIds().has(pack.id) && packNotice(pack); as notice) {
+                <p class="ion-text-wrap">{{ 'stickers.packNotice.' + notice + '.title' | transloco }}</p>
+              } @else {
+                <p>{{ 'stickers.count' | transloco: { count: pack.stickerCount } }}</p>
+              }
             </ion-label>
             <ion-reorder slot="end" (click)="$event.stopPropagation()" />
           </ion-item>

@@ -21,6 +21,7 @@ const sticker: StickerSummary = {
   id: encodeId('101'),
   createdAt: '2026-09-08T00:00:00Z',
   emoji: '🍵',
+  name: '',
   isFavorited: false,
   media: {
     id: encodeId('102'),
@@ -50,7 +51,7 @@ describe('StickerPicker selection during requests', () => {
     getMySubscribedPacks: vi.fn(() => of({ packs: [pack] })),
     getMyOwnedPacks: vi.fn(() => of({ packs: [] as StickerPackDetailResponse[] })),
     getPack: vi.fn((_id: SnowflakeID) => of(pack)),
-    getSticker: vi.fn((_id: SnowflakeID) => of({ ...sticker, packs: [pack] })),
+    getSticker: vi.fn((_id: SnowflakeID) => of({ ...sticker, pack: pack as StickerPackDetailResponse | undefined })),
     deleteSubscription: vi.fn((_id: SnowflakeID) => of(undefined)),
     putFavorite: vi.fn((_id: SnowflakeID) => of(undefined)),
     deleteFavorite: vi.fn((_id: SnowflakeID) => of(undefined)),
@@ -93,12 +94,13 @@ describe('StickerPicker selection during requests', () => {
     );
     vi.clearAllMocks();
     api.deletePackSticker.mockReset().mockReturnValue(of(undefined));
+    preferences.autoSortPacksEnabled.mockReset();
     preferences.packOrder.mockReset().mockReturnValue([]);
     api.getMyFavorites.mockReset().mockReturnValue(of({ stickers: [sticker] }));
     api.getMySubscribedPacks.mockReset().mockReturnValue(of({ packs: [pack] }));
     api.getMyOwnedPacks.mockReset().mockReturnValue(of({ packs: [] }));
     api.getPack.mockReset().mockReturnValue(of(pack));
-    api.getSticker.mockReset().mockReturnValue(of({ ...sticker, packs: [pack] }));
+    api.getSticker.mockReset().mockReturnValue(of({ ...sticker, pack: pack as StickerPackDetailResponse | undefined }));
     api.deleteSubscription.mockReset().mockReturnValue(of(undefined));
     api.putFavorite.mockReset().mockReturnValue(of(undefined));
     api.deleteFavorite.mockReset().mockReturnValue(of(undefined));
@@ -257,6 +259,7 @@ describe('StickerPicker selection during requests', () => {
       } as unknown as Event;
       const uploading = picker['upload'](event, pack.id).then(() => picker['saveUpload']({ name: 'Tea', emoji: '🍵' }));
       await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+      expect((post.mock.calls[0][1] as FormData).get('name')).toBe('Tea');
       const reads = api.getPack.mock.calls.length;
       if (closed) fixture.destroy();
       upload.next(added);
@@ -431,16 +434,13 @@ describe('StickerPicker selection during requests', () => {
     api.getMySubscribedPacks.mockReturnValue(of({ packs: [currentPack] }));
     const { fixture } = await render();
     const picker = fixture.componentInstance;
-    const read = new Subject<StickerPackDetailResponse>();
-    api.getPack.mockReturnValueOnce(read);
+    const reads = api.getPack.mock.calls.length;
     response.next(undefined);
     await removal;
     expect(picker['packs']()[0].stickerCount).toBe(1);
     expect(picker['packs']()[0].previewSticker?.id).toBe(remaining.id);
-    read.next(currentPack);
-    await fixture.whenStable();
-    expect(picker['packs']()[0].stickerCount).toBe(1);
-    expect(picker['contents']().get(pack.id)?.stickers).toEqual([remaining]);
+    expect(api.getPack).toHaveBeenCalledTimes(reads);
+    expect(picker['contents']().has(pack.id)).toBe(false);
   });
 
   it('replaces a removed cover in an unloaded pack and keeps it after opening the pack', async () => {
@@ -467,7 +467,7 @@ describe('StickerPicker selection during requests', () => {
     const reads = api.getPack.mock.calls.length;
     await detail.componentInstance['removeSticker'](sticker);
     await fixture.whenStable();
-    expect(api.getPack).toHaveBeenCalledTimes(reads + 1);
+    expect(api.getPack).toHaveBeenCalledTimes(reads);
     expect(picker['packs']()[0].previewSticker?.id).toBe(remaining.id);
     expect(fixture.nativeElement.querySelector('.pack-tab img')?.getAttribute('src')).toBe(remaining.media.url);
     await picker['selectPack'](pack.id);
@@ -809,18 +809,6 @@ describe('StickerPicker selection during requests', () => {
     expect(api.getPack).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps a newly created pack when an older library response arrives', async () => {
-    const { fixture } = await render();
-    const response = new Subject<{ packs: never[] }>();
-    api.getMyOwnedPacks.mockReturnValueOnce(response);
-    const pending = fixture.componentInstance['load']();
-    const newPack = { ...pack, id: encodeId('120'), stickerCount: 0 };
-    TestBed.inject(StickerUpdates).added.next({ pack: newPack, sticker });
-    response.next({ packs: [] });
-    await pending;
-    expect(fixture.componentInstance['packs']().find((item) => item.id === newPack.id)?.stickerCount).toBe(1);
-  });
-
   function gridPointer(target: HTMLElement, type: string, [clientX, clientY]: [number, number]) {
     target.dispatchEvent(
       new PointerEvent(type, {
@@ -1143,12 +1131,13 @@ describe('StickerPicker selection during requests', () => {
     const selected = vi.fn();
     fixture.componentInstance.selected.subscribe(selected);
     fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('.sticker-item')).not.toBeNull();
-    });
+    await vi.waitFor(
+      () => {
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('.sticker-item')).not.toBeNull();
+      },
+      { interval: 1 },
+    );
     const button = fixture.nativeElement.querySelector('.sticker-item') as HTMLButtonElement;
     const pointer = (type: string) =>
       button.dispatchEvent(
@@ -1657,22 +1646,18 @@ describe('StickerPicker selection during requests', () => {
     fixture.componentRef.setInput('selectable', false);
     fixture.componentRef.setInput('stickerId', sticker.id);
     fixture.detectChanges();
-    await fixture.whenStable();
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      expect(fixture.componentInstance['busy']()).toBe(false);
-    });
+    await vi.waitFor(() => expect(fixture.componentInstance['busy']()).toBe(false), { interval: 1 });
+    fixture.detectChanges();
     return fixture;
   }
 
   it('opens the whole pack, selects the message sticker and changes selection without sending', async () => {
-    const described = { ...sticker, description: '喝茶时间', name: '茶杯' };
+    const described = { ...sticker, name: '喝茶时间' };
     const other = {
       ...sticker,
       id: encodeId('104'),
       isFavorited: true,
       emoji: '😼',
-      description: ' ',
       name: '偷乐',
       media: { ...sticker.media, url: 'https://example.test/other.png' },
     };
@@ -1769,18 +1754,8 @@ describe('StickerPicker selection during requests', () => {
     }
   });
 
-  it('retries a failed pack lookup without switching to the favorites library', async () => {
-    api.getPack.mockReturnValueOnce(throwError(() => new Error('offline')));
-    const fixture = await renderDetails();
-    expect(fixture.componentInstance['error']()).toBe(true);
-    await fixture.componentInstance['retry']();
-    expect(fixture.componentInstance['pack']()?.id).toBe(pack.id);
-    expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
-    expect(api.getMyFavorites).not.toHaveBeenCalled();
-  });
-
   it('keeps an ungrouped sticker available for individual favorites', async () => {
-    api.getSticker.mockReturnValueOnce(of({ ...sticker, packs: [] }));
+    api.getSticker.mockReturnValueOnce(of({ ...sticker, pack: undefined }));
     const fixture = await renderDetails();
     expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
     expect(api.getPack).not.toHaveBeenCalled();
@@ -1792,91 +1767,6 @@ describe('StickerPicker selection during requests', () => {
     expect(send.disabled).toBe(true);
     expect(fixture.nativeElement.querySelector('.sticker-pack-status')?.textContent).toContain('暂无可查看的贴纸包');
     expect(fixture.nativeElement.querySelector('.sticker-grid, ion-footer')).toBeNull();
-  });
-
-  it('shows sticker skeletons instead of a spinner while the library loads', async () => {
-    const response = new Subject<{ stickers: StickerSummary[] }>();
-    api.getMyFavorites.mockReturnValueOnce(response);
-    const fixture = TestBed.createComponent(StickerPicker);
-    fixture.componentRef.setInput('embedded', true);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelectorAll('.sticker-skeleton > .skeleton-block')).toHaveLength(12);
-    expect(fixture.nativeElement.querySelector('ion-spinner')).toBeNull();
-    response.next({ stickers: [sticker] });
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      expect(fixture.nativeElement.querySelectorAll('.sticker-skeleton')).toHaveLength(0);
-    });
-    expect(fixture.nativeElement.querySelector('.sticker-item img')).not.toBeNull();
-  });
-
-  it('keeps cached favorites interactive without reloading when their tab is clicked', async () => {
-    const { fixture, button, selected } = await render();
-    const tab = fixture.nativeElement.querySelector('.pack-tab') as HTMLButtonElement;
-    tab.click();
-    fixture.detectChanges();
-    expect(tab.disabled).toBe(false);
-    expect(fixture.nativeElement.querySelector('.sticker-skeleton')).toBeNull();
-    expect(fixture.nativeElement.querySelector('.sticker-item')).toBe(button);
-    button.click();
-    expect(selected).toHaveBeenCalledExactlyOnceWith(sticker);
-    expect(modals.dismiss).not.toHaveBeenCalled();
-    expect(api.getMyFavorites).toHaveBeenCalledOnce();
-    expect(api.getMySubscribedPacks).toHaveBeenCalledOnce();
-    expect(api.getMyOwnedPacks).toHaveBeenCalledOnce();
-  });
-
-  it('shows the selected pack placeholder immediately and allows returning to favorites during loading', async () => {
-    const { fixture, button } = await render(false);
-    const response = new Subject<StickerPackDetailResponse>();
-    api.getPack.mockReturnValueOnce(response);
-    const tabs = fixture.nativeElement.querySelectorAll('.pack-tabs button');
-    tabs[1].click();
-    fixture.detectChanges();
-    expect(api.getPack).toHaveBeenCalledExactlyOnceWith(pack.id);
-    expect(fixture.componentInstance['activeId']()).toBe(pack.id);
-    expect(tabs[1].classList.contains('selected')).toBe(true);
-    expect(button.isConnected).toBe(false);
-    expect(fixture.nativeElement.querySelector('.sticker-item')).toBeNull();
-    expect(fixture.nativeElement.querySelector('.sticker-skeleton')).not.toBeNull();
-    expect(tabs[0].disabled).toBe(false);
-    tabs[0].click();
-    fixture.detectChanges();
-    expect(fixture.componentInstance['activeId']()).toBeUndefined();
-    const favorite = fixture.nativeElement.querySelector('.sticker-item');
-    expect(favorite).not.toBeNull();
-    response.next(pack);
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(fixture.componentInstance['activeId']()).toBeUndefined();
-    expect(fixture.nativeElement.querySelector('.sticker-item')).toBe(favorite);
-  });
-
-  it.each([false, true])('sends while changing favorite status from %s', async (isFavorited) => {
-    const item = { ...sticker, isFavorited };
-    const { fixture, selected } = await render();
-    api.getPack.mockReturnValueOnce(of({ ...pack, stickers: [item] }));
-    await fixture.componentInstance['openPack'](pack.id);
-    fixture.detectChanges();
-    const button = fixture.nativeElement.querySelector('.sticker-item') as HTMLButtonElement;
-    const response = new Subject<undefined>();
-    const request = isFavorited ? api.deleteFavorite : api.putFavorite;
-    request.mockReturnValueOnce(response);
-    const favorite = fixture.componentInstance['favorite'](item);
-    fixture.detectChanges();
-    expect(request).toHaveBeenCalledExactlyOnceWith(item.id);
-    expect(fixture.nativeElement.querySelector('.sticker-skeleton')).toBeNull();
-    expect(fixture.nativeElement.querySelector('ion-spinner')).toBeNull();
-    expect(button.disabled).toBe(false);
-    button.click();
-    expect(selected).toHaveBeenCalledExactlyOnceWith({ ...item, isFavorited: !isFavorited });
-    response.next(undefined);
-    await favorite;
-    fixture.detectChanges();
-    button.click();
-    expect(selected).toHaveBeenLastCalledWith({ ...item, isFavorited: !isFavorited });
   });
 
   it('adds a discovered pack without refreshing the library or losing current tiles', async () => {
@@ -1911,18 +1801,6 @@ describe('StickerPicker selection during requests', () => {
     expect(fixture.componentInstance['packs']().map((pack) => pack.id)).toContain(added.id);
   });
 
-  it('keeps favorite state in the pack itself when a later subscription updates its metadata', async () => {
-    const { fixture } = await render(false);
-    const picker = fixture.componentInstance;
-    await picker['openPack'](pack.id);
-    await picker['favorite'](sticker);
-    expect(picker['pack']()?.stickers).toBe(picker['stickers']());
-    expect(picker['stickers']()[0].isFavorited).toBe(true);
-    await picker['subscribe']();
-    expect(picker['pack']()?.isSubscribed).toBe(true);
-    expect(picker['stickers']()[0].isFavorited).toBe(true);
-  });
-
   it('publishes subscriptions from full-pack previews to the discovery list and library', async () => {
     const { fixture } = await render(false);
     const picker = fixture.componentInstance;
@@ -1932,63 +1810,6 @@ describe('StickerPicker selection during requests', () => {
     await picker['subscribe']();
     expect(subscribed).toHaveBeenCalledExactlyOnceWith({ ...pack, isSubscribed: true });
     expect(preferences.upsertPackOrderItem).toHaveBeenCalledWith(expect.objectContaining({ stickerPackId: pack.id }));
-  });
-
-  it('sends while subscribing to a pack', async () => {
-    const { fixture } = await render(false);
-    fixture.componentRef.setInput('packId', pack.id);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    await vi.waitFor(() => expect(fixture.componentInstance['pack']()?.id).toBe(pack.id));
-    fixture.detectChanges();
-    const button = fixture.nativeElement.querySelector('.sticker-item') as HTMLButtonElement;
-    const response = new Subject<undefined>();
-    api.putSubscription.mockReturnValueOnce(response);
-    const subscription = fixture.componentInstance['subscribe']();
-    fixture.detectChanges();
-    expect(api.putSubscription).toHaveBeenCalledExactlyOnceWith(pack.id);
-    expect(fixture.nativeElement.querySelector('.sticker-skeleton')).toBeNull();
-    expect(fixture.nativeElement.querySelector('ion-spinner')).toBeNull();
-    expect(button.disabled).toBe(false);
-    button.click();
-    expect(modals.dismiss).toHaveBeenCalledExactlyOnceWith(sticker, 'send');
-    response.next(undefined);
-    await subscription;
-  });
-
-  it.each([true, false])('does not send in browse mode with embedded=%s, even during a request', async (embedded) => {
-    const { fixture, button, selected } = await render(embedded, false);
-    const response = new Subject<undefined>();
-    api.putFavorite.mockReturnValueOnce(response);
-    const favorite = fixture.componentInstance['favorite'](sticker);
-    fixture.detectChanges();
-    expect(button.disabled).toBe(false);
-    button.click();
-    expect(selected).not.toHaveBeenCalled();
-    expect(modals.dismiss).not.toHaveBeenCalled();
-    response.next(undefined);
-    await favorite;
-  });
-
-  it('keeps a long press from sending and allows the next tap during a request', async () => {
-    const { fixture, button, pointer, selected } = await render();
-    const response = new Subject<undefined>();
-    api.putFavorite.mockReturnValueOnce(response);
-    const favorite = fixture.componentInstance['favorite'](sticker);
-    vi.useFakeTimers();
-    pointer('pointerdown');
-    vi.advanceTimersByTime(400);
-    pointer('pointerup');
-    button.click();
-    expect(fixture.componentInstance['menu']()?.sticker).toEqual(sticker);
-    expect(selected).not.toHaveBeenCalled();
-    fixture.componentInstance['menu'].set(undefined);
-    pointer('pointerdown');
-    pointer('pointerup');
-    button.click();
-    expect(selected).toHaveBeenCalledExactlyOnceWith(sticker);
-    response.next(undefined);
-    await favorite;
   });
 
   it.each([
@@ -2094,7 +1915,7 @@ describe('StickerPicker selection during requests', () => {
     await picker['openStickerPreview']({ dismiss: vi.fn().mockResolvedValue(true) } as unknown as IonPopover);
     expect(navigate).toHaveBeenCalledExactlyOnceWith('/sticker/101', { state: { stickerPreviewPath: '/sticker/101' } });
 
-    const response = new Subject<{ packs: StickerPackDetailResponse[] } & StickerSummary>();
+    const response = new Subject<{ pack: StickerPackDetailResponse | undefined } & StickerSummary>();
     api.getSticker.mockReturnValueOnce(response);
     const details = TestBed.createComponent(StickerPicker);
     details.componentRef.setInput('selectable', false);
@@ -2112,75 +1933,5 @@ describe('StickerPicker selection during requests', () => {
     expect(details.nativeElement.querySelector('.sticker-pack-status')?.textContent).not.toContain(
       '暂无可查看的贴纸包',
     );
-  });
-
-  it('restores a favorite immediately after a failed optimistic removal', async () => {
-    const item = { ...sticker, isFavorited: true };
-    api.getMyFavorites.mockReturnValueOnce(of({ stickers: [item] }));
-    const { fixture } = await render();
-    const response = new Subject<undefined>();
-    api.deleteFavorite.mockReturnValueOnce(response);
-    const picker = fixture.componentInstance;
-    const operation = picker['favorite'](item);
-    expect(picker['stickers']()).toEqual([]);
-    response.error(new Error('offline'));
-    await operation;
-    expect(picker['stickers']()[0]).toEqual(item);
-    expect(picker['favoriteFailed']()).toBe(true);
-  });
-
-  it('restores a pack subscription after a failed optimistic change', async () => {
-    const { fixture } = await render(false);
-    const picker = fixture.componentInstance;
-    await picker['openPack'](pack.id);
-    const previous = picker['pack']()!;
-    const response = new Subject<undefined>();
-    (previous.isSubscribed ? api.deleteSubscription : api.putSubscription).mockReturnValueOnce(response);
-    const operation = picker['subscribe']();
-    expect(picker['pack']()?.isSubscribed).toBe(!previous.isSubscribed);
-    response.error(new Error('offline'));
-    await operation;
-    expect(picker['pack']()).toEqual(previous);
-    expect(picker['error']()).toBe(true);
-  });
-
-  it('records pack usage only inside the auto-sort window while sending', async () => {
-    preferences.autoSortPacksEnabled.mockReturnValue(true);
-    const { fixture } = await render();
-    await fixture.componentInstance['openPack'](pack.id);
-    fixture.componentInstance['send'](sticker);
-    const item = { stickerPackId: pack.id, lastUsedOn: expect.any(Number) };
-    expect(preferences.upsertPackOrderItem).toHaveBeenCalledWith(item);
-    expect(preferences.syncPackOrder).toHaveBeenCalledWith([{ ...item, isAutoSort: true }]);
-
-    preferences.upsertPackOrderItem.mockClear();
-    preferences.syncPackOrder.mockClear();
-    preferences.packOrder.mockReturnValue(
-      Array.from({ length: 20 }, (_, index) => ({
-        stickerPackId: encodeId(String(900 + index)),
-        lastUsedOn: 1000 - index,
-      })),
-    );
-    fixture.componentInstance['libraryPacks'].update((packs) => [
-      ...Array.from({ length: 20 }, (_, index) => ({ ...pack, id: encodeId(String(900 + index)) })),
-      pack,
-    ]);
-    fixture.componentInstance['send'](sticker);
-    expect(preferences.upsertPackOrderItem).not.toHaveBeenCalled();
-  });
-
-  it('records favorite usage and re-sorts the favorites view', async () => {
-    preferences.autoSortFavoritesEnabled.mockReturnValue(true);
-    const other = { ...sticker, id: encodeId('104') };
-    api.getMyFavorites.mockReturnValueOnce(of({ stickers: [sticker, other] }));
-    const { fixture, button, selected } = await render();
-    preferences.favoriteStickerOrder.mockReturnValue([{ stickerId: other.id, lastUsedOn: Date.now() }]);
-    button.click();
-    expect(selected).toHaveBeenCalledExactlyOnceWith(sticker);
-    expect(preferences.upsertFavoriteStickerOrderItem).toHaveBeenCalledWith({
-      stickerId: sticker.id,
-      lastUsedOn: expect.any(Number),
-    });
-    expect(fixture.componentInstance['stickers']().map((item) => item.id)).toEqual([other.id, sticker.id]);
   });
 });

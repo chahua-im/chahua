@@ -1,3 +1,4 @@
+import { StickerPackVisibility } from '../../../generated/models';
 import { ModalButton } from '../../ui/modal-button';
 import { HttpClient } from '@angular/common/http';
 import { Component, computed, DestroyRef, effect, inject, input, signal, viewChild } from '@angular/core';
@@ -23,7 +24,17 @@ import { CHAHUA_BASE_URL } from '../../../generated/endpoints/chahua.base-url';
 import type { StickerPackDetailResponse, StickerSummary } from '../../../generated/models';
 import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { StickerMedia } from '../../messages/sticker-media';
-import { appendSticker, removePackSticker, StickerUpdates } from '../../messages/sticker-updates';
+import { StickerPackNotice } from '../../messages/sticker-pack-notice';
+import {
+  confirmUnsubscribe,
+  isDeletedPublicPack,
+  isUnavailable,
+  packNotice,
+  applyPackChange,
+  appendSticker,
+  removePackSticker,
+  StickerUpdates,
+} from '../../messages/sticker-updates';
 import { detectFileMimeType, isHeicLikeMedia, withDetectedMimeType } from '../../messages/media-processing/file-type';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
@@ -40,6 +51,7 @@ import { StickerPreferences } from '../sticker-preferences';
     ModalButton,
     StickerEditor,
     StickerMedia,
+    StickerPackNotice,
     ContentScrollbars,
     LoadError,
     IonButton,
@@ -86,19 +98,6 @@ import { StickerPreferences } from '../sticker-preferences';
       color: var(--ion-color-medium);
       border: 2px dashed var(--ion-color-light-shade);
     }
-    .cell .remove {
-      position: absolute;
-      top: 4px;
-      right: 4px;
-      width: 20px;
-      height: 20px;
-      line-height: 20px;
-      border-radius: 50%;
-      background: var(--ion-color-danger);
-      color: var(--ion-color-danger-contrast);
-      font-size: 12px;
-      text-align: center;
-    }
     .loading-status {
       display: flex;
       justify-content: center;
@@ -122,15 +121,85 @@ export class StickerPackDetail {
   protected readonly pack = signal<StickerPackDetailResponse | undefined>(undefined);
   protected readonly busy = signal(false);
   protected readonly renaming = signal(false);
+  protected readonly removing = signal(false);
   private readonly editor = viewChild(StickerEditor);
+  protected readonly editing = signal<StickerSummary | undefined>(undefined);
+  protected editSticker(sticker: StickerSummary) {
+    this.editorError.set(undefined);
+    this.editing.set(sticker);
+  }
+  protected async updateSticker({ emoji, name }: StickerEditorValue) {
+    const current = this.editing(),
+      pack = this.pack(),
+      uid = this.session.user()?.uid;
+    if (!current || !pack || !this.owned() || this.busy()) return;
+    // Compare with the draft's starting values, even if the pack has since refreshed.
+    const changes = {
+      ...(emoji !== (current.emoji ?? '') ? { emoji: emoji || null } : {}),
+      ...(name !== (current.name ?? '') ? { name: name || null } : {}),
+    };
+    if (!Object.keys(changes).length) return;
+    this.busy.set(true);
+    this.editorError.set(undefined);
+    try {
+      const sticker = await this.updates.writeContent(
+        pack.id,
+        this.api.stickers.update({ stickerId: current.id, ...changes }),
+      );
+      if (this.destroyRef.destroyed || uid !== this.session.user()?.uid) return;
+      const latest = this.pack();
+      if (latest?.id === pack.id)
+        this.updates.changed.next({
+          ...latest,
+          stickers: latest.stickers.map((s) => (s.id === sticker.id ? sticker : s)),
+          previewSticker: latest.previewSticker?.id === sticker.id ? sticker : latest.previewSticker,
+        });
+      await this.editor()?.dismiss();
+    } catch {
+      this.editorError.set(this.transloco.translate('stickers.editFailed'));
+    } finally {
+      this.finishWrite();
+    }
+  }
   protected readonly uploadFile = signal<File | undefined>(undefined);
   protected readonly editorError = signal<string | undefined>(undefined);
   protected readonly error = signal(false);
   protected readonly notice = signal<string | undefined>(undefined);
   protected readonly owned = computed(() => this.pack()?.ownerUid === this.session.user()?.uid);
+  protected readonly packNotice = packNotice;
   private epoch = 0;
+  private refreshPending = false;
+  private reading = false;
 
   constructor() {
+    this.updates.remote.pipe(takeUntilDestroyed()).subscribe((event) => {
+      if (event.packId !== this.packId()) return;
+      if (event.deleted && (this.owned() || (!this.pack() && this.error()))) {
+        this.clearPack();
+        return;
+      }
+      const current = this.pack();
+      if (current) {
+        const next = applyPackChange(current, event);
+        const hidden = next.visibility === StickerPackVisibility.private && !this.owned();
+        this.pack.set(hidden ? { ...next, stickers: [] } : next);
+        if (hidden || (!event.contentChanged && (this.owned() || current.visibility === event.visibility))) return;
+      }
+      // getPack already schedules a follow-up if this read became stale.
+      if (!this.reading) this.refresh();
+    });
+    this.updates.membership.pipe(takeUntilDestroyed()).subscribe(({ packId, isSubscribed }) => {
+      if (packId !== this.packId()) return;
+      const pack = this.pack();
+      if (!pack || this.reading) {
+        this.refresh();
+      } else if (!isSubscribed && (this.owned() || packNotice(pack, this.session.user()?.uid))) {
+        this.clearPack();
+      } else {
+        this.pack.set({ ...pack, isSubscribed });
+      }
+    });
+    this.updates.reconnect.pipe(takeUntilDestroyed()).subscribe(() => this.refresh());
     this.updates.added.pipe(takeUntilDestroyed()).subscribe(({ pack, sticker }) => {
       this.pack.update((current) => (current?.id === pack.id ? appendSticker(current, sticker) : current));
     });
@@ -143,21 +212,54 @@ export class StickerPackDetail {
     effect(() => void this.load(this.packId()));
   }
 
+  private clearPack() {
+    ++this.epoch;
+    this.refreshPending = false;
+    this.reading = false;
+    this.editing.set(undefined);
+    this.renaming.set(false);
+    this.uploadFile.set(undefined);
+    this.pack.set(undefined);
+    this.busy.set(false);
+    this.error.set(true);
+  }
+
+  private refresh() {
+    // A local write may be broadcast before the RPC reply reaches this device.
+    if (this.busy() && !this.reading) this.refreshPending = true;
+    else void this.load(this.packId());
+  }
+
+  private finishWrite() {
+    this.busy.set(false);
+    if (this.refreshPending && !this.destroyRef.destroyed) void this.load(this.packId());
+  }
+
   protected retry() {
     return this.load(this.packId());
   }
 
   private async load(id: SnowflakeID) {
     const epoch = ++this.epoch;
+    this.reading = true;
+    this.refreshPending = false;
     this.busy.set(true);
     this.error.set(false);
     try {
       const pack = await firstValueFrom(this.updates.getPack(id));
-      if (epoch === this.epoch) this.pack.set(pack);
-    } catch {
-      if (epoch === this.epoch) this.error.set(true);
+      if (epoch !== this.epoch) return;
+      this.pack.set(pack);
+      const editing = this.editing();
+      if (editing && !pack.stickers.some((sticker) => sticker.id === editing.id)) this.editing.set(undefined);
+    } catch (error) {
+      if (epoch !== this.epoch) return;
+      if (isUnavailable(error)) this.clearPack();
+      else this.error.set(true);
     } finally {
-      if (epoch === this.epoch) this.busy.set(false);
+      if (epoch === this.epoch) {
+        this.reading = false;
+        this.busy.set(false);
+      }
     }
   }
 
@@ -202,7 +304,7 @@ export class StickerPackDetail {
     } catch {
       if (active()) this.editorError.set(this.transloco.translate('settings.stickerPack.renameFailed'));
     } finally {
-      if (active()) this.busy.set(false);
+      if (active()) this.finishWrite();
     }
   }
 
@@ -226,7 +328,7 @@ export class StickerPackDetail {
       this.preferences.removePackOrderItem(pack.id);
       await this.panels.back();
     } catch {
-      this.busy.set(false);
+      this.finishWrite();
       this.notice.set(this.transloco.translate('settings.stickerPack.deleteFailed'));
     }
   }
@@ -234,24 +336,26 @@ export class StickerPackDetail {
   protected async unsubscribe() {
     const pack = this.pack();
     if (!pack || this.busy()) return;
-    const alert = await this.alerts.create({
-      header: this.transloco.translate('settings.stickerPack.unsubscribe'),
-      message: this.transloco.translate('settings.stickerPack.unsubscribeMessage'),
-      buttons: [
-        { text: this.transloco.translate('common.cancel'), role: 'cancel' },
-        { text: this.transloco.translate('settings.stickerPack.unsubscribe'), role: 'destructive' },
-      ],
-    });
-    await alert.present();
-    if ((await alert.onDidDismiss()).role !== 'destructive') return;
+    const uid = this.session.user()?.uid;
+    if (!(await confirmUnsubscribe(this.alerts, this.transloco, pack))) return;
+    const current = this.pack();
+    if (
+      this.destroyRef.destroyed ||
+      this.busy() ||
+      uid !== this.session.user()?.uid ||
+      current?.id !== pack.id ||
+      !current.isSubscribed ||
+      isDeletedPublicPack(current) !== isDeletedPublicPack(pack)
+    )
+      return;
     this.busy.set(true);
     try {
       await firstValueFrom(this.api.stickers.unsubscribeFromPack({ packId: pack.id }));
-      this.updates.removed.next({ id: pack.id, deleted: false });
+      this.updates.removed.next({ id: pack.id, deleted: !!packNotice(pack, uid) });
       this.preferences.removePackOrderItem(pack.id);
       await this.panels.back();
     } catch {
-      this.busy.set(false);
+      this.finishWrite();
       this.notice.set(this.transloco.translate('settings.stickerPack.unsubscribeFailed'));
     }
   }
@@ -270,16 +374,24 @@ export class StickerPackDetail {
     });
     await alert.present();
     if ((await alert.onDidDismiss()).role !== 'destructive') return;
+    if (this.destroyRef.destroyed || this.busy() || this.session.user()?.uid !== uid || this.pack()?.id !== pack.id)
+      return;
+    this.removing.set(true);
     this.busy.set(true);
     try {
-      await firstValueFrom(this.api.stickers.removeFromPack({ packId: pack.id, stickerId: sticker.id }));
+      await this.updates.writeContent(
+        pack.id,
+        this.api.stickers.removeFromPack({ packId: pack.id, stickerId: sticker.id }),
+      );
       if (this.session.user()?.uid !== uid) return;
       this.updates.stickerRemoved.next({ pack, stickerId: sticker.id });
+      if (this.editing()) await this.editor()?.dismiss();
     } catch {
       if (!this.destroyRef.destroyed && this.session.user()?.uid === uid)
         this.notice.set(this.transloco.translate('settings.stickerPack.removeStickerFailed'));
     } finally {
-      if (!this.destroyRef.destroyed && this.session.user()?.uid === uid) this.busy.set(false);
+      this.removing.set(false);
+      if (!this.destroyRef.destroyed && this.session.user()?.uid === uid) this.finishWrite();
     }
   }
 
@@ -310,16 +422,17 @@ export class StickerPackDetail {
   protected async saveSticker(values: StickerEditorValue) {
     const pack = this.pack();
     const file = this.uploadFile();
-    if (!pack || !file || this.busy() || !values.emoji.trim()) return;
+    if (!pack || !file || this.busy()) return;
     const uid = this.session.user()?.uid;
     this.editorError.set(undefined);
     this.busy.set(true);
     try {
       const body = new FormData();
       body.append('file', file, file.name);
-      body.append('emoji', values.emoji.trim());
-      if (values.name.trim()) body.append('name', values.name.trim());
-      const sticker = await firstValueFrom(
+      if (values.emoji) body.append('emoji', values.emoji);
+      if (values.name) body.append('name', values.name);
+      const sticker = await this.updates.writeContent(
+        pack.id,
         this.http.post<StickerSummary>(`${this.baseUrl}/stickers/packs/${decodeId(pack.id)}/stickers`, body),
       );
       if (this.destroyRef.destroyed || this.session.user()?.uid !== uid) return;
@@ -329,7 +442,7 @@ export class StickerPackDetail {
     } catch {
       this.editorError.set(this.transloco.translate('stickers.addFailed'));
     } finally {
-      this.busy.set(false);
+      this.finishWrite();
     }
   }
 }

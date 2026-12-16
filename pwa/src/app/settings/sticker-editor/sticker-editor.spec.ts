@@ -66,6 +66,58 @@ describe('StickerEditor dismissal', () => {
       expect(editor['validEmoji']()).toBe(false);
     }
   });
+  it('allows a name without an emoji and keeps the entered text', () => {
+    const fixture = TestBed.createComponent(StickerEditor);
+    fixture.componentRef.setInput('withEmoji', true);
+    const editor = fixture.componentInstance;
+    const confirmed = vi.fn();
+    editor.confirmed.subscribe(confirmed);
+    editor['value'].set({ emoji: '', name: ' 茶 Tea ' });
+    editor['submit']();
+    expect(confirmed).toHaveBeenCalledExactlyOnceWith({ emoji: '', name: '茶 Tea' });
+  });
+  it('allows clearing all fields only in edit mode', () => {
+    using modal = vi.spyOn(IonModal.prototype, 'isOpen', 'set').mockImplementation(() => {});
+    const fixture = TestBed.createComponent(StickerEditor);
+    fixture.componentRef.setInput('title', '贴纸');
+    fixture.componentRef.setInput('withEmoji', true);
+    fixture.detectChanges();
+    fixture.debugElement.query(By.directive(IonModal)).nativeElement.dispatchEvent(new CustomEvent('ionMount'));
+    fixture.detectChanges();
+    const name = fixture.nativeElement.querySelectorAll('ion-input')[1] as HTMLIonInputElement;
+    const editor = fixture.componentInstance;
+    expect(editor['validEmoji']()).toBe(false);
+    expect(name.label).toBe('名称');
+    expect(name.placeholder).toBe('表情和名称至少填一项');
+    editor['chooseEmoji']('🍵');
+    fixture.detectChanges();
+    expect(name.placeholder).toBeFalsy();
+    const remove = vi.fn();
+    editor.removeRequested.subscribe(remove);
+    expect(fixture.nativeElement.querySelector('.remove-sticker')).toBeNull();
+    fixture.componentRef.setInput('sticker', {
+      emoji: '🍵',
+      name: 'Tea',
+      media: { contentType: 'image/webp', url: '/tea.webp' },
+    });
+    expect(editor['value']().name).toBe('Tea');
+    expect(editor['unchanged']()).toBe(true);
+    editor['value'].set({ emoji: '', name: '' });
+    fixture.detectChanges();
+    expect(name.placeholder).toBeFalsy();
+    expect(editor['validEmoji']()).toBe(true);
+    expect(editor['unchanged']()).toBe(false);
+    expect(fixture.nativeElement.querySelector('.preview img').getAttribute('src')).toBe('/tea.webp');
+    const action = fixture.nativeElement.querySelector('.remove-sticker');
+    expect(action.textContent.trim()).toBe('从贴纸包移除');
+    action.click();
+    expect(remove).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('busy', true);
+    fixture.componentRef.setInput('removing', true);
+    fixture.detectChanges();
+    expect(action.querySelector('ion-spinner')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('ion-header ion-spinner')).toBeNull();
+  });
   it('appends picked emoji to the editable field and closes the panel', () => {
     const fixture = TestBed.createComponent(StickerEditor);
     fixture.componentRef.setInput('title', '贴纸');

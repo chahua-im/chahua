@@ -224,7 +224,7 @@
     "stickerPack": {
       "title": "贴纸包",
       "unsubscribe": "取消订阅",
-      "removeHint": "点按贴纸可将其从贴纸包中移除。",
+      "removeHint": "点按贴纸可编辑或移除。",
       "renameTitle": "编辑贴纸包",
       "namePlaceholder": "贴纸包名称",
       "renamed": "贴纸包已重命名",
@@ -232,12 +232,15 @@
       "visibility": "可见性",
       "public": "公开",
       "private": "私有",
-      "visibilityHint": "设为私有会移除其他用户的订阅。",
+      "visibilityHint": "设为私有后，订阅者将暂时无法使用此包。重新公开后可恢复使用。",
       "deleteTitle": "删除贴纸包",
-      "deleteMessage": "删除这个贴纸包吗？贴纸本身会保留，但这个贴纸包以及其中的收录关系将被移除。",
+      "deleteMessage": "删除后无法再编辑此包。已订阅的用户仍可使用公开包，私有包将保持不可访问。确定删除吗？",
       "deleteFailed": "删除失败，请重试",
+      "manage": "管理贴纸包",
+      "unsubscribeDeletedMessage": "作者已删除此贴纸包。取消订阅后将无法重新订阅，已收藏的贴纸会保留。确定取消订阅吗？",
       "unsubscribeMessage": "取消订阅这个贴纸包吗？",
       "unsubscribeFailed": "取消订阅失败，请重试",
+      "removeFromPack": "从贴纸包移除",
       "removeStickerTitle": "移除贴纸",
       "removeStickerMessage": "要从贴纸包中移除此贴纸吗？",
       "removeStickerFailed": "移除失败，请重试"
@@ -875,7 +878,23 @@
     "addTitle": "添加贴纸",
     "emojiPlaceholder": "对应表情，例如 🙂",
     "emojiExample": "例如 🙂",
-    "optionalName": "名称（选填）",
+    "editTitle": "编辑贴纸",
+    "editFailed": "编辑失败，请重试。",
+    "packNotice": {
+      "private": {
+        "title": "已转为私有，暂不可用",
+        "hint": "重新公开后将自动恢复"
+      },
+      "deleted": {
+        "title": "作者已删除，仍可使用",
+        "hint": "取消订阅后无法重新订阅"
+      },
+      "unavailable": {
+        "title": "已删除，无法使用",
+        "hint": "取消订阅可从贴纸栏移除"
+      }
+    },
+    "requiredHint": "表情和名称至少填一项",
     "loadFailed": "贴纸加载失败",
     "empty": "暂无贴纸",
     "noVisiblePacks": "暂无可查看的贴纸包",
@@ -896,7 +915,7 @@
       "action": "存为贴纸",
       "title": "添加到贴纸包",
       "pack": "目标贴纸包",
-      "invalid": "图片或表情不符合要求：仅支持 10 MiB 以内的单张纯图片消息和 1–4 个表情。",
+      "invalid": "请选择一张 10 MiB 以内的纯图片消息，并填写名称或 1–4 个表情。",
       "forbidden": "你已无法访问此聊天，或无权修改所选贴纸包。",
       "missing": "源消息或贴纸包已不存在。",
       "changed": "源图片已变化，请关闭后重新选择图片。",

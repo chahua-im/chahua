@@ -223,6 +223,7 @@ export type {
   SpeakingMode,
   SpeakingRestrictedResponse,
   StickerDetailResponse,
+  StickerPackChangedPayload,
   StickerPackDetailResponse,
   StickerPackDiscoveryItem,
   StickerPackDiscoveryResponse,
@@ -231,6 +232,7 @@ export type {
   StickerPackOrderUpdatePayload,
   StickerPackPreviewSticker,
   StickerPackSort,
+  StickerPackSubscriptionChange,
   StickerPackSummary,
   StickerPackVisibility,
   StickerSummary,
@@ -274,6 +276,7 @@ export type {
   UpdatePresenceSettingsBody,
   UpdateReadReceiptSettingsBody,
   UpdateSpeakingModeRequest,
+  UpdateStickerBody,
   UpdateStickerPackBody,
   UpdateStickerPackOrderItem,
   UpdateStickerPackOrderRequest,
@@ -342,8 +345,7 @@ export type ConversationsWatchUnreadParams = {
 };
 export type CreateStickerFromMessageBody = {
   chatId: Shared.SnowflakeID;
-  description?: string;
-  emoji: string;
+  emoji?: string;
   messageId: Shared.SnowflakeID;
   name?: string;
 };
@@ -667,11 +669,9 @@ export type SessionUnavailableNotification = { reason: SessionUnavailableReason 
 export type SessionUnavailableReason = 'authLookupUnavailable' | 'messageSyncUnavailable';
 export type SessionsListClientsParams = {};
 export type StickerPackDiscoveryQuery = { limit?: number; offset?: number; q?: string; sort?: Shared.StickerPackSort };
-export type StickersAddToPackParams = { packId: Shared.SnowflakeID; stickerId: Shared.SnowflakeID };
 export type StickersCreateFromMessageParams = {
   chatId: Shared.SnowflakeID;
-  description?: string;
-  emoji: string;
+  emoji?: string;
   messageId: Shared.SnowflakeID;
   name?: string;
   packId: Shared.SnowflakeID;
@@ -699,6 +699,7 @@ export type StickersUpdatePackParams = {
   packId: Shared.SnowflakeID;
   visibility?: Shared.StickerPackVisibility;
 };
+export type StickersUpdateParams = { emoji?: string | null; name?: string | null; stickerId: Shared.SnowflakeID };
 export type SubscriptionStatusQuery = {
   deviceToken?: string;
   endpoint?: string;

@@ -2,8 +2,11 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
+import { Connection, ResyncReason } from '../../api/connection';
 import { RpcApi } from '../../../generated/rpc-api';
 import {
+  ServerWsMessageType,
+  type ServerWsMessage,
   StickerPackSort,
   StickerPackVisibility,
   type StickerPackDiscoveryItem,
@@ -94,6 +97,65 @@ describe('StickerDiscovery', () => {
     fixture.detectChanges();
     return { fixture, discovery: fixture.componentInstance };
   }
+
+  it('applies remote subscription changes over a stale search and reconciles after reconnect', async () => {
+    const events$ = new Subject<ServerWsMessage>();
+    const resync$ = new Subject<ResyncReason>();
+    TestBed.overrideProvider(Connection, { useValue: { events$, resync$ } });
+    const { discovery } = await render();
+    const read = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(read);
+    const loading = discovery['load']();
+    const change = (isSubscribed: boolean) =>
+      events$.next({
+        type: ServerWsMessageType.stickerPackOrderUpdated,
+        payload: { order: [], subscription: { packId: pack.id, isSubscribed } },
+      });
+    change(true);
+    read.next(page);
+    await loading;
+    expect(discovery['packs']()[0].isSubscribed).toBe(true);
+    change(false);
+    expect(discovery['packs']()[0].isSubscribed).toBe(false);
+    expect(api.getPacks).toHaveBeenCalledTimes(2);
+    api.getPacks.mockReturnValueOnce(of({ ...page, packs: [{ ...pack, isSubscribed: true }] }));
+    resync$.next(ResyncReason.Connected);
+    await vi.waitFor(() => expect(discovery['packs']()[0].isSubscribed).toBe(true));
+  });
+
+  it('applies pushed previews over an older market page without reloading the ranking', async () => {
+    const events$ = new Subject<ServerWsMessage>();
+    TestBed.overrideProvider(Connection, { useValue: { events$, resync$: new Subject<ResyncReason>() } });
+    const { discovery } = await render();
+    const read = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(read);
+    const loading = discovery['load']();
+    const preview = { ...pack.previewStickers[0], id: encodeId('501') };
+    const change = {
+      packId: pack.id,
+      name: 'New',
+      updatedAt: pack.updatedAt,
+      visibility: pack.visibility,
+      deleted: false,
+      stickerCount: 2,
+      previewStickers: [preview],
+      contentChanged: true,
+    };
+    events$.next({ type: ServerWsMessageType.stickerPackChanged, payload: change });
+    read.next(page);
+    await loading;
+    expect(discovery['packs']()[0]).toMatchObject({
+      name: 'New',
+      previewStickers: [preview],
+      subscriberCount: pack.subscriberCount,
+    });
+    events$.next({
+      type: ServerWsMessageType.stickerPackChanged,
+      payload: { ...change, visibility: StickerPackVisibility.private, previewStickers: [], stickerCount: 0 },
+    });
+    expect(discovery['packs']()).toEqual([]);
+    expect(api.getPacks).toHaveBeenCalledTimes(2);
+  });
 
   it('loads trending packs and uses server filters and ranking for searches', async () => {
     const { fixture, discovery } = await render();

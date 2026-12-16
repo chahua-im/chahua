@@ -198,7 +198,7 @@ export class MessageAttachments {
             id: sticker.id,
             kind: sticker.media.contentType,
             state: AttachmentState.available,
-            fileName: sticker.name || sticker.emoji,
+            fileName: sticker.name || sticker.emoji || 'sticker',
           },
         ]
       : message.attachments;

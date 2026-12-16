@@ -224,7 +224,7 @@
     "stickerPack": {
       "title": "Sticker Pack",
       "unsubscribe": "Unsubscribe",
-      "removeHint": "Tap a sticker to remove it from this pack.",
+      "removeHint": "Tap a sticker to edit or remove it.",
       "renameTitle": "Edit Sticker Pack",
       "namePlaceholder": "Sticker pack name",
       "renamed": "Sticker pack renamed",
@@ -232,12 +232,15 @@
       "visibility": "Visibility",
       "public": "Public",
       "private": "Private",
-      "visibilityHint": "Making a pack private removes other users’ subscriptions.",
+      "visibilityHint": "Subscribers will lose access until the pack is public again.",
       "deleteTitle": "Delete Sticker Pack",
-      "deleteMessage": "Delete this sticker pack? Stickers will stay available elsewhere, but this pack and its contents list will be removed.",
+      "deleteMessage": "Delete this pack? You will no longer be able to edit it. Subscribers keep access to public packs. Private packs stay unavailable.",
       "deleteFailed": "Delete failed. Please try again.",
+      "manage": "Manage sticker pack",
+      "unsubscribeDeletedMessage": "The author deleted this pack. If you unsubscribe, you won’t be able to subscribe again. Your favorite stickers will stay in Favorites. Unsubscribe?",
       "unsubscribeMessage": "Unsubscribe from this sticker pack?",
       "unsubscribeFailed": "Unsubscribe failed. Please try again.",
+      "removeFromPack": "Remove from pack",
       "removeStickerTitle": "Remove Sticker",
       "removeStickerMessage": "Remove this sticker from the pack?",
       "removeStickerFailed": "Remove failed. Please try again."
@@ -875,7 +878,23 @@
     "addTitle": "Add sticker",
     "emojiPlaceholder": "Emoji, e.g. 🙂",
     "emojiExample": "e.g. 🙂",
-    "optionalName": "Name (optional)",
+    "editTitle": "Edit sticker",
+    "editFailed": "Could not save changes. Try again.",
+    "packNotice": {
+      "private": {
+        "title": "Private pack",
+        "hint": "You’ll regain access if it becomes public again."
+      },
+      "deleted": {
+        "title": "Deleted but still usable",
+        "hint": "If you unsubscribe, you can’t resubscribe."
+      },
+      "unavailable": {
+        "title": "Deleted and unavailable",
+        "hint": "Unsubscribe to remove it from your sticker bar."
+      }
+    },
+    "requiredHint": "Enter a name or emoji",
     "loadFailed": "Could not load stickers",
     "empty": "No stickers yet",
     "noVisiblePacks": "No sticker packs available to view",
@@ -896,7 +915,7 @@
       "action": "To sticker",
       "title": "Add to sticker pack",
       "pack": "Sticker pack",
-      "invalid": "Use an image-only message with one image up to 10 MiB and 1–4 emoji.",
+      "invalid": "Choose an image-only message with one image up to 10 MiB. Add a name or 1–4 emoji.",
       "forbidden": "You no longer have access to this chat or permission to edit the selected pack.",
       "missing": "The source message or sticker pack no longer exists.",
       "changed": "The source image changed. Close this dialog and select the image again.",

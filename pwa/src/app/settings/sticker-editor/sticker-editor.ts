@@ -1,3 +1,4 @@
+import type { StickerSummary } from '../../../generated/models';
 import { NgTemplateOutlet } from '@angular/common';
 import {
   Component,
@@ -14,7 +15,8 @@ import { DiscardChanges } from '../../navigation/discard-changes';
 import { applyWhen, disabled, form, FormField, pattern, required } from '@angular/forms/signals';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { TranslocoPipe } from '@jsverse/transloco';
-import { addOutline } from 'ionicons/icons';
+import { addOutline, removeCircleOutline } from 'ionicons/icons';
+import { StickerMedia } from '../../messages/sticker-media';
 import { EmojiPanel, emojiPanelAnimation } from '../../messages/emoji-panel/emoji-panel';
 import { extractEmojiSequences } from '../emoji-sequences';
 import { StickerPackVisibility } from '../../../generated/models';
@@ -47,6 +49,7 @@ export interface StickerEditorValue {
   imports: [
     ContentScrollbars,
     EmojiPanel,
+    StickerMedia,
     NgTemplateOutlet,
     FormField,
     TranslocoPipe,
@@ -76,11 +79,8 @@ export interface StickerEditorValue {
             </ion-buttons>
             <ion-title>{{ title() }}</ion-title>
             <ion-buttons slot="end">
-              <ion-button
-                [disabled]="fields().disabled() || fields().invalid() || unchanged() || saveDisabled() || !validEmoji()"
-                (click)="submit()"
-              >
-                @if (busy()) {
+              <ion-button [disabled]="cannotSave()" (click)="submit()">
+                @if (busy() && !removing()) {
                   <ion-spinner />
                 } @else {
                   {{ 'common.save' | transloco }}
@@ -90,7 +90,12 @@ export interface StickerEditorValue {
           </ion-toolbar></ion-header
         >
         <ion-content appScrollbars color="light">
-          <ion-list [inset]="true">
+          <ion-list [inset]="true" [class.sticker-group]="!!sticker()">
+            @if (sticker(); as current) {
+              <div class="preview">
+                <app-sticker-media [media]="current.media" />
+              </div>
+            }
             <ng-container [ngTemplateOutlet]="content() ?? null" />
             @if (withEmoji()) {
               <ion-item>
@@ -106,7 +111,11 @@ export interface StickerEditorValue {
             }
             <ion-item lines="none"
               ><ion-input
-                [label]="(withEmoji() ? 'stickers.optionalName' : 'common.name') | transloco"
+                [maxlength]="255"
+                [label]="'common.name' | transloco"
+                [placeholder]="
+                  withEmoji() && !sticker() && !value().emoji.trim() ? ('stickers.requiredHint' | transloco) : undefined
+                "
                 [formField]="fields.name"
             /></ion-item>
             @if (initialVisibility() != null) {
@@ -139,6 +148,26 @@ export interface StickerEditorValue {
               >
             }
           </ion-list>
+          @if (sticker()) {
+            <ion-list [inset]="true" class="sticker-group">
+              <ion-item
+                [button]="true"
+                [detail]="false"
+                lines="none"
+                [disabled]="busy()"
+                (click)="removeRequested.emit()"
+              >
+                <span class="remove-sticker">
+                  @if (removing()) {
+                    <ion-spinner />
+                  } @else {
+                    <ion-icon [icon]="removeIcon" />
+                  }
+                  {{ 'settings.stickerPack.removeFromPack' | transloco }}
+                </span>
+              </ion-item>
+            </ion-list>
+          }
         </ion-content>
       </ng-template>
     </ion-modal>
@@ -161,17 +190,47 @@ export interface StickerEditorValue {
       </ng-template>
     </ion-modal>
   `,
+  styles: `
+    .sticker-group {
+      --ion-item-background: light-dark(#fff, var(--ion-background-color-step-100, #1a1a1a));
+    }
+    .preview {
+      display: grid;
+      place-items: center;
+      padding-block: 24px 16px;
+    }
+    .preview app-sticker-media {
+      width: 120px;
+      aspect-ratio: 1;
+    }
+    .remove-sticker {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      gap: 6px;
+      color: var(--ion-color-danger);
+    }
+    .remove-sticker :is(ion-icon, ion-spinner) {
+      width: 1.25em;
+      height: 1.25em;
+      color: inherit;
+    }
+  `,
 })
 export class StickerEditor {
   readonly title = input.required<string>();
   readonly initialName = input('');
   readonly initialVisibility = input<StickerPackVisibility>();
+  readonly sticker = input<StickerSummary>();
   readonly withEmoji = input(false);
   readonly busy = input(false);
+  readonly removing = input(false);
   readonly error = input<string>();
   readonly content = input<TemplateRef<unknown>>();
   readonly saveDisabled = input(false);
   readonly closed = output<void>();
+  readonly removeRequested = output<void>();
   readonly confirmed = output<StickerEditorValue>();
   private readonly modal = viewChild.required(IonModal);
   private readonly discardChanges = inject(DiscardChanges);
@@ -180,7 +239,9 @@ export class StickerEditor {
       return true;
     if (this.busy()) return false;
     const value = this.value();
-    const changed = value.name !== this.initialName() || !!value.emoji || value.visibility !== this.initialVisibility();
+    const changed = this.withEmoji()
+      ? this.stickerChanged()
+      : value.name !== this.initialName() || !!value.emoji || value.visibility !== this.initialVisibility();
     return !changed || this.discardChanges.confirm();
   };
 
@@ -192,6 +253,7 @@ export class StickerEditor {
   protected readonly enterEmojiAnimation = (element: HTMLElement) => emojiPanelAnimation(element, true);
   protected readonly leaveEmojiAnimation = (element: HTMLElement) => emojiPanelAnimation(element, false);
   protected readonly emojiIcon = addOutline;
+  protected readonly removeIcon = removeCircleOutline;
   protected openEmojiPicker() {
     if (!this.busy()) this.choosingEmoji.set(true);
   }
@@ -202,16 +264,21 @@ export class StickerEditor {
 
   protected readonly Visibility = StickerPackVisibility;
   protected readonly value = linkedSignal<StickerEditorValue>(() => ({
-    name: this.initialName(),
-    emoji: '',
+    name: this.sticker()?.name ?? this.initialName(),
+    emoji: this.sticker()?.emoji ?? '',
     ...(this.initialVisibility() != null ? { visibility: this.initialVisibility() } : {}),
   }));
+  private readonly name = computed(() => this.value().name.trim());
+  private readonly stickerChanged = computed(
+    () => this.value().emoji.trim() !== (this.sticker()?.emoji ?? '') || this.name() !== (this.sticker()?.name ?? ''),
+  );
   protected setVisibility(visibility: StickerPackVisibility) {
     this.value.update((value) => ({ ...value, visibility }));
   }
   protected readonly validEmoji = computed(() => {
     if (!this.withEmoji()) return true;
     const value = this.value().emoji.trim();
+    if (!value) return !!this.sticker() || !!this.name();
     const emojis = extractEmojiSequences(value);
     return emojis.length >= 1 && emojis.length <= 4 && emojis.join('') === value;
   });
@@ -225,32 +292,30 @@ export class StickerEditor {
         pattern(f.name, /\S/);
       },
     );
-    applyWhen(
-      fields,
-      () => this.withEmoji(),
-      (f) => {
-        required(f.emoji);
-        pattern(f.emoji, /\S/);
-      },
-    );
   });
   protected unchanged() {
+    if (this.sticker()) return !this.stickerChanged();
     return (
       !this.withEmoji() &&
       !!this.initialName() &&
-      this.value().name.trim() === this.initialName() &&
+      this.name() === this.initialName() &&
       this.value().visibility === this.initialVisibility()
     );
   }
-  protected submit() {
-    if (
+  protected readonly cannotSave = computed(
+    () =>
       this.fields().disabled() ||
       this.fields().invalid() ||
       this.unchanged() ||
       this.saveDisabled() ||
-      !this.validEmoji()
-    )
-      return;
-    this.confirmed.emit({ ...this.value(), name: this.value().name.trim(), emoji: this.value().emoji.trim() });
+      !this.validEmoji(),
+  );
+  protected submit() {
+    if (this.cannotSave()) return;
+    this.confirmed.emit({
+      ...this.value(),
+      name: this.name(),
+      emoji: this.value().emoji.trim(),
+    });
   }
 }
