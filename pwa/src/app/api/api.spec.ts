@@ -174,11 +174,14 @@ describe('RPC API boundary', () => {
 
     expect(
       encodeJsonIds(
-        { order: [{ stickerPackId: packId, position: 0 }] },
+        { order: [{ stickerPackId: packId, lastUsedOn: 100 }], subscription: { packId, isSubscribed: true } },
         rpcEvents['events.stickerPackOrderUpdated'],
         rpcSchemas,
       ),
-    ).toEqual({ order: [{ stickerPackId: encodeId(packId), position: 0 }] });
+    ).toEqual({
+      order: [{ stickerPackId: encodeId(packId), lastUsedOn: 100 }],
+      subscription: { packId: encodeId(packId), isSubscribed: true },
+    });
     peer.verify();
   });
 

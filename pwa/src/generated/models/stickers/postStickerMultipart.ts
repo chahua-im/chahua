@@ -7,10 +7,8 @@
  */
 
 export interface PostStickerMultipart {
-  /** Optional sticker description */
-  description?: string;
   /** Emoji for the sticker */
-  emoji: string;
+  emoji?: string;
   /**
    * Sticker image file
    * @items.minimum 0

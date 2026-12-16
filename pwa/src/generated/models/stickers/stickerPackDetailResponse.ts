@@ -12,6 +12,7 @@ import type { StickerPackVisibility } from './stickerPackVisibility';
 
 export type StickerPackDetailResponse = {
   createdAt: string;
+  deletedAt?: string;
   description?: string;
   id: SnowflakeID;
   isSubscribed: boolean;

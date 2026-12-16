@@ -97,6 +97,8 @@ export * from './readStateResponse';
 export * from './unreadSyncHello';
 export * from './threadUpdatePayload';
 export * from './threadMembershipChangedPayload';
+export * from './stickerPackChangedPayload';
+export * from './stickerPackSubscriptionChange';
 export * from './stickerPackOrderUpdatePayload';
 export * from './serverWsMessage';
 export * from './speakingRestrictedResponse';

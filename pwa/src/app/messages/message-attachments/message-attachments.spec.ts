@@ -542,6 +542,7 @@ describe('MessageAttachments', () => {
       sticker: {
         id: encodeId('9007199254741105'),
         emoji: '🙂',
+        name: '',
         isFavorited: false,
         createdAt: testMessage.createdAt,
         media: {

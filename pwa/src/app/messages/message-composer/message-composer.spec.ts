@@ -578,6 +578,7 @@ describe('Message composer upload ownership', () => {
       id: encodeId('200'),
       createdAt: testMessage.createdAt,
       emoji: '🙂',
+      name: '',
       isFavorited: false,
       media: { id: encodeId('201'), contentType: 'image/webp', size: 20, url: 'https://media.invalid/sticker' },
     };

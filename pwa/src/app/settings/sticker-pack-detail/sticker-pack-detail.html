@@ -13,7 +13,7 @@
           <ion-button [disabled]="busy()" color="danger" (click)="deletePack()">
             <ion-icon slot="icon-only" [icon]="icons.trashOutline"></ion-icon>
           </ion-button>
-        } @else {
+        } @else if (pack.isSubscribed) {
           <ion-button [disabled]="busy()" color="danger" (click)="unsubscribe()">
             {{ 'settings.stickerPack.unsubscribe' | transloco }}
           </ion-button>
@@ -27,27 +27,38 @@
   }
 </ion-header>
 <ion-content [class.load-error-page]="error() && !pack()" appScrollbars color="light">
+  @if (error()) {
+    <app-load-error
+      [compact]="!!pack()"
+      [busy]="busy()"
+      [message]="'common.loadFailed' | transloco"
+      (retry)="retry()" />
+  }
   @if (pack(); as current) {
     <input #stickerFile type="file" accept="image/*,video/webm" hidden (change)="upload($event)" />
     @if (owned()) {
       <p class="hint">{{ 'settings.stickerPack.removeHint' | transloco }}</p>
+    }
+    @let notice = packNotice(current, session.user()?.uid);
+    @if (notice) {
+      <app-sticker-pack-notice [notice]="notice" />
     }
     <div class="grid">
       @if (owned()) {
         <button type="button" class="cell add" [disabled]="busy()" (click)="stickerFile.click()">+</button>
       }
       @for (sticker of current.stickers; track sticker.id) {
-        <button type="button" class="cell" [disabled]="!owned() || busy()" (click)="removeSticker(sticker)">
+        <button
+          type="button"
+          class="cell"
+          [disabled]="!owned() || busy()"
+          (click)="editSticker(sticker)"
+          [attr.aria-label]="'stickers.editTitle' | transloco">
           <app-sticker-media [media]="sticker.media" />
-          @if (owned()) {
-            <span class="remove">✕</span>
-          }
         </button>
       }
     </div>
-  } @else if (error()) {
-    <app-load-error [message]="'common.loadFailed' | transloco" (retry)="retry()" />
-  } @else {
+  } @else if (!error()) {
     <div class="page-loading"><ion-spinner /></div>
   }
 </ion-content>
@@ -71,4 +82,17 @@
     [error]="editorError()"
     (confirmed)="saveSticker($event)"
     (closed)="uploadFile.set(undefined)" />
+}
+
+@if (editing(); as sticker) {
+  <app-sticker-editor
+    [title]="'stickers.editTitle' | transloco"
+    [sticker]="sticker"
+    [removing]="removing()"
+    [withEmoji]="true"
+    [busy]="busy()"
+    [error]="editorError()"
+    (removeRequested)="removeSticker(sticker)"
+    (confirmed)="updateSticker($event)"
+    (closed)="editing.set(undefined)" />
 }

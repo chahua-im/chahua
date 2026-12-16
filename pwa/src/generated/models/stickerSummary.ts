@@ -10,10 +10,9 @@ import type { StickersStickerMediaResponse } from './stickersStickerMediaRespons
 
 export interface StickerSummary {
   createdAt: string;
-  description?: string;
   emoji: string;
   id: SnowflakeID;
   isFavorited: boolean;
   media: StickersStickerMediaResponse;
-  name?: string;
+  name: string;
 }

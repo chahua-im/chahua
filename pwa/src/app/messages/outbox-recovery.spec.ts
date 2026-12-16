@@ -143,6 +143,7 @@ describe('durable new messages', () => {
     const sticker = {
       id: encodeId('99'),
       emoji: '🍵',
+      name: '',
       createdAt: '',
       isFavorited: false,
       media: { id: encodeId('98'), url: '/sticker.png', size: 2, contentType: 'image/png' },

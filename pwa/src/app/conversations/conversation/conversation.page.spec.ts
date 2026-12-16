@@ -8717,6 +8717,7 @@ describe('ConversationPage', () => {
               id: encodeId('102'),
               createdAt: testMessage.createdAt,
               emoji: '🙂',
+              name: '',
               isFavorited: false,
               media: {
                 id: encodeId('103'),

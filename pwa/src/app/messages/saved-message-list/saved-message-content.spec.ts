@@ -117,6 +117,7 @@ describe('savedMessageContent rendered by Message', () => {
       sticker: {
         id: encodeId('300'),
         emoji: '🙂',
+        name: '',
         mediaUrl: 'https://example.com/saved.webm',
         mediaContentType: 'video/webm',
       },

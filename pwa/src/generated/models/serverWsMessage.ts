@@ -36,6 +36,7 @@ import type { PresenceSnapshotPayload } from './presenceSnapshotPayload';
 import type { PresenceUpdatePayload } from './presenceUpdatePayload';
 import type { ReactionUpdatePayload } from './reactionUpdatePayload';
 import type { ReadReceiptChangedPayload } from './readReceiptChangedPayload';
+import type { StickerPackChangedPayload } from './stickerPackChangedPayload';
 import type { StickerPackOrderUpdatePayload } from './stickerPackOrderUpdatePayload';
 import type { ThreadMembershipChangedPayload } from './threadMembershipChangedPayload';
 import type { ThreadUpdatePayload } from './threadUpdatePayload';
@@ -194,6 +195,10 @@ export type ServerWsMessage =
       /** Thread-scoped pin event. Old clients ignore this unknown event type. */
       payload: PinUpdatePayload;
       type: 'threadPinRemoved';
+    }
+  | {
+      payload: StickerPackChangedPayload;
+      type: 'stickerPackChanged';
     }
   | {
       payload: StickerPackOrderUpdatePayload;

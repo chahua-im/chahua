@@ -12,5 +12,5 @@ export interface SavedStickerSnapshot {
   id: SnowflakeID;
   mediaContentType: string;
   mediaUrl: string;
-  name?: string;
+  name: string;
 }

@@ -44,6 +44,7 @@ const pack: StickerPackSummary = {
 const sticker: StickerSummary = {
   id: encodeId('9007199254741003'),
   emoji: '👩🏽‍💻',
+  name: '',
   createdAt: testMessage.createdAt,
   isFavorited: false,
   media: { id: image.id, contentType: image.kind, size: image.size, url: image.url },
@@ -114,7 +115,7 @@ describe('StickerFromMessage', () => {
     fixture.debugElement.query(By.directive(IonModal)).nativeElement.dispatchEvent(new CustomEvent('ionMount'));
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('img.preview').getAttribute('src')).toBe(image.url);
-    expect(fixture.nativeElement.querySelectorAll('ion-select-option')).toHaveLength(2);
+    expect(fixture.nativeElement.querySelector('ion-select').querySelectorAll('ion-select-option')).toHaveLength(2);
     expect(
       fixture.nativeElement.querySelector('ion-select').closest('ion-item').querySelector('ion-button'),
     ).not.toBeNull();
@@ -193,7 +194,8 @@ describe('StickerFromMessage', () => {
         packId: created.id,
         chatId: source.chatId,
         messageId: source.id,
-        ...values,
+        emoji: values.emoji,
+        name: values.name,
       });
       expect(api.listOwnedPacks).not.toHaveBeenCalled();
     },
@@ -253,7 +255,8 @@ describe('StickerFromMessage', () => {
       packId: pack.id,
       chatId: source.chatId,
       messageId: source.id,
-      ...values,
+      emoji: values.emoji,
+      name: values.name,
     });
     response.next(sticker);
     await pending;

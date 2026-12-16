@@ -1,3 +1,6 @@
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { applyPackChange, StickerUpdates, packNotice } from '../../messages/sticker-updates';
+
 import { ModalButton } from '../../ui/modal-button';
 import { Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
@@ -26,7 +29,12 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { addOutline, closeCircleOutline, cubeOutline, happyOutline } from 'ionicons/icons';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
-import type { StickerPackSummary, UpdateStickerPackOrderItem } from '../../../generated/models';
+import type {
+  SnowflakeID,
+  StickerPackChangedPayload,
+  StickerPackSummary,
+  UpdateStickerPackOrderItem,
+} from '../../../generated/models';
 import { decodeId } from '../../api/snowflake-id';
 import { EmojiPanel, emojiPanelAnimation } from '../../messages/emoji-panel/emoji-panel';
 import { PanelNavigation } from '../../navigation/panel-navigation';
@@ -144,11 +152,42 @@ export class StickerSettings {
   private pendingOrder?: UpdateStickerPackOrderItem;
   private lastReorder = 0;
 
+  protected readonly packNotice = packNotice;
+  private loadId = 0;
+  private readonly changes = new Map<SnowflakeID, StickerPackChangedPayload>();
+  private readonly removals = new Set<SnowflakeID>();
   constructor() {
+    const updates = inject(StickerUpdates);
+    updates.membership.pipe(takeUntilDestroyed()).subscribe(({ packId, isSubscribed }) => {
+      if (!isSubscribed) {
+        if (this.loading()) this.removals.add(packId);
+        this.owned.update((packs) => packs.filter((pack) => pack.id !== packId));
+        this.packs.update((packs) => packs.filter((pack) => pack.id !== packId));
+        return;
+      }
+      this.removals.delete(packId);
+      // A covered settings panel reconciles both lists once on resume.
+      if (this.panels.paths().at(-1) !== '/settings/stickers') return;
+      if (this.loading() || !this.packs().some((pack) => pack.id === packId)) void this.load();
+    });
+    updates.remote.pipe(takeUntilDestroyed()).subscribe((change) => {
+      if (this.loading()) this.changes.set(change.packId, change);
+      this.packs.update((packs) =>
+        packs.flatMap((pack) => {
+          if (pack.id !== change.packId) return [pack];
+          if (change.deleted && this.ownedIds().has(pack.id)) return [];
+          return [applyPackChange(pack, change)];
+        }),
+      );
+    });
+    updates.reconnect.pipe(takeUntilDestroyed()).subscribe(() => void this.load());
     void this.load();
   }
 
   protected async load() {
+    const request = ++this.loadId;
+    this.changes.clear();
+    this.removals.clear();
     this.loading.set(true);
     this.loadError.set(false);
     try {
@@ -156,16 +195,24 @@ export class StickerSettings {
         firstValueFrom(this.api.stickers.listOwnedPacks()),
         firstValueFrom(this.api.stickers.listSubscribedPacks()),
       ]);
+      if (request !== this.loadId) return;
       this.loaded.set(true);
-      this.owned.set(ownedPacks.packs);
-      this.packs.set([
-        ...ownedPacks.packs,
-        ...subscribed.packs.filter((pack) => !ownedPacks.packs.some((item) => item.id === pack.id)),
-      ]);
+      const ownedIds = new Set(ownedPacks.packs.map((pack) => pack.id));
+      const owned = ownedPacks.packs.filter(
+        (pack) => !this.removals.has(pack.id) && !this.changes.get(pack.id)?.deleted,
+      );
+      const others = subscribed.packs.filter((pack) => !ownedIds.has(pack.id) && !this.removals.has(pack.id));
+      this.owned.set(owned);
+      this.packs.set(
+        [...owned, ...others].map((pack) => {
+          const change = this.changes.get(pack.id);
+          return change ? applyPackChange(pack, change) : pack;
+        }),
+      );
     } catch {
-      this.loadError.set(true);
+      if (request === this.loadId) this.loadError.set(true);
     } finally {
-      this.loading.set(false);
+      if (request === this.loadId) this.loading.set(false);
     }
   }
 

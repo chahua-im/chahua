@@ -152,7 +152,6 @@ import type {
   SessionUnavailableReason,
   SessionsListClientsParams,
   StickerPackDiscoveryQuery,
-  StickersAddToPackParams,
   StickersCreateFromMessageParams,
   StickersCreatePackParams,
   StickersDeletePackParams,
@@ -168,6 +167,7 @@ import type {
   StickersUnfavoriteParams,
   StickersUnsubscribeFromPackParams,
   StickersUpdatePackParams,
+  StickersUpdateParams,
   SubscriptionStatusQuery,
   ThreadsArchiveParams,
   ThreadsGetReadStateParams,
@@ -1257,7 +1257,12 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   StickerDetailResponse: {
     id: 1,
     media: 'StickersStickerMediaResponse',
-    packs: ['StickerPackSummary'],
+    pack: 'StickerPackSummary',
+  },
+  StickerPackChangedPayload: {
+    packId: 1,
+    previewStickers: ['StickerPackPreviewSticker'],
+    visibility: 'StickerPackVisibility',
   },
   StickerPackDetailResponse: {
     id: 1,
@@ -1285,10 +1290,14 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   StickerPackOrderUpdatePayload: {
     order: ['StickerPackOrderItem'],
+    subscription: 'StickerPackSubscriptionChange',
   },
   StickerPackPreviewSticker: {
     id: 1,
     media: 'StickersStickerMediaResponse',
+  },
+  StickerPackSubscriptionChange: {
+    packId: 1,
   },
   StickerPackSummary: {
     id: 1,
@@ -1298,10 +1307,6 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   StickerSummary: {
     id: 1,
     media: 'StickersStickerMediaResponse',
-  },
-  StickersAddToPackParams: {
-    packId: 1,
-    stickerId: 1,
   },
   StickersCreateFromMessageParams: {
     chatId: 1,
@@ -1342,6 +1347,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   StickersUpdatePackParams: {
     packId: 1,
     visibility: 'StickerPackVisibility',
+  },
+  StickersUpdateParams: {
+    stickerId: 1,
   },
   SubscribeBody: {
     environment: 'PushEnvironment',
@@ -2113,8 +2121,9 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   'stickers.unsubscribeFromPack': {
     params: 'StickersUnsubscribeFromPackParams',
   },
-  'stickers.addToPack': {
-    params: 'StickersAddToPackParams',
+  'stickers.update': {
+    params: 'StickersUpdateParams',
+    result: 'StickerSummary',
   },
   'stickers.removeFromPack': {
     params: 'StickersRemoveFromPackParams',
@@ -2307,7 +2316,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'stickers.listOwnedPacks': 'read',
   'stickers.subscribeToPack': 'mutation',
   'stickers.unsubscribeFromPack': 'mutation',
-  'stickers.addToPack': 'mutation',
+  'stickers.update': 'mutation',
   'stickers.removeFromPack': 'mutation',
   'stickers.get': 'read',
   'stickers.favorite': 'mutation',
@@ -2357,6 +2366,7 @@ export const rpcEvents: Record<string, JsonCodec> = {
   'events.threadPinAdded': 'PinUpdatePayload',
   'events.pinRemoved': 'PinUpdatePayload',
   'events.threadPinRemoved': 'PinUpdatePayload',
+  'events.stickerPackChanged': 'StickerPackChangedPayload',
   'events.stickerPackOrderUpdated': 'StickerPackOrderUpdatePayload',
   'events.friendRequestReceived': 'FriendRequestReceivedPayload',
   'events.friendRequestResolved': 'FriendRequestResolvedPayload',
@@ -2403,6 +2413,7 @@ export interface RpcEventMap {
   'events.threadPinAdded': Shared.PinUpdatePayload;
   'events.pinRemoved': Shared.PinUpdatePayload;
   'events.threadPinRemoved': Shared.PinUpdatePayload;
+  'events.stickerPackChanged': Shared.StickerPackChangedPayload;
   'events.stickerPackOrderUpdated': Shared.StickerPackOrderUpdatePayload;
   'events.friendRequestReceived': Shared.FriendRequestReceivedPayload;
   'events.friendRequestResolved': Shared.FriendRequestResolvedPayload;

@@ -37,6 +37,7 @@ const wirePack = (pack: StickerPackSummary) => ({
 });
 
 describe('StickerSettings', () => {
+  const paths = signal(['/settings/stickers']);
   const preferences = {
     autoSortPacksEnabled: vi.fn(() => false),
     autoSortFavoritesEnabled: vi.fn(() => false),
@@ -53,6 +54,7 @@ describe('StickerSettings', () => {
   let peer: RpcTestPeer;
 
   beforeEach(() => {
+    paths.set(['/settings/stickers']);
     const values = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => values.get(key) ?? null,
@@ -69,7 +71,7 @@ describe('StickerSettings', () => {
         provideRpcTesting(),
         { provide: StickerPreferences, useValue: preferences },
         { provide: Preferences, useValue: reactions },
-        { provide: PanelNavigation, useValue: { back: vi.fn() } },
+        { provide: PanelNavigation, useValue: { back: vi.fn(), paths } },
         { provide: AlertController, useValue: { create: vi.fn() } },
         { provide: Router, useValue: { navigate } },
       ],
@@ -105,9 +107,50 @@ describe('StickerSettings', () => {
   async function loaded() {
     const fixture = page();
     replyPacks();
-    await vi.waitFor(() => expect(fixture.componentInstance['loading']()).toBe(false));
+    await vi.waitFor(() => expect(fixture.componentInstance['loading']()).toBe(false), { interval: 1 });
+    fixture.detectChanges();
     return fixture;
   }
+
+  it('keeps pushed summaries and removals during a delayed list read behind another panel', async () => {
+    const component = page().componentInstance;
+    paths.set(['/settings/stickers', '/sticker-discovery']);
+    peer.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId: '203', isSubscribed: false } });
+    peer.notify('events.stickerPackChanged', {
+      packId: '202',
+      name: '新名字',
+      deleted: false,
+      visibility: 'public',
+      stickerCount: 5,
+      previewStickers: [],
+      updatedAt: subscribed.updatedAt,
+      contentChanged: true,
+    });
+    replyPacks();
+    await vi.waitFor(() => expect(component['loading']()).toBe(false));
+    expect(component['orderedPacks']().some((p) => p.id === other.id)).toBe(false);
+    expect(component['orderedPacks']().find((p) => p.id === subscribed.id)).toMatchObject({
+      name: '新名字',
+      stickerCount: 5,
+      isSubscribed: subscribed.isSubscribed,
+    });
+    peer.expectNone('stickers.listSubscribedPacks');
+    peer.expectNone('stickers.listOwnedPacks');
+  });
+
+  it('removes remote unsubscriptions immediately and updates the list on resubscription', async () => {
+    const fixture = await loaded();
+    const ids = () => fixture.componentInstance['orderedPacks']().map((pack) => pack.id);
+    const change = (isSubscribed: boolean) =>
+      peer.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId: '202', isSubscribed } });
+    change(false);
+    await vi.waitFor(() => expect(ids()).not.toContain(subscribed.id));
+    peer.expectNone('stickers.listSubscribedPacks');
+    change(true);
+    (await peer.expectAsync('stickers.listOwnedPacks')).flush({ packs: [wirePack(ownedPack)] });
+    (await peer.expectAsync('stickers.listSubscribedPacks')).flush({ packs: [wirePack(subscribed), wirePack(other)] });
+    await vi.waitFor(() => expect(ids()).toContain(subscribed.id));
+  });
 
   it('keeps loaded rows and their DOM during a failed resume refresh and retry', async () => {
     const fixture = await loaded();
@@ -158,8 +201,15 @@ describe('StickerSettings', () => {
   });
 
   it('includes newly subscribed packs when returning from discovery', async () => {
-    const component = (await loaded()).componentInstance;
+    const fixture = await loaded();
+    const component = fixture.componentInstance;
     const added = { ...subscribed, id: encodeId('301'), name: '新订阅包' };
+    paths.set(['/settings/stickers', '/sticker-discovery']);
+    peer.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId: '301', isSubscribed: true } });
+    await fixture.whenStable();
+    peer.expectNone('stickers.listOwnedPacks');
+    peer.expectNone('stickers.listSubscribedPacks');
+    paths.set(['/settings/stickers']);
     component.panelResume();
     expect(component['orderedPacks']()).toHaveLength(3);
     peer.expect('stickers.listOwnedPacks').flush({ packs: [wirePack(ownedPack)] });
