@@ -7,13 +7,13 @@
  */
 import type { SnowflakeID } from './snowflakeID';
 import type { StickersStickerMediaResponse } from './stickersStickerMediaResponse';
+import type { StickerSummaryName } from './stickerSummaryName';
 
 export interface StickerSummary {
   createdAt: string;
-  description?: string;
-  emoji: string;
+  emoji?: string;
   id: SnowflakeID;
   isFavorited: boolean;
   media: StickersStickerMediaResponse;
-  name?: string;
+  name?: StickerSummaryName;
 }

@@ -68,10 +68,9 @@ pub struct StickersUnsubscribeFromPackParams {
 
 #[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct StickersAddToPackParams {
-    #[serde(deserialize_with = "crate::serde_i64_string::deserialize_str")]
-    #[schema(schema_with = crate::serde_i64_string::schema)]
-    pub pack_id: i64,
+pub struct StickersUpdateParams {
+    #[serde(flatten)]
+    pub body: crate::features::stickers::dto::UpdateStickerBody,
     #[serde(deserialize_with = "crate::serde_i64_string::deserialize_str")]
     #[schema(schema_with = crate::serde_i64_string::schema)]
     pub sticker_id: i64,

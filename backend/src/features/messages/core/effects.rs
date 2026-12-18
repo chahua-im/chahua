@@ -15,7 +15,10 @@ use crate::{
         },
         notifications::{
             dto::{NotificationPayload, NotificationType},
-            push::{PushJob, PushMessagePreview, PushMessagePreviewSticker, PushService},
+            push::{
+                sticker_caption, PushJob, PushMessagePreview, PushMessagePreviewSticker,
+                PushService,
+            },
         },
     },
     models::{ForwardPlaceholder, MentionKind, MessageMention, MessageType},
@@ -56,10 +59,12 @@ impl PendingSideEffects {
     }
 }
 
-fn sticker_preview_text(emoji: Option<&str>) -> String {
-    match emoji.filter(|value| !value.trim().is_empty()) {
-        Some(emoji) => format!("[Sticker] {emoji}"),
-        None => "[Sticker]".to_string(),
+fn sticker_preview_text(sticker: Option<&PushMessagePreviewSticker>) -> String {
+    let caption = sticker_caption(sticker);
+    if caption.is_empty() {
+        "[Sticker]".to_string()
+    } else {
+        format!("[Sticker] {caption}")
     }
 }
 
@@ -158,11 +163,11 @@ fn build_push_preview_bundle(response: &MessageResponse) -> PushPreviewBundle {
             (Some(text), offsets)
         })
         .unwrap_or_default();
-    let sticker = response.sticker.as_ref().and_then(|sticker| {
-        (!sticker.emoji.trim().is_empty()).then(|| PushMessagePreviewSticker {
-            emoji: sticker.emoji.clone(),
-        })
-    });
+    let sticker = response
+        .sticker
+        .as_ref()
+        .filter(|_| !response.is_deleted)
+        .map(PushMessagePreviewSticker::from);
     let push_attachments: Vec<MessagePreviewAttachment> = response
         .attachments
         .iter()
@@ -177,9 +182,7 @@ fn build_push_preview_bundle(response: &MessageResponse) -> PushPreviewBundle {
     } else {
         match response.message_type {
             MessageType::Invite => Some("sent an invite".to_string()),
-            MessageType::Sticker => Some(sticker_preview_text(
-                response.sticker.as_ref().map(|s| s.emoji.as_str()),
-            )),
+            MessageType::Sticker => Some(sticker_preview_text(sticker.as_ref())),
             MessageType::File => Some(
                 attachment_preview_text(
                     response

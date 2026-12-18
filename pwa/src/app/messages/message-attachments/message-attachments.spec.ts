@@ -362,7 +362,7 @@ describe('MessageAttachments', () => {
       sticker: {
         id: encodeId('9007199254741199'),
         emoji: '🐱',
-        name: '猫',
+        name: { 'zh-CN': '猫' },
         media: { ...image, contentType: 'image/png' },
       },
     });
@@ -406,7 +406,7 @@ describe('MessageAttachments', () => {
       sticker: {
         id: encodeId('9007199254741201'),
         emoji: '🍵',
-        name: '茶',
+        name: { 'zh-CN': '茶' },
         media: { ...image, contentType: 'image/png' },
       },
     });

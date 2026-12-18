@@ -408,6 +408,10 @@ describe('MessagePreview', () => {
     const preview = { messageType: MessageType.sticker, message: undefined };
     const sticker = { emoji: '🧑🏽‍🚀🌙' };
     expect(render({ ...preview, sticker })).toBe('[贴纸] 🧑🏽‍🚀🌙');
+    const name = { en: 'Tea', 'zh-CN': '茶' };
+    expect(render({ ...preview, sticker: { name } })).toBe('[贴纸] 茶');
+    expect(render({ ...preview, sticker: { name, emoji: '🍵' } })).toBe('[贴纸] 🍵 茶');
+    expect(render({ ...preview, sticker: { name: { en: 'Tea' } } })).toBe('[贴纸] Tea');
     expect(render(preview)).toBe('[贴纸]');
     expect(render({ ...preview, sticker: { emoji: '' } })).toBe('[贴纸]');
     expect(render({ ...preview, sticker, isDeleted: true })).toBe('消息已删除');

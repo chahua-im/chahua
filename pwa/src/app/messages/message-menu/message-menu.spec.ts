@@ -956,7 +956,7 @@ describe('MessageMenu', () => {
     const sticker = {
       id: encodeId('123'),
       emoji: '🙂',
-      name: '表情',
+      name: { 'zh-CN': '表情' },
       createdAt: testMessage.createdAt,
       isFavorited: false,
       media: { id: encodeId('124'), url: '/sticker.png', contentType: 'image/png', width: 100, height: 100, size: 20 },
@@ -1059,7 +1059,7 @@ describe('MessageMenu', () => {
     const sticker = {
       id: encodeId('123'),
       emoji: '🙂',
-      name: '表情',
+      name: { 'zh-CN': '表情' },
       createdAt: testMessage.createdAt,
       isFavorited: true,
       media: { id: encodeId('124'), url: '/sticker.png', contentType: 'image/png', width: 100, height: 100, size: 20 },

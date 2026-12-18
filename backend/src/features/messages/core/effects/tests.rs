@@ -10,7 +10,15 @@ use crate::{
 
 #[test]
 fn sticker_preview_text_includes_emoji_when_available() {
-    assert_eq!(sticker_preview_text(Some("🙂")), "[Sticker] 🙂");
+    let mut sticker = super::PushMessagePreviewSticker {
+        emoji: Some("🙂".into()),
+        name: None,
+    };
+    assert_eq!(sticker_preview_text(Some(&sticker)), "[Sticker] 🙂");
+    sticker.name = Some(serde_json::json!({"en":"Smile","zh-CN":"微笑"}));
+    assert_eq!(sticker_preview_text(Some(&sticker)), "[Sticker] 🙂 微笑");
+    sticker.emoji = None;
+    assert_eq!(sticker_preview_text(Some(&sticker)), "[Sticker] 微笑");
     assert_eq!(sticker_preview_text(None), "[Sticker]");
 }
 

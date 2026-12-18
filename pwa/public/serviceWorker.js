@@ -213,6 +213,7 @@ const diagnostics = development
   let preferredLocale;
   // Embedded from the app catalogs by scripts/sync-startup-copy.mjs for offline display.
   const allMembers = { en: 'Everyone', 'zh-CN': '全体成员', 'zh-TW': '全體成員' };
+  const stickerLabels = { en: '[Sticker]', 'zh-CN': '[贴纸]', 'zh-TW': '[貼紙]' };
   const notificationLocale = () => {
     if (Object.hasOwn(allMembers, preferredLocale)) return preferredLocale;
     for (const language of self.navigator.languages) {
@@ -235,6 +236,23 @@ const diagnostics = development
   const notificationBody = (payload) => {
     const body = payload.ordinaryMessageBody ?? payload.body;
     const preview = payload.messagePreview;
+    if (preview?.messageType === 'sticker' && !preview.isDeleted) {
+      const locale = notificationLocale();
+      const names = preview.sticker?.name;
+      const name =
+        typeof names === 'string'
+          ? names
+          : names &&
+            (names[locale] ??
+              names[locale.split('-')[0]] ??
+              names['zh-CN'] ??
+              names.en ??
+              names[Object.keys(names).sort()[0]]);
+      const text = [stickerLabels[locale], preview.sticker?.emoji?.trim(), name?.trim()].filter(Boolean).join(' ');
+      // Keep the server's sender and reply prefix, including sender names containing "[Sticker]".
+      const index = body.indexOf('[Sticker]', payload.senderName?.length ?? 0);
+      if (index >= 0) return body.slice(0, index) + truncatePreview(text);
+    }
     if (!preview?.allMentionOffsets?.length) return body;
     const label = '@' + allMembers[notificationLocale()];
     const fallback = '@Everyone';

@@ -74,7 +74,7 @@ fn previews_are_limited_per_pack_and_preserve_shared_stickers_and_order() {
     };
     let mut conn = PgConnection::establish(&url).unwrap();
     conn.batch_execute(
-        "CREATE TEMP TABLE sticker_pack_stickers (LIKE public.sticker_pack_stickers INCLUDING ALL);
+        "
          CREATE TEMP TABLE stickers (LIKE public.stickers INCLUDING ALL);
          CREATE TEMP TABLE media (LIKE public.media INCLUDING ALL);
          INSERT INTO media (id, content_type, storage_key, size, purpose, created_at)
@@ -82,11 +82,8 @@ fn previews_are_limited_per_pack_and_preserve_shared_stickers_and_order() {
              FROM generate_series(1, 8) n;
          INSERT INTO stickers (id, media_id, emoji)
              SELECT n, n, '🙂' FROM generate_series(1, 8) n;
-         INSERT INTO sticker_pack_stickers (pack_id, sticker_id, added_at) VALUES
-             (10, 6, '2026-01-01'), (10, 5, '2026-01-01'),
-             (10, 4, '2026-01-01'), (10, 3, '2026-01-01'),
-             (10, 2, '2026-01-01'), (10, 1, '2026-01-02'),
-             (20, 3, '2026-01-01'), (20, 8, '2025-12-31');",
+         UPDATE stickers SET pack_id = CASE WHEN id<=6 THEN 10 ELSE 20 END,
+         created_at= CASE id WHEN 1 THEN '2026-01-02' WHEN 8 THEN '2025-12-31' ELSE '2026-01-01' END::timestamptz;",
     )
     .unwrap();
     let store = MediaStore::new(
@@ -111,7 +108,7 @@ fn previews_are_limited_per_pack_and_preserve_shared_stickers_and_order() {
     );
     assert_eq!(
         previews[&20].iter().map(|p| p.id).collect::<Vec<_>>(),
-        vec![8, 3]
+        vec![8, 7]
     );
     assert!(!previews.contains_key(&30));
     assert_eq!(

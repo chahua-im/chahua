@@ -270,7 +270,7 @@ export class PushNotifications {
       (chat?.kind === GroupKind.dm ? chat.peer?.username : chat?.name) ??
       message.sender.name ??
       String(message.sender.uid);
-    const text = notificationText(message, (key) => this.transloco.translate(key));
+    const text = notificationText(message, (key) => this.transloco.translate(key), this.transloco.getActiveLang());
     this.remember(message.id);
     await this.workerCommand({
       type: 'CHAHUA_NOTIFY',

@@ -46,7 +46,7 @@
           @if (sticker?.emoji?.trim(); as emoji) {
             <span>{{ emoji }}</span>
           }
-          @if (sticker?.description?.trim() || sticker?.name?.trim(); as description) {
+          @if (caption(); as description) {
             <span class="sticker-hero-description" [title]="description">{{ description }}</span>
           }
         </p>
@@ -96,13 +96,19 @@
         <ion-grid>
           <ion-row>
             <ion-col size="12">
-              <ion-button
-                expand="block"
-                [color]="pack.isSubscribed ? 'danger' : 'primary'"
-                [disabled]="busy()"
-                (click)="subscribe()">
-                {{ (pack.isSubscribed ? 'stickers.unsubscribe' : 'stickers.subscribeAll') | transloco }}
-              </ion-button>
+              @if (pack.ownerUid === session.user()?.uid) {
+                <ion-button expand="block" [routerLink]="['/settings/stickers', decodeId(pack.id)]">
+                  {{ 'settings.stickerPack.manage' | transloco }}
+                </ion-button>
+              } @else {
+                <ion-button
+                  expand="block"
+                  [color]="pack.isSubscribed ? 'danger' : 'primary'"
+                  [disabled]="busy()"
+                  (click)="subscribe()">
+                  {{ (pack.isSubscribed ? 'stickers.unsubscribe' : 'stickers.subscribeAll') | transloco }}
+                </ion-button>
+              }
             </ion-col>
           </ion-row>
         </ion-grid>
@@ -117,9 +123,15 @@
     <p class="pack-description">{{ 'stickers.description' | transloco }}{{ description }}</p>
   }
   @if (selectable() && !embedded() && pack(); as pack) {
-    <ion-button fill="clear" [disabled]="busy()" (click)="subscribe()">
-      {{ (pack.isSubscribed ? 'stickers.removePack' : 'stickers.subscribeAll') | transloco }}
-    </ion-button>
+    @if (pack.ownerUid === session.user()?.uid) {
+      <ion-button fill="clear" [routerLink]="['/settings/stickers', decodeId(pack.id)]">
+        {{ 'settings.stickerPack.manage' | transloco }}
+      </ion-button>
+    } @else {
+      <ion-button fill="clear" [disabled]="busy()" (click)="subscribe()">
+        {{ (pack.isSubscribed ? 'stickers.removePack' : 'stickers.subscribeAll') | transloco }}
+      </ion-button>
+    }
   }
   <div
     #libraryScroll
@@ -146,6 +158,17 @@
           [inert]="!!group.preview">
           @if (grouped()) {
             <h3 class="group-title">{{ group.name ?? ('stickers.favorites' | transloco) }}</h3>
+          }
+          @let current = groupPack(group.content);
+          @if (current && packNotice(current, session.user()?.uid); as notice) {
+            <div class="pack-description">
+              {{ notice | transloco }}
+              @if (selectable() && current && current.isSubscribed && (embedded() || grouped())) {
+                <ion-button color="danger" fill="clear" [disabled]="busy()" (click)="subscribe(current)">
+                  {{ 'stickers.unsubscribe' | transloco }}
+                </ion-button>
+              }
+            </div>
           }
           <div class="sticker-grid" [class.failed]="grouped() && group.id != null && group.error && !group.content">
             @if (renderGroup && canAdd && group.content) {
@@ -194,7 +217,12 @@
                 compact
                 [message]="(group.id != null ? 'stickers.packLoadFailed' : 'stickers.loadFailed') | transloco"
                 (retry)="retryGroup(group)" />
-            } @else if (!canAdd && (group.content || !group.loading) && !group.content?.stickers?.length) {
+            } @else if (
+              !(current && packNotice(current, session.user()?.uid)) &&
+              !canAdd &&
+              (group.content || !group.loading) &&
+              !group.content?.stickers?.length
+            ) {
               <p class="empty">{{ 'stickers.empty' | transloco }}</p>
             }
           </div>
@@ -205,7 +233,7 @@
       }
     </div>
   </div>
-  @if (selectable() || packs().length > 1) {
+  @if (selectable()) {
     <div class="pack-bar">
       <div
         #packTabViewport

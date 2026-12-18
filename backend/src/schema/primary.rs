@@ -540,14 +540,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    sticker_pack_stickers (pack_id, sticker_id) {
-        pack_id -> Int8,
-        sticker_id -> Int8,
-        added_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
     use diesel::sql_types::*;
     use super::sql_types::StickerPackVisibility;
 
@@ -560,6 +552,7 @@ diesel::table! {
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
         visibility -> StickerPackVisibility,
+        deleted_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -567,12 +560,10 @@ diesel::table! {
     stickers (id) {
         id -> Int8,
         media_id -> Int8,
-        #[max_length = 32]
-        emoji -> Varchar,
-        #[max_length = 255]
-        name -> Nullable<Varchar>,
-        description -> Nullable<Text>,
+        emoji -> Nullable<Text>,
+        name -> Nullable<Jsonb>,
         created_at -> Timestamptz,
+        pack_id -> Nullable<Int8>,
     }
 }
 
@@ -669,9 +660,8 @@ diesel::joinable!(policy_assignments -> policies (policy_id));
 diesel::joinable!(policy_permissions -> policies (policy_id));
 diesel::joinable!(saved_messages -> forwarded_bundles (forwarded_bundle_id));
 diesel::joinable!(saved_messages -> groups (original_chat_id));
-diesel::joinable!(sticker_pack_stickers -> sticker_packs (pack_id));
-diesel::joinable!(sticker_pack_stickers -> stickers (sticker_id));
 diesel::joinable!(stickers -> media (media_id));
+diesel::joinable!(stickers -> sticker_packs (pack_id));
 diesel::joinable!(thread_meta -> groups (chat_id));
 diesel::joinable!(thread_meta -> messages (thread_root_id));
 diesel::joinable!(thread_user_states -> groups (chat_id));
@@ -711,7 +701,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     push_subscriptions,
     saved_messages,
     service_tokens,
-    sticker_pack_stickers,
     sticker_packs,
     stickers,
     thread_meta,

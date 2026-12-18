@@ -21,6 +21,21 @@ const reply = { ...message, replyToMessage: { ...testMessage, mentions: [] } };
 const topic = { ...message, replyRootId: encodeId('9007199254740999') };
 
 describe('notification policy', () => {
+  it('combines the label, optional emoji and translated sticker name', () => {
+    const sticker = {
+      id: message.id,
+      createdAt: message.createdAt,
+      isFavorited: false,
+      media: { id: message.id, url: '/local', contentType: 'image/png', size: 1 },
+      name: { en: 'Tea', 'zh-CN': '茶' },
+    };
+    const base = { ...message, messageType: MessageType.sticker, message: undefined };
+    const t = (key: string) => zhCNPlaceholders[key];
+    expect(notificationText({ ...base, sticker }, t, 'zh-TW')).toBe('[贴纸] 茶');
+    expect(notificationText({ ...base, sticker: { ...sticker, emoji: '🍵' } }, t, 'en-US')).toBe('[贴纸] 🍵 Tea');
+    expect(notificationText(base, t, 'zh-CN')).toBe('[贴纸]');
+  });
+
   it('inherits category defaults, honors explicit exceptions and restores them after temporary expiry', () => {
     expect(shouldNotify(message, 1, { kind: GroupKind.group }, undefined)).toBe(true);
     expect(shouldNotify(message, 1, { kind: GroupKind.dm }, undefined)).toBe(true);

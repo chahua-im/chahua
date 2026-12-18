@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
 use diesel::prelude::*;
-use diesel::sql_types::{Array, BigInt, Bool, Nullable, Text, Timestamptz};
+use diesel::sql_types::{Array, BigInt, Nullable, Text, Timestamptz};
 
 use crate::errors::AppError;
 use crate::features::media::storage::MediaStore;
@@ -61,7 +61,7 @@ fn search_pattern(query: &StickerPackDiscoveryQuery) -> Result<Option<String>, A
 const DISCOVERY_SQL: &str = r#"
     SELECT pack_id, subscriber_count, recent_subscriber_count
     FROM (
-        SELECT p.id AS pack_id,
+        SELECT p.id AS pack_id, p.created_at,
                count(s.uid) AS subscriber_count,
                count(s.uid) FILTER (
                    WHERE s.subscribed_at >= $2 AND s.subscribed_at <= $3
@@ -69,13 +69,15 @@ const DISCOVERY_SQL: &str = r#"
         FROM sticker_packs p
         LEFT JOIN user_sticker_pack_subscriptions s
             ON s.pack_id = p.id AND s.uid <> p.owner_uid
-        WHERE p.visibility = 'public'
-          AND EXISTS (SELECT 1 FROM sticker_pack_stickers ps WHERE ps.pack_id = p.id)
+        WHERE p.deleted_at IS NULL AND p.visibility = 'public'
+          AND EXISTS (SELECT 1 FROM stickers ps WHERE ps.pack_id = p.id)
           AND ($1::text IS NULL OR p.name ILIKE $1 OR p.description ILIKE $1)
         GROUP BY p.id
     ) ranked
-    ORDER BY CASE WHEN $4 THEN recent_subscriber_count ELSE 0 END DESC,
-             subscriber_count DESC, pack_id DESC
+    ORDER BY CASE WHEN $4 = 'latest' THEN created_at END DESC,
+             CASE WHEN $4 = 'trending' THEN recent_subscriber_count END DESC,
+             CASE WHEN $4 <> 'latest' THEN subscriber_count END DESC,
+             pack_id DESC
     LIMIT $5 OFFSET $6
 "#;
 
@@ -89,7 +91,11 @@ pub fn discover_packs(
         .bind::<Nullable<Text>, _>(pattern)
         .bind::<Timestamptz, _>(as_of - Duration::days(RECENT_WINDOW_DAYS))
         .bind::<Timestamptz, _>(as_of)
-        .bind::<Bool, _>(matches!(query.sort, StickerPackSort::Trending))
+        .bind::<Text, _>(match query.sort {
+            StickerPackSort::Trending => "trending",
+            StickerPackSort::Subscribers => "subscribers",
+            StickerPackSort::Latest => "latest",
+        })
         .bind::<BigInt, _>(query.limit + 1)
         .bind::<BigInt, _>(query.offset)
         .load::<RankedStickerPack>(conn)?;
@@ -118,7 +124,7 @@ pub fn load_preview_stickers(
     if pack_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    // LATERAL's per-pack LIMIT uses the existing (pack_id, added_at, sticker_id)
+    // LATERAL's per-pack LIMIT uses the existing (pack_id, created_at, id)
     // index, fetching at most four rows per pack instead of loading entire packs.
     // The typed Diesel DSL does not expose a lateral join.
     let ids = diesel::sql_query(
@@ -126,13 +132,13 @@ pub fn load_preview_stickers(
         SELECT requested.pack_id, preview.sticker_id
         FROM unnest($1::bigint[]) AS requested(pack_id)
         CROSS JOIN LATERAL (
-            SELECT sticker_id, added_at
-            FROM sticker_pack_stickers
+            SELECT id AS sticker_id, created_at
+            FROM stickers
             WHERE pack_id = requested.pack_id
-            ORDER BY added_at, sticker_id
+            ORDER BY created_at, sticker_id
             LIMIT 4
         ) preview
-        ORDER BY requested.pack_id, preview.added_at, preview.sticker_id
+        ORDER BY requested.pack_id, preview.created_at, preview.sticker_id
         "#,
     )
     .bind::<Array<BigInt>, _>(pack_ids)

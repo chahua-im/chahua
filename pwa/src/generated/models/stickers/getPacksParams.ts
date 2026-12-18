@@ -14,7 +14,7 @@ export type GetPacksParams = {
    */
   q?: string;
   /**
-   * Sort by current subscribers or subscribers added within the last 30 days.
+   * Sort by current subscribers, subscriptions in the last 30 days, or pack creation time.
    */
   sort?: StickerPackSort;
   /**

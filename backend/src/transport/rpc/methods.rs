@@ -247,7 +247,7 @@ register_methods! {
     ("stickers.listOwnedPacks", crate::transport::rpc::dto::stickers::StickersListOwnedPacksParams, crate::features::stickers::dto::StickerPackListResponse, Read, stickers::list_owned_packs),
     ("stickers.subscribeToPack", crate::transport::rpc::dto::stickers::StickersSubscribeToPackParams, (), Mutation, stickers::subscribe_to_pack),
     ("stickers.unsubscribeFromPack", crate::transport::rpc::dto::stickers::StickersUnsubscribeFromPackParams, (), Mutation, stickers::unsubscribe_from_pack),
-    ("stickers.addToPack", crate::transport::rpc::dto::stickers::StickersAddToPackParams, (), Mutation, stickers::add_to_pack),
+    ("stickers.update", crate::transport::rpc::dto::stickers::StickersUpdateParams, crate::features::stickers::dto::StickerSummary, Mutation, stickers::update),
     ("stickers.removeFromPack", crate::transport::rpc::dto::stickers::StickersRemoveFromPackParams, (), Mutation, stickers::remove_from_pack),
     ("stickers.get", crate::transport::rpc::dto::stickers::StickersGetParams, crate::features::stickers::dto::StickerDetailResponse, Read, stickers::get),
     ("stickers.favorite", crate::transport::rpc::dto::stickers::StickersFavoriteParams, (), Mutation, stickers::favorite),

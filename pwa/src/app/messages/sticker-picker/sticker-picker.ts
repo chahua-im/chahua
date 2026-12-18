@@ -1,3 +1,6 @@
+import { StickerPackVisibility } from '../../../generated/models';
+import { stickerName } from '../sticker-name';
+import { Localization } from '../../i18n/localization';
 import { ModalButton } from '../../ui/modal-button';
 import { LoadError } from '../../ui/load-error/load-error';
 import { NgTemplateOutlet } from '@angular/common';
@@ -45,16 +48,16 @@ import {
 } from '@ionic/angular';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { addOutline, cubeOutline, heart, settingsOutline } from 'ionicons/icons';
-import { filter, firstValueFrom, takeUntil } from 'rxjs';
+import { filter, firstValueFrom, merge, Subject, takeUntil } from 'rxjs';
 import { CHAHUA_BASE_URL } from '../../../generated/endpoints/chahua.base-url';
 import { RpcApi } from '../../../generated/rpc-api';
 import type {
   SnowflakeID,
   StickerPackDetailResponse,
   StickerPackSummary,
+  StickerPackChangedPayload,
   StickerSummary,
 } from '../../../generated/models';
-import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { decodeId } from '../../api/snowflake-id';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
@@ -68,7 +71,16 @@ import {
 import { StickerEditor, type StickerEditorValue } from '../../settings/sticker-editor/sticker-editor';
 import { StickerLibraryScroll } from './sticker-library-scroll';
 import { StickerMedia } from '../sticker-media';
-import { appendSticker, removePackSticker, StickerUpdates } from '../sticker-updates';
+import {
+  confirmUnsubscribe,
+  isDeletedPublicPack,
+  isUnavailable,
+  packNotice,
+  applyPackChange,
+  appendSticker,
+  removePackSticker,
+  StickerUpdates,
+} from '../sticker-updates';
 import { detectFileMimeType, isHeicLikeMedia, withDetectedMimeType } from '../media-processing/file-type';
 
 const SWIPE_PREFETCH_MAX_AGE_MS = 5_000;
@@ -108,12 +120,6 @@ interface StickerPreview {
 interface PackRead {
   result: Promise<PackReadResult>;
   isSubscribed?: boolean;
-}
-
-function isUnavailable(error: unknown) {
-  return (
-    error instanceof RpcError && [RpcErrorCode.Forbidden, RpcErrorCode.NotFound, RpcErrorCode.Gone].includes(error.code)
-  );
 }
 
 interface PackTab {
@@ -170,6 +176,7 @@ export class StickerPicker {
   readonly sendToConversation = input<(sticker: StickerSummary) => boolean>();
   readonly selected = output<StickerSummary>();
   protected readonly icons = { heart, cubeOutline, addOutline, settingsOutline };
+  protected readonly decodeId = decodeId;
   protected readonly session = inject(SessionStore);
   private readonly preferences = inject(StickerPreferences);
   private readonly alerts = inject(AlertController);
@@ -215,9 +222,11 @@ export class StickerPicker {
   private readonly groupLoading = signal(new Set<SnowflakeID>());
   private readonly groupErrors = signal(new Set<SnowflakeID>());
   private readonly uploadErrors = signal(new Set<SnowflakeID>());
+  private readonly invalidatedReads = new Subject<SnowflakeID>();
   private readonly packRequests = new Map<SnowflakeID, PackRead>();
   private readonly swipePrefetchExpiresAt = new Map<SnowflakeID, number>();
   private readonly libraryReads = new Set<Map<SnowflakeID, StickerPackSummary>>();
+  private libraryVersion = 0;
   private selectionVersion = 0;
   private stickerRead?: object;
   private favoritesLoaded = false;
@@ -228,10 +237,14 @@ export class StickerPicker {
   private readonly packTabViewport = viewChild<ElementRef<HTMLElement>>('packTabViewport');
   protected readonly packTabWidth = signal<number | undefined>(undefined);
   private readonly packTabs = viewChildren<ElementRef<HTMLElement>>('packTab');
-  private readonly tabIds = computed(() => {
-    const ids = this.packs().map((pack) => pack.id);
-    return this.selectable() ? [undefined, ...ids] : ids;
-  });
+  // Updating a cover must not restart swipe prefetch for the same tabs.
+  private readonly tabIds = computed(
+    () => {
+      const ids = this.packs().map((pack) => pack.id);
+      return this.selectable() ? [undefined, ...ids] : ids;
+    },
+    { equal: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]) },
+  );
   private readonly adjacentTabs = computed(() => {
     const ids = this.tabIds();
     const index = ids.indexOf(this.activeId());
@@ -240,6 +253,10 @@ export class StickerPicker {
       next: index >= 0 && index < ids.length - 1 ? { id: ids[index + 1] } : undefined,
     };
   });
+  protected readonly packNotice = packNotice;
+  protected groupPack(content?: StickerContent) {
+    return content && 'id' in content ? content : undefined;
+  }
   protected readonly groups = computed<StickerGroup[]>(() => {
     if (!this.grouped()) {
       const groups: StickerGroup[] = [
@@ -322,6 +339,8 @@ export class StickerPicker {
     const original = this.stickerId() === id ? this.contents().get(undefined)?.stickers.at(0) : undefined;
     return this.stickers().find((sticker) => sticker.id === id) ?? (original?.id === id ? original : undefined);
   });
+  private readonly locale = inject(Localization).locale;
+  protected readonly caption = computed(() => stickerName(this.chosen()?.name, this.locale()));
   protected readonly sending = signal(false);
   protected readonly busy = signal(false);
   protected readonly pendingUpload = signal<{ file: File; packId: SnowflakeID } | undefined>(undefined);
@@ -387,6 +406,46 @@ export class StickerPicker {
       },
     });
 
+    this.updates.remote.pipe(takeUntilDestroyed()).subscribe((change) => {
+      const id = change.packId;
+      const uid = this.session.user()?.uid;
+      const detail = this.groupPack(this.contents().get(id));
+      const current = detail ?? this.libraryPacks().find((pack) => pack.id === id);
+      if (!current) return;
+      const owner = current.ownerUid === uid;
+      if (change.deleted && owner) {
+        this.updates.removed.next({ id, deleted: true });
+        return;
+      }
+      const next = applyPackChange(current, change);
+      // Summaries must not retain cached tiles after invalidation or a privacy change.
+      if ('stickers' in next) delete next.stickers;
+      const hidden = change.visibility === StickerPackVisibility.private && !owner;
+      const visible = this.activeId() === id || (this.grouped() && this.scroll.renders(id));
+      const stale = change.contentChanged || (!owner && current.visibility !== change.visibility);
+      this.updatePackSummary(next);
+      if (hidden || (stale && !visible)) this.invalidatedReads.next(id);
+      if (hidden) {
+        this.clearGroupError(id);
+        if (this.activeId() === id) this.error.set(false);
+        this.menu.set(undefined);
+        this.contents.update((contents) => new Map(contents).set(id, { ...next, stickers: [] }));
+        return;
+      }
+      if (stale && !visible) {
+        // Drop only the cached tiles. The next approach or tab selection reads them again.
+        this.swipePrefetchExpiresAt.delete(id);
+        this.removeContent(id);
+        return;
+      }
+      if (detail) this.contents.update((contents) => new Map(contents).set(id, applyPackChange(detail, change)));
+      if (stale && visible) void this.loadGroup(id, 'refresh');
+    });
+    this.updates.reconnect.pipe(takeUntilDestroyed()).subscribe(() => {
+      if (this.stickerId() != null) void this.openSticker(this.stickerId()!);
+      else if (this.packId() != null) void this.openPack(this.packId()!);
+      else void this.load(true);
+    });
     this.updates.favoriteChanged.pipe(takeUntilDestroyed()).subscribe((sticker) => {
       this.setFavorite(sticker, sticker.isFavorited);
       this.menu.update((menu) =>
@@ -394,6 +453,14 @@ export class StickerPicker {
           ? { ...menu, sticker: { ...menu.sticker, isFavorited: sticker.isFavorited } }
           : menu,
       );
+    });
+    this.updates.membership.pipe(takeUntilDestroyed()).subscribe(async ({ packId, isSubscribed }) => {
+      if (!isSubscribed) return;
+      this.setPackSubscription(packId, true);
+      if (this.packId() || this.stickerId() || this.libraryPacks().some((pack) => pack.id === packId)) return;
+      await this.loadGroup(packId, 'refresh');
+      const pack = this.groupPack(this.contents().get(packId));
+      if (pack?.isSubscribed && !this.destroyRef.destroyed) this.updates.subscribed.next(pack);
     });
     this.updates.subscribed.pipe(takeUntilDestroyed()).subscribe((pack) => {
       this.setPackSubscription(pack.id, true);
@@ -406,9 +473,10 @@ export class StickerPicker {
     });
     this.updates.removed.pipe(takeUntilDestroyed()).subscribe(({ id, deleted }) => {
       // Unsubscribing removes a library entry but keeps an explicitly opened detail available.
+      const current = this.groupPack(this.contents().get(id));
       if (!deleted && (this.packId() || this.stickerId())) {
         this.setPackSubscription(id, false);
-        return;
+        if (!current || !packNotice(current, this.session.user()?.uid)) return;
       }
       if (deleted && this.pendingSubscription()?.packId === id) this.pendingSubscription.set(undefined);
       this.cancelGesture();
@@ -422,7 +490,10 @@ export class StickerPicker {
       this.menu.set(undefined);
       if (this.activeId() === id) {
         const next = packs[index + 1]?.id ?? packs[index - 1]?.id;
-        if (this.grouped()) this.jumpToGroup(next);
+        if (this.packId() === id) {
+          this.beginSelection();
+          this.error.set(true);
+        } else if (this.grouped()) this.jumpToGroup(next);
         else if (next != null && this.stickerId() != null && this.packId() == null) void this.selectPack(next);
         else {
           this.beginSelection();
@@ -436,13 +507,14 @@ export class StickerPicker {
         const current = contents.get(pack.id);
         return current && 'id' in current ? new Map(contents).set(pack.id, appendSticker(current, sticker)) : contents;
       });
+      const detail = this.groupPack(this.contents().get(pack.id));
       this.libraryPacks.update((packs) => {
         const existing = packs.find((item) => item.id === pack.id);
         if (!existing && (this.packId() || this.stickerId())) return packs;
         const current = existing ?? pack;
         const updated = {
           ...current,
-          stickerCount: current.stickerCount + 1,
+          stickerCount: detail?.stickerCount ?? Math.max(current.stickerCount, pack.stickerCount + 1),
           previewSticker: current.previewSticker ?? sticker,
         };
         return existing ? packs.map((item) => (item.id === pack.id ? updated : item)) : [...packs, updated];
@@ -469,10 +541,13 @@ export class StickerPicker {
         this.updatePackSummary(updated);
       } else {
         const summary = this.libraryPacks().find((pack) => pack.id === packId);
-        if (summary?.previewSticker?.id === stickerId)
-          this.updatePackSummary({ ...summary, previewSticker: undefined });
-        // A summary may already include this deletion. Read membership instead of subtracting twice.
-        if (summary || this.libraryReads.size || this.packRequests.has(packId)) void this.loadGroup(packId, 'refresh');
+        const updated = removePackSticker(source, stickerId);
+        if (summary || this.libraryReads.size)
+          this.updatePackSummary({
+            ...(summary ?? source),
+            stickerCount: updated.stickerCount,
+            previewSticker: updated.previewSticker,
+          });
       }
     });
     this.destroyRef.onDestroy(() => this.cancelGesture());
@@ -509,13 +584,7 @@ export class StickerPicker {
 
   private updatePackSummary(pack: StickerPackSummary) {
     for (const changes of this.libraryReads) changes.set(pack.id, pack);
-    this.libraryPacks.update((packs) =>
-      packs.map((current) =>
-        current.id === pack.id
-          ? { ...current, stickerCount: pack.stickerCount, previewSticker: pack.previewSticker }
-          : current,
-      ),
-    );
+    this.libraryPacks.update((packs) => packs.map((current) => (current.id === pack.id ? pack : current)));
   }
 
   private jumpToGroup(id?: SnowflakeID) {
@@ -549,33 +618,45 @@ export class StickerPicker {
     return request;
   }
 
-  private async readPack(id: SnowflakeID) {
-    const favorites = this.beginFavoriteRead();
-    const removal = this.updates.removed.pipe(
-      filter((event) => event.id === id && (event.deleted || (!this.packId() && !this.stickerId()))),
-    );
-    let removed = false;
-    // Also cover a response already resolved but not yet committed by the await continuation.
-    const subscription = removal.subscribe(() => (removed = true));
-    this.groupLoading.update((ids) => new Set(ids).add(id));
+  private clearGroupError(id: SnowflakeID) {
     this.groupErrors.update((ids) => {
       const next = new Set(ids);
       next.delete(id);
       return next;
     });
+  }
+
+  private async readPack(id: SnowflakeID) {
+    const uid = this.session.user()?.uid;
+    const favorites = this.beginFavoriteRead();
+    const removal = this.updates.removed.pipe(
+      filter((event) => event.id === id && (event.deleted || (!this.packId() && !this.stickerId()))),
+    );
+    const cancel = merge(removal, this.invalidatedReads.pipe(filter((packId) => packId === id)));
+    let cancelled = false;
+    // Also cover a response already resolved but not yet committed by the await continuation.
+    const subscription = cancel.subscribe(() => (cancelled = true));
+    this.groupLoading.update((ids) => new Set(ids).add(id));
+    this.clearGroupError(id);
     try {
       const response = await firstValueFrom(
-        this.updates.getPack(id).pipe(takeUntil(removal), takeUntilDestroyed(this.destroyRef)),
+        this.updates.getPack(id).pipe(takeUntil(cancel), takeUntilDestroyed(this.destroyRef)),
       );
-      if (removed || this.destroyRef.destroyed) return PackReadResult.Failed;
+      if (uid !== this.session.user()?.uid || cancelled || this.destroyRef.destroyed) return PackReadResult.Failed;
       const isSubscribed = this.packRequests.get(id)?.isSubscribed;
+      // An older response may still include content that required the lost subscription.
+      if (isSubscribed === false && packNotice(response, uid)) {
+        this.removeContent(id);
+        return PackReadResult.Unavailable;
+      }
       const pack = isSubscribed == null ? response : { ...response, isSubscribed };
       this.contents.update((contents) => new Map(contents).set(id, this.applyFavoriteOverrides(pack, favorites)));
       this.updatePackSummary(pack);
       return PackReadResult.Ready;
     } catch (error) {
       const unavailable = isUnavailable(error);
-      if (!removed && !this.destroyRef.destroyed) {
+      if (cancelled && this.contents().has(id)) return PackReadResult.Ready;
+      if (!cancelled && !this.destroyRef.destroyed) {
         if (unavailable) this.removeContent(id);
         this.groupErrors.update((ids) => new Set(ids).add(id));
       }
@@ -623,7 +704,7 @@ export class StickerPicker {
 
   protected async saveUpload(values: StickerEditorValue) {
     const pending = this.pendingUpload();
-    if (!pending || this.busy() || !values.emoji.trim()) return;
+    if (!pending || this.busy()) return;
     const pack = this.contents().get(pending.packId);
     if (!pack || !('id' in pack)) return;
     const uid = this.session.user()?.uid;
@@ -637,9 +718,10 @@ export class StickerPicker {
     try {
       const body = new FormData();
       body.append('file', pending.file, pending.file.name);
-      body.append('emoji', values.emoji.trim());
-      if (values.name.trim()) body.append('name', values.name.trim());
-      const sticker = await firstValueFrom(
+      if (values.emoji) body.append('emoji', values.emoji);
+      if (values.names && Object.keys(values.names).length) body.append('name', JSON.stringify(values.names));
+      const sticker = await this.updates.writeContent(
+        pack.id,
         this.http.post<StickerSummary>(`${this.baseUrl}/stickers/packs/${decodeId(pending.packId)}/stickers`, body),
       );
       if (this.session.user()?.uid !== uid) return;
@@ -653,9 +735,11 @@ export class StickerPicker {
       if (this.session.user()?.uid === uid) this.busy.set(false);
     }
   }
-  protected async load() {
+  protected async load(refresh = false) {
+    const version = ++this.libraryVersion;
+    const uid = this.session.user()?.uid;
     const overrides = this.beginFavoriteRead();
-    const selection = this.grouped() ? undefined : this.beginSelection();
+    const selection = this.grouped() || refresh ? undefined : this.beginSelection();
     this.libraryLoading.set(true);
     this.error.set(false);
     // A library response started before a creation must not remove the new pack or its count.
@@ -669,7 +753,9 @@ export class StickerPicker {
       if (changed)
         changes.set(pack.id, {
           ...changed,
-          stickerCount: changed.stickerCount + 1,
+          stickerCount:
+            this.groupPack(this.contents().get(pack.id))?.stickerCount ??
+            Math.max(changed.stickerCount, pack.stickerCount + 1),
           previewSticker: changed.previewSticker ?? sticker,
         });
       const current = additions.get(pack.id) ?? pack;
@@ -679,6 +765,8 @@ export class StickerPicker {
         previewSticker: current.previewSticker ?? sticker,
       });
     });
+    const remote = new Map<SnowflakeID, StickerPackChangedPayload>();
+    subscription.add(this.updates.remote.subscribe((change) => remote.set(change.packId, change)));
     subscription.add(this.updates.changed.subscribe((pack) => changes.set(pack.id, pack)));
     subscription.add(
       this.updates.subscribed.subscribe((pack) => {
@@ -700,6 +788,7 @@ export class StickerPicker {
         firstValueFrom(this.api.stickers.listSubscribedPacks()),
         firstValueFrom(this.api.stickers.listOwnedPacks()),
       ]);
+      if (version !== this.libraryVersion || this.destroyRef.destroyed || uid !== this.session.user()?.uid) return;
       const merged = new Map([...subscribed.packs, ...owned.packs].map((pack) => [pack.id, pack]));
       for (const [id, added] of additions) {
         const current = merged.get(id);
@@ -713,6 +802,10 @@ export class StickerPicker {
               }
             : added,
         );
+      }
+      for (const [id, change] of remote) {
+        const pack = merged.get(id);
+        if (pack) merged.set(id, applyPackChange(pack, change));
       }
       for (const [id, pack] of changes) merged.set(id, pack);
       for (const id of removals) merged.delete(id);
@@ -733,13 +826,30 @@ export class StickerPicker {
         this.contents.update((contents) => new Map(contents).set(undefined, favoritesContent));
       else this.setContent(favoritesContent);
       this.libraryPacks.set([...merged.values()]);
+      if (refresh) {
+        const active = this.activeId();
+        if (active != null && !merged.has(active)) {
+          this.beginSelection();
+          this.activeId.set(undefined);
+          this.scroll.jump();
+        }
+        for (const id of this.contents().keys()) {
+          if (id == null) continue;
+          const summary = merged.get(id);
+          if (!summary || (summary.visibility === StickerPackVisibility.private && summary.ownerUid !== uid))
+            this.removeContent(id);
+          if (summary && (this.activeId() === id || (this.grouped() && this.scroll.renders(id))))
+            void this.loadGroup(id, 'refresh');
+          else this.removeContent(id);
+        }
+      }
     } catch {
       if (this.grouped() || this.activeId() == null) this.error.set(true);
     } finally {
       this.favoriteReads.delete(overrides);
       this.libraryReads.delete(changes);
       subscription.unsubscribe();
-      this.libraryLoading.set(false);
+      if (version === this.libraryVersion) this.libraryLoading.set(false);
     }
   }
   protected selectPack(id: SnowflakeID) {
@@ -808,7 +918,7 @@ export class StickerPicker {
       );
       this.packLookup.set(PackLookup.Ready);
       if (!keepPack) {
-        const packs = sticker.packs.filter((pack) => !removed.has(pack.id));
+        const packs = sticker.pack && !removed.has(sticker.pack.id) ? [sticker.pack] : [];
         this.libraryPacks.set(packs);
         const pack = packs[0];
         this.activeId.set(pack?.id);
@@ -934,10 +1044,20 @@ export class StickerPicker {
     });
   }
 
-  protected async subscribe() {
-    const pack = this.pack();
+  protected async subscribe(pack = this.pack()) {
     if (!pack || this.busy()) return;
     const uid = this.session.user()?.uid;
+    if (pack.ownerUid === uid) return;
+    if (pack.isSubscribed && isDeletedPublicPack(pack)) {
+      if (!(await confirmUnsubscribe(this.alerts, this.transloco, pack))) return;
+      if (
+        this.destroyRef.destroyed ||
+        this.busy() ||
+        this.session.user()?.uid !== uid ||
+        !this.groupPack(this.contents().get(pack.id))?.isSubscribed
+      )
+        return;
+    }
     const isSubscribed = !pack.isSubscribed;
     const pending = { packId: pack.id, isSubscribed };
     this.busy.set(true);
@@ -955,7 +1075,10 @@ export class StickerPicker {
         this.preferences.upsertPackOrderItem({ stickerPackId: pack.id, lastUsedOn: Date.now() });
         const latest = this.contents().get(pack.id);
         this.updates.subscribed.next({ ...(latest && 'id' in latest ? latest : pack), isSubscribed });
-      } else if (pack.ownerUid !== uid) this.updates.removed.next({ id: pack.id, deleted: false });
+      } else {
+        this.updates.removed.next({ id: pack.id, deleted: !!packNotice(pack, uid) });
+        if (packNotice(pack, uid) && !this.selectable()) await this.panels.close();
+      }
     } catch {
       if (this.session.user()?.uid === uid && this.activeId() === pack.id) this.error.set(true);
     } finally {

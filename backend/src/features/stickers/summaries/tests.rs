@@ -11,9 +11,9 @@ fn sticker_summaries_reuse_preloaded_previews_without_querying_media() {
     };
     let mut conn = PgConnection::establish(&url).unwrap();
     conn.batch_execute(
-        "CREATE TEMP TABLE sticker_pack_stickers (LIKE public.sticker_pack_stickers INCLUDING ALL);
+        "CREATE TEMP TABLE stickers (pack_id bigint,id bigint);
          CREATE TEMP TABLE user_sticker_pack_subscriptions (LIKE public.user_sticker_pack_subscriptions INCLUDING ALL);
-         INSERT INTO sticker_pack_stickers (pack_id, sticker_id) VALUES
+         INSERT INTO stickers (pack_id,id) VALUES
              (20, 201), (20, 202), (10, 101);
          INSERT INTO user_sticker_pack_subscriptions (uid, pack_id) VALUES (99, 20);",
     )
@@ -26,6 +26,7 @@ fn sticker_summaries_reuse_preloaded_previews_without_querying_media() {
             owner_uid: 1,
             name: format!("pack {id}"),
             description: None,
+            deleted_at: None,
             visibility: crate::models::StickerPackVisibility::Public,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -38,7 +39,7 @@ fn sticker_summaries_reuse_preloaded_previews_without_querying_media() {
                 pack_id,
                 StickerPackPreviewSticker {
                     id: sticker_id,
-                    emoji: "🙂".to_owned(),
+                    emoji: Some("🙂".to_owned()),
                     media: StickerMediaResponse {
                         id: sticker_id + 1000,
                         url: format!("https://media.invalid/{sticker_id}.webp"),
@@ -83,9 +84,10 @@ fn sticker_summaries_reuse_preloaded_previews_without_querying_media() {
     let queries = queries.lock().unwrap();
     assert!(!queries.is_empty());
     assert!(
-        queries
-            .iter()
-            .all(|sql| !sql.contains("\"stickers\"") && !sql.contains("\"media\"")),
+        queries.iter().all(
+            |sql| (!sql.contains("\"stickers\"") || sql.contains("COUNT(*)"))
+                && !sql.contains("\"media\"")
+        ),
         "summary assembly queried preview media: {queries:?}"
     );
 }

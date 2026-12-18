@@ -57,6 +57,10 @@ type JsonOperationCodec = {
 const methods = ['get', 'put', 'post', 'delete', 'patch', 'options', 'head', 'query'] as const;
 const generatedRoot = './src/generated';
 const nullableCommands: Readonly<Record<string, true>> = {
+  'UpdateStickerBody.emoji': true,
+  'UpdateStickerBody.name': true,
+  'StickersUpdateParams.emoji': true,
+  'StickersUpdateParams.name': true,
   'UpdateChatBody.avatarImageId': true,
   'PatchInviteBody.expiresAt': true,
   'GroupsUpdateParams.avatarImageId': true,
@@ -86,6 +90,7 @@ const idFields = new Set([
   'requiredChatId',
   'sourceChatId',
   'stickerId',
+  'packId',
   'stickerPackId',
   'threadRootId',
   'threadId',
@@ -490,20 +495,18 @@ function rpcType(schema: Schema, rpcSchemas: Record<string, Schema>, shared: Set
   if (allOf.length) return allOf.map((part) => rpcType(part, rpcSchemas, shared, owner)).join(' & ');
   if (schema.enum) return schema.enum.map((value) => JSON.stringify(value)).join(' | ');
   const types = Array.isArray(schema.type) ? schema.type : [schema.type];
-  const mapped = types
-    .filter(Boolean)
-    .map(
-      (type) =>
-        ({
-          string: 'string',
-          integer: 'number',
-          number: 'number',
-          boolean: 'boolean',
-          null: 'null',
-          object: undefined,
-          array: undefined,
-        })[type!],
-    );
+  const mapped = types.filter(Boolean).map(
+    (type) =>
+      ({
+        string: 'string',
+        integer: 'number',
+        number: 'number',
+        boolean: 'boolean',
+        null: 'null',
+        object: undefined,
+        array: undefined,
+      })[type!],
+  );
   if (types.includes('array')) return `Array<${rpcType(schema.items ?? {}, rpcSchemas, shared)}>`;
   if (types.includes('object') || schema.properties) {
     const fields = Object.entries(schema.properties ?? {}).map(([name, property]) => {
@@ -514,7 +517,7 @@ function rpcType(schema: Schema, rpcSchemas: Record<string, Schema>, shared: Set
     const additional = schema.additionalProperties;
     if (additional && typeof additional === 'object')
       fields.push(`[key: string]: ${rpcType(additional, rpcSchemas, shared)};`);
-    return `{ ${fields.join(' ')} }`;
+    return `{ ${fields.join(' ')} }${types.includes('null') ? ' | null' : ''}`;
   }
   return mapped.filter((type): type is string => Boolean(type)).join(' | ') || 'unknown';
 }

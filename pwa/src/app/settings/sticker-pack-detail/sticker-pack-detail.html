@@ -13,7 +13,7 @@
           <ion-button [disabled]="busy()" color="danger" (click)="deletePack()">
             <ion-icon slot="icon-only" [icon]="icons.trashOutline"></ion-icon>
           </ion-button>
-        } @else {
+        } @else if (pack.isSubscribed) {
           <ion-button [disabled]="busy()" color="danger" (click)="unsubscribe()">
             {{ 'settings.stickerPack.unsubscribe' | transloco }}
           </ion-button>
@@ -32,16 +32,21 @@
     @if (owned()) {
       <p class="hint">{{ 'settings.stickerPack.removeHint' | transloco }}</p>
     }
+    @if (packNotice(current, session.user()?.uid); as notice) {
+      <p class="hint">{{ notice | transloco }}</p>
+    }
     <div class="grid">
       @if (owned()) {
         <button type="button" class="cell add" [disabled]="busy()" (click)="stickerFile.click()">+</button>
       }
       @for (sticker of current.stickers; track sticker.id) {
-        <button type="button" class="cell" [disabled]="!owned() || busy()" (click)="removeSticker(sticker)">
+        <button
+          type="button"
+          class="cell"
+          [disabled]="!owned() || busy()"
+          (click)="editSticker(sticker)"
+          [attr.aria-label]="'stickers.editTitle' | transloco">
           <app-sticker-media [media]="sticker.media" />
-          @if (owned()) {
-            <span class="remove">✕</span>
-          }
         </button>
       }
     </div>
@@ -71,4 +76,22 @@
     [error]="editorError()"
     (confirmed)="saveSticker($event)"
     (closed)="uploadFile.set(undefined)" />
+}
+
+@if (editing(); as sticker) {
+  <ng-template #stickerActions>
+    <app-sticker-media [media]="sticker.media" style="display: block; width: 96px; height: 96px; margin: auto" />
+    <ion-button fill="clear" color="danger" [disabled]="busy()" (click)="removeSticker(sticker)">
+      {{ 'common.remove' | transloco }}
+    </ion-button>
+  </ng-template>
+  <app-sticker-editor
+    [title]="'stickers.editTitle' | transloco"
+    [sticker]="sticker"
+    [content]="stickerActions"
+    [withEmoji]="true"
+    [busy]="busy()"
+    [error]="editorError()"
+    (confirmed)="updateSticker($event)"
+    (closed)="editing.set(undefined)" />
 }

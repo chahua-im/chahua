@@ -1,6 +1,11 @@
 use aws_sdk_s3::primitives::ByteStream;
 use chrono::Utc;
 use diesel::prelude::*;
+use icu_properties::{
+    props::{DefaultIgnorableCodePoint, Script, UnifiedIdeograph},
+    script::ScriptWithExtensions,
+    CodePointSetData,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
@@ -14,12 +19,8 @@ use crate::{
     },
     models::{
         Attachment, Media, MediaPurpose, Message, MessageType, NewMedia, NewSticker, Sticker,
-        StickerPackSticker,
     },
-    schema::{
-        attachments, group_membership, media, message_attachments, messages, sticker_pack_stickers,
-        stickers,
-    },
+    schema::{attachments, group_membership, media, message_attachments, messages, stickers},
     state::DbPool,
     utils::ids::{self, IdGen},
 };
@@ -31,9 +32,26 @@ pub struct StickerInput {
     pub content_type: String,
     pub bytes: Vec<u8>,
     pub file_name: String,
-    pub emoji: String,
-    pub name: Option<String>,
-    pub description: Option<String>,
+    pub caption: StickerCaption,
+}
+
+pub struct StickerCaption {
+    emoji: Option<String>,
+    name: Option<serde_json::Value>,
+}
+
+impl StickerCaption {
+    pub fn new(
+        emoji: Option<String>,
+        name: Option<std::collections::BTreeMap<String, String>>,
+    ) -> Result<Self, AppError> {
+        let emoji = normalize_emoji(emoji)?;
+        let name = normalize_name(name, None)?;
+        if emoji.is_none() && name.is_none() {
+            return Err(AppError::BadRequest("Emoji or name required"));
+        }
+        Ok(Self { emoji, name })
+    }
 }
 
 pub fn validate_sticker_emoji(input: &str) -> Result<String, AppError> {
@@ -135,10 +153,69 @@ fn load_message_image(
     })
 }
 
-fn normalized_optional(value: Option<String>) -> Option<String> {
+pub fn normalize_emoji(value: Option<String>) -> Result<Option<String>, AppError> {
     value
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .map(validate_sticker_emoji)
+        .transpose()
+}
+
+fn name_width(text: &str) -> Option<usize> {
+    let ignored = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    let han = CodePointSetData::new::<UnifiedIdeograph>();
+    let scripts = ScriptWithExtensions::new();
+    let wide = [
+        Script::Hiragana,
+        Script::Katakana,
+        Script::Hangul,
+        Script::Bopomofo,
+    ];
+
+    text.chars().try_fold(0, |width, ch| {
+        if (' '..='~').contains(&ch) {
+            Some(width + 1)
+        } else if ignored.contains(ch) {
+            None
+        } else if ('！'..='～').contains(&ch)
+            || han.contains(ch)
+            || wide.iter().any(|&script| scripts.has_script(ch, script))
+        {
+            Some(width + 2)
+        } else {
+            None
+        }
+    })
+}
+
+pub fn normalize_name(
+    value: Option<std::collections::BTreeMap<String, String>>,
+    original: Option<&serde_json::Value>,
+) -> Result<Option<serde_json::Value>, AppError> {
+    let mut names = serde_json::Map::new();
+    for (tag, text) in value.unwrap_or_default() {
+        let locale = tag
+            .parse::<icu_locale_core::Locale>()
+            .map_err(|_| AppError::BadRequest("Invalid language tag"))?;
+        let tag = locale.to_string();
+        let unchanged =
+            original.and_then(|v| v.get(&tag)).and_then(|v| v.as_str()) == Some(text.as_str());
+        let text = if unchanged {
+            text.as_str()
+        } else {
+            text.trim()
+        };
+        if text.is_empty() {
+            continue;
+        }
+        if (!unchanged && !matches!(name_width(text), Some(1..=12)))
+            || names.insert(tag, text.into()).is_some()
+        {
+            return Err(AppError::BadRequest("Invalid sticker name"));
+        }
+    }
+    Ok((!names.is_empty()).then_some(serde_json::Value::Object(names)))
 }
 
 fn insert_sticker(
@@ -169,13 +246,6 @@ fn insert_sticker(
             .values(new_sticker)
             .returning(Sticker::as_returning())
             .get_result(conn)?;
-        diesel::insert_into(sticker_pack_stickers::table)
-            .values(StickerPackSticker {
-                pack_id,
-                sticker_id: new_sticker.id,
-                added_at: new_sticker.created_at,
-            })
-            .execute(conn)?;
         Ok((sticker, media_row))
     })
 }
@@ -189,7 +259,6 @@ pub async fn create_sticker(
     input: StickerInput,
     source: Option<MessageImage>,
 ) -> Result<(Sticker, Media), AppError> {
-    let emoji = validate_sticker_emoji(&input.emoji)?;
     // Decoding/resizing must not block an async executor thread.
     let (input, processed) =
         tokio::task::spawn_blocking(move || prepare(&input).map(|processed| (input, processed)))
@@ -231,9 +300,9 @@ pub async fn create_sticker(
     let new_sticker = NewSticker {
         id: sticker_id,
         media_id,
-        emoji,
-        name: normalized_optional(input.name),
-        description: normalized_optional(input.description),
+        emoji: input.caption.emoji,
+        name: input.caption.name,
+        pack_id: Some(pack_id),
         created_at: now,
     };
     let pool = pool.clone();
@@ -269,7 +338,7 @@ pub async fn create_sticker_from_message(
     pack_id: i64,
     body: CreateStickerFromMessageBody,
 ) -> Result<(Sticker, Media), AppError> {
-    let emoji = validate_sticker_emoji(&body.emoji)?;
+    let caption = StickerCaption::new(body.emoji, body.name)?;
     let read_pool = pool.clone();
     let source = tokio::task::spawn_blocking(move || {
         let mut conn = read_pool.get()?;
@@ -297,9 +366,7 @@ pub async fn create_sticker_from_message(
         content_type: source.attachment.kind.clone(),
         bytes,
         file_name: source.attachment.file_name.clone(),
-        emoji,
-        name: body.name,
-        description: body.description,
+        caption,
     };
     create_sticker(pool, store, id_gen, uid, pack_id, input, Some(source)).await
 }

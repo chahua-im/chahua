@@ -183,6 +183,25 @@ const payload = {
   data: { chatId: '90071992547409931', messageId: '90071992547409933', threadRootId: '90071992547409932' },
 };
 
+test('offline sticker alerts preserve the sender and reply prefix and choose the device translation', async () => {
+  for (const [locale, expected] of [
+    ['zh-TW', '[貼紙] 🍵 茶'],
+    ['en', '[Sticker] 🍵 Tea'],
+  ]) {
+    const settings = worker();
+    await settings.command({ type: 'CHAHUA_SESSION', uid: 7, locale });
+    const cold = worker([], { dbFactory: settings.dbFactory });
+    await cold.push({
+      ...payload,
+      type: 'reply',
+      senderName: '[Sticker]',
+      body: '[Sticker] replied to your message: [Sticker] 🍵 茶',
+      messagePreview: { messageType: 'sticker', sticker: { emoji: '🍵', name: { en: 'Tea', 'zh-CN': '茶' } } },
+    });
+    assert.equal(cold.shown[0][1].body, '[Sticker] replied to your message: ' + expected);
+  }
+});
+
 test('a restarted worker renders only marked mentions from the device catalog without fetching', async () => {
   const text = '😀 @Everyone: @Everyone `@[all]` @Everyone';
   const first = text.indexOf(': ') + 2;

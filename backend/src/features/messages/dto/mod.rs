@@ -347,9 +347,13 @@ pub struct ForwardedStickerSnapshotDetails {
     #[schema(value_type = String)]
     pub media_id: i64,
     pub media_storage_key: String,
-    pub emoji: String,
-    pub name: Option<String>,
-    pub description: Option<String>,
+    pub emoji: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::features::stickers::dto::snapshot_name"
+    )]
+    #[schema(value_type = Option<std::collections::BTreeMap<String,String>>)]
+    pub name: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub content_type: String,
     pub size: i64,
@@ -532,10 +536,25 @@ pub struct ReactionDetailResponse {
     pub reactions: Vec<ReactionDetailGroup>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePreviewSticker {
-    pub emoji: String,
+    pub emoji: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::features::stickers::dto::snapshot_name"
+    )]
+    #[schema(value_type = Option<std::collections::BTreeMap<String,String>>)]
+    pub name: Option<serde_json::Value>,
+}
+
+impl From<&crate::features::stickers::dto::StickerSummary> for MessagePreviewSticker {
+    fn from(value: &crate::features::stickers::dto::StickerSummary) -> Self {
+        Self {
+            emoji: value.emoji.clone(),
+            name: value.name.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, utoipa::ToSchema)]

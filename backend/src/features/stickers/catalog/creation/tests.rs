@@ -125,9 +125,7 @@ async fn failed_sticker_creation_removes_only_new_object() {
             bytes: png.into_inner(),
             content_type: "image/png".into(),
             file_name: "source.png".into(),
-            emoji: "😀".into(),
-            name: None,
-            description: None,
+            caption: StickerCaption::new(Some("😀".into()), None).unwrap(),
         },
         Some(source),
     )
@@ -181,7 +179,7 @@ fn setup_fixture(conn: &mut PgConnection) {
          CREATE TEMP TABLE sticker_packs (LIKE public.sticker_packs INCLUDING ALL);
          CREATE TEMP TABLE stickers (LIKE public.stickers INCLUDING ALL);
          CREATE TEMP TABLE media (LIKE public.media INCLUDING ALL);
-         CREATE TEMP TABLE sticker_pack_stickers (LIKE public.sticker_pack_stickers INCLUDING ALL);
+
          INSERT INTO group_membership(chat_id, uid) VALUES (10, 1), (10, 2);
          INSERT INTO sticker_packs(id, owner_uid, name) VALUES (20, 1, 'owned');
          INSERT INTO messages(id, chat_id, sender_uid, message_type, client_generated_id,
@@ -234,9 +232,8 @@ async fn media_io_releases_connections_and_commit_failures_cleanup() {
                 CreateStickerFromMessageBody {
                     chat_id: 10,
                     message_id: 100,
-                    emoji: "😀".into(),
+                    emoji: Some("😀".into()),
                     name: None,
-                    description: None,
                 },
             )
             .await
@@ -285,8 +282,9 @@ async fn media_io_releases_connections_and_commit_failures_cleanup() {
                 assert_eq!(media_row.content_type, "image/webp");
                 assert_eq!(requests.len(), 2);
                 assert_eq!(
-                    sticker_pack_stickers::table
-                        .find((20_i64, sticker.id))
+                    stickers::table
+                        .find(sticker.id)
+                        .filter(stickers::pack_id.eq(20_i64))
                         .count()
                         .get_result::<i64>(&mut conn)
                         .unwrap(),
@@ -343,11 +341,12 @@ fn rows() -> (NewMedia, NewSticker) {
             reference: None,
         },
         NewSticker {
+            pack_id: Some(20),
             id: 400,
             media_id: 300,
-            emoji: "😀".into(),
+            emoji: Some("😀".into()),
             name: None,
-            description: None,
+
             created_at: now,
         },
     )
@@ -517,8 +516,9 @@ fn insertion_rechecks_source_and_owner_and_preserves_message() {
         200
     );
     assert_eq!(
-        sticker_pack_stickers::table
-            .find((20_i64, 400_i64))
+        stickers::table
+            .find(400_i64)
+            .filter(stickers::pack_id.eq(20_i64))
             .count()
             .get_result::<i64>(&mut conn)
             .unwrap(),
@@ -529,10 +529,8 @@ fn insertion_rechecks_source_and_owner_and_preserves_message() {
 #[test]
 fn failed_pack_link_rolls_back_media_and_sticker() {
     let Some(mut conn) = fixture() else { return };
-    conn.batch_execute(
-        "ALTER TABLE sticker_pack_stickers ADD CONSTRAINT reject_link CHECK (sticker_id <> 400)",
-    )
-    .unwrap();
+    conn.batch_execute("ALTER TABLE stickers ADD CONSTRAINT reject_link CHECK (id <> 400)")
+        .unwrap();
     let (new_media, new_sticker) = rows();
     assert!(insert_sticker(&mut conn, 1, 20, &new_media, &new_sticker, None).is_err());
     assert_eq!(
@@ -557,9 +555,7 @@ fn shared_processing_preserves_alpha_and_limits_dimensions() {
         bytes: png.into_inner(),
         content_type: "image/png".into(),
         file_name: "source.png".into(),
-        emoji: "😀".into(),
-        name: None,
-        description: None,
+        caption: StickerCaption::new(Some("😀".into()), None).unwrap(),
     };
     let processed = prepare(&input).unwrap();
     assert_eq!((processed.width, processed.height), (Some(512), Some(256)));
@@ -603,11 +599,110 @@ fn shared_processing_preserves_animated_gif() {
         bytes,
         content_type: "image/gif".into(),
         file_name: "animation.gif".into(),
-        emoji: "😀".into(),
-        name: None,
-        description: None,
+        caption: StickerCaption::new(Some("😀".into()), None).unwrap(),
     };
     let processed = prepare(&input).unwrap();
     assert_eq!(processed.content_type, "image/gif");
     assert_eq!(processed.data, input.bytes);
+}
+
+#[test]
+fn localized_names_are_canonical_and_omit_empty_translations() {
+    let translations =
+        serde_json::from_value(serde_json::json!({"zh-cn":" 茶 ","en":" "})).unwrap();
+    assert_eq!(
+        normalize_name(Some(translations), None).unwrap(),
+        Some(serde_json::json!({"zh-CN":"茶"}))
+    );
+    assert!(normalize_name(Some([("bad tag".into(), "x".into())].into()), None).is_err());
+    assert_eq!(normalize_emoji(Some(" ".to_string())).unwrap(), None);
+}
+
+#[test]
+fn edits_require_an_active_owned_pack_and_support_explicit_clear() {
+    let Some(mut conn) = fixture() else { return };
+    let (media_row, sticker) = rows();
+    insert_sticker(&mut conn, 1, 20, &media_row, &sticker, None).unwrap();
+    let edit = |conn: &mut PgConnection, uid, body| {
+        super::super::update_sticker(conn, uid, 400, serde_json::from_value(body).unwrap())
+    };
+    use serde_json::json;
+    assert!(matches!(
+        edit(&mut conn, 2, json!({"emoji":null})),
+        Err(AppError::Forbidden(_))
+    ));
+    let (_, (named, _)) = edit(&mut conn, 1, json!({"name":{"en":"Tea"}})).unwrap();
+    assert_eq!(named.emoji, sticker.emoji);
+    assert_eq!(named.name, Some(json!({"en":"Tea"})));
+    let emoji = "👩🏿‍❤️‍💋‍👨🏿".repeat(4);
+    let (_, (updated, _)) = edit(&mut conn, 1, json!({"emoji": emoji})).unwrap();
+    assert_eq!(updated.emoji, Some(emoji));
+    let (_, (cleared, _)) = edit(&mut conn, 1, json!({"emoji":null,"name":null})).unwrap();
+    assert!(cleared.name.is_none() && cleared.emoji.is_none());
+    conn.batch_execute("UPDATE sticker_packs SET deleted_at=now() WHERE id=20")
+        .unwrap();
+    assert!(edit(&mut conn, 1, json!({"emoji":"🍵"})).is_err());
+    conn.batch_execute("UPDATE stickers SET pack_id=NULL WHERE id=400")
+        .unwrap();
+    assert!(edit(&mut conn, 1, json!({"emoji":"🍵"})).is_err());
+}
+
+#[test]
+fn sticker_names_match_pwa_width_cases() {
+    let cases: std::collections::BTreeMap<String, Option<usize>> =
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../pwa/src/app/messages/sticker-name-cases.json"
+        )))
+        .unwrap();
+    for (text, width) in cases {
+        assert_eq!(name_width(&text), width, "{text}");
+        let result = normalize_name(Some([("en".into(), text.clone())].into()), None);
+        assert_eq!(result.is_ok(), matches!(width, Some(0..=12)), "{text}");
+    }
+}
+
+#[test]
+fn editing_another_translation_preserves_legacy_names() {
+    let old = serde_json::json!({"en":"Long legacy name ☕"});
+    let names = serde_json::json!({"en":"Long legacy name ☕","zh-CN":"茶"});
+    assert_eq!(
+        normalize_name(serde_json::from_value(names.clone()).unwrap(), Some(&old)).unwrap(),
+        Some(names)
+    );
+    assert!(normalize_name(
+        Some([("en".into(), "Changed ☕".into())].into()),
+        Some(&old)
+    )
+    .is_err());
+}
+
+#[tokio::test]
+async fn invalid_caption_never_downloads_source_image() {
+    let Some(pool) = pooled_fixture() else { return };
+    let storage = fake_storage().await;
+    for name in [
+        None,
+        Some(std::collections::BTreeMap::from([(
+            "zh-CN".into(),
+            "超过六个汉字了".into(),
+        )])),
+    ] {
+        let result = create_sticker_from_message(
+            &pool,
+            &storage.store,
+            &ids::new_generator(0),
+            1,
+            20,
+            CreateStickerFromMessageBody {
+                chat_id: 10,
+                message_id: 100,
+                emoji: None,
+                name,
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(AppError::BadRequest(_))));
+    }
+    assert!(storage.requests.lock().unwrap().is_empty());
 }

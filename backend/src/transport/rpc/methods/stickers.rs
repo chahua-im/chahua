@@ -109,16 +109,16 @@ pub async fn unsubscribe_from_pack(
         .delete_subscription(&actor, params.pack_id, &mut conn)
 }
 
-pub async fn add_to_pack(
+pub async fn update(
     context: &RpcCallContext,
     services: &RpcServices,
-    params: StickersAddToPackParams,
-) -> Result<(), AppError> {
+    params: StickersUpdateParams,
+) -> Result<crate::features::stickers::dto::StickerSummary, AppError> {
     let actor = context.actor()?;
     let mut conn = services.db.get()?;
     services
         .stickers
-        .put_pack_sticker(&actor, params.pack_id, params.sticker_id, &mut conn)
+        .update_sticker(&actor, params.sticker_id, params.body, &mut conn)
 }
 
 pub async fn remove_from_pack(

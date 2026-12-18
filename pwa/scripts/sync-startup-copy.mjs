@@ -4,10 +4,12 @@ import { readFile, writeFile } from 'node:fs/promises';
 // Keep its embedded copy generated from the same catalogs as the application.
 const catalogs = {};
 const allMembers = {};
+const stickerLabels = {};
 for (const locale of ['en', 'zh-CN', 'zh-TW']) {
   const { app, messages } = JSON.parse(await readFile(new URL(`../src/i18n/${locale}.json`, import.meta.url), 'utf8'));
   const { reload, boot, bootSlow, bootFailed } = app.entry;
   catalogs[locale] = { reload, boot, bootSlow, bootFailed };
+  stickerLabels[locale] = messages.preview.sticker;
   allMembers[locale] = messages.composer.allMembers;
 }
 const file = new URL('../src/index.html', import.meta.url);
@@ -21,5 +23,7 @@ const worker = new URL('../public/serviceWorker.js', import.meta.url);
 const source = await readFile(worker, 'utf8');
 await writeFile(
   worker,
-  source.replace(/const allMembers = \{[\s\S]*?\};/, () => `const allMembers = ${JSON.stringify(allMembers)};`),
+  source
+    .replace(/const stickerLabels = \{[\s\S]*?\};/, () => `const stickerLabels = ${JSON.stringify(stickerLabels)};`)
+    .replace(/const allMembers = \{[\s\S]*?\};/, () => `const allMembers = ${JSON.stringify(allMembers)};`),
 );

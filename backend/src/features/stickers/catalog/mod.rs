@@ -7,21 +7,11 @@ use crate::{
     errors::AppError,
     features::{identity::dto::users::StickerPackOrderItem, stickers::order as sticker_order},
     models::{
-        NewStickerPack, StickerPack, StickerPackVisibility, UpdateStickerPack,
+        Media, NewStickerPack, Sticker, StickerPack, StickerPackVisibility, UpdateStickerPack,
         UserStickerPackSubscription,
     },
-    schema::{sticker_pack_stickers, sticker_packs, user_sticker_pack_subscriptions},
+    schema::{media, sticker_packs, stickers, user_sticker_pack_subscriptions},
 };
-
-pub struct OrderUpdate {
-    pub uid: i32,
-    pub order: Vec<StickerPackOrderItem>,
-}
-
-pub struct PackChange {
-    pub pack: StickerPack,
-    pub orders: Vec<OrderUpdate>,
-}
 
 pub fn require_pack_owner(
     conn: &mut PgConnection,
@@ -35,11 +25,16 @@ pub fn require_pack_owner(
         .optional()?
         .ok_or(AppError::NotFound("Sticker pack not found"))?;
 
-    if pack.owner_uid != uid {
-        return Err(AppError::Forbidden("Sticker pack owner required"));
-    }
+    check_owner(&pack, uid)?;
 
     Ok(pack)
+}
+
+impl StickerPack {
+    // A subscription retains the tab even when its contents are private.
+    pub(super) fn can_read_stickers(&self, uid: i32) -> bool {
+        self.owner_uid == uid || self.visibility == StickerPackVisibility::Public
+    }
 }
 
 pub fn visible_pack(
@@ -47,28 +42,28 @@ pub fn visible_pack(
     uid: i32,
     pack_id: i64,
 ) -> Result<StickerPack, AppError> {
-    sticker_packs::table
-        .filter(sticker_packs::id.eq(pack_id))
-        .filter(
-            sticker_packs::visibility
-                .eq(StickerPackVisibility::Public)
-                .or(sticker_packs::owner_uid.eq(uid)),
-        )
+    let pack = sticker_packs::table
+        .find(pack_id)
         .select(StickerPack::as_select())
         .first(conn)
         .optional()?
-        .ok_or(AppError::NotFound("Sticker pack not found"))
+        .ok_or(AppError::NotFound("Sticker pack not found"))?;
+    if pack.deleted_at.is_none()
+        && (pack.visibility == StickerPackVisibility::Public || pack.owner_uid == uid)
+        || diesel::select(diesel::dsl::exists(
+            user_sticker_pack_subscriptions::table.find((uid, pack_id)),
+        ))
+        .get_result::<bool>(conn)?
+    {
+        return Ok(pack);
+    }
+    Err(AppError::NotFound("Sticker pack not found"))
 }
 
 pub fn subscribed_packs(conn: &mut PgConnection, uid: i32) -> Result<Vec<StickerPack>, AppError> {
     Ok(user_sticker_pack_subscriptions::table
         .inner_join(sticker_packs::table)
         .filter(user_sticker_pack_subscriptions::uid.eq(uid))
-        .filter(
-            sticker_packs::visibility
-                .eq(StickerPackVisibility::Public)
-                .or(sticker_packs::owner_uid.eq(uid)),
-        )
         .order((
             user_sticker_pack_subscriptions::subscribed_at.desc(),
             sticker_packs::id.desc(),
@@ -82,23 +77,29 @@ pub fn packs_for_sticker(
     uid: i32,
     sticker_id: i64,
 ) -> Result<Vec<StickerPack>, AppError> {
-    Ok(sticker_pack_stickers::table
+    let subscribed = user_sticker_pack_subscriptions::table
+        .filter(user_sticker_pack_subscriptions::uid.eq(uid))
+        .select(user_sticker_pack_subscriptions::pack_id);
+    Ok(stickers::table
         .inner_join(sticker_packs::table)
-        .filter(sticker_pack_stickers::sticker_id.eq(sticker_id))
+        .filter(stickers::id.eq(sticker_id))
         .filter(
             sticker_packs::visibility
                 .eq(StickerPackVisibility::Public)
-                .or(sticker_packs::owner_uid.eq(uid)),
+                .and(
+                    sticker_packs::deleted_at
+                        .is_null()
+                        .or(sticker_packs::id.eq_any(subscribed)),
+                )
+                .or(sticker_packs::owner_uid
+                    .eq(uid)
+                    .and(sticker_packs::deleted_at.is_null())),
         )
-        .order((
-            sticker_pack_stickers::added_at.asc(),
-            sticker_packs::id.asc(),
-        ))
         .select(StickerPack::as_select())
         .load(conn)?)
 }
 
-fn lock_pack(conn: &mut PgConnection, pack_id: i64) -> Result<StickerPack, AppError> {
+pub(super) fn lock_pack(conn: &mut PgConnection, pack_id: i64) -> Result<StickerPack, AppError> {
     sticker_packs::table
         .find(pack_id)
         .select(StickerPack::as_select())
@@ -108,7 +109,10 @@ fn lock_pack(conn: &mut PgConnection, pack_id: i64) -> Result<StickerPack, AppEr
         .ok_or(AppError::NotFound("Sticker pack not found"))
 }
 
-fn check_owner(pack: &StickerPack, uid: i32) -> Result<(), AppError> {
+pub(super) fn check_owner(pack: &StickerPack, uid: i32) -> Result<(), AppError> {
+    if pack.deleted_at.is_some() {
+        return Err(AppError::NotFound("Sticker pack not found"));
+    }
     if pack.owner_uid != uid {
         return Err(AppError::Forbidden("Sticker pack owner required"));
     }
@@ -147,44 +151,62 @@ fn remove_order(
     Ok(order)
 }
 
-// All callers lock the pack before user rows. User rows are locked in UID order
-// so concurrent changes to multiple packs cannot deadlock while revoking users.
-fn revoke_subscriptions(
+// Recheck membership in the UPDATE because removal may win the pack lock.
+pub(super) fn update_sticker(
     conn: &mut PgConnection,
-    pack: &StickerPack,
-    include_owner: bool,
-) -> Result<Vec<OrderUpdate>, AppError> {
-    let mut query = user_sticker_pack_subscriptions::table
-        .filter(user_sticker_pack_subscriptions::pack_id.eq(pack.id))
-        .into_boxed();
-    if !include_owner {
-        query = query.filter(user_sticker_pack_subscriptions::uid.ne(pack.owner_uid));
+    uid: i32,
+    sticker_id: i64,
+    body: super::dto::UpdateStickerBody,
+) -> Result<(i64, (Sticker, Media)), AppError> {
+    let emoji = body.emoji.map(creation::normalize_emoji).transpose()?;
+    if emoji.is_none() && body.name.is_none() {
+        return Err(AppError::BadRequest("Missing changes"));
     }
-    let mut uids: Vec<i32> = query
-        .select(user_sticker_pack_subscriptions::uid)
-        .load(conn)?;
-    if include_owner {
-        uids.push(pack.owner_uid);
-    }
-    uids.sort_unstable();
-    uids.dedup();
-    let orders = sticker_order::remove_pack(conn, &uids, pack.id)?
-        .into_iter()
-        .map(|(uid, order)| OrderUpdate { uid, order })
-        .collect();
-    diesel::delete(
-        user_sticker_pack_subscriptions::table
-            .filter(user_sticker_pack_subscriptions::pack_id.eq(pack.id))
-            .filter(user_sticker_pack_subscriptions::uid.eq_any(uids)),
-    )
-    .execute(conn)?;
-    Ok(orders)
+    conn.transaction::<_, AppError, _>(|conn| {
+        let pack_id = stickers::table
+            .find(sticker_id)
+            .select(stickers::pack_id)
+            .first::<Option<i64>>(conn)
+            .optional()?
+            .flatten()
+            .ok_or(AppError::NotFound("Sticker not found"))?;
+        check_owner(&lock_pack(conn, pack_id)?, uid)?;
+        let target = stickers::table
+            .find(sticker_id)
+            .filter(stickers::pack_id.eq(pack_id));
+        let name = if let Some(value) = body.name {
+            let original = target
+                .select(stickers::name)
+                .for_update()
+                .first::<Option<serde_json::Value>>(conn)
+                .optional()?
+                .ok_or(AppError::NotFound("Sticker not found"))?;
+            Some(creation::normalize_name(value, original.as_ref())?)
+        } else {
+            None
+        };
+        let updated = diesel::update(target)
+            .set((
+                emoji.map(|v| stickers::emoji.eq(v)),
+                name.map(|v| stickers::name.eq(v)),
+            ))
+            .execute(conn)?;
+        if updated == 0 {
+            return Err(AppError::NotFound("Sticker not found"));
+        }
+        let row = stickers::table
+            .inner_join(media::table)
+            .filter(stickers::id.eq(sticker_id))
+            .select((Sticker::as_select(), Media::as_select()))
+            .first(conn)?;
+        Ok((pack_id, row))
+    })
 }
 
 pub fn create_pack(
     conn: &mut PgConnection,
     new_pack: NewStickerPack,
-) -> Result<PackChange, AppError> {
+) -> Result<(StickerPack, Vec<StickerPackOrderItem>), AppError> {
     conn.transaction(|conn| {
         let pack: StickerPack = diesel::insert_into(sticker_packs::table)
             .values(&new_pack)
@@ -198,13 +220,7 @@ pub fn create_pack(
             })
             .execute(conn)?;
         let order = add_order(conn, pack.owner_uid, pack.id)?;
-        Ok(PackChange {
-            orders: vec![OrderUpdate {
-                uid: pack.owner_uid,
-                order,
-            }],
-            pack,
-        })
+        Ok((pack, order))
     })
 }
 
@@ -213,20 +229,17 @@ pub fn update_pack(
     uid: i32,
     pack_id: i64,
     changes: UpdateStickerPack,
-) -> Result<PackChange, AppError> {
+) -> Result<(StickerPack, bool), AppError> {
     conn.transaction(|conn| {
         let pack = lock_pack(conn, pack_id)?;
         check_owner(&pack, uid)?;
-        let orders = if changes.visibility == Some(StickerPackVisibility::Private) {
-            revoke_subscriptions(conn, &pack, false)?
-        } else {
-            Vec::new()
-        };
+        let previous_visibility = pack.visibility;
         let pack = diesel::update(sticker_packs::table.find(pack_id))
             .set(&changes)
             .returning(StickerPack::as_returning())
             .get_result(conn)?;
-        Ok(PackChange { pack, orders })
+        let visibility_changed = pack.visibility != previous_visibility;
+        Ok((pack, visibility_changed))
     })
 }
 
@@ -234,13 +247,16 @@ pub fn delete_pack(
     conn: &mut PgConnection,
     uid: i32,
     pack_id: i64,
-) -> Result<Vec<OrderUpdate>, AppError> {
+) -> Result<Vec<StickerPackOrderItem>, AppError> {
     conn.transaction(|conn| {
         let pack = lock_pack(conn, pack_id)?;
         check_owner(&pack, uid)?;
-        let orders = revoke_subscriptions(conn, &pack, true)?;
-        diesel::delete(sticker_packs::table.find(pack_id)).execute(conn)?;
-        Ok(orders)
+        diesel::update(sticker_packs::table.find(pack_id))
+            .set(sticker_packs::deleted_at.eq(Utc::now()))
+            .execute(conn)?;
+        diesel::delete(user_sticker_pack_subscriptions::table.find((uid, pack_id)))
+            .execute(conn)?;
+        remove_order(conn, uid, pack_id)
     })
 }
 
@@ -251,7 +267,9 @@ pub fn subscribe(
 ) -> Result<Vec<StickerPackOrderItem>, AppError> {
     conn.transaction(|conn| {
         let pack = lock_pack(conn, pack_id)?;
-        if pack.visibility == StickerPackVisibility::Private && pack.owner_uid != uid {
+        if pack.deleted_at.is_some()
+            || pack.visibility == StickerPackVisibility::Private && pack.owner_uid != uid
+        {
             return Err(AppError::NotFound("Sticker pack not found"));
         }
         diesel::insert_into(user_sticker_pack_subscriptions::table)
@@ -284,6 +302,30 @@ pub fn unsubscribe(
         .execute(conn)?;
         remove_order(conn, uid, pack_id)
     })
+}
+
+// A private pack keeps its subscribers, but only access changes concern them.
+pub(super) fn notification_targets(
+    conn: &mut PgConnection,
+    pack_id: i64,
+    access_changed: bool,
+) -> QueryResult<(Vec<i32>, StickerPack)> {
+    use crate::schema::user_sticker_pack_subscriptions as subs;
+    let pack = sticker_packs::table
+        .find(pack_id)
+        .select(StickerPack::as_select())
+        .first(conn)?;
+    let mut uids = vec![pack.owner_uid];
+    if access_changed || pack.visibility == StickerPackVisibility::Public {
+        uids.extend(
+            subs::table
+                .filter(subs::pack_id.eq(pack_id))
+                .filter(subs::uid.ne(pack.owner_uid))
+                .select(subs::uid)
+                .load::<i32>(conn)?,
+        );
+    }
+    Ok((uids, pack))
 }
 
 #[cfg(test)]

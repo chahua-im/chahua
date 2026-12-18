@@ -2,8 +2,11 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
+import { Connection, ResyncReason } from '../../api/connection';
 import { RpcApi } from '../../../generated/rpc-api';
 import {
+  ServerWsMessageType,
+  type ServerWsMessage,
   StickerPackSort,
   StickerPackVisibility,
   type StickerPackDiscoveryItem,
@@ -95,6 +98,65 @@ describe('StickerDiscovery', () => {
     return { fixture, discovery: fixture.componentInstance };
   }
 
+  it('applies remote subscription changes over a stale search and reconciles after reconnect', async () => {
+    const events$ = new Subject<ServerWsMessage>();
+    const resync$ = new Subject<ResyncReason>();
+    TestBed.overrideProvider(Connection, { useValue: { events$, resync$ } });
+    const { discovery } = await render();
+    const read = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(read);
+    const loading = discovery['load']();
+    const change = (isSubscribed: boolean) =>
+      events$.next({
+        type: ServerWsMessageType.stickerPackOrderUpdated,
+        payload: { order: [], subscription: { packId: pack.id, isSubscribed } },
+      });
+    change(true);
+    read.next(page);
+    await loading;
+    expect(discovery['packs']()[0].isSubscribed).toBe(true);
+    change(false);
+    expect(discovery['packs']()[0].isSubscribed).toBe(false);
+    expect(api.getPacks).toHaveBeenCalledTimes(2);
+    api.getPacks.mockReturnValueOnce(of({ ...page, packs: [{ ...pack, isSubscribed: true }] }));
+    resync$.next(ResyncReason.Connected);
+    await vi.waitFor(() => expect(discovery['packs']()[0].isSubscribed).toBe(true));
+  });
+
+  it('applies pushed previews over an older market page without reloading the ranking', async () => {
+    const events$ = new Subject<ServerWsMessage>();
+    TestBed.overrideProvider(Connection, { useValue: { events$, resync$: new Subject<ResyncReason>() } });
+    const { discovery } = await render();
+    const read = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(read);
+    const loading = discovery['load']();
+    const preview = { ...pack.previewStickers[0], id: encodeId('501') };
+    const change = {
+      packId: pack.id,
+      name: 'New',
+      updatedAt: pack.updatedAt,
+      visibility: pack.visibility,
+      deleted: false,
+      stickerCount: 2,
+      previewStickers: [preview],
+      contentChanged: true,
+    };
+    events$.next({ type: ServerWsMessageType.stickerPackChanged, payload: change });
+    read.next(page);
+    await loading;
+    expect(discovery['packs']()[0]).toMatchObject({
+      name: 'New',
+      previewStickers: [preview],
+      subscriberCount: pack.subscriberCount,
+    });
+    events$.next({
+      type: ServerWsMessageType.stickerPackChanged,
+      payload: { ...change, visibility: StickerPackVisibility.private, previewStickers: [], stickerCount: 0 },
+    });
+    expect(discovery['packs']()).toEqual([]);
+    expect(api.getPacks).toHaveBeenCalledTimes(2);
+  });
+
   it('loads trending packs and uses server filters and ranking for searches', async () => {
     const { fixture, discovery } = await render();
     expect(api.getPacks).toHaveBeenCalledExactlyOnceWith({
@@ -108,6 +170,26 @@ describe('StickerDiscovery', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(api.getPacks).toHaveBeenLastCalledWith({ q: '茶', sort: StickerPackSort.subscribers, limit: 20, offset: 0 });
+  });
+
+  it('keeps the previous ranking until latest arrives and shows age from creation time', async () => {
+    const { fixture, discovery } = await render();
+    const response = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(response);
+    const meta = fixture.nativeElement.querySelector('.pack-meta');
+    const previous = meta.textContent;
+    fixture.nativeElement
+      .querySelector('ion-segment')
+      .dispatchEvent(new CustomEvent('ionChange', { detail: { value: 'latest' } }));
+    fixture.detectChanges();
+    expect(meta.textContent).toBe(previous);
+    expect(api.getPacks).toHaveBeenLastCalledWith({ q: undefined, sort: StickerPackSort.latest, limit: 20, offset: 0 });
+    const now = '2026-11-02T00:00:00Z';
+    response.next({ ...page, statsUpdatedAt: now, packs: [{ ...pack, updatedAt: now }] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(discovery['createdAgo'](pack.createdAt)).toContain('3');
+    expect(meta.textContent).not.toBe(previous);
   });
 
   it('replaces pack skeletons with per-media placeholders until the previews settle', async () => {
@@ -224,36 +306,34 @@ describe('StickerDiscovery', () => {
     expect(fixture.nativeElement.querySelector('.pack')).toBe(row);
   });
 
-  it('retries a failed next page at the same offset without replacing known rows', async () => {
+  it('retains known rows on failure and replaces them after retry', async () => {
     api.getPacks.mockReturnValueOnce(of({ ...page, hasMore: true }));
     const { fixture, discovery } = await render();
     const row = fixture.nativeElement.querySelector('.pack');
     api.getPacks.mockReturnValueOnce(throwError(() => new Error('offline')));
-    await discovery['load'](true);
+    await discovery['load']();
     fixture.detectChanges();
     expect(discovery['error']()).toBe(true);
     expect(fixture.nativeElement.querySelector('.pack')).toBe(row);
     api.getPacks.mockReturnValueOnce(of({ ...page, packs: [{ ...pack, id: encodeId('104') }] }));
-    await discovery['retry']();
-    expect(api.getPacks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1 }));
-    expect(discovery['packs']().map((pack) => pack.id)).toEqual([pack.id, encodeId('104')]);
-    expect(discovery['cursor']()).toBeUndefined();
+    await discovery['load']();
+    expect(api.getPacks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
+    expect(discovery['packs']().map((pack) => pack.id)).toEqual([encodeId('104')]);
   });
 
-  it('keeps the paging spinner active without showing a second progress indicator', async () => {
-    api.getPacks.mockReturnValueOnce(of({ ...page, hasMore: true }));
-    const { fixture, discovery } = await render();
-    const response = new Subject<StickerPackDiscoveryResponse>();
-    api.getPacks.mockReturnValueOnce(response);
-    const request = discovery['load'](true);
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('ion-infinite-scroll').disabled).toBe(false);
-    expect(fixture.nativeElement.querySelector('ion-progress-bar')).toBeNull();
-    response.next(page);
-    await request;
+  it('stops at the first page even when the server has more packs', async () => {
+    api.getPacks.mockReturnValue(of({ ...page, hasMore: true }));
+    const { fixture } = await render();
+    expect(fixture.nativeElement.querySelector('ion-infinite-scroll')).toBeNull();
+    expect(api.getPacks).toHaveBeenCalledExactlyOnceWith({
+      q: undefined,
+      sort: StickerPackSort.trending,
+      limit: 20,
+      offset: 0,
+    });
   });
 
-  it('returns new search results to the top, but preserves scroll when paging or retrying the same query', async () => {
+  it('returns new search results to the top, but preserves scroll when retrying the same query', async () => {
     const { fixture, discovery } = await render();
     const scroll = vi.spyOn(discovery['content']()!, 'scrollToTop').mockResolvedValue();
     const response = new Subject<StickerPackDiscoveryResponse>();
@@ -266,8 +346,6 @@ describe('StickerDiscovery', () => {
     fixture.detectChanges();
     expect(scroll).toHaveBeenCalledExactlyOnceWith(0);
     scroll.mockClear();
-    await discovery['load'](true);
-    await fixture.whenStable();
     await discovery['load']();
     await fixture.whenStable();
     expect(scroll).not.toHaveBeenCalled();

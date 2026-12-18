@@ -47,10 +47,31 @@ pub(super) fn payload_type_for(job: &PushJob, recipient_uid: i32) -> PushPayload
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct PushMessagePreviewSticker {
-    pub emoji: String,
+pub use crate::features::messages::dto::MessagePreviewSticker as PushMessagePreviewSticker;
+
+// Native alerts without a device locale use the same fallback as the PWA.
+pub(crate) fn sticker_caption(sticker: Option<&PushMessagePreviewSticker>) -> String {
+    let Some(s) = sticker else {
+        return String::new();
+    };
+    let name = s
+        .name
+        .as_ref()
+        .and_then(|v| v.as_object())
+        .and_then(|names| {
+            names
+                .get("zh-CN")
+                .or_else(|| names.get("en"))
+                .or_else(|| names.iter().min_by_key(|(key, _)| *key).map(|(_, v)| v))
+        })
+        .and_then(|v| v.as_str());
+    [s.emoji.as_deref(), name]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -184,7 +205,11 @@ pub(super) fn build_apns_notification(
     } else if is_reply {
         // Reply targets get a mention-style body: sender name + the reply's
         // preview text (empty when the reply is a media-only message).
-        let text = display_message.unwrap_or("");
+        let text = if preview.message_type == MessageType::Sticker && !preview.is_deleted {
+            job.body_preview.as_deref().unwrap_or_default()
+        } else {
+            display_message.unwrap_or_default()
+        };
         (
             APNS_BODY_LOC_KEY_REPLY,
             vec![job.sender_username.clone(), truncate_preview(text)],
@@ -201,13 +226,17 @@ pub(super) fn build_apns_notification(
                 ],
             ),
             MessageType::Audio => (APNS_BODY_LOC_KEY_AUDIO, vec![job.sender_username.clone()]),
-            MessageType::Sticker => match &preview.sticker {
-                Some(s) if !s.emoji.trim().is_empty() => (
-                    APNS_BODY_LOC_KEY_STICKER_EMOJI,
-                    vec![job.sender_username.clone(), s.emoji.clone()],
-                ),
-                _ => (APNS_BODY_LOC_KEY_STICKER, vec![job.sender_username.clone()]),
-            },
+            MessageType::Sticker => {
+                let caption = sticker_caption(preview.sticker.as_ref());
+                if caption.is_empty() {
+                    (APNS_BODY_LOC_KEY_STICKER, vec![job.sender_username.clone()])
+                } else {
+                    (
+                        APNS_BODY_LOC_KEY_STICKER_EMOJI,
+                        vec![job.sender_username.clone(), truncate_preview(&caption)],
+                    )
+                }
+            }
             MessageType::Invite => (APNS_BODY_LOC_KEY_INVITE, vec![job.sender_username.clone()]),
             MessageType::File => match &preview.message {
                 Some(message) if !message.trim().is_empty() => (

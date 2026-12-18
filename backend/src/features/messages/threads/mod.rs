@@ -18,9 +18,7 @@ use crate::features::messages::core::{
     MessagePreviewInput, PendingSenderRead, SenderReadPolicy,
 };
 use crate::models::{GroupKind, Message};
-use crate::schema::{
-    attachments, message_attachments, messages, stickers, thread_meta, thread_user_states,
-};
+use crate::schema::{attachments, message_attachments, messages, thread_meta, thread_user_states};
 use crate::services::ws_registry::ConnectionRegistry;
 use crate::{
     features::{
@@ -1040,17 +1038,7 @@ pub fn enrich_thread_list(
                 .filter_map(|m| m.sticker_id),
         )
         .collect();
-    let sticker_emoji_map: HashMap<i64, String> = if sticker_ids.is_empty() {
-        HashMap::new()
-    } else {
-        stickers::table
-            .filter(stickers::id.eq_any(&sticker_ids))
-            .select((stickers::id, stickers::emoji))
-            .load::<(i64, String)>(conn)
-            .unwrap_or_default()
-            .into_iter()
-            .collect()
-    };
+    let sticker_previews = super::message_previews::load_sticker_previews(conn, sticker_ids);
 
     // 6. Batch load first attachment kind for both root messages and latest replies
     let mut attachment_msg_ids: Vec<i64> = latest_reply_rows
@@ -1123,7 +1111,7 @@ pub fn enrich_thread_list(
                 mention_source: None,
                 mention_uids: mention_uids_per_reply.get(&lr.id).cloned(),
             },
-            &sticker_emoji_map,
+            &sticker_previews,
             &user_avatars,
             &user_profiles,
         );
@@ -1174,7 +1162,7 @@ pub fn enrich_thread_list(
                     mention_source: None,
                     mention_uids: mention_uids_per_root.get(&root_msg.id).cloned(),
                 },
-                &sticker_emoji_map,
+                &sticker_previews,
                 &user_avatars,
                 &user_profiles,
             );

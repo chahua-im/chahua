@@ -66,6 +66,50 @@ describe('StickerEditor dismissal', () => {
       expect(editor['validEmoji']()).toBe(false);
     }
   });
+  it('allows just a name and preserves translations while switching languages', () => {
+    const fixture = TestBed.createComponent(StickerEditor);
+    fixture.componentRef.setInput('withEmoji', true);
+    const editor = fixture.componentInstance;
+    editor['selectLanguage']('zh-CN');
+    editor['value'].set({ emoji: '', name: ' 茶 ' });
+    editor['selectLanguage']('en');
+    expect(editor['value']().name).toBe('');
+    expect(editor['validEmoji']()).toBe(true);
+    editor['value'].set({ emoji: '', name: 'Tea' });
+    editor['selectLanguage']('zh-CN');
+    expect(editor['value']().name).toBe('茶');
+    expect(editor['names']()).toEqual({ 'zh-CN': '茶', en: 'Tea' });
+  });
+  it('checks every changed translation and allows an unchanged legacy name', () => {
+    const fixture = TestBed.createComponent(StickerEditor);
+    fixture.componentRef.setInput('withEmoji', true);
+    fixture.componentRef.setInput('sticker', { name: { en: 'Old long name 🍵' } });
+    const editor = fixture.componentInstance;
+    editor['selectLanguage']('zh-CN');
+    editor['value'].set({ name: '这也太好笑了吧', emoji: '' });
+    expect(editor['nameWidth']()).toBe(14);
+    editor['selectLanguage']('en');
+    expect(editor['nameError']()?.tag).toBe('zh-CN');
+    expect(editor['cannotSave']()).toBe(true);
+    editor['selectLanguage']('zh-CN');
+    editor['value'].set({ name: '这也太好笑了', emoji: '' });
+    expect(editor['cannotSave']()).toBe(false);
+    editor['selectLanguage']('en');
+    editor['value'].set({ name: 'New 🍵', emoji: '' });
+    expect(editor['cannotSave']()).toBe(true);
+  });
+  it('allows clearing all fields only in edit mode', () => {
+    const fixture = TestBed.createComponent(StickerEditor);
+    fixture.componentRef.setInput('withEmoji', true);
+    const editor = fixture.componentInstance;
+    expect(editor['validEmoji']()).toBe(false);
+    fixture.componentRef.setInput('sticker', { emoji: '🍵', name: { en: 'Tea' } });
+    editor['selectLanguage']('en');
+    editor['value'].set({ emoji: '', name: '' });
+    expect(editor['validEmoji']()).toBe(true);
+    expect(editor['names']()).toEqual({});
+    expect(editor['unchanged']()).toBe(false);
+  });
   it('appends picked emoji to the editable field and closes the panel', () => {
     const fixture = TestBed.createComponent(StickerEditor);
     fixture.componentRef.setInput('title', '贴纸');

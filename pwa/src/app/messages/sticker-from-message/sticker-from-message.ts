@@ -105,14 +105,15 @@ export class StickerFromMessage {
     this.errorKey.set(undefined);
     try {
       const source = this.message();
-      const sticker = await firstValueFrom(
+      const sticker = await this.updates.writeContent(
+        pack.id,
         this.api.stickers
           .createFromMessage({
             packId: pack.id,
             chatId: source.chatId,
             messageId: source.id,
-            emoji: values.emoji,
-            ...(values.name ? { name: values.name } : {}),
+            emoji: values.emoji || undefined,
+            ...(values.names && Object.keys(values.names).length ? { name: values.names } : {}),
           })
           .pipe(timeout(60000)),
       );

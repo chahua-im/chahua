@@ -21,7 +21,7 @@ fn last_message_previews_preserve_display_data_and_redact_deleted_content() {
                (16665900, 'preview-sender', 'preview-sender'),
                (16665901, 'preview-mention', 'preview-mention'),
                (16665902, 'preview-origin', 'preview-origin');
-             INSERT INTO stickers(id, media_id, emoji) VALUES (77, 88, '🙂');
+             INSERT INTO stickers(id, media_id, emoji, name) VALUES (77, 88, '🙂',jsonb_build_object('en','Smile'));
              INSERT INTO messages(id, chat_id, sender_uid, message_type, system_kind, message,
                                   client_generated_id, created_at) VALUES
                (1, 99, 16665902, 'text', NULL, 'origin @[uid:16665902]', 'preview-origin', NOW()),
@@ -62,7 +62,8 @@ fn last_message_previews_preserve_display_data_and_redact_deleted_content() {
         assert_eq!(text.attachments.iter().map(|attachment| attachment.kind.as_str()).collect::<Vec<_>>(),
                    ["image/jpeg", "image/gif", "image/png"]);
         let sticker = &previews[&11];
-        assert_eq!(sticker.sticker.as_ref().unwrap().emoji, "🙂");
+        assert_eq!(sticker.sticker.as_ref().unwrap().emoji.as_deref(), Some("🙂"));
+        assert_eq!(sticker.sticker.as_ref().unwrap().name,Some(serde_json::json!({"en":"Smile"})));
         assert!(sticker.forwarded_from_name.is_none());
         let forwarded = &previews[&12];
         assert_eq!(forwarded.forwarded_from_name.as_deref(), Some("preview-origin"));
