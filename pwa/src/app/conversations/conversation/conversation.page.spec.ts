@@ -1899,67 +1899,65 @@ describe('ConversationPage', () => {
     expect(bar.textContent).toContain('修改后的置顶内容');
   });
 
-  it.each(['recalled root', 'recalled file', 'outside window', 'recalled on an older page'])(
-    'reconciles a playing file with an expired sync window (%s)',
-    async (scenario) => {
-      const onOlderPage = scenario === 'recalled on an older page';
-      const file = {
-        ...testMessage,
-        message: undefined,
-        messageType: MessageType.file,
-        threadInfo: scenario === 'recalled root' || onOlderPage ? { replyCount: 1 } : undefined,
-        hasAttachments: true,
-        attachments: [{ id: encodeId('704'), kind: 'audio/mpeg', url: '/audio.mp3', fileName: 'audio.mp3', size: 25 }],
-      };
-      vi.stubGlobal(
-        'Audio',
-        vi.fn(function () {
-          return document.createElement('audio');
-        }),
-      );
-      vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLAudioElement) {
-        this.dispatchEvent(new Event('playing'));
-        return Promise.resolve();
-      });
-      vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLAudioElement) {
-        this.dispatchEvent(new Event('pause'));
-      });
-      vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
-      incoming.next({ ...file, id: encodeId('9007199254741007'), clientGeneratedId: 'played-file' });
-      component.ionViewDidEnter();
-      await settleMetadata();
-      fixture.detectChanges();
-      const activeFile = component['conversation'].items().at(-1)!;
-      fixture.nativeElement.querySelector('app-file-audio ion-button').click();
-      const playback = TestBed.inject(VoicePlayback);
-      expect(playback.active()?.playing()).toBe(true);
+  describe.each([MessageType.file, MessageType.audio])('playing %s during sync reset', (messageType) => {
+    it.each(['recalled root', 'recalled message', 'outside window', 'recalled on an older page'])(
+      'reconciles playback with an expired sync window (%s)',
+      async (scenario) => {
+        const voice = messageType === MessageType.audio;
+        stubVoiceMedia();
+        const onOlderPage = scenario === 'recalled on an older page';
+        const audio = {
+          ...testMessage,
+          message: undefined,
+          messageType,
+          threadInfo: scenario === 'recalled root' || onOlderPage ? { replyCount: 1 } : undefined,
+          hasAttachments: true,
+          attachments: [
+            { id: encodeId('704'), kind: 'audio/mpeg', url: '/audio.mp3', fileName: 'audio.mp3', size: 25 },
+          ],
+        };
+        incoming.next({ ...audio, id: encodeId('9007199254741007'), clientGeneratedId: 'played-audio' });
+        component.ionViewDidEnter();
+        await settleMetadata();
+        fixture.detectChanges();
+        const activeMessage = component['conversation'].items().at(-1)!;
+        fixture.nativeElement.querySelector(voice ? 'app-voice-player .play' : 'app-file-audio ion-button').click();
+        const playback = TestBed.inject(VoicePlayback);
+        expect(playback.active()?.playing()).toBe(true);
 
-      const { reset, receivePage } = mockWindowSync();
-      reset();
-      const request = await peer.expectAsync('messageSync.page', (params) => params['chatId'] === wireChat.id);
-      const recalled = { ...activeFile, isDeleted: true, hasAttachments: false, attachments: [] };
-      const later = { ...testMessage, id: encodeId('9007199254741008'), clientGeneratedId: 'later-message' };
-      if (onOlderPage) receivePage(1, [later], { olderCursor: later.id });
-      else
-        receivePage(1, scenario === 'recalled root' ? [testMessage, recalled] : [testMessage], {
-          newerCursor: scenario === 'outside window' ? testMessage.id : undefined,
-        });
-      request.flush({});
-      await fixture.whenStable();
-      fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('app-file-audio')).toBeNull();
-      if (scenario === 'outside window' || onOlderPage) expect(playback.active()?.playing()).toBe(true);
-      if (onOlderPage) {
-        const loading = component['conversation'].load(PageDirection.Older);
-        const older = await peer.expectAsync('messageSync.page', (params) => params['before'] === decodeId(later.id));
-        receivePage(2, [testMessage, recalled]);
-        older.flush({});
-        await loading;
-        expect(component['conversation'].items().find(({ id }) => id === activeFile.id)?.isDeleted).toBe(true);
-      }
-      if (scenario !== 'outside window') expect(playback.active()).toBeUndefined();
-    },
-  );
+        const element = playback.active()!.media()!;
+        const { reset, receivePage } = mockWindowSync();
+        reset();
+        const request = await peer.expectAsync('messageSync.page', (params) => params['chatId'] === wireChat.id);
+        const recalled = { ...activeMessage, isDeleted: true, hasAttachments: false, attachments: [] };
+        const later = { ...testMessage, id: encodeId('9007199254741008'), clientGeneratedId: 'later-message' };
+        if (onOlderPage) receivePage(1, [later], { olderCursor: later.id });
+        else
+          receivePage(1, scenario === 'recalled root' ? [testMessage, recalled] : [testMessage], {
+            newerCursor: scenario === 'outside window' ? testMessage.id : undefined,
+          });
+        request.flush({});
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('app-file-audio, app-voice-player')).toBeNull();
+        if (scenario === 'outside window' || onOlderPage) expect(playback.active()?.playing()).toBe(true);
+        if (onOlderPage) {
+          const loading = component['conversation'].load(PageDirection.Older);
+          const older = await peer.expectAsync('messageSync.page', (params) => params['before'] === decodeId(later.id));
+          receivePage(2, [testMessage, recalled]);
+          older.flush({});
+          await loading;
+          expect(component['conversation'].items().find(({ id }) => id === activeMessage.id)?.isDeleted).toBe(true);
+        }
+        if (scenario !== 'outside window') {
+          expect(playback.active()).toBeUndefined();
+          expect(element.pause).toHaveBeenCalled();
+        } else {
+          expect(element.pause).not.toHaveBeenCalled();
+        }
+      },
+    );
+  });
 
   it('docks a playing message voice into the header bar and keeps it across page switches', async () => {
     stubVoiceMedia();

@@ -7,8 +7,9 @@ import { VoicePlayback, type VoiceDock } from './voice-playback';
 import { VoicePlayer } from './voice-player';
 const destroy = vi.fn(),
   load = vi.fn(() => Promise.resolve()),
+  renderProgress = vi.fn(),
   exportPeaks = vi.fn(() => [[0.5, 0.8, 0.3]]),
-  handlers = new Map<string, () => void>();
+  handlers = new Map<string, (duration?: number) => void>();
 const dock: VoiceDock = {
   messageId: encodeId('9007199254741003'),
   chatId: encodeId('9007199254740993'),
@@ -23,13 +24,15 @@ describe('VoicePlayer', () => {
     audios = [];
     handlers.clear();
     create = vi.spyOn(WaveSurfer, 'create').mockReturnValue({
-      on: (event: string, fn: () => void) => handlers.set(event, fn),
+      on: (event: string, fn: (duration?: number) => void) => handlers.set(event, fn),
+      getRenderer: () => ({ renderProgress }),
       load,
       exportPeaks,
       destroy,
     } as unknown as WaveSurfer);
     create.mockClear();
     load.mockClear();
+    renderProgress.mockClear();
     exportPeaks.mockClear();
     destroy.mockClear();
     vi.stubGlobal(
@@ -65,7 +68,10 @@ describe('VoicePlayer', () => {
     expect(audios).toHaveLength(1);
     expect(audios[0].preload).toBe('metadata');
     expect(create).toHaveBeenCalledOnce();
-    expect(load).toHaveBeenCalledWith('/voice.ogg');
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ media: audios[0] }));
+    expect(audios[0].getAttribute('src')).toBe('/voice.ogg');
+    // WaveSurfer loads an external media element's src automatically.
+    expect(load).not.toHaveBeenCalled();
     fixture.nativeElement.querySelector('.play').click();
     expect(audios[0].play).toHaveBeenCalledOnce();
     expect(fixture.componentInstance.playing()).toBe(true);
@@ -101,6 +107,8 @@ describe('VoicePlayer', () => {
     expect(fixture.nativeElement.querySelector('a').getAttribute('href')).toBe('/voice.ogg');
     fixture.componentInstance.toggle();
     expect(audios).toHaveLength(2);
+    expect(audios[1].play).toHaveBeenCalledOnce();
+    fixture.detectChanges();
     expect(create).toHaveBeenCalledTimes(2);
   });
   it('docks a message voice on play, keeps it through pause and releases it on end or dismissal', () => {
@@ -108,9 +116,9 @@ describe('VoicePlayer', () => {
     expect(playback.active()).toBeUndefined();
     expect(fixture.nativeElement.querySelector('.trailing')).toBeNull();
     fixture.componentInstance.toggle();
-    expect(playback.active()).toBe(fixture.componentInstance);
+    expect(playback.active()?.dock()).toBe(dock);
     fixture.componentInstance.toggle();
-    expect(playback.active()).toBe(fixture.componentInstance);
+    expect(playback.active()?.dock()).toBe(dock);
     audios[0].dispatchEvent(new Event('ended'));
     expect(playback.active()).toBeUndefined();
     fixture.componentInstance.dismiss();
@@ -126,18 +134,171 @@ describe('VoicePlayer', () => {
   it('keeps the inline speed control for players that cannot dock', () => {
     const fixture = open('/preview.ogg');
     expect(fixture.nativeElement.querySelector('.trailing')).not.toBeNull();
+    playback.speed();
     fixture.componentInstance.toggle();
+    expect(audios[0].playbackRate).toBe(1.5);
     expect(playback.active()).toBeUndefined();
     fixture.destroy();
     expect(audios[0].pause).toHaveBeenCalled();
   });
+  it('keeps standalone file previews at normal speed even when the dock changes speed', () => {
+    const voice = open('/voice.ogg', dock);
+    voice.componentInstance.toggle();
+    playback.speed();
+    const file = TestBed.createComponent(FileAudio);
+    file.componentRef.setInput('src', '/preview.mp3');
+    file.detectChanges();
+    file.componentInstance.toggle();
+    expect(audios[1].playbackRate).toBe(1);
+    playback.speed();
+    expect(audios[1].playbackRate).toBe(1);
+    playback.active()!.toggle();
+    expect(audios[0].playbackRate).toBe(2);
+  });
+  it('draws the paused position on a newly mounted topic wave without seeking or resuming', () => {
+    const parent = open('/same.ogg', dock);
+    handlers.get('decode')!();
+    parent.componentInstance.toggle();
+    audios[0].currentTime = 5;
+    playback.pause();
+    const seek = vi.spyOn(audios[0], 'currentTime', 'set');
+    const topic = open('/same.ogg', dock);
+    handlers.get('ready')!(10);
+    expect(renderProgress).toHaveBeenCalledExactlyOnceWith(0.5);
+    expect(seek).not.toHaveBeenCalled();
+    expect(audios[0].play).toHaveBeenCalledOnce();
+    expect(topic.componentInstance.playing()).toBe(false);
+  });
+
+  it('retries a failed waveform once on a new mount and shares the result with existing views', () => {
+    const parent = open('/same.ogg', dock);
+    const copy = open('/same.ogg', dock);
+    parent.componentInstance.toggle();
+    handlers.get('error')!();
+    parent.detectChanges();
+    copy.detectChanges();
+    expect(create).toHaveBeenCalledOnce();
+    expect(parent.componentInstance.playing()).toBe(true);
+    const topic = open('/same.ogg', dock);
+    parent.detectChanges();
+    copy.detectChanges();
+    expect(create).toHaveBeenCalledTimes(2);
+    handlers.get('decode')!();
+    parent.detectChanges();
+    copy.detectChanges();
+    topic.detectChanges();
+    expect(create).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(WaveSurfer.create).mock.calls.filter(([options]) => !options.peaks)).toHaveLength(2);
+    expect(audios).toHaveLength(1);
+    expect(audios[0].pause).not.toHaveBeenCalled();
+    expect(topic.componentInstance.playing()).toBe(true);
+  });
+  it.each([false, true])('shares the dock and audio between a retained chat and its topic (file: %s)', (file) => {
+    const identity = file ? { ...dock, attachmentId: encodeId('81') } : dock;
+    const render = () => {
+      if (!file) return open('/same.ogg', identity);
+      const fixture = TestBed.createComponent(FileAudio);
+      fixture.componentRef.setInput('src', '/same.ogg');
+      fixture.componentRef.setInput('dock', identity);
+      fixture.detectChanges();
+      return fixture;
+    };
+    const parent = render();
+    parent.componentInstance.toggle();
+    audios[0].currentTime = 15;
+    audios[0].dispatchEvent(new Event('timeupdate'));
+    playback.pause();
+    const topic = render();
+    playback.active()!.toggle();
+    expect(topic.componentInstance.elapsed()).toBe(15);
+    expect(topic.componentInstance.playing()).toBe(true);
+    topic.componentInstance.toggle();
+    expect(parent.componentInstance.playing()).toBe(false);
+    topic.componentInstance.toggle();
+    expect(audios).toHaveLength(1);
+    if (!file) {
+      expect(create).toHaveBeenCalledOnce();
+      handlers.get('decode')!();
+      topic.detectChanges();
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ peaks: [[0.5, 0.8, 0.3]], media: audios[0] }));
+    }
+    topic.destroy();
+    expect(parent.componentInstance.playing()).toBe(true);
+    expect(parent.componentInstance.elapsed()).toBe(15);
+    audios[0].dispatchEvent(new Event('ended'));
+    expect(playback.active()).toBeUndefined();
+    parent.destroy();
+  });
+
+  it('shares a retry from the topic and ignores events from the failed element', () => {
+    const parent = open('/same.ogg', dock);
+    const topic = open('/same.ogg', dock);
+    parent.componentInstance.toggle();
+    audios[0].dispatchEvent(new Event('error'));
+    expect(topic.componentInstance.failed()).toBe(true);
+    topic.componentInstance.toggle();
+    topic.detectChanges();
+    parent.detectChanges();
+    expect(audios).toHaveLength(2);
+    expect(create).toHaveBeenCalledTimes(2);
+    audios[0].dispatchEvent(new Event('ended'));
+    expect(parent.componentInstance.playing()).toBe(true);
+    expect(playback.active()?.media()).toBe(audios[1]);
+    playback.active()!.dismiss();
+    parent.destroy();
+    topic.destroy();
+  });
+
+  it('lets the topic finish loading a waveform when the original view leaves before decode', () => {
+    const parent = open('/same.ogg', dock);
+    const topic = open('/same.ogg', dock);
+    expect(create).toHaveBeenCalledOnce();
+    parent.destroy();
+    topic.detectChanges();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(audios).toHaveLength(1);
+    handlers.get('decode')!();
+    expect(topic.componentInstance['waveform']()).toBe(true);
+    topic.destroy();
+    expect(audios[0].getAttribute('src')).toBeNull();
+  });
+
+  it('keeps distinct audio files on one message independent and shares each with its topic', () => {
+    const render = (id: string) => {
+      const fixture = TestBed.createComponent(FileAudio);
+      fixture.componentRef.setInput('src', '/same.mp3');
+      fixture.componentRef.setInput('dock', { ...dock, attachmentId: encodeId(id) });
+      fixture.detectChanges();
+      return fixture;
+    };
+    const first = render('81');
+    const second = render('82');
+    const copy = render('81');
+    expect(audios).toHaveLength(0);
+    copy.componentInstance.toggle();
+    expect(first.componentInstance.playing()).toBe(true);
+    expect(second.componentInstance.playing()).toBe(false);
+    second.componentInstance.toggle();
+    expect(audios).toHaveLength(2);
+    expect(first.componentInstance.playing()).toBe(false);
+    expect(copy.componentInstance.playing()).toBe(false);
+    first.destroy();
+    expect(audios[0].getAttribute('src')).toBe('/same.mp3');
+    copy.destroy();
+    expect(audios[0].getAttribute('src')).toBeNull();
+    second.destroy();
+    playback.active()!.dismiss();
+    expect(audios[1].getAttribute('src')).toBeNull();
+  });
+
   it('keeps a docked voice playing after its player is destroyed and hands it back on return', () => {
     const fixture = open('/voice.ogg', dock);
     fixture.componentInstance.toggle();
     handlers.get('decode')!();
     fixture.componentInstance.speed();
     fixture.destroy();
-    // The audio element is adopted untouched, so playback continues.
+    // The dock keeps the track alive after the last player unmounts.
     expect(audios[0].pause).not.toHaveBeenCalled();
     const orphan = playback.active()!;
     expect(orphan).not.toBe(fixture.componentInstance);
@@ -149,12 +310,16 @@ describe('VoicePlayer', () => {
     expect(playback.active()).toBe(orphan);
     playback.speed();
     expect(playback.rate()).toBe(2);
-    // Returning to the conversation reuses the adopted element instead of a second Audio.
+    // Remounting reuses the same audio, including the pause from the dock.
     const returned = open('/voice.ogg', dock);
     expect(audios).toHaveLength(1);
     expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ peaks: [[0.5, 0.8, 0.3]], media: audios[0] }));
     expect(audios[0].pause).toHaveBeenCalledOnce();
-    expect(playback.active()).toBe(returned.componentInstance);
+    expect(playback.active()).toBe(orphan);
+    expect(returned.componentInstance.playing()).toBe(false);
+    returned.componentInstance.toggle();
+    expect(orphan.playing()).toBe(true);
+    expect(audios[0].play).toHaveBeenCalledTimes(2);
     expect(playback.rate()).toBe(2);
     audios[0].dispatchEvent(new Event('ended'));
     expect(playback.active()).toBeUndefined();

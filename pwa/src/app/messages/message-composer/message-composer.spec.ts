@@ -309,29 +309,40 @@ describe('Message composer upload ownership', () => {
     await complete(first, ids[0]);
     const pending = add(AttachmentUploadPurpose.media);
     await startStorage(ids[1], pending.purpose);
-    const asFile = composer['addFile'](
-      new File(['jpg'], 'photo.jpg', { type: 'image/jpeg' }),
-      AttachmentUploadPurpose.file,
-    )!;
-    await complete(asFile, ids[2]);
     const second = add(AttachmentUploadPurpose.media);
     await complete(second, ids[3]);
-    const text = add();
-    await complete(text, ids[4]);
     composer.text.set('草稿内容');
     fixture.detectChanges();
 
     const element: HTMLElement = fixture.nativeElement;
     const buttons = [...element.querySelectorAll<HTMLButtonElement>('button.upload-preview')];
-    expect(buttons.map(({ disabled }) => disabled)).toEqual([false, true, false, false, false]);
+    expect(buttons.map(({ disabled }) => disabled)).toEqual([false, true, false]);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     buttons[1].click();
     expect(navigate).not.toHaveBeenCalled();
-    buttons[3].click();
+    buttons[2].click();
     expect(navigate).toHaveBeenLastCalledWith(['/media'], { state: { media: { draftAttachmentId: ids[3] } } });
     const album = composer.draftAttachmentPreview(ids[3])!;
     expect(album.initial).toBe(1);
     expect(album.media.map(({ url }) => url)).toEqual([first.preview()!.url, second.preview()!.url]);
+    expect(composer.draftAttachmentPreview(ids[1])).toBeUndefined();
+    expect(submitted).not.toHaveBeenCalled();
+    expect(composer.text()).toBe('草稿内容');
+    composer['remove'](first);
+    expect(album.available()).toBe(false);
+    expect(composer.draftAttachmentPreview(ids[0])).toBeUndefined();
+    composer['remove'](pending);
+    composer['remove'](second);
+
+    const asFile = composer['addFile'](
+      new File(['jpg'], 'photo.jpg', { type: 'image/jpeg' }),
+      AttachmentUploadPurpose.file,
+    )!;
+    await complete(asFile, ids[2]);
+    const text = add();
+    await complete(text, ids[4]);
+    fixture.detectChanges();
+    expect(element.querySelectorAll('button.upload-preview:enabled')).toHaveLength(2);
     expect(composer.draftAttachmentPreview(ids[2])).toMatchObject({
       initial: 0,
       media: [{ url: asFile.preview()!.url, kind: MediaKind.Image }],
@@ -340,12 +351,7 @@ describe('Message composer upload ownership', () => {
       initial: 0,
       media: [{ url: text.preview()!.url, kind: MediaKind.Text }],
     });
-    expect(composer.draftAttachmentPreview(ids[1])).toBeUndefined();
-    expect(submitted).not.toHaveBeenCalled();
     expect(composer.text()).toBe('草稿内容');
-    composer['remove'](first);
-    expect(album.available()).toBe(false);
-    expect(composer.draftAttachmentPreview(ids[0])).toBeUndefined();
   });
 
   it('emits an unfinished file synchronously and detaches it before a receiver resets the composer', async () => {
@@ -472,36 +478,86 @@ describe('Message composer upload ownership', () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(upload.url);
   });
 
-  it('sends files first and retains media, voice and draft text for later submissions', () => {
-    const media = add(AttachmentUploadPurpose.media);
+  it.each(['drop', 'paste'])('rejects a mixed %s before starting any upload', (type) => {
+    const create = vi.spyOn(TestBed.inject(AttachmentUploads), 'create');
+    const files = [
+      new File(['pic'], 'a.jpg', { type: 'image/jpeg' }),
+      new File(['pdf'], 'b.pdf', { type: 'application/pdf' }),
+    ];
+    composer.text.set('草稿');
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, type === 'drop' ? 'dataTransfer' : 'clipboardData', { value: { files } });
+    fixture.nativeElement.querySelector('ion-textarea').dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(composer['mixedAttachments']()).toBe(true);
+    expect(composer.text()).toBe('草稿');
+    expect(create).not.toHaveBeenCalled();
+    expect(composer['uploads']()).toEqual([]);
+  });
+
+  it('accepts photos and videos together and refuses a subsequent file drop without replacing them', () => {
+    const drop = (files: File[]) => {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { files } });
+      fixture.nativeElement.dispatchEvent(event);
+    };
+    const media = [
+      new File(['photo'], 'a.gif', { type: 'image/gif' }),
+      new File(['video'], 'b.mp4', { type: 'video/mp4' }),
+    ];
+    drop(media);
+    expect(composer['uploads']().map((upload) => upload.file)).toEqual(media);
+    expect(composer['mixedAttachments']()).toBe(false);
+    const create = vi.spyOn(TestBed.inject(AttachmentUploads), 'create');
+    drop([new File(['doc'], 'c.txt', { type: 'text/plain' })]);
+    expect(create).not.toHaveBeenCalled();
+    expect(composer['mixedAttachments']()).toBe(true);
+    expect(composer['uploads']().map((upload) => upload.file)).toEqual(media);
+  });
+
+  it.each([AttachmentUploadPurpose.media, AttachmentUploadPurpose.file])(
+    'locks the other picker while a %s upload is selected',
+    (purpose) => {
+      const media = purpose === AttachmentUploadPurpose.media;
+      const upload = add(purpose);
+      const disabled = () => {
+        fixture.detectChanges();
+        return fixture.debugElement
+          .queryAll(By.css('.attachment-menu ion-item'))
+          .map((item) => item.componentInstance.disabled);
+      };
+      expect(disabled()).toEqual([!media, media]);
+      const create = vi.spyOn(TestBed.inject(AttachmentUploads), 'create');
+      const conflict = media ? AttachmentUploadPurpose.file : AttachmentUploadPurpose.media;
+      expect(add(conflict)).toBeUndefined();
+      expect(create).not.toHaveBeenCalled();
+      expect(composer['uploads']()).toEqual([upload]);
+      composer['remove'](upload);
+      expect(disabled()).toEqual([false, false]);
+      expect(add(conflict).purpose).toBe(conflict);
+    },
+  );
+
+  it('sends files independently of the voice task and draft text', () => {
     const voice = add(AttachmentUploadPurpose.voice);
     const first = add();
     const second = add();
-    composer.text.set('给照片的说明');
+    composer.text.set('草稿');
     composer['submit']();
     expect(submitted.mock.calls[0][0]).toEqual({
       messageType: MessageType.file,
       attachmentIds: [],
       uploads: [first, second],
     });
-    expect(composer['uploads']()).toEqual([media, voice]);
-    expect(composer.text()).toBe('给照片的说明');
+    expect(composer['uploads']()).toEqual([voice]);
     composer['submit']();
     expect(submitted.mock.calls[1][0]).toEqual({
       messageType: MessageType.audio,
       attachmentIds: [],
       uploads: [voice],
     });
-    expect(composer['uploads']()).toEqual([media]);
-    expect(composer.text()).toBe('给照片的说明');
-    composer['submit']();
-    expect(submitted.mock.calls[2][0]).toEqual({
-      messageType: MessageType.text,
-      attachmentIds: [],
-      uploads: [media],
-      mentions: [],
-    });
-    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    expect(composer['uploads']()).toEqual([]);
+    expect(composer.text()).toBe('草稿');
   });
 
   it.each([false, true])('sends stickers independently and preserves the draft (docked: %s)', (docked) => {
@@ -835,9 +891,9 @@ describe('Message composer upload ownership', () => {
   it.each(['reset', 'destroy'] as const)('only cancels tasks still owned by the composer on %s', async (action) => {
     const sent = add();
     const sentRequest = await startStorage(encodeId('100'), AttachmentUploadPurpose.file);
+    composer['submit']();
     const retained = add(AttachmentUploadPurpose.media);
     peer.expectNone('attachments.getConfig');
-    composer['submit']();
     expect(composer['uploads']()).toEqual([retained]);
     if (action === 'reset') composer.reset();
     else fixture.destroy();

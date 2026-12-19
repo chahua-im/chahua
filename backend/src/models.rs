@@ -204,6 +204,12 @@ pub enum MessageType {
     Placeholder,
 }
 
+impl MessageType {
+    pub fn can_start_thread(&self) -> bool {
+        matches!(self, Self::Text | Self::File | Self::Audio)
+    }
+}
+
 /// Stable system event identity, independent of its display text.
 #[derive(
     diesel_derive_enum::DbEnum,

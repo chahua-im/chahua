@@ -16,7 +16,7 @@ fn message_send_authorization_errors_preserve_http_statuses() {
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        status(MessageSendAuthorizationError::ThreadRootNotText),
+        status(MessageSendAuthorizationError::UnsupportedThreadRootType),
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
@@ -31,4 +31,15 @@ fn message_send_authorization_errors_preserve_http_statuses() {
         )),
         StatusCode::FORBIDDEN
     );
+}
+
+#[test]
+fn thread_root_types() {
+    use crate::models::MessageType::*;
+    for kind in [Text, File, Audio] {
+        assert!(kind.can_start_thread(), "{kind:?}");
+    }
+    for kind in [Sticker, Invite, System, Forwarded, Placeholder] {
+        assert!(!kind.can_start_thread(), "{kind:?}");
+    }
 }

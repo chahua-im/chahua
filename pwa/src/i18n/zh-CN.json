@@ -732,6 +732,7 @@
     },
     "composer": {
       "allMembers": "全体成员",
+      "mixedAttachments": "照片和视频不能与文件同时添加。",
       "tooManyAttachments": "每条消息最多添加 20 个附件。",
       "editMediaOnly": "编辑消息时只能添加图片或视频。",
       "placeholder": "输入消息",

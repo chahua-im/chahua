@@ -30,6 +30,7 @@ import {
   IonSpinner,
   IonTextarea,
   IonTitle,
+  IonToast,
   IonToolbar,
   isPlatform,
 } from '@ionic/angular';
@@ -122,6 +123,7 @@ function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
     IonButton,
     IonButtons,
     IonTitle,
+    IonToast,
     IonToolbar,
     VoicePlayer,
     FileAudio,
@@ -245,6 +247,7 @@ export class MessageComposer {
       : candidates.find((member) => (member === 'all' ? member : member.uid) === uid);
   });
   private readonly mentionList = viewChild('mentionList', { read: ElementRef<HTMLElement> });
+  protected readonly mixedAttachments = signal(false);
   protected readonly tooMany = signal(false);
   protected readonly unsupported = signal(false);
   private mentionVersion = 0;
@@ -339,6 +342,7 @@ export class MessageComposer {
   protected readonly visualUploads = computed(() =>
     this.selectedUploads().filter((u) => u.purpose !== AttachmentUploadPurpose.voice),
   );
+  protected readonly attachmentPurpose = computed(() => this.visualUploads()[0]?.purpose);
   protected canViewAttachment(kind: MediaKind) {
     return isVisualMedia(kind) || kind === MediaKind.Text;
   }
@@ -492,6 +496,7 @@ export class MessageComposer {
     this.panel.set(Panel.None);
     this.dragDepth.set(0);
     this.closeMentionSuggestions();
+    this.mixedAttachments.set(false);
     this.tooMany.set(false);
     this.unsupported.set(false);
   }
@@ -521,20 +526,33 @@ export class MessageComposer {
     if (!event.dataTransfer?.files.length) return;
     event.preventDefault();
     event.stopPropagation();
-    for (const file of Array.from(event.dataTransfer?.files ?? []))
-      this.addFile(file, mayBeMediaFile(file) ? AttachmentUploadPurpose.media : AttachmentUploadPurpose.file);
+    this.addTransferredFiles(Array.from(event.dataTransfer.files));
   }
   protected paste(event: ClipboardEvent) {
     if (this.forwarding()) return;
     const files = Array.from(event.clipboardData?.files ?? []);
     if (!files.length) return;
     event.preventDefault();
-    for (const file of files)
-      this.addFile(file, mayBeMediaFile(file) ? AttachmentUploadPurpose.media : AttachmentUploadPurpose.file);
+    this.addTransferredFiles(files);
+  }
+  private addTransferredFiles(files: File[]) {
+    if (this.forwarding() || this.attachmentsLocked() || this.writeDisabled()) return;
+    const media = mayBeMediaFile(files[0]);
+    if (files.some((file) => mayBeMediaFile(file) !== media)) {
+      this.mixedAttachments.set(true);
+      return;
+    }
+    const purpose = media ? AttachmentUploadPurpose.media : AttachmentUploadPurpose.file;
+    for (const file of files) this.addFile(file, purpose);
   }
   private addFile(file: File, purpose: AttachmentUploadPurpose) {
     if (this.attachmentsLocked() || this.writeDisabled()) return;
     if (this.forwarding() && purpose !== AttachmentUploadPurpose.voice) return;
+    const current = this.attachmentPurpose();
+    if (purpose !== AttachmentUploadPurpose.voice && current && purpose !== current) {
+      this.mixedAttachments.set(true);
+      return;
+    }
     if (this.selectedUploads().length + this.existing().length >= 20) {
       this.tooMany.set(true);
       return;

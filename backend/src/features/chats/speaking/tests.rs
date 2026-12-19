@@ -42,7 +42,10 @@ fn fixture() -> Option<PgConnection> {
              (104, 1, 2, 'file', NULL, 'speaking-104', NOW(), FALSE, NULL, TRUE, NULL),
              (105, 1, 2, 'text', 'deleted', 'speaking-105', NOW(), FALSE, NULL, TRUE, NOW()),
              (106, 1, 2, 'text', 'deleted root', 'speaking-106', NOW(), TRUE, NULL, TRUE, NOW()),
-             (107, 1, 2, 'text', 'unpublished', 'speaking-107', NOW(), TRUE, NULL, FALSE, NULL);",
+             (107, 1, 2, 'text', 'unpublished', 'speaking-107', NOW(), TRUE, NULL, FALSE, NULL),
+             (108, 1, 2, 'audio', NULL, 'speaking-108', NOW(), FALSE, NULL, TRUE, NULL),
+             (109, 1, 2, 'invite', 'invite', 'speaking-109', NOW(), FALSE, NULL, TRUE, NULL),
+             (110, 1, 2, 'audio', NULL, 'speaking-110', NOW(), FALSE, NULL, FALSE, NULL);",
     )
     .unwrap();
     Some(conn)
@@ -185,29 +188,39 @@ fn database_existing_thread_checks_reject_invalid_roots() {
     let Some(mut conn) = fixture() else {
         return;
     };
+    let new_roots = [100, 104, 108];
+    for root in new_roots {
+        assert!(send(&mut conn, Some(root), 2).is_ok());
+    }
     update_group_mode(&mut conn, 1, &Actor::for_test(1), SpeakingMode::RepliesOnly).unwrap();
-    assert!(matches!(
-        send(&mut conn, Some(100), 2),
-        Err(AppError::SpeakingRestricted(_))
-    ));
-    for root in [102, 103, 105, 107, 999] {
+    for root in new_roots {
+        assert!(matches!(
+            send(&mut conn, Some(root), 2),
+            Err(AppError::SpeakingRestricted(_))
+        ));
+    }
+    for root in [102, 103, 105, 107, 110, 999] {
         assert!(matches!(
             send(&mut conn, Some(root), 2),
             Err(AppError::NotFound(_))
         ));
     }
     assert!(matches!(
-        send(&mut conn, Some(104), 2),
+        send(&mut conn, Some(109), 2),
         Err(AppError::BadRequest(_))
     ));
     // A deleted root still anchors its surviving thread.
     assert!(send(&mut conn, Some(106), 2).is_ok());
     // "Existing" is evaluated at send time, not when the restriction was set.
-    diesel::update(crate::schema::messages::table.find(100))
-        .set(crate::schema::messages::has_thread.eq(true))
-        .execute(&mut conn)
-        .unwrap();
-    assert!(send(&mut conn, Some(100), 2).is_ok());
+    diesel::update(
+        crate::schema::messages::table.filter(crate::schema::messages::id.eq_any(new_roots)),
+    )
+    .set(crate::schema::messages::has_thread.eq(true))
+    .execute(&mut conn)
+    .unwrap();
+    for root in new_roots {
+        assert!(send(&mut conn, Some(root), 2).is_ok());
+    }
     assert!(matches!(
         send(&mut conn, None, 999),
         Err(AppError::Forbidden(_))

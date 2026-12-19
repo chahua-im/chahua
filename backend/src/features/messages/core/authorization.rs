@@ -9,7 +9,7 @@ use crate::{
         chats::speaking::{self, SpeakingAction},
         social::relationships::{self, DmSendAuthorizationError},
     },
-    models::{GroupKind, GroupRole, Message, MessageType, SpeakingMode},
+    models::{GroupKind, GroupRole, Message, SpeakingMode},
     schema::{group_membership, groups, messages as messages_schema},
 };
 
@@ -18,7 +18,7 @@ use crate::{
 pub enum MessageSendAuthorizationError {
     NotChatMember,
     ThreadRootNotFound,
-    ThreadRootNotText,
+    UnsupportedThreadRootType,
     InvalidDmParticipants,
     GroupChatWriteRestricted,
     SpeakingRestricted(SpeakingMode),
@@ -47,8 +47,8 @@ impl From<MessageSendAuthorizationError> for AppError {
             MessageSendAuthorizationError::ThreadRootNotFound => {
                 AppError::NotFound("Thread root message not found")
             }
-            MessageSendAuthorizationError::ThreadRootNotText => {
-                AppError::BadRequest("Threads can only be created on text messages")
+            MessageSendAuthorizationError::UnsupportedThreadRootType => {
+                AppError::BadRequest("This message type cannot start a thread")
             }
             MessageSendAuthorizationError::InvalidDmParticipants => {
                 // The caller is a member of a DM row but matches neither
@@ -185,8 +185,8 @@ impl MessageSendMembership {
                     .optional()?
                     .ok_or(MessageSendAuthorizationError::ThreadRootNotFound)?;
 
-                if root.message_type != MessageType::Text {
-                    return Err(MessageSendAuthorizationError::ThreadRootNotText);
+                if !root.message_type.can_start_thread() {
+                    return Err(MessageSendAuthorizationError::UnsupportedThreadRootType);
                 }
                 Ok(root)
             })

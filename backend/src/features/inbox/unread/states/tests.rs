@@ -28,6 +28,8 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
                 FROM groups g CROSS JOIN generate_series(1,4) n
                 WHERE g.id BETWEEN 9876710001 AND 9876710050;
              UPDATE messages SET has_thread=TRUE WHERE id=98767100011;
+             UPDATE messages SET message_type='file' WHERE id=98767100031;
+             UPDATE messages SET message_type='audio' WHERE id=98767100041;
              INSERT INTO messages(id, chat_id, sender_uid, client_generated_id, message_type, system_kind, reply_root_id, created_at)
                 VALUES (98767100015,9876710001,987671000,'state-watch-reply','system','member_joined',98767100011,NOW()),
                        (98767100025,9876710002,987671000,'state-watch-untracked','text',NULL,98767100021,NOW());
@@ -65,6 +67,8 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
             ConversationRef { chat_id: 9876710050, thread_id: Some(98767100501) },
             ConversationRef { chat_id: 9876710002, thread_id: Some(98767100021) },
             ConversationRef { chat_id: 9876710001, thread_id: Some(98767100015) },
+            ConversationRef { chat_id: 9876710003, thread_id: Some(98767100031) },
+            ConversationRef { chat_id: 9876710004, thread_id: Some(98767100041) },
         ]);
         let rows = load_states(conn, uid, &scopes)?;
         assert_eq!(rows.iter().map(|row| row.conversation).collect::<Vec<_>>(), scopes);
@@ -86,6 +90,8 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
         assert_eq!(rows[53].last_read_message_id, None);
         assert_eq!((rows[53].unread_count, rows[53].unread_mentions, rows[53].unread_reactions), (0, 1, 1));
         assert!(!rows[54].accessible); // A reply is not a thread root.
+        assert!(rows[55].accessible); // File before its first reply.
+        assert!(rows[56].accessible); // Published voice message before its first reply.
         for index in [49,51,52] {
             assert!(!rows[index].accessible);
             assert_eq!(rows[index].last_read_message_id, None);

@@ -304,7 +304,7 @@ fn selected_threads(
         .into_iter()
         .filter(|row| match selection {
             Selection::Unread => {
-                row.thread.active || (row.live && row.message_type == MessageType::Text)
+                row.thread.active || (row.live && row.message_type.can_start_thread())
             }
             Selection::List => row.thread.active && row.thread.subscribed == Some(true),
         })

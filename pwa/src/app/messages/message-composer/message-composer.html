@@ -222,7 +222,7 @@
     <ion-item
       [button]="true"
       [detail]="false"
-      [disabled]="writeDisabled()"
+      [disabled]="writeDisabled() || attachmentPurpose() === Purpose.file"
       (click)="pickAttachment(attachmentMenu, photos)">
       <ion-icon slot="start" [icon]="icons.imageOutline" />
       <ion-label>{{ 'messages.composer.media' | transloco }}</ion-label>
@@ -230,13 +230,19 @@
     <ion-item
       [button]="true"
       [detail]="false"
-      [disabled]="!!editing() || writeDisabled()"
+      [disabled]="!!editing() || writeDisabled() || attachmentPurpose() === Purpose.media"
       (click)="pickAttachment(attachmentMenu, filesInput)">
       <ion-icon slot="start" [icon]="icons.documentOutline" />
       <ion-label>{{ 'messages.composer.files' | transloco }}</ion-label>
     </ion-item>
   </ion-list>
 </div>
+
+<ion-toast
+  [isOpen]="mixedAttachments()"
+  [message]="'messages.composer.mixedAttachments' | transloco"
+  [duration]="2200"
+  (didDismiss)="mixedAttachments.set(false)" />
 
 <ion-alert
   [isOpen]="blocked()"
