@@ -560,7 +560,7 @@ export class ConversationStore {
       page = this.applyPendingUpdates(page, sync && !page.newerCursor, sync && !page.olderCursor);
       const nextPage = sync ? page : this.withLiveCursor(page);
       this.chatInfo.rememberMentions(page.messages, mentionVersion);
-      this.playback.reconcileFileWindow(this.context!, nextPage, { checkMissing: true });
+      this.playback.reconcileWindow(this.context!, nextPage, { checkMissing: true });
       // `around` also returns neighbours when the target has been deleted.
       const target = exact
         ? page.messages.find((message) => message.id === around && isVisibleMessage(message))
@@ -661,7 +661,7 @@ export class ConversationStore {
       if (!this.chatInfo.acceptMembershipPolicy(this.context!.chatId, page.membershipMessagePolicy, policyGeneration))
         throw new ChatSettingsChanged();
       const snapshot = this.applyPendingUpdates(page);
-      this.playback.reconcileFileWindow(this.context!, snapshot);
+      this.playback.reconcileWindow(this.context!, snapshot);
       this.currentPage.update((value) => {
         if (!value) return value;
         const combined = mergeMessages(value.messages, snapshot.messages);

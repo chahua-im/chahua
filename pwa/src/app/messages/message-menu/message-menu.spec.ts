@@ -279,6 +279,40 @@ describe('MessageMenu', () => {
     },
   );
 
+  it.each([MessageType.file, MessageType.audio])(
+    'allows a published %s to start a thread without enabling edits',
+    async (messageType) => {
+      TestBed.inject(SessionStore).user.set(testUser);
+      menu['selection'].set({ ...selection(), own: true });
+      expect(menu['canEdit']()).toBe(true);
+      setMessages([{ ...testMessage, messageType }]);
+      const open = vi.fn();
+      menu.openThread.subscribe(open);
+      expect(menu['canEdit']()).toBe(false);
+      expect(menu['canThread']()).toBe(true);
+      mode.set(SpeakingMode.repliesOnly);
+      expect(menu['canThread']()).toBe(false);
+      mode.set(SpeakingMode.unrestricted);
+      fixture.componentRef.setInput('threadId', encodeId('100'));
+      expect(menu['canThread']()).toBe(false);
+      fixture.componentRef.setInput('threadId', undefined);
+      await menu['choose'](MessageAction.Thread);
+      expect(open).toHaveBeenCalledExactlyOnceWith(testMessage.id);
+    },
+  );
+
+  it('does not offer a thread for an acknowledged voice still in the outbox', () => {
+    const voice = { ...testMessage, messageType: MessageType.audio, audioPending: true };
+    const { item } = openQueued(voice);
+    item.confirmed.set(voice);
+    expect(menu['canThread']()).toBe(false);
+  });
+
+  it('allows published legacy voice messages during background transcoding', () => {
+    setMessages([{ ...testMessage, messageType: MessageType.audio, audioPending: true }]);
+    expect(menu['canThread']()).toBe(true);
+  });
+
   it('limits editing by original location while retaining reactions and recall', () => {
     TestBed.inject(SessionStore).user.set(testUser);
     menu['selection'].set({ ...selection(), own: true });

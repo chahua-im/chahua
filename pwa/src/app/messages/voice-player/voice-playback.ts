@@ -1,4 +1,15 @@
-import { DestroyRef, inject, Injector, Service, signal, type Signal, type WritableSignal } from '@angular/core';
+import {
+  computed,
+  DestroyRef,
+  Directive,
+  effect,
+  inject,
+  Injector,
+  input,
+  Service,
+  signal,
+  untracked,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   AttachmentState,
@@ -21,39 +32,124 @@ export interface VoiceDock {
   createdAt: string;
 }
 
-/** Controls for docked audio, whether its message player is mounted or the service owns it. */
-export interface ActiveVoice {
-  readonly dock: Signal<VoiceDock | undefined>;
-  readonly playing: Signal<boolean>;
-  readonly loading: Signal<boolean>;
-  readonly failed: Signal<boolean>;
-  readonly elapsed: Signal<number>;
-  readonly duration: Signal<number>;
-  toggle(): void;
-  dismiss(): void;
-}
+/** The same message can be mounted in the parent chat and the topic at once. */
+export class AudioTrack {
+  readonly media = signal<HTMLAudioElement | undefined>(undefined);
+  readonly playing = signal(false);
+  readonly loading = signal(false);
+  readonly failed = signal(false);
+  readonly elapsed = signal(0);
+  readonly duration = signal(0);
+  readonly waveform = signal<number[][] | 'loading' | undefined>(undefined);
+  readonly waveformFailed = signal(false);
+  readonly dock = signal<VoiceDock | undefined>(undefined);
+  views = 0;
+  private listeners?: AbortController;
 
-interface Adoption {
-  src: string;
-  dock: VoiceDock;
-  audio: HTMLAudioElement;
-  peaks: number[][] | undefined;
-  duration: WritableSignal<number>;
-  elapsed: WritableSignal<number>;
-  playing: WritableSignal<boolean>;
-  loading: WritableSignal<boolean>;
-  failed: WritableSignal<boolean>;
-  cleanup: () => void;
+  constructor(
+    private readonly playback: VoicePlayback,
+    readonly src: string,
+    readonly key?: string,
+  ) {}
+
+  prepare() {
+    this.release();
+    const audio = new Audio();
+    this.listeners = new AbortController();
+    const { signal } = this.listeners;
+    audio.preload = 'metadata';
+    audio.addEventListener(
+      'playing',
+      () => {
+        this.playing.set(true);
+        this.loading.set(false);
+      },
+      { signal },
+    );
+    audio.addEventListener('pause', () => this.stopped(), { signal });
+    audio.addEventListener(
+      'ended',
+      () => {
+        this.stopped();
+        this.playback.deactivate(this);
+      },
+      { signal },
+    );
+    audio.addEventListener('waiting', () => this.loading.set(true), { signal });
+    audio.addEventListener('timeupdate', () => this.elapsed.set(audio.currentTime), { signal });
+    audio.addEventListener(
+      'durationchange',
+      () => {
+        if (Number.isFinite(audio.duration)) this.duration.set(audio.duration);
+      },
+      { signal },
+    );
+    audio.addEventListener(
+      'error',
+      () => {
+        this.stopped();
+        this.failed.set(true);
+      },
+      { signal },
+    );
+    audio.src = this.src;
+    this.media.set(audio);
+    this.failed.set(false);
+    this.elapsed.set(0);
+    this.duration.set(0);
+    this.waveform.set(undefined);
+    this.waveformFailed.set(false);
+    return audio;
+  }
+
+  stopped() {
+    this.playing.set(false);
+    this.loading.set(false);
+  }
+
+  toggle(options?: { useSharedRate: boolean }) {
+    if (this.playing() || this.loading()) {
+      this.media()?.pause();
+      this.stopped();
+      return;
+    }
+    const audio = this.failed() ? this.prepare() : (this.media() ?? this.prepare());
+    this.playback.claim(audio, options);
+    if (this.dock()) this.playback.activate(this);
+    this.loading.set(true);
+    // Keep play() in the gesture that initiated it.
+    void audio.play().catch((error) => {
+      if (this.media() !== audio) return;
+      this.loading.set(false);
+      if (error?.name !== 'AbortError') this.failed.set(true);
+    });
+  }
+
+  dismiss() {
+    if (this.views) this.media()?.pause();
+    this.stopped();
+    this.playback.deactivate(this);
+  }
+
+  release() {
+    const audio = this.media();
+    if (!audio) return;
+    this.listeners?.abort();
+    this.media.set(undefined);
+    this.playback.releaseClaim(audio);
+    audio.pause();
+    audio.removeAttribute('src');
+  }
 }
 
 /** Single owner of audio playback, so docked audio survives switching conversations. */
 @Service()
 export class VoicePlayback {
-  readonly active = signal<ActiveVoice | undefined>(undefined);
+  readonly active = signal<AudioTrack | undefined>(undefined);
   /** Playback speed shared by every voice, like Telegram's. */
   readonly rate = signal(1);
-  private adopted?: Adoption;
-  private current?: HTMLAudioElement;
+  private readonly tracks = new Map<string, AudioTrack>();
+  private current?: { audio: HTMLAudioElement; useSharedRate: boolean };
   private readonly injector = inject(Injector);
   private readonly destroy = inject(DestroyRef);
   private watchingAvailability = false;
@@ -88,7 +184,7 @@ export class VoicePlayback {
       .accountResets$.pipe(takeUntilDestroyed(this.destroy))
       .subscribe(() => {
         this.active()?.dismiss();
-        this.current?.pause();
+        this.current?.audio.pause();
       });
   }
 
@@ -105,17 +201,18 @@ export class VoicePlayback {
     if (!attachment || attachment.state === AttachmentState.unavailable) voice.dismiss();
   }
 
-  reconcileFileWindow(
+  reconcileWindow(
     { chatId, threadId }: Pick<VoiceDock, 'chatId' | 'threadId'>,
     { messages, olderCursor, newerCursor }: Pick<ListMessagesResponse, 'messages' | 'olderCursor' | 'newerCursor'>,
     { checkMissing = false } = {},
   ) {
     const voice = this.active();
     const dock = voice?.dock();
-    if (!voice || dock?.attachmentId == null || dock.chatId !== chatId) return;
+    if (!voice || !dock || dock.chatId !== chatId) return;
     const message = messages.find(({ id }) => id === dock.messageId);
     if (message) {
-      this.reconcileFile(chatId, message.id, message.isDeleted ? [] : message.attachments);
+      if (message.isDeleted) voice.dismiss();
+      else this.reconcileFile(chatId, message.id, message.attachments);
     } else if (
       checkMissing &&
       dock.threadId === threadId &&
@@ -130,164 +227,98 @@ export class VoicePlayback {
   speed() {
     const next = this.rate() === 2 ? 1 : this.rate() + 0.5;
     this.rate.set(next);
-    if (this.current) this.current.playbackRate = next;
+    if (this.current?.useSharedRate) this.current.audio.playbackRate = next;
   }
 
-  /** Makes `audio` the one playing audio: anything else, including an adopted voice, is paused. */
-  claim(audio: HTMLAudioElement) {
-    if (this.adopted && this.adopted.audio !== audio) this.release();
-    if (this.current !== audio) this.current?.pause();
-    this.current = audio;
+  attach(src: string, dock: VoiceDock | undefined, previous?: AudioTrack) {
+    const key = dock && `${dock.chatId}/${dock.messageId}/${dock.attachmentId ?? ''}/${src}`;
+    if (previous) {
+      if (previous.key === key && previous.src === src) {
+        previous.dock.set(dock);
+        return previous;
+      }
+      if (previous.views === 1) this.deactivate(previous);
+      this.detach(previous);
+    }
+    const track = (key ? this.tracks.get(key) : undefined) ?? new AudioTrack(this, src, key);
+    if (key) this.tracks.set(key, track);
+    track.dock.set(dock);
+    // Retry a failed decode only when a new view mounts, never in a loop.
+    track.waveformFailed.set(false);
+    track.views++;
+    return track;
+  }
+
+  detach(track: AudioTrack) {
+    track.views--;
+    this.disposeUnused(track);
+  }
+
+  private disposeUnused(track: AudioTrack) {
+    if (track.views || this.active() === track) return;
+    if (track.key) this.tracks.delete(track.key);
+    track.release();
+  }
+
+  claim(audio: HTMLAudioElement, { useSharedRate = true } = {}) {
+    const previous = this.active();
+    if (previous && !previous.views && previous.media() !== audio) this.deactivate(previous);
+    if (this.current?.audio !== audio) this.pause();
+    this.current = { audio, useSharedRate };
+    audio.playbackRate = useSharedRate ? this.rate() : 1;
   }
 
   releaseClaim(audio: HTMLAudioElement) {
-    if (this.current === audio) this.current = undefined;
+    if (this.current?.audio === audio) this.current = undefined;
   }
 
-  /** Deliberate pause for a covered conversation; switching conversations does not call this. */
   pause() {
-    this.current?.pause();
+    // The browser may dispatch pause only after the page has been detached.
+    this.current?.audio.pause();
+    this.active()?.stopped();
   }
 
-  isActive(voice: ActiveVoice) {
-    return this.active() === voice;
-  }
-
-  activate(voice: ActiveVoice) {
+  activate(track: AudioTrack) {
     if (!this.watchingAvailability) this.watchAvailability();
-    this.active.set(voice);
+    this.active.set(track);
   }
 
-  deactivate(voice: ActiveVoice) {
-    if (this.active() === voice) this.active.set(undefined);
+  deactivate(track: AudioTrack) {
+    if (this.active() === track) this.active.set(undefined);
+    this.disposeUnused(track);
   }
+}
 
-  /**
-   * Keeps docked audio playing after its player is destroyed: the element and its state move
-   * into the service until a player for the same message takes them back.
-   */
-  adopt(voice: {
-    src: string;
-    dock: VoiceDock;
-    audio: HTMLAudioElement;
-    peaks?: number[][];
-    duration: number;
-    elapsed: number;
-    playing: boolean;
-    loading: boolean;
-    failed: boolean;
-  }) {
-    this.release();
-    const { audio } = voice;
-    const playing = signal(voice.playing && this.current === audio);
-    const loading = signal(voice.loading && this.current === audio);
-    const failed = signal(voice.failed);
-    const elapsed = signal(voice.elapsed);
-    const duration = signal(voice.duration);
-    const on = (type: string, listener: () => void) => audio.addEventListener(type, listener);
-    const off = (type: string, listener: () => void) => audio.removeEventListener(type, listener);
-    const listeners: [string, () => void][] = [
-      ['playing', () => (playing.set(true), loading.set(false))],
-      ['pause', () => (playing.set(false), loading.set(false))],
-      ['ended', () => (playing.set(false), this.release())],
-      ['waiting', () => loading.set(!audio.paused)],
-      ['timeupdate', () => elapsed.set(audio.currentTime)],
-      [
-        'durationchange',
-        () => {
-          if (Number.isFinite(audio.duration)) duration.set(audio.duration);
-        },
-      ],
-      [
-        'error',
-        () => {
-          failed.set(true);
-          loading.set(false);
-          playing.set(false);
-        },
-      ],
-    ];
-    for (const [type, listener] of listeners) on(type, listener);
-    this.adopted = {
-      src: voice.src,
-      dock: voice.dock,
-      audio,
-      peaks: voice.peaks,
-      duration,
-      elapsed,
-      playing,
-      loading,
-      failed,
-      cleanup: () => {
-        for (const [type, listener] of listeners) off(type, listener);
-      },
-    };
-    this.active.set({
-      dock: signal(voice.dock),
-      playing,
-      loading,
-      failed,
-      elapsed,
-      duration,
-      toggle: () => {
-        if (playing() || loading()) {
-          audio.pause();
-          loading.set(false);
-          return;
-        }
-        this.claim(audio);
-        if (failed()) {
-          failed.set(false);
-          audio.load();
-        }
-        audio.playbackRate = this.rate();
-        loading.set(true);
-        void audio.play().catch((error) => {
-          loading.set(false);
-          if (error?.name !== 'AbortError') failed.set(true);
-        });
-      },
-      dismiss: () => this.release(),
+/** A preview without a dock always has its own local playback state. */
+@Directive()
+export abstract class AudioPlayer {
+  readonly src = input.required<string>();
+  readonly dock = input<VoiceDock>();
+  protected readonly playback = inject(VoicePlayback);
+  protected readonly track = signal<AudioTrack | undefined>(undefined);
+  readonly playing = computed(() => this.track()?.playing() ?? false);
+  readonly loading = computed(() => this.track()?.loading() ?? false);
+  readonly failed = computed(() => this.track()?.failed() ?? false);
+  readonly elapsed = computed(() => this.track()?.elapsed() ?? 0);
+  readonly duration = computed(() => this.track()?.duration() ?? 0);
+
+  constructor() {
+    effect(() => {
+      const src = this.src();
+      const dock = this.dock();
+      untracked(() => this.track.set(this.playback.attach(src, dock, this.track())));
+    });
+    inject(DestroyRef).onDestroy(() => {
+      const track = this.track();
+      if (track) this.playback.detach(track);
     });
   }
 
-  /** Hands adopted audio back to the player for the same message attachment. */
-  take(src: string, dock: VoiceDock | undefined) {
-    const held = this.adopted;
-    if (
-      !held ||
-      !dock ||
-      held.src !== src ||
-      held.dock.messageId !== dock.messageId ||
-      held.dock.chatId !== dock.chatId ||
-      held.dock.attachmentId !== dock.attachmentId
-    )
-      return undefined;
-    const { audio, peaks, duration, elapsed, playing, loading, failed, cleanup } = held;
-    const taken = {
-      audio,
-      peaks,
-      duration: duration(),
-      elapsed: elapsed(),
-      playing: playing(),
-      loading: loading(),
-      failed: failed(),
-    };
-    this.adopted = undefined;
-    cleanup();
-    this.active.set(undefined);
-    return taken;
+  toggle() {
+    this.track()?.toggle();
   }
 
-  private release() {
-    if (!this.adopted) return;
-    const { audio, cleanup } = this.adopted;
-    this.adopted = undefined;
-    audio.pause();
-    cleanup();
-    this.releaseClaim(audio);
-    this.active.set(undefined);
-    audio.removeAttribute('src');
-    audio.load();
+  dismiss() {
+    this.track()?.dismiss();
   }
 }

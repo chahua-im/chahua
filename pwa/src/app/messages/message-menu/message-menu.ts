@@ -265,7 +265,7 @@ export class MessageMenu {
       !!message &&
       !this.threadId() &&
       !message.isDeleted &&
-      message.messageType === MessageType.text &&
+      [MessageType.text, MessageType.file, MessageType.audio].includes(message.messageType) &&
       !message.threadInfo &&
       (this.groupChatWriteDisabled() || this.chatInfo.canSpeak(this.chatId(), SpeakingAction.CreateThread))
     );
