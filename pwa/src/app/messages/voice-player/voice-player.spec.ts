@@ -337,6 +337,38 @@ describe('VoicePlayer', () => {
     expect(audios[0].pause).toHaveBeenCalled();
   });
 
+  it('drops a cancelled seek and resets the preview when switching files without loading a waveform', () => {
+    const file = TestBed.createComponent(FileAudio);
+    file.componentRef.setInput('src', '/first.mp3');
+    file.detectChanges();
+    file.componentInstance.toggle();
+    const audio = audios[0];
+    vi.spyOn(audio, 'duration', 'get').mockReturnValue(120);
+    audio.dispatchEvent(new Event('durationchange'));
+    file.detectChanges();
+    const slider = file.nativeElement.querySelector('input') as HTMLInputElement;
+    slider.valueAsNumber = 60;
+    slider.dispatchEvent(new Event('input'));
+    audio.currentTime = 4;
+    audio.dispatchEvent(new Event('timeupdate'));
+    file.detectChanges();
+    expect(slider.valueAsNumber).toBe(60);
+    slider.dispatchEvent(new Event('pointercancel'));
+    slider.dispatchEvent(new Event('change'));
+    file.detectChanges();
+    expect(audio.currentTime).toBe(4);
+    expect(slider.valueAsNumber).toBe(4);
+
+    slider.valueAsNumber = 90;
+    slider.dispatchEvent(new Event('input'));
+    file.componentRef.setInput('src', '/second.mp3');
+    file.detectChanges();
+    expect(slider.valueAsNumber).toBe(0);
+    expect(slider.disabled).toBe(true);
+    expect(audios).toHaveLength(1);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])('pauses the playing file when resuming a paused voice (remounted: %s)', (remounted) => {
     const voice = open('/voice.ogg', dock);
     voice.componentInstance.toggle();

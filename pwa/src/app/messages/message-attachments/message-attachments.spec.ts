@@ -661,6 +661,8 @@ describe('MessageAttachments', () => {
     const element: HTMLElement = fixture.nativeElement;
     expect(createAudio).not.toHaveBeenCalled();
     expect(element.querySelector('app-voice-player')).toBeNull();
+    const slider = element.querySelector<HTMLInputElement>('app-file-audio input[type="range"]')!;
+    expect(slider.disabled).toBe(true);
 
     const button = element.querySelector<HTMLElement>('app-file-audio ion-button')!;
     expect(button.querySelector('ion-icon[slot="icon-only"]')).not.toBeNull();
@@ -676,13 +678,116 @@ describe('MessageAttachments', () => {
     audio.dispatchEvent(new Event('durationchange'));
     audio.dispatchEvent(new Event('timeupdate'));
     await fixture.whenStable();
-    expect(element.querySelector('progress')?.value).toBe(15);
+    expect(slider.disabled).toBe(false);
+    expect(slider.max).toBe('90');
+    expect(slider.valueAsNumber).toBe(15);
     expect(element.querySelector('app-file-audio')?.textContent).toContain('00:15 / 01:30');
     expect(element.querySelector<HTMLAnchorElement>('.file-download')?.download).toBe(attachment.fileName);
     button.click();
     expect(pause.mock.contexts.at(-1)).toBe(audio);
     TestBed.inject(VoicePlayback).active()?.dismiss();
     fixture.destroy();
+  });
+
+  it.each([
+    { pointerType: 'mouse', button: 1, isPrimary: true },
+    { pointerType: 'mouse', button: 2, isPrimary: true },
+    { pointerType: 'touch', button: 0, isPrimary: false },
+  ])('keeps live file audio progress when $pointerType button $button is released outside', async (pointer) => {
+    const { play } = mockFileAudio();
+    const attachment = { ...image, url: '/audio.mp3', kind: 'audio/mpeg' };
+    const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
+    const element: HTMLElement = fixture.nativeElement;
+    element.querySelector<HTMLElement>('app-file-audio ion-button')!.click();
+    const slider = element.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const audio = play.mock.contexts[0] as HTMLAudioElement;
+    vi.spyOn(audio, 'duration', 'get').mockReturnValue(90);
+    audio.dispatchEvent(new Event('durationchange'));
+    fixture.detectChanges();
+
+    slider.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, bubbles: true }));
+    element.dispatchEvent(new PointerEvent('pointerup', { ...pointer, bubbles: true }));
+    audio.currentTime = 15;
+    audio.dispatchEvent(new Event('timeupdate'));
+    fixture.detectChanges();
+    expect(slider.valueAsNumber).toBe(15);
+    expect(element.textContent).toContain('00:15 / 01:30');
+    TestBed.inject(VoicePlayback).active()?.dismiss();
+  });
+
+  it('resumes live progress when dragging back to the start produces no change event', async () => {
+    const { play } = mockFileAudio();
+    const attachment = { ...image, url: '/audio.mp3', kind: 'audio/mpeg' };
+    const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
+    const element: HTMLElement = fixture.nativeElement;
+    element.querySelector<HTMLElement>('app-file-audio ion-button')!.click();
+    const slider = element.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const audio = play.mock.contexts[0] as HTMLAudioElement;
+    vi.spyOn(audio, 'duration', 'get').mockReturnValue(100);
+    audio.dispatchEvent(new Event('durationchange'));
+    audio.currentTime = 50;
+    audio.dispatchEvent(new Event('timeupdate'));
+    fixture.detectChanges();
+    const seek = vi.spyOn(audio, 'currentTime', 'set');
+    slider.dispatchEvent(new PointerEvent('pointerdown', { isPrimary: true }));
+    for (const seconds of [72, 50]) {
+      slider.valueAsNumber = seconds;
+      slider.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    }
+    slider.dispatchEvent(new Event('pointerup'));
+    expect(seek).not.toHaveBeenCalled();
+    audio.currentTime = 60;
+    audio.dispatchEvent(new Event('timeupdate'));
+    fixture.detectChanges();
+    expect(slider.valueAsNumber).toBe(60);
+    expect(element.textContent).toContain('01:00 / 01:40');
+    TestBed.inject(VoicePlayback).active()?.dismiss();
+  });
+
+  it('previews a drag locally, seeks once on release and keeps a paused file paused', async () => {
+    const { play, pause } = mockFileAudio();
+    const attachment = { ...image, url: '/audio.mp3', kind: 'audio/mpeg' };
+    const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
+    const element: HTMLElement = fixture.nativeElement;
+    const button = element.querySelector<HTMLElement>('app-file-audio ion-button')!;
+    const slider = element.querySelector<HTMLInputElement>('app-file-audio input[type="range"]')!;
+    button.click();
+    const audio = play.mock.contexts[0] as HTMLAudioElement;
+    vi.spyOn(audio, 'duration', 'get').mockReturnValue(90);
+    audio.dispatchEvent(new Event('durationchange'));
+    fixture.detectChanges();
+    const track = TestBed.inject(VoicePlayback).active()!;
+    const seek = vi.spyOn(audio, 'currentTime', 'set');
+    const down = vi.fn();
+    element.addEventListener('pointerdown', down);
+    slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true }));
+    expect(down).not.toHaveBeenCalled();
+    for (const seconds of [20, 45.5]) {
+      slider.valueAsNumber = seconds;
+      slider.dispatchEvent(new Event('input'));
+    }
+    audio.dispatchEvent(new Event('timeupdate'));
+    fixture.detectChanges();
+    expect(slider.valueAsNumber).toBe(45.5);
+    expect(element.textContent).toContain('00:45 / 01:30');
+    expect(seek).not.toHaveBeenCalled();
+    expect(track.elapsed()).toBe(0);
+    slider.dispatchEvent(new Event('pointerup'));
+    slider.dispatchEvent(new Event('change'));
+    expect(seek).toHaveBeenCalledExactlyOnceWith(45.5);
+    expect(track.elapsed()).toBe(45.5);
+    expect(track.playing()).toBe(true);
+    expect(pause).not.toHaveBeenCalled();
+
+    button.click();
+    slider.valueAsNumber = 0;
+    slider.dispatchEvent(new Event('input'));
+    slider.dispatchEvent(new Event('change'));
+    expect(audio.currentTime).toBe(0);
+    expect(track.playing()).toBe(false);
+    expect(play).toHaveBeenCalledOnce();
+    track.dismiss();
   });
 
   it.each([false, true])('releases unavailable file audio (already left: %s)', async (left) => {
@@ -758,7 +863,7 @@ describe('MessageAttachments', () => {
     const adopted = playback.active();
     const copy = mount({ ...message, id: encodeId('101') });
     expect(playback.active()).toBe(adopted);
-    expect(copy.nativeElement.querySelector('progress').value).toBe(0);
+    expect(copy.nativeElement.querySelector('app-file-audio input').valueAsNumber).toBe(0);
     copy.destroy();
     barFixture.detectChanges();
     expect(barFixture.nativeElement.querySelector('.voice-bar')).toBe(bar);
@@ -770,7 +875,14 @@ describe('MessageAttachments', () => {
 
     const returned = mount(message);
     expect(createAudio).toHaveBeenCalledOnce();
-    expect(returned.nativeElement.querySelector('progress').value).toBe(15);
+    const slider = returned.nativeElement.querySelector('app-file-audio input') as HTMLInputElement;
+    expect(slider.valueAsNumber).toBe(15);
+    slider.valueAsNumber = 63;
+    slider.dispatchEvent(new Event('input'));
+    slider.dispatchEvent(new Event('change'));
+    barFixture.detectChanges();
+    expect(bar.querySelector('.voice-time')?.textContent).toBe('01:03');
+    expect(audio.playbackRate).toBe(1.5);
     expect(playback.active()?.playing()).toBe(true);
     audio.dispatchEvent(new Event('ended'));
     barFixture.detectChanges();

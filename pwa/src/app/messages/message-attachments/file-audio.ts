@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, linkedSignal } from '@angular/core';
 import { IonButton, IonIcon, IonSpinner } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { pause, play, refreshOutline } from 'ionicons/icons';
@@ -20,9 +20,25 @@ import { voiceTime } from '../voice-player/voice-player';
     @if (failed()) {
       <span>{{ 'messages.media.audioLoadFailed' | transloco }}</span>
     } @else {
-      <progress [value]="elapsed()" [max]="duration() || 1"></progress>
+      @let position = preview() ?? elapsed();
+      <input
+        #slider
+        type="range"
+        min="0"
+        [max]="duration() || 1"
+        step="any"
+        [value]="position"
+        [disabled]="!duration()"
+        (pointerdown)="startDrag($event, slider.valueAsNumber)"
+        (pointerup)="finishDrag()"
+        (contextmenu)="$event.stopPropagation()"
+        (input)="preview.set(slider.valueAsNumber)"
+        (change)="commitSeek()"
+        (pointercancel)="preview.set(undefined)"
+        (blur)="preview.set(undefined)"
+      />
       @if (duration()) {
-        <span>{{ time(elapsed()) }} / {{ time(duration()) }}</span>
+        <span>{{ time(position) }} / {{ time(duration()) }}</span>
       }
     }
   `,
@@ -43,11 +59,17 @@ import { voiceTime } from '../voice-player/voice-player';
       height: 1.0625rem;
       flex: none;
     }
-    progress {
+    input {
       flex: 1;
       min-width: 0;
-      height: 6px;
+      height: 32px;
+      margin: 0;
+      color: inherit;
       accent-color: currentColor;
+      touch-action: pan-y;
+    }
+    input:enabled {
+      cursor: pointer;
     }
     span {
       font-variant-numeric: tabular-nums;
@@ -59,11 +81,14 @@ import { voiceTime } from '../voice-player/voice-player';
       width: 100%;
       padding-inline: 8px;
     }
-    :host(.compact) progress {
+    :host(.compact) input {
       flex: none;
       width: 100%;
+      height: 22px;
     }
     :host(.compact) span {
+      font-size: var(--app-font-micro);
+      line-height: var(--app-line-micro);
       white-space: normal;
       text-align: center;
     }
@@ -72,6 +97,34 @@ import { voiceTime } from '../voice-player/voice-player';
 export class FileAudio extends AudioPlayer {
   protected readonly icons = { pause, play, refreshOutline };
   protected readonly time = voiceTime;
+  protected readonly preview = linkedSignal({
+    source: () => this.track()?.media(),
+    computation: (): number | undefined => undefined,
+  });
+
+  private dragStart?: number;
+
+  protected startDrag(event: PointerEvent, seconds: number) {
+    event.stopPropagation();
+    if (!event.isPrimary || event.button !== 0) return;
+    this.dragStart = seconds;
+    this.preview.set(seconds);
+  }
+
+  protected finishDrag() {
+    // Native ranges can omit change when released at the starting value.
+    // A changed value still commits through change, including keyboard seeks.
+    if (this.preview() === this.dragStart) this.preview.set(undefined);
+    this.dragStart = undefined;
+  }
+
+  protected commitSeek() {
+    // A vertical scroll can cancel the drag before the browser sends change.
+    const seconds = this.preview();
+    if (seconds == null) return;
+    this.preview.set(undefined);
+    this.track()?.seek(seconds);
+  }
 
   override toggle() {
     this.track()?.toggle({ useSharedRate: !!this.dock() });

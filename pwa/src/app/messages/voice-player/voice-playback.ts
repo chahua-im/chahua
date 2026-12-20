@@ -107,6 +107,13 @@ export class AudioTrack {
     this.loading.set(false);
   }
 
+  seek(seconds: number) {
+    const audio = this.media();
+    if (!audio || !this.duration() || this.failed()) return;
+    audio.currentTime = Math.max(0, Math.min(seconds, this.duration()));
+    this.elapsed.set(audio.currentTime);
+  }
+
   toggle(options?: { useSharedRate: boolean }) {
     if (this.playing() || this.loading()) {
       this.media()?.pause();
