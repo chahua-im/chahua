@@ -1217,20 +1217,64 @@ describe('Message composer upload ownership', () => {
     vi.useRealTimers();
   });
 
-  it('does not search during IME composition or after mentions are disabled', async () => {
+  it('keeps the list while composing and lets the user pick a matching member before commit', async () => {
+    await searchMention('', [alice]);
+    const input = await composer['textarea']()!.getInputElement();
+    const list = fixture.nativeElement.querySelector('.mentions');
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    for (const value of ['@a', '@al']) {
+      input.value = value;
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+    }
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.mentions')).toBe(list);
+    expect(composer['selectedSuggestion']()).toBeUndefined();
+    const request = await peer.expectAsync('groups.listMembers', (params) => params['q'] === 'al');
+    request.flush({ members: [alice] });
+    fixture.detectChanges();
+    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', isComposing: true }));
+    expect(composer.text()).toBe('@al');
+    list.querySelector('ion-item.selected').click();
+    expect(composer.text()).toBe('@[uid:42] ');
+    expect(composer['candidates']()).toEqual([]);
+    expect(submitted).not.toHaveBeenCalled();
+  });
+
+  it('uses the final caret on compositionend without requiring another input event', async () => {
+    const input = await composer['textarea']()!.getInputElement();
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    input.value = '@zhong';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+    const previous = await peer.expectAsync('groups.listMembers', (params) => params['q'] === 'zhong');
+    input.value = '@中';
+    input.setSelectionRange(1, 2);
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+    input.setSelectionRange(2, 2);
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中' }));
+    const current = await peer.expectAsync('groups.listMembers', (params) => params['q'] === '中');
+    const member = { ...alice, username: '中文' };
+    current.flush({ members: [member] });
+    previous.flush({ members: [alice] });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.mentions ion-item.selected')?.textContent).toContain('中文');
+    expect(composer.text()).toBe('@中');
+  });
+
+  it('reuses a pending IME query on commit and cancels it when mentions are disabled', async () => {
     vi.useFakeTimers();
     const input = await composer['textarea']()!.getInputElement();
     input.value = '@中';
     input.setSelectionRange(2, 2);
-    await composer['changed']('@中', new InputEvent('input', { isComposing: true }));
-    await vi.advanceTimersByTimeAsync(200);
-    peer.expectNone('groups.listMembers');
-    await composer['changed']('@中', new InputEvent('input', { isComposing: false }));
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
     await vi.advanceTimersByTimeAsync(200);
     const query = peer.expect(
       'groups.listMembers',
       (params) => params['q'] === '中' && params['chatId'] === wireChat.id,
     );
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中' }));
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(200);
+    peer.expectNone('groups.listMembers');
     fixture.componentRef.setInput('mentionsEnabled', false);
     fixture.detectChanges();
     query.flush({ members: [{ uid: 2, username: 'late', gender: 0, role: GroupRole.member, joinedAt: '' }] });
