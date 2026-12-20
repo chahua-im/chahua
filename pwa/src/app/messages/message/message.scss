@@ -69,9 +69,23 @@
   display: flow-root;
 }
 
-// Album captions wrap to the media width; their text must not enlarge the photo group.
-.bubble:has(app-message-attachments.album) :is(.message-body, app-message-link-previews) {
+// Captions and reactions wrap to the width established by the media and its header.
+.bubble:has(app-message-attachments.album) .message-body,
+.bubble:has(app-message-attachments.visual) ~ app-message-reactions {
   contain: inline-size;
+}
+
+.bubble:has(app-message-attachments.visual:not(.album)) .message-body {
+  // Keep room for the unbreakable timestamp on tiny media, then fill the resolved content width.
+  box-sizing: content-box;
+  width: min-content;
+  min-width: 100%;
+
+  &:is(.long-caption, :has(app-message-link-previews:not(:empty))) {
+    width: auto;
+    contain: inline-size;
+    contain-intrinsic-inline-size: calc(240px - 2 * var(--message-padding-inline));
+  }
 }
 
 .message-body > app-message-link-previews:not(:empty) {

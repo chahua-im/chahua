@@ -509,6 +509,16 @@ describe('Message', () => {
     expect(element.querySelector('.chat-row.no-details')).toBeNull();
   });
 
+  it('marks captions longer than 40 characters for extra reading space', async () => {
+    const fixture = await render();
+    const attachments = [{ kind: 'image/jpeg', url: '/photo.jpg', width: 400, height: 1600 }];
+    for (const length of [40, 41, 1]) {
+      fixture.componentRef.setInput('message', { ...testMessage, attachments, message: '图'.repeat(length) });
+      fixture.detectChanges();
+      expect(!!fixture.nativeElement.querySelector('.message-body.long-caption')).toBe(length > 40);
+    }
+  });
+
   it('renders attachments with captions and replaces the recalled body with a tombstone', async () => {
     const fixture = await render();
     const message = {

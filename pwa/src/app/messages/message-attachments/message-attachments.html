@@ -6,18 +6,22 @@
   @for (item of visibleItems(); track item.id ?? item.url; let last = $last; let index = $index) {
     @let frame = album() ? layout().frames[index] : undefined;
     @if (item.kind === MediaKind.Image || item.kind === MediaKind.Video) {
+      @let cropTop = item.previewHeight < item.height;
+      @let cropped = cropTop || item.previewWidth < item.width;
       <div
         class="media-frame"
         [class.sticker]="item.sticker"
-        [class.cover]="!!frame"
+        [class.cover]="!!frame || cropped"
+        [class.crop-top]="cropTop"
         [class.fill]="fill()"
-        [style.--media-aspect-ratio]="fill() ? item.width / item.height : null"
-        [style.--media-natural-width]="fill() ? item.displayWidth + 'px' : null"
+        [style.--media-natural-width]="fill() ? (cropTop ? item.width : item.displayWidth) + 'px' : null"
+        [style.--preview-height.px]="fill() ? item.displayHeight : null"
+        [style.--time-pill-height]="fill() && overlayTime() ? timePillHeight() + 'px' : null"
         [style.left.px]="frame?.x"
         [style.top.px]="frame?.y"
         [style.width.px]="frame?.width ?? (fill() ? null : item.displayWidth)"
         [style.height.px]="frame?.height"
-        [style.aspect-ratio]="frame ? null : item.width + ' / ' + item.height">
+        [style.--preview-ratio]="frame ? null : item.previewWidth + ' / ' + item.previewHeight">
         <span class="media-skeleton skeleton-block"></span>
         @if (
           item.state !== AttachmentState.unavailable &&

@@ -135,7 +135,7 @@
               <app-message-status [delivery]="status()" [read]="read()" />
             </time>
           </ng-template>
-          <div class="message-body">
+          <div class="message-body" [class.long-caption]="hasMedia() && (message().message?.length ?? 0) > 40">
             @if (!hasMedia()) {
               <span class="message-text">
                 @if (message().messageType === Type.placeholder) {
