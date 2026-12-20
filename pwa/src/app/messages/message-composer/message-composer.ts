@@ -642,6 +642,11 @@ export class MessageComposer {
     // Let the native deletion operate on the expanded selection, preserving undo.
     input.setSelectionRange(start, end);
   }
+  protected compositionEnded(event: CompositionEvent) {
+    // The final caret can settle after the last input event.
+    const input = event.target;
+    if (input instanceof HTMLTextAreaElement) void this.changed(input.value, event);
+  }
   protected async changed(text: string, event?: Event) {
     if (this.writeDisabled()) return;
     this.text.set(wireText(editText(this.display(), text)));
@@ -650,7 +655,7 @@ export class MessageComposer {
       event?.target instanceof HTMLTextAreaElement ? event.target : await this.textarea()?.getInputElement();
     if (version !== this.mentionVersion) return;
     const range = input && mentionAtCaret(input);
-    if (!input || !range || !this.mentionsEnabled() || (event instanceof InputEvent && event.isComposing)) {
+    if (!input || !range || !this.mentionsEnabled()) {
       this.closeMentionSuggestions();
       return;
     }
