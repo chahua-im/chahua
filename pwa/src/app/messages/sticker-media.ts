@@ -34,6 +34,8 @@ import { MediaLoaded } from './media-loaded';
     }
     .sticker-media-skeleton {
       border-radius: 8px;
+    }
+    :host(:not(.immediate-skeleton)) .sticker-media-skeleton {
       visibility: hidden;
       animation:
         skeleton-pulse 1.4s ease-in-out 150ms infinite,

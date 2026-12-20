@@ -40,7 +40,6 @@ import {
   IonTitle,
   IonToolbar,
   IonToast,
-  IonSpinner,
   ModalController,
 } from '@ionic/angular';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
@@ -152,7 +151,6 @@ interface PackSwipe {
     IonCol,
     IonToolbar,
     IonToast,
-    IonSpinner,
     IonTitle,
     IonButtons,
     IonButton,
@@ -245,7 +243,8 @@ export class StickerPicker {
       const groups: StickerGroup[] = [
         {
           id: this.activeId(),
-          content: this.contents().get(this.activeId()),
+          // The original sticker under the favorites key is only a hero while resolving its pack.
+          content: this.loadingPack() ? undefined : this.contents().get(this.activeId()),
           uploadError: this.activeId() != null && this.uploadErrors().has(this.activeId()!),
           loading:
             this.busy() ||
@@ -313,6 +312,18 @@ export class StickerPicker {
     if (!('id' in content)) return undefined;
     const pending = this.pendingSubscription();
     return pending?.packId === content.id ? { ...content, isSubscribed: pending.isSubscribed } : content;
+  });
+  protected readonly loadingPack = computed(() => {
+    if (this.selectable() || this.pack()) return false;
+    const id = this.activeId();
+    return id != null
+      ? this.groupLoading().has(id)
+      : this.stickerId() != null && this.packLookup() === PackLookup.Loading;
+  });
+  protected readonly packInfo = computed(() => {
+    const pack = this.pack();
+    if (pack || this.selectable()) return pack;
+    return this.packs().find((summary) => summary.id === this.activeId());
   });
   protected readonly stickers = computed(() => this.content().stickers);
   protected readonly chosenId = linkedSignal(() => this.stickerId());

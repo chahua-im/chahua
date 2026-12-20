@@ -32,6 +32,13 @@ ion-popover::part(content) {
 .sticker-hero-skeleton {
   border-radius: 8px;
 }
+ion-title .skeleton-line,
+.sticker-hero-caption .skeleton-line {
+  width: min(60%, 8em);
+}
+.pack-description .skeleton-line {
+  width: min(80%, 20em);
+}
 .sticker-hero-caption {
   display: flex;
   align-items: center;
