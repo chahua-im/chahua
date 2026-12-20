@@ -1,5 +1,7 @@
+@let details = !selectable();
+@let info = packInfo();
+@let waitingForInfo = loadingPack() && !info;
 @if (!embedded()) {
-  @let details = !selectable();
   <ion-header>
     <ion-toolbar>
       @if (details && panels.paths().length > 1) {
@@ -8,8 +10,13 @@
         </ion-buttons>
       }
       <ion-title>
-        {{ pack()?.name || ('stickers.title' | transloco) }}
-        @if (details && pack(); as pack) {
+        @if (waitingForInfo) {
+          <span class="skeleton-line"></span>
+          <p class="subtitle"><span class="skeleton-line"></span></p>
+        } @else {
+          {{ info?.name || ('stickers.title' | transloco) }}
+        }
+        @if (details && info; as pack) {
           @let creator = pack.ownerName?.trim() || ('chats.content.userWithUid' | transloco: { uid: pack.ownerUid });
           <p class="subtitle">
             <span class="pack-meta">
@@ -27,22 +34,27 @@
   </ion-header>
   <ion-content appScrollbars>
     @let sticker = chosen();
+    @let waitingForSticker =
+      !sticker && (!pack() || (chosenId() === stickerId() && packLookup() === PackLookup.Loading));
     @if (details && (sticker || (pack() && chosenId() != null) || (!pack() && !error()))) {
       <div class="sticker-hero">
         <div class="sticker-hero-media">
           @if (sticker) {
             @for (item of [sticker]; track item.id) {
-              <app-sticker-media [media]="item.media" [eager]="true" />
+              <app-sticker-media class="immediate-skeleton" [media]="item.media" [eager]="true" />
             }
-          } @else if (pack() && (chosenId() !== stickerId() || packLookup() !== PackLookup.Loading)) {
+          } @else if (waitingForSticker) {
+            <span class="sticker-hero-skeleton skeleton-block"></span>
+          } @else {
             <div class="sticker-pack-status">
               <p>{{ 'stickers.loadFailed' | transloco }}</p>
             </div>
-          } @else {
-            <span class="sticker-hero-skeleton skeleton-block"></span>
           }
         </div>
         <p class="sticker-hero-caption">
+          @if (waitingForSticker) {
+            <span class="skeleton-line"></span>
+          }
           @if (sticker?.emoji?.trim(); as emoji) {
             <span>{{ emoji }}</span>
           }
@@ -57,7 +69,9 @@
             [color]="sticker?.isFavorited ? 'danger' : 'primary'"
             [disabled]="!sticker || busy()"
             (click)="favorite(sticker!)">
-            {{ (sticker?.isFavorited ? 'stickers.unfavorite' : 'stickers.favorite') | transloco }}
+            <span [class.skeleton-label]="waitingForSticker">
+              {{ (sticker?.isFavorited ? 'stickers.unfavorite' : 'stickers.favorite') | transloco }}
+            </span>
           </ion-button>
           <ion-button
             size="small"
@@ -69,28 +83,22 @@
         </div>
       </div>
     }
-    @if (!details || stickerId() == null || packId() != null || activeId() != null) {
+    @if (!details || stickerId() == null || packId() != null || activeId() != null || loadingPack()) {
       <ng-container [ngTemplateOutlet]="library" />
     } @else {
       <div class="sticker-pack-status">
-        @switch (packLookup()) {
-          @case (PackLookup.Loading) {
-            <ion-spinner color="medium" />
-          }
-          @case (PackLookup.Ready) {
-            <p>{{ 'stickers.noVisiblePacks' | transloco }}</p>
-          }
-          @case (PackLookup.Failed) {
-            <app-load-error
-              compact
-              [message]="(sticker ? 'stickers.packLoadFailed' : 'stickers.loadFailed') | transloco"
-              (retry)="retry()" />
-          }
+        @if (packLookup() === PackLookup.Failed) {
+          <app-load-error
+            compact
+            [message]="(sticker ? 'stickers.packLoadFailed' : 'stickers.loadFailed') | transloco"
+            (retry)="retry()" />
+        } @else {
+          <p>{{ 'stickers.noVisiblePacks' | transloco }}</p>
         }
       </div>
     }
   </ion-content>
-  @if (details && pack(); as pack) {
+  @if (details && (info || waitingForInfo)) {
     <ion-footer>
       <ion-toolbar>
         <ion-grid>
@@ -98,10 +106,12 @@
             <ion-col size="12">
               <ion-button
                 expand="block"
-                [color]="pack.isSubscribed ? 'danger' : 'primary'"
-                [disabled]="busy()"
+                [color]="info?.isSubscribed ? 'danger' : 'primary'"
+                [disabled]="!pack() || busy()"
                 (click)="subscribe()">
-                {{ (pack.isSubscribed ? 'stickers.unsubscribe' : 'stickers.subscribeAll') | transloco }}
+                <span [class.skeleton-label]="waitingForInfo">
+                  {{ (info?.isSubscribed ? 'stickers.unsubscribe' : 'stickers.subscribeAll') | transloco }}
+                </span>
               </ion-button>
             </ion-col>
           </ion-row>
@@ -113,7 +123,9 @@
   <ng-container [ngTemplateOutlet]="library" />
 }
 <ng-template #library>
-  @if (!selectable() && pack()?.description; as description) {
+  @if (waitingForInfo) {
+    <p class="pack-description"><span class="skeleton-line"></span></p>
+  } @else if (details && info?.description; as description) {
     <p class="pack-description">{{ 'stickers.description' | transloco }}{{ description }}</p>
   }
   @if (selectable() && !embedded() && pack(); as pack) {
@@ -167,7 +179,7 @@
                 (click)="send(sticker, group.id ?? null)"
                 (pointerdown)="press(sticker, $event, group.id)"
                 (contextmenu)="showMenu(sticker, $event, group.id)">
-                <app-sticker-media [media]="sticker.media" />
+                <app-sticker-media [class.immediate-skeleton]="details" [media]="sticker.media" />
               </button>
             }
             @if (
@@ -185,7 +197,9 @@
               </div>
             } @else if (group.loading && !group.content) {
               @for (slot of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; track slot) {
-                <span class="sticker-skeleton"><span class="skeleton-block"></span></span>
+                @if (!details || slot < (info?.stickerCount ?? 12)) {
+                  <span class="sticker-skeleton"><span class="skeleton-block"></span></span>
+                }
               }
             }
             @if (group.error) {
