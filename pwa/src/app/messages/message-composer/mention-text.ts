@@ -1,4 +1,4 @@
-import { ALL_MENTION, allMentionOffsets } from '../../markdown/mentions';
+import { ALL_MENTION, mentionTokens } from '../../markdown/mentions';
 import { findCodeRegions } from '../../markdown/code-regions';
 
 export interface MentionSpan {
@@ -14,15 +14,13 @@ export function displayText(wire: string, names: ReadonlyMap<number, string>, al
   let text = '';
   let last = 0;
   const mentions: MentionSpan[] = [];
-  const all = allName ? allMentionOffsets(wire) : undefined;
-  for (const match of wire.matchAll(/@\[(?:uid:(\d+)|all)\]/g)) {
-    if (!match[1] && !all?.has(match.index)) continue;
-    text += wire.slice(last, match.index);
+  for (const token of mentionTokens(wire, !!allName)) {
+    text += wire.slice(last, token.start);
     const start = text.length;
-    const uid = match[1] ? Number(match[1]) : 'all';
+    const uid = token.uid;
     text += '@' + (uid === 'all' ? allName : names.get(uid) || 'User ' + uid);
     mentions.push({ start, end: text.length, uid });
-    last = match.index + match[0].length;
+    last = token.end;
   }
   return { text: text + wire.slice(last), mentions };
 }

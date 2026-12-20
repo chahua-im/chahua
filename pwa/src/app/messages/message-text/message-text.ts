@@ -5,7 +5,7 @@ import { translateSignal } from '@jsverse/transloco';
 import { Router } from '@angular/router';
 import { SessionStore } from '../../session/session-store';
 import { type MentionInfo } from '../../../generated/models';
-import { ALL_MENTION, allMentionOffsets, extractMentionWidgets } from '../../markdown/mentions';
+import { ALL_MENTION, allMentionOffsets, extractMentionWidgets, type MentionName } from '../../markdown/mentions';
 import { hasMarkdownText } from '../../markdown/detect';
 import { markdownEngine } from '../../markdown/engine';
 import { MarkdownBody } from '../../markdown/markdown-body';
@@ -37,7 +37,7 @@ export function internalHref(url: string): string | undefined {
   }
 }
 
-export function messageParts(text: string, mentions: readonly MentionInfo[] = [], allName = ''): TextPart[] {
+export function messageParts(text: string, mentions: readonly MentionName[] = [], allName = ''): TextPart[] {
   const names = new Map(mentions.map((m) => [m.uid, m.username]));
   const parts: TextPart[] = [];
   let end = 0;

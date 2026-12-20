@@ -9,7 +9,7 @@ const span = (start: number, end: number, uid = 7): EditableText => ({
 describe('Mention text', () => {
   it('renders the supplied name immediately and leaves a stable fallback without a name', () => {
     expect(
-      messageParts('你好 @[uid:2] 和 @[uid:3]', [{ uid: 2, username: '朋友', gender: 0 }])
+      messageParts('你好 @[uid:2] 和 @[uid:3]', [{ uid: 2, username: '朋友' }])
         .map((p) => p.text)
         .join(''),
     ).toBe('你好 @朋友 和 @User 3');
@@ -21,6 +21,12 @@ describe('Mention text', () => {
     const value = displayText('你好 @[uid:2]', new Map([[2, '小明']]));
     expect(value.text).toBe('你好 @小明');
     expect(wireText(value)).toBe('你好 @[uid:2]');
+  });
+  it('restores a name without rewriting a literal UID token in code', () => {
+    const text = '@[uid:2] `@[uid:2]`';
+    const value = displayText(text, new Map([[2, '小明']]));
+    expect(value.text).toBe('@小明 `@[uid:2]`');
+    expect(wireText(value)).toBe(text);
   });
   it('round-trips everyone alongside an identically named member and preserves literal text and code', () => {
     const wire = '@[all] @[uid:2] @全体成员 `@[all]`';

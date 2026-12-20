@@ -824,6 +824,20 @@ describe('ChatListContent', () => {
     expect(chats.loadedThrough()).toBe(Date.parse('2026-09-07T08:00:00Z'));
   });
 
+  it('shows saved mention names in chat and topic drafts and falls back for unknown users', () => {
+    preferences.showThreadsInMessages.set(true);
+    chats.items.set([testChat]);
+    threads.items.set([thread]);
+    const drafts = TestBed.inject(DraftStore);
+    const names = new Map([[2, { uid: 2, username: '小明' }]]);
+    drafts.save(testChat.id, undefined, '你好 @[uid:2]', undefined, undefined, names);
+    drafts.save(testChat.id, thread.threadRootMessage.id, '话题 **@[uid:2]** @[uid:3]', undefined, undefined, names);
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent.replace(/\s+/g, '');
+    expect(text).toContain('草稿：你好@小明');
+    expect(text).toContain('草稿：话题@小明@User3');
+  });
+
   it('refreshes and pages both sources in the mixed Messages list', async () => {
     preferences.showThreadsInMessages.set(true);
     chats.hasMore.set(true);

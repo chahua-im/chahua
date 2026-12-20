@@ -4,14 +4,13 @@ use std::{collections::HashMap, sync::Arc};
 
 use diesel::prelude::*;
 
-use super::{extract_mention_uids, load_username_by_uid, mentions::parse_mention_token};
+use super::{extract_mention_uids, load_username_by_uid};
 use crate::{
     errors::AppError,
     features::{
         messages::{
-            all_mentions,
             dto::{MentionInfo, MessagePreviewAttachment, MessageResponse},
-            system_messages,
+            mention_tokens, system_messages,
         },
         notifications::{
             dto::{NotificationPayload, NotificationType},
@@ -77,64 +76,53 @@ struct PushPreviewBundle {
     body_preview: Option<String>,
 }
 
-fn append_personal_mentions(result: &mut String, text: &str, names: Option<&HashMap<i32, &str>>) {
-    let Some(names) = names else {
-        result.push_str(text);
-        return;
-    };
-    let mut i = 0;
-    let mut copied_until = 0;
-    while i < text.len() {
-        if let Some((uid, next)) = parse_mention_token(text, i) {
-            result.push_str(&text[copied_until..i]);
-            let name = names.get(&uid).copied().unwrap_or("Unknown User");
-            result.push('@');
-            result.push_str(name);
-            i = next;
-            copied_until = next;
-            continue;
-        }
-        i += 1;
-    }
-    result.push_str(&text[copied_until..]);
-}
-
 fn render_push_mentions(
     text: &str,
     mentions: &[MentionInfo],
     everyone: bool,
 ) -> (String, Vec<usize>) {
     use crate::features::notifications::push::{ALL_MENTION_FALLBACK, MESSAGE_PREVIEW_MAX};
-    let names = (!mentions.is_empty()).then(|| {
-        mentions
-            .iter()
-            .filter_map(|m| m.username.as_deref().map(|name| (m.uid, name)))
-            .collect()
-    });
-    let mut result = String::with_capacity(text.len());
-    if !everyone {
-        append_personal_mentions(&mut result, text, names.as_ref());
-        return (result, Vec::new());
+    if mentions.is_empty() && !everyone {
+        return (text.to_owned(), Vec::new());
     }
+    let names: HashMap<i32, &str> = mentions
+        .iter()
+        .filter_map(|m| m.username.as_deref().map(|name| (m.uid, name)))
+        .collect();
+    let mut result = String::with_capacity(text.len());
     let mut offsets = Vec::new();
     let mut start = 0;
+    let mut after_label = 0;
     let mut utf16 = 0;
     let mut remaining = MESSAGE_PREVIEW_MAX;
-    all_mentions::visit_tokens(text, |index| {
-        let from = result.len();
-        append_personal_mentions(&mut result, &text[start..index], names.as_ref());
-        let literal = &result[from..];
-        remaining -= literal.chars().take(remaining).count();
-        if remaining > 0 {
-            utf16 += literal.encode_utf16().count();
-            offsets.push(utf16);
-            utf16 += ALL_MENTION_FALLBACK.len();
-            remaining -= 1;
+    mention_tokens::visit(text, |range, target| {
+        result.push_str(&text[start..range.start]);
+        start = range.end;
+        match target {
+            mention_tokens::Target::User(uid) if !mentions.is_empty() => {
+                let name = names.get(&uid).copied().unwrap_or("Unknown User");
+                result.push('@');
+                result.push_str(name);
+            }
+            mention_tokens::Target::Everyone if everyone => {
+                let literal = &result[after_label..];
+                remaining -= literal.chars().take(remaining).count();
+                if remaining > 0 {
+                    utf16 += literal.encode_utf16().count();
+                    offsets.push(utf16);
+                    utf16 += ALL_MENTION_FALLBACK.len();
+                    remaining -= 1;
+                }
+                result.push_str(ALL_MENTION_FALLBACK);
+                after_label = result.len();
+            }
+            _ => result.push_str(&text[range]),
         }
-        result.push_str(ALL_MENTION_FALLBACK);
-        start = index + all_mentions::TOKEN.len();
     });
-    append_personal_mentions(&mut result, &text[start..], names.as_ref());
+    result.push_str(&text[start..]);
+    if !everyone {
+        return (result, offsets);
+    }
     // Keep enough text for the preview even if each translated label takes one character.
     let limit = MESSAGE_PREVIEW_MAX + offsets.len() * (ALL_MENTION_FALLBACK.len() - 1);
     if let Some((end, _)) = result.char_indices().nth(limit) {

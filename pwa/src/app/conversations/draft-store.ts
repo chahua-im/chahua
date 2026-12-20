@@ -1,8 +1,20 @@
 import { computed, inject, Service } from '@angular/core';
 import type { LinkPreviewInput } from '../../generated/models';
 import { decodeId, type SnowflakeID } from '../api/snowflake-id';
+import { mentionTokens, type MentionName } from '../markdown/mentions';
 import { AccountStorage, AccountStore } from '../storage/account-storage';
 import type { Draft } from '../storage/account-database';
+
+function draftMentions(text: string, known?: ReadonlyMap<number, MentionName>) {
+  if (!known?.size) return;
+  const names = new Map<number, MentionName>();
+  for (const { uid } of mentionTokens(text)) {
+    if (uid === 'all') continue;
+    const username = known.get(uid)?.username;
+    if (username) names.set(uid, { uid, username });
+  }
+  return names.size ? [...names.values()] : undefined;
+}
 
 @Service()
 export class DraftStore {
@@ -19,6 +31,7 @@ export class DraftStore {
     text: string,
     replyTo?: SnowflakeID,
     linkPreviews?: readonly LinkPreviewInput[],
+    mentionInfos?: ReadonlyMap<number, MentionName>,
   ) {
     const previous = this.get(chatId, threadId);
     const replyId = replyTo ? decodeId(replyTo) : undefined;
@@ -26,14 +39,17 @@ export class DraftStore {
       this.clear(chatId, threadId);
       return;
     }
+    const mentions = draftMentions(text, mentionInfos);
     if (
       previous?.text === text &&
       previous?.replyTo === replyId &&
+      JSON.stringify(previous?.mentions) === JSON.stringify(mentions) &&
       JSON.stringify(previous?.linkPreviews) === JSON.stringify(linkPreviews?.length ? linkPreviews : undefined)
     )
       return;
     this.update(chatId, threadId, {
       text,
+      ...(mentions && { mentions }),
       replyTo: replyId,
       savedAt: Date.now(),
       ...(linkPreviews?.length ? { linkPreviews } : {}),

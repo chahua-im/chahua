@@ -1,16 +1,14 @@
-import type { MessageResponse } from '../../generated/models';
+import type { MentionInfo, MessageResponse } from '../../generated/models';
 import { findCodeRegions } from './code-regions';
 import { buildPlaceholder } from './placeholder';
 
 export const ALL_MENTION = '@[all]';
+export type MentionName = Pick<MentionInfo, 'uid' | 'username'>;
 
 export function allMentionOffsets(text: string): Set<number> {
   const offsets = new Set<number>();
   if (!text.includes(ALL_MENTION)) return offsets;
-  const regions = text.includes('`') ? findCodeRegions(text) : [];
-  for (const match of text.matchAll(/@\[all\]/g)) {
-    if (!regions.some(({ start, end }) => start <= match.index && match.index < end)) offsets.add(match.index);
-  }
+  for (const { uid, start } of mentionTokens(text, true)) if (uid === 'all') offsets.add(start);
   return offsets;
 }
 
@@ -29,6 +27,18 @@ interface MentionWidget {
   uid: number | 'all';
 }
 
+/** Only mentions outside code participate in display, editing and draft snapshots. */
+export function* mentionTokens(text: string, mentionsEveryone = false) {
+  if (!text.includes('@[')) return;
+  const regions = text.includes('`') ? findCodeRegions(text) : [];
+  for (const match of text.matchAll(/@\[(?:uid:(\d+)|all)\]/g)) {
+    if (!match[1] && !mentionsEveryone) continue;
+    if (regions.some(({ start, end }) => start <= match.index && match.index < end)) continue;
+    const uid: number | 'all' = match[1] ? Number(match[1]) : 'all';
+    yield { uid, start: match.index, end: match.index + match[0].length };
+  }
+}
+
 /**
  * Swaps every mention outside code regions for a markdown-safe placeholder.
  * The returned body is what gets parsed; widgets map placeholder slots back
@@ -38,18 +48,14 @@ export function extractMentionWidgets(
   message: string,
   mentionsEveryone = false,
 ): { body: string; widgets: MentionWidget[] } {
-  const regions = findCodeRegions(message);
   const widgets: MentionWidget[] = [];
   const parts: string[] = [];
   let cursor = 0;
-  for (const match of message.matchAll(/@\[(?:uid:(\d+)|all)\]/g)) {
-    if (!match[1] && !mentionsEveryone) continue;
-    // Leave mentions inside code verbatim — carving them would lose the text.
-    if (regions.some((region) => match.index! >= region.start && match.index! < region.end)) continue;
-    parts.push(message.slice(cursor, match.index));
-    widgets.push({ uid: match[1] ? Number(match[1]) : 'all' });
+  for (const { uid, start, end } of mentionTokens(message, mentionsEveryone)) {
+    parts.push(message.slice(cursor, start));
+    widgets.push({ uid });
     parts.push(buildPlaceholder(widgets.length - 1));
-    cursor = match.index! + match[0].length;
+    cursor = end;
   }
   if (cursor < message.length) parts.push(message.slice(cursor));
   return { body: parts.join(''), widgets };
