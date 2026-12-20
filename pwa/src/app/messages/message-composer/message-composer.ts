@@ -57,6 +57,7 @@ import {
   type FriendRelationshipResponse,
   type MemberResponse,
   type MentionInfo,
+  type MessageResponse,
   type SnowflakeID,
   type StickerSummary,
 } from '../../../generated/models';
@@ -75,6 +76,7 @@ import { VoicePlayer } from '../voice-player/voice-player';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { VoiceRecorder } from '../voice-recorder/voice-recorder';
 import { displayText, editText, wireText, type EditableText } from './mention-text';
+import { MENTION_LIMIT, recentMentionSenders } from './mention-candidates';
 import { shortcutFormatKind, wrapInlineFormat, type InlineFormatKind } from './text-format';
 import { findCodeRegions } from '../../markdown/code-regions';
 import { SidebarFrame } from '../../layout/sidebar-frame';
@@ -101,7 +103,7 @@ interface MentionQuery extends MentionRange {
   key: string;
   input: HTMLTextAreaElement;
 }
-type MentionCandidate = MemberResponse | 'all';
+type MentionCandidate = MentionInfo | 'all';
 
 function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
   const end = input.selectionEnd;
@@ -172,6 +174,8 @@ export class MessageComposer {
   readonly chatId = input.required<SnowflakeID>();
   readonly mentionsEnabled = input(true);
   readonly allMentionEnabled = input(false);
+  readonly mentionMessages = input<readonly MessageResponse[]>([]);
+  readonly replySenderUid = input<number>();
   readonly editing = input<MessageContent>();
   readonly attachmentsLocked = input(false);
   readonly editingUploads = input<readonly AttachmentUpload[]>([]);
@@ -218,18 +222,37 @@ export class MessageComposer {
   protected readonly error = computed(() =>
     this.selectedUploads().some((u) => u.state().status === UploadStatus.Failed),
   );
-  private readonly mentionResults = signal<{ key: string; members: MemberResponse[] } | undefined>(undefined);
+  private readonly recentSenders = computed(() => recentMentionSenders(this.mentionMessages()));
+  private readonly mentionResults = signal<
+    { key: string; recent: MentionInfo[]; members?: MemberResponse[] } | undefined
+  >(undefined);
   private readonly allName = translateSignal('messages.composer.allMembers');
   private readonly activeMentionQuery = signal<MentionQuery | undefined>(undefined);
   private readonly explicitMentionUid = linkedSignal<MentionQuery | undefined, number | 'all' | undefined>({
     source: this.activeMentionQuery,
     computation: () => undefined,
   });
+  private readonly suggestedMembers = computed(() => {
+    const results = this.mentionResults();
+    if (!results) return [];
+    // Freeze the order, but drop recalled local speakers and filter departures even on cache hits.
+    const { senders, departed } = this.recentSenders();
+    const reply = this.activeMentionQuery()?.query ? undefined : this.replySenderUid();
+    const ordered = new Map<number, MentionInfo>();
+    for (const sender of results.recent) {
+      if (senders.has(sender.uid)) ordered.set(sender.uid, sender);
+    }
+    for (const member of results.members ?? []) {
+      if (member.uid !== this.mentionAccount() && !departed.has(member.uid)) ordered.set(member.uid, member);
+    }
+    if (reply != null) ordered.delete(reply);
+    return [...ordered.values()].slice(0, MENTION_LIMIT);
+  });
   protected readonly candidates = computed(() => {
     const query = this.activeMentionQuery()?.query.toLowerCase();
     const showAll =
       this.allMentionEnabled() && query != null && (this.allName().toLowerCase().startsWith(query) || query === 'all');
-    const members = this.mentionResults()?.members ?? [];
+    const members = this.suggestedMembers();
     return showAll ? ['all' as const, ...members] : members;
   });
   protected readonly memberResultsCurrent = computed(() => {
@@ -661,7 +684,8 @@ export class MessageComposer {
     }
     const chatId = this.chatId();
     const q = range.query;
-    const key = `${this.mentionAccount()}:${chatId}:${q}`;
+    const self = this.mentionAccount();
+    const key = `${self}:${chatId}:${q}`;
     const cached = this.mentionCache.get(key);
     const fresh = cached && Date.now() - cached.at < 30_000;
     const active = this.activeMentionQuery();
@@ -672,22 +696,40 @@ export class MessageComposer {
       if (active.start !== range.start) this.activeMentionQuery.set({ ...range, key, input });
       if (this.mentionSearch || fresh) return;
     }
+    // Keep the order stable while the user is choosing, even as new messages arrive.
+    const prefix = q.toLowerCase();
+    const recent = [...this.recentSenders().senders.values()]
+      .reverse()
+      .filter((m) => m.uid !== self && (!prefix || m.username?.toLowerCase().startsWith(prefix)));
+    if (recent.length) {
+      this.mentionResults.set({ key, recent });
+      if (!q && this.suggestedMembers().length === MENTION_LIMIT) return;
+    }
+    const showResults = (members: MemberResponse[]) => {
+      // A completed keyword search is authoritative for matches and member profiles.
+      const matches = q ? recent.filter(({ uid }) => members.some((m) => m.uid === uid)) : recent;
+      this.mentionResults.set({ key, recent: matches, members });
+    };
     if (fresh) {
-      this.mentionResults.set({ key, members: cached.members });
+      showResults(cached.members);
       return;
     }
     this.mentionSearch = timer(200)
-      .pipe(switchMap(() => this.api.groups.listMembers({ chatId, q, mode: UserSearchMode.autocomplete, limit: 8 })))
+      .pipe(
+        switchMap(() =>
+          this.api.groups.listMembers({ chatId, q, mode: UserSearchMode.autocomplete, limit: MENTION_LIMIT }),
+        ),
+      )
       .subscribe({
         next: ({ members }) => {
           this.mentionCache.delete(key);
           this.mentionCache.set(key, { at: Date.now(), members });
           if (this.mentionCache.size > 32) this.mentionCache.delete(this.mentionCache.keys().next().value!);
-          this.mentionResults.set({ key, members });
+          showResults(members);
         },
         error: () => {
           this.mentionSearch = undefined;
-          this.mentionResults.set(undefined);
+          if (!recent.length) this.mentionResults.set(undefined);
         },
         complete: () => {
           this.mentionSearch = undefined;
@@ -709,10 +751,7 @@ export class MessageComposer {
     if (!range) this.closeMentionSuggestions();
     else if (this.selectableCandidates().includes(member)) await this.insertMentionAt(member, range);
   }
-  private async insertMentionAt(
-    member: Pick<MentionInfo, 'uid' | 'username' | 'gender' | 'avatarUrl' | 'userGroup'> | 'all',
-    { start, end }: Pick<MentionRange, 'start' | 'end'>,
-  ) {
+  private async insertMentionAt(member: MentionCandidate, { start, end }: Pick<MentionRange, 'start' | 'end'>) {
     if (this.writeDisabled()) return;
     const uid = member === 'all' ? member : member.uid;
     const name = member === 'all' ? this.allName() : member.username || 'User ' + uid;

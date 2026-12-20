@@ -3438,6 +3438,36 @@ describe('ConversationPage', () => {
     expect(second.delivery()).toBe(MessageDelivery.Failed);
   });
 
+  it('offers recent speakers immediately and skips the author already notified by a reply', async () => {
+    incoming.next({
+      ...testMessage,
+      id: encodeId('9007199254741005'),
+      clientGeneratedId: 'speaker',
+      sender: otherSender,
+    });
+    const target = {
+      ...testMessage,
+      id: encodeId('9007199254741007'),
+      clientGeneratedId: 'reply-target',
+      sender: { uid: 3, name: 'Alice', gender: 0 },
+    };
+    incoming.next(target);
+    component['replyTo'].set(target);
+    fixture.detectChanges();
+    const textarea = fixture.debugElement.query(By.directive(IonTextarea)).componentInstance as IonTextarea;
+    const input = await textarea.getInputElement();
+    input.value = '@';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    fixture.detectChanges();
+    const rows = fixture.nativeElement.querySelectorAll('.mentions ion-item');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain(otherSender.name);
+    rows[0].click();
+    expect(component['draft']()).toBe('@[uid:2] ');
+    expect(component['replyTo']()).toBe(target);
+    peer.expectNone('groups.listMembers');
+  });
+
   it('closes mention suggestions when the send button submits a literal @', async () => {
     const chats = TestBed.inject(ChatStore);
     chats.invalidate();

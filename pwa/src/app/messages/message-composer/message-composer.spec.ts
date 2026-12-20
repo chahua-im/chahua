@@ -10,6 +10,7 @@ import {
   AttachmentUploadPurpose,
   GroupRole,
   SpeakingMode,
+  SystemMessageKind,
   MessageType,
   type AttachmentResponse,
   type MemberResponse,
@@ -20,7 +21,8 @@ import {
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { RpcErrorCode } from '../../api/rpc-error';
 import { decodeId, encodeId } from '../../api/snowflake-id';
-import { testChat, testMessage, wireChat } from '../../api/testing';
+import { testChat, testMessage, testUser, wireChat } from '../../api/testing';
+import { SessionStore } from '../../session/session-store';
 import type { MessageContent } from '../message/message';
 import { MediaKind } from '../message-attachments/media-kind';
 import { AttachmentUploads, AttachmentUpload, UploadStatus } from '../upload';
@@ -911,12 +913,16 @@ describe('Message composer upload ownership', () => {
     joinedAt: testMessage.createdAt,
   };
 
-  async function searchMention(query: string, members: MemberResponse[]) {
+  async function typeMention(query: string) {
     const input = await composer['textarea']()!.getInputElement();
     input.value = '@' + query;
     input.setSelectionRange(input.value.length, input.value.length);
     await composer['changed'](input.value);
     fixture.detectChanges();
+  }
+
+  async function searchMention(query: string, members: MemberResponse[]) {
+    await typeMention(query);
     const request = await peer.expectAsync('groups.listMembers', {
       chatId: wireChat.id,
       q: query,
@@ -926,6 +932,145 @@ describe('Message composer upload ownership', () => {
     request.flush({ members });
     fixture.detectChanges();
   }
+
+  const from = (uid: number, name = 'User ' + uid) => ({ ...testMessage, sender: { uid, name, gender: 0 } });
+  const suggestionIds = () => composer['candidates']().map((m) => (m === 'all' ? m : m.uid));
+
+  it('shows eight recent speakers immediately without a lookup and keeps their order while open', async () => {
+    vi.useFakeTimers();
+    fixture.componentRef.setInput('allMentionEnabled', true);
+    const messages = Array.from({ length: 10 }, (_, i) => from(10 + i));
+    fixture.componentRef.setInput('mentionMessages', [...messages, from(10, 'Latest')]);
+    fixture.detectChanges();
+    await typeMention('');
+    expect(suggestionIds()).toEqual(['all', 10, 19, 18, 17, 16, 15, 14, 13]);
+    expect(fixture.nativeElement.querySelector('.mentions ion-item.selected')?.textContent).toContain('Latest');
+    fixture.componentRef.setInput('mentionMessages', [...messages, from(20)]);
+    fixture.detectChanges();
+    await vi.advanceTimersByTimeAsync(250);
+    vi.useRealTimers();
+    peer.expectNone('groups.listMembers');
+    composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(composer.text()).toBe('@[uid:10] ');
+    expect(composer.mentionSnapshot()[0].username).toBe('Latest');
+    await typeMention('');
+    expect(suggestionIds()[1]).toBe(20);
+  });
+
+  it('fills gaps after recent speakers and excludes self, reply author and known departures', async () => {
+    TestBed.inject(SessionStore).user.set(testUser);
+    fixture.componentRef.setInput('replySenderUid', 9);
+    fixture.componentRef.setInput('mentionMessages', [
+      from(2),
+      from(3),
+      from(4),
+      from(5),
+      from(9),
+      from(testUser.uid),
+      { ...from(6), isDeleted: true },
+      { ...from(2), messageType: MessageType.system, systemKind: SystemMessageKind.member_left },
+      {
+        ...from(7),
+        messageType: MessageType.system,
+        systemKind: SystemMessageKind.member_removed,
+        systemLinks: { uid: 3 },
+      },
+    ]);
+    fixture.detectChanges();
+    await typeMention('');
+    expect(suggestionIds()).toEqual([5, 4]);
+    const row = fixture.nativeElement.querySelector('.mentions ion-item.selected');
+    composer['key'](new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    const request = await peer.expectAsync('groups.listMembers');
+    request.flush({ members: [testUser.uid, 2, 3, 4, 8, 9].map((uid) => ({ ...alice, uid })) });
+    fixture.detectChanges();
+    expect(suggestionIds()).toEqual([5, 4, 8]);
+    expect(fixture.nativeElement.querySelector('.mentions ion-item')).toBe(row);
+    expect(composer['selectedSuggestion']()).toMatchObject({ uid: 4, username: 'Alice' });
+  });
+
+  it('filters departed members from live, late and cached keyword results until they rejoin', async () => {
+    const speaker = from(alice.uid, 'Alice');
+    const left = { ...speaker, messageType: MessageType.system, systemKind: SystemMessageKind.member_left };
+    const alan = { ...alice, uid: 7, username: 'Alan' };
+    fixture.componentRef.setInput('mentionMessages', [speaker]);
+    fixture.detectChanges();
+    await typeMention('Al');
+    const request = await peer.expectAsync('groups.listMembers');
+    expect(suggestionIds()).toEqual([alice.uid]);
+    fixture.componentRef.setInput('mentionMessages', [speaker, left]);
+    fixture.detectChanges();
+    expect(suggestionIds()).toEqual([]);
+    request.flush({ members: [alice, alan] });
+    fixture.detectChanges();
+    expect(suggestionIds()).toEqual([alan.uid]);
+    composer['closeMentionSuggestions']();
+    await typeMention('Al');
+    expect(suggestionIds()).toEqual([alan.uid]);
+    fixture.componentRef.setInput('mentionMessages', [
+      speaker,
+      left,
+      { ...left, systemKind: SystemMessageKind.member_joined },
+    ]);
+    fixture.detectChanges();
+    expect(suggestionIds()).toEqual([alice.uid, alan.uid]);
+  });
+
+  it('drops a local match on removal even when the keyword lookup fails', async () => {
+    const speaker = from(alice.uid, 'Alice');
+    fixture.componentRef.setInput('mentionMessages', [speaker]);
+    fixture.detectChanges();
+    await typeMention('Al');
+    const request = await peer.expectAsync('groups.listMembers');
+    fixture.componentRef.setInput('mentionMessages', [
+      speaker,
+      {
+        ...from(7),
+        messageType: MessageType.system,
+        systemKind: SystemMessageKind.member_removed,
+        systemLinks: { uid: alice.uid },
+      },
+    ]);
+    request.error(RpcErrorCode.Unavailable);
+    fixture.detectChanges();
+    expect(suggestionIds()).toEqual([]);
+    expect(composer['selectedSuggestion']()).toBeUndefined();
+  });
+
+  it('removes a recalled local speaker without reordering the remaining suggestions', async () => {
+    const messages = [from(11), from(12), from(13)];
+    fixture.componentRef.setInput('mentionMessages', messages);
+    fixture.detectChanges();
+    await searchMention('', []);
+    expect(suggestionIds()).toEqual([13, 12, 11]);
+    fixture.componentRef.setInput('mentionMessages', [from(11), from(13), from(11)]);
+    fixture.detectChanges();
+    expect(suggestionIds()).toEqual([13, 11]);
+  });
+
+  it('matches local prefixes immediately and still searches the group including the reply author', async () => {
+    fixture.componentRef.setInput('replySenderUid', alice.uid);
+    fixture.componentRef.setInput('mentionMessages', [from(alice.uid, 'Alice'), from(2, 'Bob')]);
+    fixture.detectChanges();
+    await typeMention('AL');
+    expect(suggestionIds()).toEqual([alice.uid]);
+    const request = await peer.expectAsync('groups.listMembers', (p) => p['q'] === 'AL');
+    request.flush({ members: [{ ...alice, uid: 7, username: 'Alan' }, alice] });
+    fixture.detectChanges();
+    expect(suggestionIds()).toEqual([alice.uid, 7]);
+    fixture.nativeElement.querySelector('.mentions ion-item.selected').click();
+    expect(composer.text()).toBe('@[uid:42] ');
+  });
+
+  it('uses only the last 100 messages and keeps local choices if the lookup fails', async () => {
+    fixture.componentRef.setInput('mentionMessages', [from(3), ...Array(100).fill(from(4))]);
+    fixture.detectChanges();
+    await typeMention('');
+    (await peer.expectAsync('groups.listMembers')).error(RpcErrorCode.Unavailable);
+    fixture.detectChanges();
+    expect(suggestionIds()).toEqual([4]);
+    expect(composer['selectedSuggestion']()).toMatchObject({ uid: 4 });
+  });
 
   it('selects the new default member when a narrower search replaces the previous match', async () => {
     await searchMention('a', [alice]);
