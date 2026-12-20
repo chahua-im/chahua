@@ -1,4 +1,4 @@
-import { allMentionOffsets, mentionsUser } from '../markdown/mentions';
+import { mentionTokens, mentionsUser } from '../markdown/mentions';
 import { notificationMuted } from '../chats/notification-setting';
 import type { NotificationSettingsResponse } from '../../generated/models';
 import { placeholderLabel } from '../messages/forward-placeholder';
@@ -35,14 +35,18 @@ export function notificationText(message: MessageResponse, translate: (key: stri
   if (message.messageType === MessageType.forwarded) return translate('messages.preview.forwarded');
   if (message.messageType === MessageType.invite) return translate('pwa.notification.invite');
   if (message.message?.trim()) {
-    const all = message.metadata?.mentionsEveryone ? allMentionOffsets(message.message) : undefined;
-    return message.message.replace(
-      /@\[(?:uid:(\d+)|all)\]/g,
-      (token: string, uid: string | undefined, index: number) => {
-        if (uid == null) return all?.has(index) ? '@' + translate('messages.composer.allMembers') : token;
-        return '@' + (message.mentions?.find((mention) => mention.uid === Number(uid))?.username ?? uid);
-      },
-    );
+    const text = message.message;
+    let result = '';
+    let cursor = 0;
+    for (const { uid, start, end } of mentionTokens(text, message.metadata?.mentionsEveryone)) {
+      const name =
+        uid === 'all'
+          ? translate('messages.composer.allMembers')
+          : (message.mentions?.find((m) => m.uid === uid)?.username ?? uid);
+      result += text.slice(cursor, start) + '@' + name;
+      cursor = end;
+    }
+    return result + text.slice(cursor);
   }
   switch (message.messageType) {
     case MessageType.sticker:

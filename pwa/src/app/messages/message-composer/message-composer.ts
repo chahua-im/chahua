@@ -153,6 +153,7 @@ function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
 })
 export class MessageComposer {
   readonly text = model('');
+  readonly mentionInfos = model(new Map<number, MentionInfo>());
   readonly disabled = input(false);
   readonly placeholder = input<string>();
   readonly dockStickers = input(false);
@@ -278,7 +279,13 @@ export class MessageComposer {
   private readonly mentionAccount = computed(() => this.session.user()?.uid);
   private mentionSearch?: Subscription;
   private readonly mentionCache = new Map<string, { at: number; members: MemberResponse[] }>();
-  private readonly mentionInfos = signal(new Map<number, MentionInfo>());
+  private readonly editMentions = linkedSignal(
+    () => new Map(this.editing()?.mentions?.map((mention) => [mention.uid, mention] as const)),
+  );
+  private readonly currentMentions = computed(() => (this.editing() ? this.editMentions() : this.mentionInfos()));
+  private readonly mentionNames = computed(
+    () => new Map([...this.currentMentions().values()].map((m) => [m.uid, m.username ?? ''])),
+  );
   private readonly attachmentMenu = viewChild<ElementRef<HTMLDivElement>>('attachmentMenu');
   private cancelAttachmentPicker?: () => void;
   protected openAttachments(menu: HTMLDivElement, button: HTMLButtonElement) {
@@ -337,14 +344,7 @@ export class MessageComposer {
   protected readonly display = computed(() => {
     const editing = this.editing();
     const active = this.allMentionEnabled() || editing?.metadata?.mentionsEveryone;
-    return displayText(
-      this.text(),
-      new Map([
-        ...[...this.mentionInfos().values()].map((m) => [m.uid, m.username!] as const),
-        ...(editing?.mentions ?? []).filter((m) => m.username).map((m) => [m.uid, m.username!] as const),
-      ]),
-      active ? this.allName() : '',
-    );
+    return displayText(this.text(), this.mentionNames(), active ? this.allName() : '');
   });
   protected readonly canSend = computed(
     () =>
@@ -770,10 +770,9 @@ export class MessageComposer {
       ],
     };
     if (member !== 'all') {
-      const { uid, avatarUrl, gender, userGroup } = member;
-      this.mentionInfos.update((mentions) =>
-        new Map(mentions).set(uid, { uid, avatarUrl, gender, userGroup, username: name }),
-      );
+      const { uid, avatarUrl, gender, userGroup, username } = member;
+      const infos = this.editing() ? this.editMentions : this.mentionInfos;
+      infos.update((mentions) => new Map(mentions).set(uid, { uid, avatarUrl, gender, userGroup, username }));
     }
     this.text.set(wireText(display));
     this.closeMentionSuggestions();
@@ -786,10 +785,7 @@ export class MessageComposer {
 
   mentionSnapshot(): MentionInfo[] {
     const display = this.display();
-    const known = new Map([
-      ...this.mentionInfos(),
-      ...(this.editing()?.mentions ?? []).map((m) => [m.uid, m] as const),
-    ]);
+    const known = this.currentMentions();
     const regions = findCodeRegions(display.text);
     const snapshot = new Map<number, MentionInfo>();
     for (const { uid, start, end } of display.mentions) {

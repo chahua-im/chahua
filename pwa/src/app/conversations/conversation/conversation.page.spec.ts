@@ -3272,6 +3272,53 @@ describe('ConversationPage', () => {
     },
   );
 
+  it('restores the draft mention name independently of edits and sends the original UID', async () => {
+    const drafts = TestBed.inject(DraftStore);
+    await component['composer']()!.insertMention(otherSender);
+    expect(drafts.get(testChat.id)).toBeUndefined();
+    component['startEdit']({
+      ...testMessage,
+      message: '@[uid:2]',
+      mentions: [{ uid: 2, username: '旧名字', gender: 0 }],
+    });
+    fixture.detectChanges();
+    const textarea = () => fixture.debugElement.query(By.directive(IonTextarea)).componentInstance as IonTextarea;
+    expect(textarea().value).toBe('@旧名字');
+    await component['composer']()!.insertMention({ ...otherSender, name: '编辑时的名字' });
+    component.ionViewDidLeave();
+    expect(drafts.get(testChat.id)).toMatchObject({
+      text: '@[uid:2] ',
+      mentions: [{ uid: 2, username: otherSender.name }],
+    });
+    await reenter();
+    fixture.detectChanges();
+    expect(textarea().value).toBe('@朋友 ');
+    typeText('@朋友 你好');
+    expect(component['draft']()).toBe('@[uid:2] 你好');
+    expect(component['composer']()!.mentionSnapshot()).toMatchObject([{ uid: 2, username: otherSender.name }]);
+    (fixture.nativeElement.querySelector('.send-button') as HTMLButtonElement).click();
+    const sent = await peer.expectAsync('messages.send');
+    expect(sent.params?.['message']).toBe('@[uid:2] 你好');
+    expect(drafts.get(testChat.id)).toBeUndefined();
+    expect(component['draftMentions']().size).toBe(0);
+    sent.flush({ ...wireMessage, id: '9007199254741005', clientGeneratedId: sent.params?.['clientGeneratedId'] });
+    await fixture.whenStable();
+  });
+
+  it('isolates mention names on a topic switch and keeps legacy drafts without a snapshot unchanged', async () => {
+    const drafts = TestBed.inject(DraftStore);
+    await component['composer']()!.insertMention(otherSender);
+    drafts.save(testChat.id, encodeId('100'), '@[uid:2]');
+    const legacy = drafts.get(testChat.id, encodeId('100'));
+    await enterThread();
+    await settleMetadata();
+    expect(drafts.get(testChat.id)?.mentions).toEqual([{ uid: 2, username: otherSender.name }]);
+    expect(component['composer']()!['display']().text).toBe('@User 2');
+    component['saveDraft']();
+    expect(drafts.get(testChat.id, encodeId('100'))).toBe(legacy);
+    peer.expectNone('groups.listMembers');
+  });
+
   it('restores a draft after leaving and clears persisted text as soon as it is enqueued', async () => {
     component['updateDraft']('保留草稿');
     component.ionViewDidLeave();

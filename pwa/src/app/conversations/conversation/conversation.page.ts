@@ -94,6 +94,7 @@ import {
   LinkPreviewInputStatus,
   LinkPreviewStatus,
   type LinkPreviewInput,
+  type MentionInfo,
   MessageType,
   NotificationType,
   ServerWsMessageType,
@@ -1498,6 +1499,10 @@ export class ConversationPage implements OnDestroy {
   private replyNeedsRefresh = false;
   // Route cleanup saves the previous input before activate advances entryVersion.
   protected readonly draft = linkedSignal({ source: this.entryVersion, computation: () => '' });
+  protected readonly draftMentions = linkedSignal({
+    source: this.entryVersion,
+    computation: () => new Map<number, MentionInfo>(),
+  });
   protected readonly editText = linkedSignal({ source: this.entryVersion, computation: () => '' });
   protected readonly draftLinks = linkedSignal({
     source: this.entryVersion,
@@ -2004,6 +2009,7 @@ export class ConversationPage implements OnDestroy {
     }
     const draft = this.drafts.get(id, threadId);
     this.draft.set(draft?.text ?? '');
+    this.draftMentions.set(new Map(draft?.mentions?.map((mention) => [mention.uid, { ...mention, gender: 0 }])));
     this.draftLinks.set(draft?.linkPreviews ?? []);
     this.savedReplyId.set(draft?.replyTo ? encodeId(draft.replyTo) : undefined);
     if (draft?.replyTo && !this.reply()) void this.restoreReply(encodeId(draft.replyTo));
@@ -3799,7 +3805,14 @@ export class ConversationPage implements OnDestroy {
 
   protected saveDraft({ chatId, threadId } = { chatId: this.id(), threadId: this.threadId() }) {
     if (this.active() && this.session.user())
-      this.drafts.save(chatId, threadId, this.draft(), this.replyTo()?.id ?? this.savedReplyId(), this.draftLinks());
+      this.drafts.save(
+        chatId,
+        threadId,
+        this.draft(),
+        this.replyTo()?.id ?? this.savedReplyId(),
+        this.draftLinks(),
+        this.draftMentions(),
+      );
   }
 
   protected cancelReply() {
@@ -3944,6 +3957,7 @@ export class ConversationPage implements OnDestroy {
     );
     if (composition.messageType === MessageType.text) {
       this.draft.set('');
+      this.draftMentions.set(new Map());
       this.draftLinks.set([]);
       this.linkPreviewOpen.set(false);
       this.drafts.clear(this.id(), this.threadId());

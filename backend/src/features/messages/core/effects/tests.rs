@@ -67,6 +67,35 @@ fn push_mentions_record_only_active_labels_after_expanding_names_in_utf16() {
 }
 
 #[test]
+fn personal_mentions_in_code_neither_notify_nor_expand_in_push_text() {
+    let mentions = [MentionInfo {
+        uid: 7,
+        username: Some("Alice".into()),
+        avatar_url: None,
+        gender: 0,
+        user_group: None,
+    }];
+    for code in [
+        "`@[uid:7]`",
+        "``a ` @[uid:7]``",
+        "```rust\n@[uid:7]\n```",
+        "- ```\n  @[uid:7]\n  ```",
+        "```\n@[uid:7]",
+    ] {
+        assert!(extract_mention_uids(code).is_empty(), "{code}");
+        assert_eq!(render_push_mentions(code, &mentions, false).0, code);
+    }
+    let text = "示例 `@[uid:7]` @[uid:7] @[all]\n```\n@[uid:8]\n```\n@[uid:7]";
+    assert_eq!(extract_mention_uids(text), [7]);
+    let (preview, offsets) = render_push_mentions(text, &mentions, true);
+    assert_eq!(
+        preview,
+        "示例 `@[uid:7]` @Alice @Everyone\n```\n@[uid:8]\n```\n@Alice"
+    );
+    assert_eq!(offsets, ["示例 `@[uid:7]` @Alice ".encode_utf16().count()]);
+}
+
+#[test]
 fn extract_mention_uids_keeps_scanning_after_cjk_text() {
     let text = "@[uid:7] 你好 @[uid:8]";
     assert_eq!(extract_mention_uids(text), vec![7, 8]);

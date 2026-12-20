@@ -6,6 +6,7 @@ pub(in crate::features) mod core;
 pub mod dto;
 pub(in crate::features) mod forward_send;
 pub(in crate::features) mod forwarding;
+mod mention_tokens;
 pub(in crate::features) mod message_deletion;
 pub(in crate::features) mod message_previews;
 pub(crate) mod message_search;

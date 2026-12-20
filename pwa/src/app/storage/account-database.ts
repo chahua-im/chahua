@@ -2,6 +2,7 @@ import type { LinkPreviewInput } from '../../generated/models';
 import type { Emoji, SkinTone } from '@nicematic/emoji-picker';
 import type { DBSchema, IDBPDatabase } from 'idb';
 import type { SnowflakeID } from '../api/snowflake-id';
+import type { MentionName } from '../markdown/mentions';
 import type { ChatOpenPosition } from '../settings/chat-open-position';
 
 export enum AccountStore {
@@ -12,6 +13,7 @@ export enum AccountStore {
 
 export interface Draft {
   text: string;
+  mentions?: readonly MentionName[];
   replyTo?: string;
   savedAt: number;
   linkPreviews?: readonly LinkPreviewInput[];

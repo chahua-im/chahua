@@ -158,6 +158,7 @@ describe('notification policy', () => {
   });
   it('expands mentions and describes media when the system notification has no text', () => {
     expect(notificationText({ ...mention, message: '你好 @[uid:1]' }, t)).toBe('你好 @我');
+    expect(notificationText({ ...mention, message: '`@[uid:1]` 和 @[uid:1]' }, t)).toBe('`@[uid:1]` 和 @我');
     expect(notificationText({ ...message, message: '', messageType: MessageType.audio }, t)).toBe('[语音]');
     expect(notificationText({ ...message, message: '', messageType: MessageType.file }, t)).toBe('[文件]');
   });

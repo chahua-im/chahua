@@ -1,7 +1,6 @@
 import { Component, computed, input } from '@angular/core';
 import { translateSignal } from '@jsverse/transloco';
-import type { MentionInfo } from '../../../generated/models';
-import { extractMentionWidgets } from '../../markdown/mentions';
+import { extractMentionWidgets, type MentionName } from '../../markdown/mentions';
 import { MarkdownBody } from '../../markdown/markdown-body';
 import { messageHasMarkdown } from '../../markdown/detect';
 import { renderMarkdownPreview } from '../../markdown/preview';
@@ -40,7 +39,7 @@ function hasVisibleText(node: MarkdownNode): boolean {
 })
 export class MarkdownSummary {
   readonly text = input.required<string>();
-  readonly mentions = input<readonly MentionInfo[]>([]);
+  readonly mentions = input<readonly MentionName[]>([]);
   readonly mentionsEveryone = input(false);
   readonly emptyText = input('');
 

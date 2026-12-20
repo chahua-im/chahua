@@ -63,6 +63,30 @@ describe('DraftStore', () => {
     expect(restored.get(chat, thread)).toMatchObject({ text: '话题', replyTo: '9007199254741001' });
   });
 
+  it('persists only the names of distinct mentions still in the draft and skips identical saves', async () => {
+    const drafts = TestBed.inject(DraftStore);
+    const storage = TestBed.inject(AccountStorage);
+    const text = '你好 @[uid:2] **@[uid:2]** `@[uid:3]` @[all]';
+    const names = new Map([
+      [2, { uid: 2, username: '小明', gender: 1, avatarUrl: '/avatar' }],
+      [3, { uid: 3, username: '小花', gender: 0 }],
+    ]);
+    drafts.save(chat, thread, text, undefined, undefined, names);
+    await storage.settled();
+    await storage.activate(2);
+    expect(drafts.get(chat, thread)).toBeUndefined();
+    await storage.activate(1);
+    const previous = drafts.get(chat, thread);
+    expect(previous?.mentions).toEqual([{ uid: 2, username: '小明' }]);
+    drafts.save(chat, thread, text, undefined, undefined, names);
+    expect(drafts.get(chat, thread)).toBe(previous);
+    names.set(2, { uid: 2, username: '新名字', gender: 1 });
+    drafts.save(chat, thread, text, undefined, undefined, names);
+    expect(drafts.get(chat, thread)?.mentions).toEqual([{ uid: 2, username: '新名字' }]);
+    drafts.save(chat, thread, '你好 `@[uid:3]`', undefined, undefined, names);
+    expect(drafts.get(chat, thread)).not.toHaveProperty('mentions');
+  });
+
   it('isolates accounts and deletes cleared drafts from storage', async () => {
     const drafts = TestBed.inject(DraftStore);
     drafts.save(chat, undefined, '账号一');

@@ -388,6 +388,7 @@
     [mentionsEnabled]="mentionsEnabled()"
     [allMentionEnabled]="allMentionEnabled()"
     [mentionMessages]="conversation.items()"
+    [(mentionInfos)]="draftMentions"
     [replySenderUid]="editing() ? undefined : replyTo()?.sender?.uid"
     [text]="editing() ? editText() : draft()"
     (textChange)="updateDraft($event)"
