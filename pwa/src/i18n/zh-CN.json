@@ -679,6 +679,13 @@
         "message": "消息"
       },
       "invite": "[邀请]",
+      "separator": "，",
+      "onePhoto": "1 张图片",
+      "photos": "{{count}} 张图片",
+      "oneVideo": "1 个视频",
+      "videos": "{{count}} 个视频",
+      "voices": "{{count}} 条语音",
+      "files": "{{count}} 个文件",
       "image": "[图片]",
       "video": "[视频]",
       "audio": "[语音]",
@@ -757,6 +764,8 @@
       "original": "原文件"
     },
     "media": {
+      "expandFiles": "展开其余 {{count}} 个文件",
+      "collapseFiles": "收起文件",
       "unavailable": "附件已不可用",
       "openOriginal": "打开原文件",
       "imageLoadFailed": "图片加载失败",

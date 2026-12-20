@@ -376,7 +376,7 @@ describe('MessagePreview', () => {
         metadata,
         attachments: [{ kind: 'image/jpeg' }, { kind: 'image/jpeg' }],
       }),
-    ).toBe('[图片][图片] ' + url);
+    ).toBe('[2 张图片] ' + url);
   });
 
   it('describes an invitation instead of displaying its protocol code', () => {
@@ -412,7 +412,7 @@ describe('MessagePreview', () => {
     expect(render({ ...preview, sticker: { emoji: '' } })).toBe('[贴纸]');
     expect(render({ ...preview, sticker, isDeleted: true })).toBe('消息已删除');
   });
-  it('keeps one label per attachment in order and resolves mentions in the caption', () => {
+  it('groups media in first appearance order and resolves mentions in the caption', () => {
     const attachment = { id: testMessage.id, url: '/local-media', size: 1, fileName: '附件' };
     const text = render({
       message: '给 @[uid:2] 看看',
@@ -423,13 +423,47 @@ describe('MessagePreview', () => {
         { ...attachment, kind: 'image/png' },
       ],
     });
-    expect(text).toBe('[图片][视频][图片] 给 @小花 看看');
+    expect(text).toBe('[2 张图片，1 个视频] 给 @小花 看看');
     expect(fixture.nativeElement.querySelector('a')).toBeNull();
   });
 
-  it('renders repeated labels in a captionless summary with only attachment kinds', () => {
+  it('includes the literal name for single files only and falls back to the type for older previews', () => {
+    const attachment = {
+      id: testMessage.id,
+      url: '/local-media',
+      size: 1,
+      kind: 'image/jpeg',
+      fileName: '**原图**.jpg',
+    };
+    const file = { ...testMessage, message: undefined, messageType: MessageType.file, attachments: [attachment] };
+    expect(render(file)).toBe('[文件] **原图**.jpg');
+    expect(render(toMessagePreview(file))).toBe('[文件] **原图**.jpg');
+    expect(render({ ...file, attachments: [{ kind: attachment.kind }] })).toBe('[文件]');
+    expect(render({ ...file, isDeleted: true })).toBe('消息已删除');
+    const multiple = toMessagePreview({ ...file, attachments: [attachment, attachment] });
+    expect(multiple.attachments).toEqual([{ kind: attachment.kind }, { kind: attachment.kind }]);
+    expect(render(multiple)).toBe('[2 个文件]');
+    expect(toMessagePreview({ ...file, messageType: MessageType.text }).attachments).toEqual([
+      { kind: attachment.kind },
+    ]);
+  });
+
+  it('localizes mixed media counts and keeps videos first when they come first', async () => {
+    const transloco = TestBed.inject(TranslocoService);
+    const attachments = [{ kind: 'video/mp4' }, { kind: 'image/png' }, { kind: 'video/mp4' }];
+    for (const [locale, summary] of [
+      ['en', '[2 videos, 1 photo]'],
+      ['zh-TW', '[2 部影片，1 張圖片]'],
+    ]) {
+      await firstValueFrom(transloco.load(locale));
+      transloco.setActiveLang(locale);
+      expect(render({ message: undefined, attachments })).toBe(summary);
+    }
+  });
+
+  it('counts attachments in a captionless summary with only attachment kinds', () => {
     const attachments = [{ kind: 'image/jpeg' }, { kind: 'image/jpeg' }];
-    expect(render({ message: undefined, attachments })).toBe('[图片][图片]');
-    expect(render({ message: undefined, attachments, messageType: MessageType.file })).toBe('[文件][文件]');
+    expect(render({ message: undefined, attachments })).toBe('[2 张图片]');
+    expect(render({ message: undefined, attachments, messageType: MessageType.file })).toBe('[2 个文件]');
   });
 });

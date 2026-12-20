@@ -17,8 +17,26 @@ import {
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
-import { IonBadge, IonIcon, IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent } from '@ionic/angular';
-import { alertCircleOutline, documentAttachOutline, downloadOutline, micOutline, playCircle } from 'ionicons/icons';
+import {
+  IonBadge,
+  IonIcon,
+  IonSpinner,
+  IonModal,
+  IonHeader,
+  IonToolbar,
+  IonTitle,
+  IonButtons,
+  IonContent,
+} from '@ionic/angular';
+import {
+  alertCircleOutline,
+  chevronDownOutline,
+  chevronUpOutline,
+  documentAttachOutline,
+  downloadOutline,
+  micOutline,
+  playCircle,
+} from 'ionicons/icons';
 import { AttachmentState, type MessageResponse, MessageType } from '../../../generated/models';
 import type { SnowflakeID } from '../../api/snowflake-id';
 import { openMediaViewer } from '../media-viewer/media-viewer';
@@ -40,11 +58,13 @@ import { OpenPdf } from './open-pdf';
 type Attachment = MessageResponse['attachments'][number];
 type Sticker = NonNullable<MessageResponse['sticker']>;
 const maxPreviewRatio = 4;
+const collapsedFileCount = 3;
 export type MessageAttachmentSource = Pick<
   MessageResponse,
   'messageType' | 'createdAt' | 'sender' | 'chatId' | 'replyRootId'
 > & {
   id?: SnowflakeID;
+  clientGeneratedId?: string;
   attachments: readonly (Pick<Attachment, 'url' | 'kind' | 'fileName' | 'size' | 'width' | 'height'> &
     Partial<Pick<Attachment, 'id' | 'state'>>)[];
   sticker?: Pick<Sticker, 'id' | 'emoji' | 'name'> & {
@@ -65,6 +85,7 @@ export type MessageAttachmentSource = Pick<
     FileAudio,
     OpenPdf,
     IonBadge,
+    IonSpinner,
     IonIcon,
     IonModal,
     IonHeader,
@@ -126,14 +147,11 @@ export class MessageAttachments {
   readonly removeUpload = output<AttachmentUpload>();
   protected readonly showUploads = signal(false);
   private readonly uploadsModal = viewChild(IonModal);
-  /** Only hidden tiles need the picker; visible failures already show their own icon. */
-  protected readonly hiddenUploadFailures = computed(
-    () =>
-      this.showUploadFailures() &&
-      this.items()
-        .slice(9)
-        .some((item) => !!item.upload?.state().error),
+  protected readonly hiddenItems = computed(() => this.items().slice(this.visibleItems().length));
+  protected readonly hiddenUploadFailures = computed(() =>
+    this.hiddenItems().some((item) => !!item.upload?.state().error),
   );
+  protected readonly showAlbumFailures = computed(() => this.showUploadFailures() && this.hiddenUploadFailures());
   protected readonly failureIcon = alertCircleOutline;
   protected readonly viewerItems = computed(() =>
     this.items().filter((item) => item.previewKind === MediaKind.Image || item.previewKind === MediaKind.Video),
@@ -145,7 +163,7 @@ export class MessageAttachments {
     await this.uploadsModal()?.dismiss();
   }
   protected async more(key: SnowflakeID | string, event: Event): Promise<void> {
-    if (!this.hiddenUploadFailures()) {
+    if (!this.showAlbumFailures()) {
       const available = this.availableViewerItems();
       const selected = available.find((item) => (item.id ?? item.url) === key) ?? available[0];
       if (selected) return this.view(selected.id ?? selected.url, event);
@@ -243,7 +261,32 @@ export class MessageAttachments {
   private readonly timePillWidth = signal(0);
   protected readonly timePillHeight = signal(0);
   protected readonly minWidth = computed(() => (this.overlayTime() && this.fill() ? 2 * this.timePillWidth() : null));
-  protected readonly visibleItems = computed(() => (this.album() ? this.items().slice(0, 9) : this.items()));
+  protected readonly extraFiles = computed(() =>
+    this.message().messageType === MessageType.file && !this.staticPreview()
+      ? Math.max(0, this.items().length - collapsedFileCount)
+      : 0,
+  );
+  // The server echoes the local ID when blob URLs are replaced by confirmed attachments.
+  private readonly messageKey = computed(() => {
+    const { clientGeneratedId, id, attachments } = this.message();
+    return clientGeneratedId || (id ?? attachments[0]?.url);
+  });
+  // Before the first expansion, skip creating the extra rows. Later folds keep PDF and audio owners alive.
+  protected readonly filesExpanded = linkedSignal({
+    source: this.messageKey,
+    computation: (): boolean | undefined => undefined,
+  });
+  protected readonly expandIcon = chevronDownOutline;
+  protected readonly collapseIcon = chevronUpOutline;
+  protected readonly hiddenUploadsPending = computed(() => this.hiddenItems().some((item) => item.pendingUpload));
+  protected readonly visibleItems = computed(() => {
+    if (this.album()) return this.items().slice(0, 9);
+    if (this.extraFiles() && !this.filesExpanded()) return this.items().slice(0, collapsedFileCount);
+    return this.items();
+  });
+  protected readonly renderedItems = computed(() =>
+    this.extraFiles() && this.filesExpanded() === false ? this.items() : this.visibleItems(),
+  );
   private readonly viewport = signal(
     {
       parentWidth: window.innerWidth,

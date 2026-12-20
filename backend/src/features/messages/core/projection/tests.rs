@@ -38,6 +38,7 @@ fn audio_preview() -> MessagePreview {
         sticker: None,
         attachments: vec![MessagePreviewAttachment {
             kind: "audio/webm".to_string(),
+            file_name: None,
         }],
         is_deleted: false,
         mentions: Vec::new(),
@@ -184,6 +185,50 @@ fn system_message_previews_decode_storage_and_redact_deleted_links() {
 }
 
 #[test]
+fn only_single_file_previews_include_a_name() {
+    for (message_type, count, include_name) in [
+        (MessageType::File, 1, true),
+        (MessageType::File, 2, false),
+        (MessageType::Text, 1, false),
+    ] {
+        let preview = build_message_preview(
+            MessagePreviewInput {
+                metadata: None,
+                system_kind: None,
+                forwarded_from_name: None,
+                id: 10,
+                client_generated_id: "client-10".into(),
+                created_at: Utc::now(),
+                sender: sender(),
+                message: None,
+                message_type,
+                sticker_id: None,
+                attachments: vec![
+                    MessagePreviewAttachment {
+                        kind: "image/png".into(),
+                        file_name: Some("plan.png".into()),
+                    };
+                    count
+                ],
+                deleted_at: None,
+                mention_source: None,
+                mention_uids: None,
+            },
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        let attachments = serde_json::to_value(preview.attachments).unwrap();
+        let expected = if include_name {
+            json!({"kind": "image/png", "fileName": "plan.png"})
+        } else {
+            json!({"kind": "image/png"})
+        };
+        assert_eq!(attachments, json!(vec![expected; count]));
+    }
+}
+
+#[test]
 fn build_message_preview_deleted_message_clears_sensitive_data() {
     let sticker_map = HashMap::from([(42, "🙂".to_string())]);
     let preview = build_message_preview(
@@ -205,6 +250,7 @@ fn build_message_preview_deleted_message_clears_sensitive_data() {
             sticker_id: Some(42),
             attachments: vec![MessagePreviewAttachment {
                 kind: "image/png".to_string(),
+                file_name: Some("private.png".into()),
             }],
             deleted_at: Some(Utc::now()),
             mention_source: Some("@mention".to_string()),

@@ -18,9 +18,7 @@ use crate::features::messages::core::{
     MessagePreviewInput, PendingSenderRead, SenderReadPolicy,
 };
 use crate::models::{GroupKind, Message};
-use crate::schema::{
-    attachments, message_attachments, messages, stickers, thread_meta, thread_user_states,
-};
+use crate::schema::{messages, stickers, thread_meta, thread_user_states};
 use crate::services::ws_registry::ConnectionRegistry;
 use crate::{
     features::{
@@ -30,7 +28,7 @@ use crate::{
                 ListThreadsResponse, ThreadListItem, ThreadMembershipChangedPayload,
                 ThreadUpdatePayload,
             },
-            MessagePreview, MessagePreviewAttachment,
+            MessagePreview,
         },
     },
     services::events::ServerWsMessage,
@@ -822,16 +820,6 @@ pub fn get_unread_summary_counts(
 
 // --- Thread list enrichment types and logic ---
 
-fn attachment_preview_map(atts: Vec<(i64, String)>) -> HashMap<i64, Vec<MessagePreviewAttachment>> {
-    let mut map: HashMap<i64, Vec<MessagePreviewAttachment>> = HashMap::new();
-    for (message_id, kind) in atts {
-        map.entry(message_id)
-            .or_default()
-            .push(MessagePreviewAttachment { kind });
-    }
-    map
-}
-
 /// Enrich a list of thread rows with DM peers, latest replies, user profiles,
 /// and assemble the final `ListThreadsResponse`.
 ///
@@ -1052,7 +1040,7 @@ pub fn enrich_thread_list(
             .collect()
     };
 
-    // 6. Batch load first attachment kind for both root messages and latest replies
+    // 6. Batch load attachment summaries for both root messages and latest replies
     let mut attachment_msg_ids: Vec<i64> = latest_reply_rows
         .iter()
         .filter(|r| r.has_attachments)
@@ -1063,31 +1051,8 @@ pub fn enrich_thread_list(
             attachment_msg_ids.push(msg.id);
         }
     }
-    let (_first_attachment_map, attachment_preview_all_map): (
-        HashMap<i64, String>,
-        HashMap<i64, Vec<MessagePreviewAttachment>>,
-    ) = if attachment_msg_ids.is_empty() {
-        (HashMap::new(), HashMap::new())
-    } else {
-        let atts: Vec<(i64, String)> = message_attachments::table
-            .inner_join(
-                attachments::table.on(attachments::id.eq(message_attachments::attachment_id)),
-            )
-            .filter(message_attachments::message_id.eq_any(&attachment_msg_ids))
-            .order((
-                message_attachments::message_id.asc(),
-                message_attachments::position.asc(),
-            ))
-            .select((message_attachments::message_id, attachments::kind))
-            .load(conn)
-            .unwrap_or_default();
-        let preview_map = attachment_preview_map(atts);
-        let kind_map: HashMap<i64, String> = preview_map
-            .iter()
-            .filter_map(|(&msg_id, previews)| previews.first().map(|p| (msg_id, p.kind.clone())))
-            .collect();
-        (kind_map, preview_map)
-    };
+    let attachment_preview_all_map =
+        super::message_previews::load_attachment_previews(conn, &attachment_msg_ids);
 
     let mut pin_targets = super::message_previews::load_pin_targets(
         conn,

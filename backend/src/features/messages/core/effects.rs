@@ -156,6 +156,7 @@ fn build_push_preview_bundle(response: &MessageResponse) -> PushPreviewBundle {
         .iter()
         .map(|a| MessagePreviewAttachment {
             kind: a.kind.clone(),
+            file_name: None,
         })
         .collect();
     let is_deleted = response.is_deleted;

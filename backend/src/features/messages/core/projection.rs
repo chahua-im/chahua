@@ -140,6 +140,7 @@ pub(in crate::features::messages) fn attachment_previews(
             atts.iter()
                 .map(|a| MessagePreviewAttachment {
                     kind: a.kind.clone(),
+                    file_name: Some(a.file_name.clone()),
                 })
                 .collect()
         })
@@ -181,12 +182,17 @@ pub fn build_message_preview(
         message,
         message_type,
         sticker_id,
-        attachments,
+        mut attachments,
         deleted_at,
         mention_source,
         mention_uids,
     } = input;
     let is_deleted = deleted_at.is_some();
+    if message_type != MessageType::File || attachments.len() != 1 {
+        for attachment in &mut attachments {
+            attachment.file_name = None;
+        }
+    }
     let sticker_emoji = sticker_id.and_then(|sid| sticker_emoji_map.get(&sid).cloned());
     let (message, system_links) = system_messages::decode(&message_type, message);
     MessagePreview {

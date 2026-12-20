@@ -5,7 +5,7 @@ import { Component, computed, input } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { MessageType, type MessageResponse } from '../../../generated/models';
+import { MessageType, type MessagePreviewAttachment, type MessageResponse } from '../../../generated/models';
 import { MediaKind, attachmentKind } from '../message-attachments/media-kind';
 import { messageLink } from '../message-link';
 import { placeholderLabel } from '../forward-placeholder';
@@ -19,7 +19,7 @@ type PreviewSource = Pick<MessageResponse, 'message' | 'messageType'> &
       'isDeleted' | 'mentions' | 'sender' | 'systemLinks' | 'pinTargetPreview' | 'systemKind' | 'chatId' | 'metadata'
     >
   > & {
-    attachments: readonly { kind: string }[];
+    attachments: readonly MessagePreviewAttachment[];
     sticker?: Pick<NonNullable<MessageResponse['sticker']>, 'emoji'>;
   };
 
@@ -77,6 +77,11 @@ export class MessagePreview {
   protected readonly MediaKind = MediaKind;
   protected readonly media = computed(() => {
     const { attachments, messageType } = this.message();
-    return attachments.map(({ kind }) => attachmentKind(messageType, kind));
+    const counts = new Map<MediaKind, number>();
+    for (const { kind } of attachments) {
+      const type = attachmentKind(messageType, kind);
+      counts.set(type, (counts.get(type) ?? 0) + 1);
+    }
+    return Array.from(counts, ([kind, count]) => ({ kind, count }));
   });
 }

@@ -679,6 +679,13 @@
         "message": "a message"
       },
       "invite": "[Invite]",
+      "separator": ", ",
+      "onePhoto": "1 photo",
+      "photos": "{{count}} photos",
+      "oneVideo": "1 video",
+      "videos": "{{count}} videos",
+      "voices": "{{count}} voice messages",
+      "files": "{{count}} files",
       "image": "[Photo]",
       "video": "[Video]",
       "audio": "[Voice]",
@@ -757,6 +764,8 @@
       "original": "Original file"
     },
     "media": {
+      "expandFiles": "Show {{count}} more",
+      "collapseFiles": "Show fewer files",
       "unavailable": "Attachment unavailable",
       "openOriginal": "Open original file",
       "imageLoadFailed": "Could not load image",

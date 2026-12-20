@@ -47,6 +47,32 @@ describe('client forward preview', () => {
     }
   });
 
+  it('keeps file names in the records but omits them in compact summaries and internal quotes', () => {
+    const attachment = {
+      id: encodeId('50'),
+      kind: 'application/pdf',
+      url: '/plan.pdf',
+      fileName: 'plan.pdf',
+      size: 12,
+    };
+    const file = {
+      ...source,
+      id: encodeId('1'),
+      messageType: MessageType.file,
+      message: undefined,
+      attachments: [attachment],
+    };
+    const preview = buildForwardPreview([
+      file,
+      { ...source, id: encodeId('2'), replyToMessage: { ...file, mentions: [] } },
+    ]);
+    const compact = [{ kind: attachment.kind }];
+    expect(preview.message.forwardedPreview?.messages[0].attachments).toEqual(compact);
+    expect(preview.records?.[1].replyToMessage?.attachments).toEqual(compact);
+    expect(preview.records?.[0].attachments).toEqual([attachment]);
+    expect(buildForwardPreview([file]).message.attachments).toEqual([attachment]);
+  });
+
   it('builds ordered summaries and quotes from the same sanitized local records', () => {
     const invite = { ...source, id: encodeId('1'), messageType: MessageType.invite, message: 'private invite' };
     const pending = {

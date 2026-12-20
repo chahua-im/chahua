@@ -494,7 +494,10 @@ fn build_forwarded_preview_items(
             preview_snapshot_from_item(item, &stickers, &|id| {
                 attachment_kinds
                     .get(&id)
-                    .map(|kind| MessagePreviewAttachment { kind: kind.clone() })
+                    .map(|kind| MessagePreviewAttachment {
+                        kind: kind.clone(),
+                        file_name: None,
+                    })
             })
         })
         .collect()

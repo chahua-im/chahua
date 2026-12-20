@@ -314,6 +314,7 @@ pub(super) fn forwarded_reply_response(
                             .get(&id)
                             .map(|attachment| MessagePreviewAttachment {
                                 kind: attachment.kind.clone(),
+                                file_name: None,
                             })
                     }),
                     user_avatars,

@@ -542,6 +542,9 @@ pub struct MessagePreviewSticker {
 #[serde(rename_all = "camelCase")]
 pub struct MessagePreviewAttachment {
     pub kind: String,
+    /// Display name for a single file, omitted for media, grouped files and push notifications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]

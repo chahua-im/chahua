@@ -1158,6 +1158,37 @@ describe('Message', () => {
     }
   });
 
+  it('flags a hidden failed file but keeps whole-message retry for a pending create', async () => {
+    const fixture = await render();
+    const last = {
+      file: new File(['file'], '4.txt'),
+      url: 'blob:4',
+      state: signal<ReturnType<AttachmentUpload['state']>>({
+        status: UploadStatus.Failed,
+        progress: 0,
+        error: { code: UploadErrorCode.StorageRejected, stage: UploadStage.Signing, canRetry: true, autoRetry: false },
+      }),
+    };
+    fixture.componentRef.setInput('message', {
+      ...testMessage,
+      id: undefined,
+      message: undefined,
+      messageType: MessageType.file,
+      attachments: [1, 2, 3, 4].map((i) => ({ kind: 'text/plain', url: 'blob:' + i, fileName: i + '.txt', size: 4 })),
+    });
+    fixture.componentRef.setInput('pendingCreate', true);
+    fixture.componentRef.setInput('uploads', [last]);
+    fixture.componentRef.setInput('delivery', MessageDelivery.Failed);
+    fixture.componentRef.setInput('own', true);
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector('.file-toggle ion-icon[color="danger"]')).not.toBeNull();
+    element.querySelector<HTMLButtonElement>('.file-toggle')!.click();
+    fixture.detectChanges();
+    expect(element.querySelector('.file-toggle ion-icon[color="danger"], .upload-failure')).toBeNull();
+    expect(element.querySelector('.retry-button')).not.toBeNull();
+  });
+
   it('keeps upload failures on their files and forwards actions for only the selected attachment', async () => {
     const fixture = await render();
     const failed = (name: string, code: UploadErrorCode, canRetry: boolean) => ({

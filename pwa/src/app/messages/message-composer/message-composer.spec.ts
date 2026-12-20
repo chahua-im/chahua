@@ -318,6 +318,8 @@ describe('Message composer upload ownership', () => {
 
     const element: HTMLElement = fixture.nativeElement;
     const buttons = [...element.querySelectorAll<HTMLButtonElement>('button.upload-preview')];
+    expect(element.querySelector('.attach-button ion-badge')?.textContent).toBe('3');
+    expect(element.querySelector('.file-tile')).toBeNull();
     expect(buttons.map(({ disabled }) => disabled)).toEqual([false, true, false]);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     buttons[1].click();
@@ -345,6 +347,10 @@ describe('Message composer upload ownership', () => {
     await complete(text, ids[4]);
     fixture.detectChanges();
     expect(element.querySelectorAll('button.upload-preview:enabled')).toHaveLength(2);
+    expect(element.querySelector('.attach-button ion-badge')?.textContent).toBe('2');
+    expect(element.querySelector('.file-tile strong')?.textContent).toBe('txt');
+    expect(element.querySelector('.file-tile span')?.textContent).toBe('note.txt');
+    expect(element.querySelectorAll('.upload-preview img')).toHaveLength(1);
     expect(composer.draftAttachmentPreview(ids[2])).toMatchObject({
       initial: 0,
       media: [{ url: asFile.preview()!.url, kind: MediaKind.Image }],

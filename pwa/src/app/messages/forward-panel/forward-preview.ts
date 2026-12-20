@@ -70,6 +70,11 @@ function forwardQuote(quote: MessagePreview | undefined): MessagePreview | undef
   };
 }
 
+// Compact bundle summaries and internal quotes only carry attachment kinds on the server.
+function compactAttachments(item: MessageResponse) {
+  return item.attachments.map(({ kind }) => ({ kind }));
+}
+
 export function buildForwardPreview(
   sources: readonly MessageResponse[],
   reasons = placeholderReasons(sources),
@@ -107,7 +112,9 @@ export function buildForwardPreview(
   const records = items.map((item) => {
     const quote = item.replyToMessage;
     const internal = quote && byId.get(quote.id);
-    const replyToMessage = internal ? { ...internal, mentions: internal.mentions ?? [] } : forwardQuote(quote);
+    const replyToMessage = internal
+      ? { ...internal, attachments: compactAttachments(internal), mentions: internal.mentions ?? [] }
+      : forwardQuote(quote);
     return { ...item, redacted: !!replyToMessage?.isDeleted, replyToMessage };
   });
   return {
@@ -123,6 +130,7 @@ export function buildForwardPreview(
         containsForwardedMessages: records.some((item) => item.forwardedBundleId != null),
         messages: records.slice(0, 3).map((item) => ({
           ...item,
+          attachments: compactAttachments(item),
           originalChatId: item.chatId,
           originalMessageId: item.id,
           originalCreatedAt: item.createdAt,

@@ -27,6 +27,20 @@
   gap: 8px;
   max-width: 100%;
 
+  &:has(> .file-frame + .file-frame) {
+    gap: 6px;
+
+    .file-frame {
+      padding-inline: 8px;
+      border-radius: 10px;
+      background: color-mix(in srgb, currentColor var(--message-background-opacity, 7%), transparent);
+    }
+
+    app-file-audio {
+      padding-bottom: 6px;
+    }
+  }
+
   &.album {
     position: relative;
     display: block;
@@ -230,12 +244,16 @@
   color: var(--ion-text-color);
 }
 
+.file-frame,
+.file-toggle {
+  width: 280px;
+  max-width: 100%;
+}
+
 .file {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 280px;
-  max-width: 100%;
   height: 56px;
 
   a {
@@ -246,6 +264,27 @@
   ion-icon {
     flex-shrink: 0;
     font-size: 24px;
+  }
+}
+
+.file-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+
+  &:active {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+
+  ion-spinner {
+    width: 16px;
+    height: 16px;
+    color: inherit;
   }
 }
 
@@ -266,8 +305,6 @@
 }
 
 app-file-audio {
-  width: 280px;
-  max-width: 100%;
   padding-inline-end: 6px;
 }
 

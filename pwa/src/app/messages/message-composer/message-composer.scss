@@ -47,12 +47,45 @@
 }
 .upload-preview {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   width: 100%;
   height: 100%;
   padding: 0;
   background: transparent;
   color: inherit;
+  text-decoration: none;
+}
+.upload-preview:disabled:has(.file-tile) {
+  opacity: 1;
+  color: var(--ion-color-medium);
+}
+.file-tile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: space-between;
+  width: 100%;
+  height: 100%;
+  padding: 10px 7px 7px;
+  text-align: start;
+  font-size: var(--app-font-caption);
+  line-height: var(--app-line-caption);
+  strong {
+    max-width: 46px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-transform: uppercase;
+  }
+  span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    color: var(--ion-text-color, var(--ion-color-dark));
+  }
 }
 .file-icon {
   font-size: 32px;
@@ -130,10 +163,18 @@
   height: calc(var(--composer-control-size) - 2px);
 }
 .attach-button {
+  position: relative;
   height: var(--composer-control-size);
   width: var(--composer-control-size);
   font-size: 28px;
   color: var(--ion-color-primary);
+}
+.attach-button ion-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-radius: 10px;
+  font-size: var(--app-font-micro);
 }
 .attach-button ion-icon {
   transform: rotate(45deg);

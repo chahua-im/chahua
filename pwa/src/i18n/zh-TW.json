@@ -679,6 +679,13 @@
         "message": "訊息"
       },
       "invite": "[邀請]",
+      "separator": "，",
+      "onePhoto": "1 張圖片",
+      "photos": "{{count}} 張圖片",
+      "oneVideo": "1 部影片",
+      "videos": "{{count}} 部影片",
+      "voices": "{{count}} 則語音",
+      "files": "{{count}} 個檔案",
       "image": "[圖片]",
       "video": "[影片]",
       "audio": "[語音]",
@@ -757,6 +764,8 @@
       "original": "原始檔案"
     },
     "media": {
+      "expandFiles": "展開其餘 {{count}} 個檔案",
+      "collapseFiles": "收合檔案",
       "unavailable": "附件已無法使用",
       "openOriginal": "開啟原始檔案",
       "imageLoadFailed": "圖片載入失敗",
