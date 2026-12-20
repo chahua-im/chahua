@@ -17,6 +17,49 @@ use crate::{
     schema::{attachments, message_attachments, messages, stickers},
 };
 
+pub(super) fn load_attachment_previews(
+    conn: &mut PgConnection,
+    message_ids: &[i64],
+) -> HashMap<i64, Vec<MessagePreviewAttachment>> {
+    if message_ids.is_empty() {
+        return HashMap::new();
+    }
+    let rows = message_attachments::table
+        .inner_join(attachments::table.on(attachments::id.eq(message_attachments::attachment_id)))
+        .filter(message_attachments::message_id.eq_any(message_ids))
+        .order((
+            message_attachments::message_id.asc(),
+            message_attachments::position.asc(),
+        ))
+        .select((
+            message_attachments::message_id,
+            attachments::kind,
+            attachments::file_name,
+        ))
+        .load(conn)
+        .unwrap_or_else(|error| {
+            tracing::error!(?error, "failed to load message preview attachments");
+            Vec::new()
+        });
+    attachment_preview_map(rows)
+}
+
+fn attachment_preview_map(
+    rows: Vec<(i64, String, String)>,
+) -> HashMap<i64, Vec<MessagePreviewAttachment>> {
+    let mut previews: HashMap<i64, Vec<MessagePreviewAttachment>> = HashMap::new();
+    for (message_id, kind, file_name) in rows {
+        previews
+            .entry(message_id)
+            .or_default()
+            .push(MessagePreviewAttachment {
+                kind,
+                file_name: Some(file_name),
+            });
+    }
+    previews
+}
+
 /// Batch the display fields shared by chat-list summaries and captured external quotes.
 pub fn load_message_previews(
     conn: &mut PgConnection,
@@ -71,30 +114,7 @@ pub fn load_message_previews(
             .into_iter()
             .collect()
     };
-    let mut attachment_previews: HashMap<i64, Vec<MessagePreviewAttachment>> = HashMap::new();
-    if !message_ids.is_empty() {
-        let rows = message_attachments::table
-            .inner_join(
-                attachments::table.on(attachments::id.eq(message_attachments::attachment_id)),
-            )
-            .filter(message_attachments::message_id.eq_any(&message_ids))
-            .order((
-                message_attachments::message_id.asc(),
-                message_attachments::position.asc(),
-            ))
-            .select((message_attachments::message_id, attachments::kind))
-            .load::<(i64, String)>(conn)
-            .unwrap_or_else(|error| {
-                tracing::error!(?error, "failed to load message preview attachments");
-                Vec::new()
-            });
-        for (message_id, kind) in rows {
-            attachment_previews
-                .entry(message_id)
-                .or_default()
-                .push(MessagePreviewAttachment { kind });
-        }
-    }
+    let mut attachment_previews = load_attachment_previews(conn, &message_ids);
     messages
         .into_iter()
         .zip(mention_uids)

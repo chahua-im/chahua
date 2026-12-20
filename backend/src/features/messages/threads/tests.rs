@@ -1,6 +1,3 @@
-use super::attachment_preview_map;
-use crate::features::messages::dto::MessagePreviewAttachment;
-
 #[test]
 fn thread_reply_count_excludes_system_events() {
     use super::*;
@@ -119,44 +116,6 @@ fn thread_browse_keysets_filter_and_deduplicate_authors() {
         result,
         Err(diesel::result::Error::RollbackTransaction)
     ));
-}
-
-#[test]
-fn attachment_preview_map_returns_all_attachments_per_message() {
-    let map = attachment_preview_map(vec![
-        (10, "image/png".to_string()),
-        (10, "video/mp4".to_string()),
-        (20, "audio/webm".to_string()),
-        (20, "image/jpeg".to_string()),
-    ]);
-
-    let msg10 = map.get(&10).unwrap();
-    assert_eq!(msg10.len(), 2);
-    assert_eq!(
-        msg10,
-        &[
-            MessagePreviewAttachment {
-                kind: "image/png".to_string(),
-            },
-            MessagePreviewAttachment {
-                kind: "video/mp4".to_string(),
-            },
-        ]
-    );
-
-    let msg20 = map.get(&20).unwrap();
-    assert_eq!(msg20.len(), 2);
-    assert_eq!(
-        msg20,
-        &[
-            MessagePreviewAttachment {
-                kind: "audio/webm".to_string(),
-            },
-            MessagePreviewAttachment {
-                kind: "image/jpeg".to_string(),
-            },
-        ]
-    );
 }
 
 #[tokio::test]

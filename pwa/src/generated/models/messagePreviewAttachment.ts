@@ -7,5 +7,7 @@
  */
 
 export interface MessagePreviewAttachment {
+  /** Display name for a single file, omitted for media, grouped files and push notifications. */
+  fileName?: string;
   kind: string;
 }

@@ -48,8 +48,9 @@ chat per transaction. The main timeline and threads share the chat's log.
 
 On the next read, a soft-deleted live attachment retains its metadata, required
 URL, dimensions and album position, and has `state: "unavailable"`; available
-attachments emit `"available"`. Reply and list previews expose only attachment
-kind. Missing state in older payloads decodes as `"available"`. A deleted
+attachments emit `"available"`. Reply and list previews expose attachment
+kind and an optional `fileName` for single-file messages. Media, grouped files
+and notification previews omit names. Missing state in older payloads decodes as `"available"`. A deleted
 message still redacts every attachment. Attachment browsing remains available-only.
 
 Attachment expiration alone does not produce a message-sync update or invalidate

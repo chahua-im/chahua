@@ -74,3 +74,17 @@ fn pin_targets_are_current_visible_and_one_level_deep() {
         Ok(())
     });
 }
+
+#[test]
+fn attachment_preview_map_preserves_order_within_each_message() {
+    let map = attachment_preview_map(vec![
+        (10, "image/png".into(), "first.png".into()),
+        (10, "video/mp4".into(), "second.mp4".into()),
+        (20, "text/plain".into(), "notes.txt".into()),
+    ]);
+    assert_eq!(
+        map[&10].iter().map(|a| a.kind.as_str()).collect::<Vec<_>>(),
+        ["image/png", "video/mp4"]
+    );
+    assert_eq!(map[&20][0].file_name.as_deref(), Some("notes.txt"));
+}

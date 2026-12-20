@@ -464,6 +464,7 @@ describe('MessageOutbox', () => {
         attachmentIds: [],
         uploads: [media.item],
       });
+      expect(item.message().clientGeneratedId).toBe(item.clientGeneratedId);
       media.finish(undefined);
       await item.operation;
       outbox.removeUpload(item, media.item);

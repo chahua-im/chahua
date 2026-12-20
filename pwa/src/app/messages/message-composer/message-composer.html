@@ -36,7 +36,8 @@
     <ion-icon class="file-icon" [icon]="icons.documentOutline" />
   }
 </ng-template>
-@if (!forwarding() && (existing().length || visualUploads().length)) {
+@let attachmentCount = existing().length + visualUploads().length;
+@if (!forwarding() && attachmentCount) {
   <div appScrollbars class="uploads">
     @for (item of existing(); track item.id) {
       <div class="upload">
@@ -54,6 +55,17 @@
       @let state = upload.state();
       @let preview = upload.preview();
       @let kind = mediaKind(preview?.kind ?? upload.file.type);
+      @let fileName = preview?.fileName || upload.file.name;
+      <ng-template #fileTile>
+        <span class="file-tile">
+          @if (fileExtension(fileName); as extension) {
+            <strong>{{ extension }}</strong>
+          } @else {
+            <ion-icon class="file-icon" [icon]="icons.documentOutline" />
+          }
+          <span>{{ fileName }}</span>
+        </span>
+      </ng-template>
       <div class="upload">
         @if (preview && kind === MediaKind.Audio) {
           <app-file-audio class="compact" [src]="preview.url" />
@@ -64,13 +76,15 @@
             [appOpenPdf]="preview.url"
             [pdfSize]="upload.file.size"
             [href]="preview.url"
-            [title]="pdf.failed() ? ('common.loadFailed' | transloco) : preview.fileName"
+            [title]="pdf.failed() ? ('common.loadFailed' | transloco) : fileName"
             target="_blank"
             rel="noopener">
             @if (pdf.loading()) {
               <ion-spinner />
+            } @else if (pdf.failed()) {
+              <ion-icon class="file-icon" [icon]="icons.alertCircleOutline" />
             } @else {
-              <ion-icon class="file-icon" [icon]="pdf.failed() ? icons.alertCircleOutline : icons.documentOutline" />
+              <ng-container [ngTemplateOutlet]="fileTile" />
             }
           </a>
         } @else {
@@ -78,14 +92,18 @@
             type="button"
             class="upload-preview"
             [disabled]="!preview || state.id == null || !canViewAttachment(kind)"
-            [title]="preview?.fileName ?? upload.file.name"
+            [title]="fileName"
             (click)="openAttachmentPreview(state.id!)">
-            <ng-container
-              [ngTemplateOutlet]="attachmentPreview"
-              [ngTemplateOutletContext]="{
-                $implicit: kind === MediaKind.Audio ? '' : (preview?.kind ?? upload.file.type),
-                url: preview?.url ?? upload.url,
-              }" />
+            @if (kind === MediaKind.Image || kind === MediaKind.Video) {
+              <ng-container
+                [ngTemplateOutlet]="attachmentPreview"
+                [ngTemplateOutletContext]="{
+                  $implicit: preview?.kind ?? upload.file.type,
+                  url: preview?.url ?? upload.url,
+                }" />
+            } @else {
+              <ng-container [ngTemplateOutlet]="fileTile" />
+            }
           </button>
         }
         @if (state.status === Status.Processing || state.status === Status.Uploading) {
@@ -146,6 +164,9 @@
         (pointerdown)="$event.preventDefault()"
         (click)="openAttachments(attachmentMenu, attachButton)">
         <ion-icon [icon]="icons.attachOutline" />
+        @if (attachmentCount > 1) {
+          <ion-badge>{{ attachmentCount }}</ion-badge>
+        }
       </button>
     }
     <div class="input-wrapper" [hidden]="voiceActive()">

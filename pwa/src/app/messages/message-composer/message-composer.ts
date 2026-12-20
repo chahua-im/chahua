@@ -21,6 +21,7 @@ import {
 import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import {
   IonAlert,
+  IonBadge,
   IonButton,
   IonButtons,
   IonIcon,
@@ -122,6 +123,7 @@ function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
     NgTemplateOutlet,
     ChatAvatar,
     IonAlert,
+    IonBadge,
     IonButton,
     IonButtons,
     IonTitle,
@@ -366,6 +368,10 @@ export class MessageComposer {
     this.selectedUploads().filter((u) => u.purpose !== AttachmentUploadPurpose.voice),
   );
   protected readonly attachmentPurpose = computed(() => this.visualUploads()[0]?.purpose);
+  protected fileExtension(name: string) {
+    const dot = name.lastIndexOf('.');
+    return dot > 0 ? name.slice(dot + 1) : '';
+  }
   protected canViewAttachment(kind: MediaKind) {
     return isVisualMedia(kind) || kind === MediaKind.Text;
   }

@@ -484,6 +484,7 @@ fn build_apns_notification_image_attachment() {
             sticker: None,
             attachments: vec![MessagePreviewAttachment {
                 kind: "image/jpeg".to_string(),
+                file_name: None,
             }],
             is_deleted: false,
         },
@@ -513,6 +514,7 @@ fn build_apns_notification_prefers_attachment_key_over_caption_preview() {
             sticker: None,
             attachments: vec![MessagePreviewAttachment {
                 kind: "image/jpeg".to_string(),
+                file_name: None,
             }],
             is_deleted: false,
         },
@@ -545,6 +547,7 @@ fn build_apns_notification_video_attachment() {
             sticker: None,
             attachments: vec![MessagePreviewAttachment {
                 kind: "video/mp4".to_string(),
+                file_name: None,
             }],
             is_deleted: false,
         },
@@ -573,6 +576,7 @@ fn build_apns_notification_file_attachment_uses_generic_key() {
             sticker: None,
             attachments: vec![MessagePreviewAttachment {
                 kind: "application/pdf".to_string(),
+                file_name: None,
             }],
             is_deleted: false,
         },

@@ -77,6 +77,7 @@ fn unavailable_forwarded_snapshots_project_tombstones_without_source_lookup() {
     let preview = super::preview_snapshot_from_item(&item, &HashMap::new(), &|id| {
         (id == 3).then(|| MessagePreviewAttachment {
             kind: "image/png".to_owned(),
+            file_name: None,
         })
     });
     assert_eq!(

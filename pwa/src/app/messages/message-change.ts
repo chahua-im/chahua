@@ -1,5 +1,6 @@
 import {
   ServerWsMessageType,
+  MessageType,
   type MessagePreview,
   type MessageResponse,
   type ServerWsMessage,
@@ -168,7 +169,9 @@ export function toMessagePreview(message: MessageResponse): MessagePreview {
     systemKind: message.systemKind,
     systemLinks: message.systemLinks,
     sticker: message.sticker ? { emoji: message.sticker.emoji } : message.sticker,
-    attachments: message.attachments.map(({ kind }) => ({ kind })),
+    attachments: message.attachments.map(({ kind, fileName }) =>
+      message.messageType === MessageType.file && message.attachments.length === 1 ? { kind, fileName } : { kind },
+    ),
     isDeleted: message.isDeleted,
     mentions: message.mentions ?? [],
   };

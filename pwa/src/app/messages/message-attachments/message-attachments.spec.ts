@@ -1111,6 +1111,155 @@ describe('MessageAttachments', () => {
     fixture.destroy();
   });
 
+  it('folds files after three, keeps expansion on refresh and resets it for a different message', async () => {
+    const attachments = Array.from({ length: 5 }, (_, i) => ({
+      ...image,
+      id: encodeId(String(200 + i)),
+      url: '/' + i + '.jpg',
+      fileName: i + '.jpg',
+    }));
+    const message = { ...testMessage, messageType: MessageType.file, attachments };
+    const fixture = await render(message);
+    const element: HTMLElement = fixture.nativeElement;
+    const names = () =>
+      Array.from(element.querySelectorAll('.file-frame:not([hidden]) .file-name'), (node) => node.textContent);
+    const toggle = () => {
+      element.querySelector<HTMLButtonElement>('.file-toggle')!.click();
+      fixture.detectChanges();
+    };
+    const first = element.querySelector('.file-frame');
+    expect(element.querySelectorAll('.file-frame')).toHaveLength(3);
+    expect(names()).toEqual(['0.jpg', '1.jpg', '2.jpg']);
+    expect(element.textContent).toContain('展开其余 2 个文件');
+    toggle();
+    fixture.componentRef.setInput('message', { ...message, attachments: [...attachments] });
+    fixture.detectChanges();
+    expect(names()).toEqual(attachments.map((item) => item.fileName));
+    expect(element.textContent).toContain('收起文件');
+    toggle();
+    expect(names()).toHaveLength(3);
+    expect(element.querySelector('.file-frame')).toBe(first);
+    toggle();
+    fixture.componentRef.setInput('message', { ...message, id: encodeId('123456'), clientGeneratedId: 'different' });
+    fixture.detectChanges();
+    expect(names()).toHaveLength(3);
+    fixture.componentRef.setInput('staticPreview', true);
+    fixture.detectChanges();
+    expect(names()).toHaveLength(5);
+    expect(element.querySelector('.file-toggle')).toBeNull();
+    fixture.componentRef.setInput('staticPreview', false);
+    fixture.componentRef.setInput('message', { ...message, attachments: attachments.slice(0, 3) });
+    fixture.detectChanges();
+    expect(element.querySelector('.file-toggle')).toBeNull();
+  });
+
+  it('keeps a loading PDF and undocked audio alive across folds until their message is removed', async () => {
+    const { play, pause } = mockFileAudio();
+    const { tab } = mockPdfTab();
+    const fetch = vi.fn(
+      (_url: string, { signal }: RequestInit) =>
+        new Promise<Response>((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const attachments = ['text/plain', 'text/plain', 'text/plain', 'application/pdf', 'audio/mpeg'].map((kind, i) => ({
+      ...image,
+      id: encodeId(String(300 + i)),
+      url: '/files/' + i,
+      kind,
+    }));
+    const fixture = await render({ messageType: MessageType.file, attachments });
+    fixture.componentRef.setInput('dockEnabled', false);
+    const element: HTMLElement = fixture.nativeElement;
+    const toggle = () => {
+      element.querySelector<HTMLButtonElement>('.file-toggle')!.click();
+      fixture.detectChanges();
+    };
+    toggle();
+    element.querySelectorAll<HTMLElement>('.file-open')[3].click();
+    const player = element.querySelector<HTMLElement>('app-file-audio')!;
+    player.querySelector<HTMLElement>('ion-button')!.click();
+    const audio = play.mock.contexts[0] as HTMLAudioElement;
+    const signal = fetch.mock.calls[0][1].signal!;
+    toggle();
+    await fixture.whenStable();
+    expect(element.querySelectorAll('.file-frame[hidden]')).toHaveLength(2);
+    expect(signal.aborted).toBe(false);
+    expect(tab.close).not.toHaveBeenCalled();
+    expect(pause.mock.contexts).not.toContain(audio);
+    toggle();
+    expect(element.querySelector('app-file-audio')).toBe(player);
+    expect(fetch).toHaveBeenCalledOnce();
+    fixture.destroy();
+    expect(signal.aborted).toBe(true);
+    expect(pause.mock.contexts).toContain(audio);
+    await vi.waitFor(() => expect(tab.close).toHaveBeenCalledOnce());
+  });
+
+  it('keeps files expanded when the server confirms the same local message', async () => {
+    const attachments = Array.from({ length: 5 }, (_, i) => ({
+      kind: 'text/plain',
+      url: 'blob:' + i,
+      fileName: i + '.txt',
+      size: 5,
+    }));
+    const fixture = await render({
+      id: undefined,
+      clientGeneratedId: testMessage.clientGeneratedId,
+      messageType: MessageType.file,
+      attachments,
+    });
+    const element: HTMLElement = fixture.nativeElement;
+    element.querySelector<HTMLButtonElement>('.file-toggle')!.click();
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.file-frame')).toHaveLength(5);
+    fixture.componentRef.setInput('message', {
+      ...testMessage,
+      messageType: MessageType.file,
+      attachments: attachments.map((item, i) => ({ ...item, url: '/files/' + i, id: encodeId(String(i + 5)) })),
+    });
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.file-frame')).toHaveLength(5);
+  });
+
+  it('shows pending and failed uploads on the file toggle until the failed item is visible', async () => {
+    const local = upload('blob:last', 'application/pdf');
+    const fixture = await render({
+      messageType: MessageType.file,
+      attachments: Array.from({ length: 4 }, (_, i) => ({
+        kind: 'application/pdf',
+        url: i === 3 ? local.url : 'blob:' + i,
+        fileName: i + '.pdf',
+        size: 10,
+      })),
+    });
+    fixture.componentRef.setInput('uploads', [local]);
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    const toggle = element.querySelector<HTMLButtonElement>('.file-toggle')!;
+    expect(toggle.querySelector('ion-spinner')).not.toBeNull();
+    local.state.set({
+      status: UploadStatus.Failed,
+      progress: 0,
+      error: {
+        code: UploadErrorCode.TooLarge,
+        stage: UploadStage.Signing,
+        canRetry: false,
+        autoRetry: false,
+        maxSizeMiB: 50,
+      },
+    });
+    fixture.detectChanges();
+    expect(toggle.querySelector('ion-spinner')).toBeNull();
+    expect(toggle.querySelector('ion-icon[color="danger"]')).not.toBeNull();
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.querySelector('ion-icon[color="danger"]')).toBeNull();
+    expect(element.querySelector('.file-frame .upload-failure')).not.toBeNull();
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.querySelector('ion-icon[color="danger"]')).not.toBeNull();
+  });
+
   it('provides an attachment picker for failures beyond the nine visible album tiles', async () => {
     const uploads = Array.from({ length: 12 }, (_, index) => upload(`blob:photo-${index}`));
     uploads[11].state.set({

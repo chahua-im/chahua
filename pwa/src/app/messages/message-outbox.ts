@@ -699,6 +699,7 @@ export class MessageOutbox {
         const ids = new Set(latest.local.attachments.map((attachment) => attachment.id));
         return {
           ...latest.local,
+          clientGeneratedId: latest.body.clientGeneratedId,
           sender: this.sender() ?? latest.local.sender,
           id: published() ? (response?.id ?? latest.local.id) : latest.local.id,
           message: latest.body.message,

@@ -3,7 +3,7 @@
   [class.album]="album()"
   [style.width.px]="album() ? layout().width : null"
   [style.height.px]="album() ? layout().height : null">
-  @for (item of visibleItems(); track item.id ?? item.url; let last = $last; let index = $index) {
+  @for (item of renderedItems(); track item.id ?? item.url; let last = $last; let index = $index) {
     @let frame = album() ? layout().frames[index] : undefined;
     @if (item.kind === MediaKind.Image || item.kind === MediaKind.Video) {
       @let cropTop = item.previewHeight < item.height;
@@ -77,12 +77,12 @@
         @if (album() && last && items().length > 9) {
           <button
             class="album-more"
-            [class.with-failures]="hiddenUploadFailures()"
+            [class.with-failures]="showAlbumFailures()"
             type="button"
-            [disabled]="!availableViewerItems().length && !hiddenUploadFailures()"
+            [disabled]="!availableViewerItems().length && !showAlbumFailures()"
             (pointerdown)="$event.stopPropagation()"
             (click)="more(item.id ?? item.url, $event)">
-            @if (hiddenUploadFailures()) {
+            @if (showAlbumFailures()) {
               <ion-icon [icon]="failureIcon" />
             }
             +{{ items().length - 9 }}
@@ -143,7 +143,7 @@
         item.previewKind === MediaKind.Video ||
         (item.previewKind === MediaKind.Text && !staticPreview());
       @let pdf = item.previewKind === MediaKind.Pdf && !staticPreview();
-      <div class="file-frame">
+      <div class="file-frame" [hidden]="index >= visibleItems().length">
         <div class="file">
           @if (item.state === AttachmentState.unavailable) {
             <div class="file-open unavailable">
@@ -231,6 +231,21 @@
         }
       </div>
     }
+  }
+  @if (extraFiles(); as count) {
+    <button
+      type="button"
+      class="file-toggle"
+      (pointerdown)="$event.stopPropagation()"
+      (click)="$event.stopPropagation(); filesExpanded.set(!filesExpanded())">
+      @if (hiddenUploadFailures()) {
+        <ion-icon color="danger" [icon]="failureIcon" />
+      } @else if (hiddenUploadsPending()) {
+        <ion-spinner />
+      }
+      {{ (filesExpanded() ? 'messages.media.collapseFiles' : 'messages.media.expandFiles') | transloco: { count } }}
+      <ion-icon [icon]="filesExpanded() ? collapseIcon : expandIcon" />
+    </button>
   }
 </div>
 @if (showUploads()) {

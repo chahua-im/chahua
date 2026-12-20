@@ -72,25 +72,45 @@
 } @else if (linkSummary()?.title; as title) {
   <ng-container>{{ 'messages.preview.share' | transloco }}{{ title }}</ng-container>
 } @else {
-  @for (kind of media(); track $index) {
-    @switch (kind) {
+  @let multiple = message().attachments.length > 1;
+  @if (multiple) {
+    <ng-container>{{ '[' }}</ng-container>
+  }
+  @for (group of media(); track group.kind; let first = $first) {
+    @if (!first) {
+      <ng-container>{{ 'messages.preview.separator' | transloco }}</ng-container>
+    }
+    @let count = group.count;
+    @switch (group.kind) {
       @case (MediaKind.Image) {
-        <ng-container>{{ 'messages.preview.image' | transloco }}</ng-container>
+        @let key =
+          !multiple ? 'messages.preview.image' : count === 1 ? 'messages.preview.onePhoto' : 'messages.preview.photos';
+        <ng-container>{{ key | transloco: { count } }}</ng-container>
       }
       @case (MediaKind.Video) {
-        <ng-container>{{ 'messages.preview.video' | transloco }}</ng-container>
+        @let key =
+          !multiple ? 'messages.preview.video' : count === 1 ? 'messages.preview.oneVideo' : 'messages.preview.videos';
+        <ng-container>{{ key | transloco: { count } }}</ng-container>
       }
       @case (MediaKind.Audio) {
-        <ng-container>{{ 'messages.preview.audio' | transloco }}</ng-container>
+        @let key = multiple ? 'messages.preview.voices' : 'messages.preview.audio';
+        <ng-container>{{ key | transloco: { count } }}</ng-container>
       }
       @case (MediaKind.File) {
-        <ng-container>{{ 'messages.preview.file' | transloco }}</ng-container>
+        @let key = multiple ? 'messages.preview.files' : 'messages.preview.file';
+        <ng-container>{{ key | transloco: { count } }}</ng-container>
+        @if (!multiple && message().attachments[0].fileName?.trim(); as name) {
+          <ng-container>{{ ' ' + name }}</ng-container>
+        }
       }
     }
   }
+  @if (multiple) {
+    <ng-container>{{ ']' }}</ng-container>
+  }
   @if (message().message?.trim()) {
     @if (media().length) {
-      {{ ' ' }}
+      <ng-container>{{ ' ' }}</ng-container>
     }
     <app-markdown-summary
       [text]="linkSummary()?.url ?? message().message!"
