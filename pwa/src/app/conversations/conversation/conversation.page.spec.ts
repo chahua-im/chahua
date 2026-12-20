@@ -1171,6 +1171,41 @@ describe('ConversationPage', () => {
     });
   });
 
+  it('opens the parent chat at the message quoted by the thread root', async () => {
+    await enterThread();
+    await settleMetadata();
+    const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateForward').mockResolvedValue(true);
+    const quoted = { ...testMessage, id: encodeId('99'), mentions: [] };
+    events.next({
+      type: ServerWsMessageType.messageUpdated,
+      payload: { ...component['conversation'].items()[0], replyToMessage: quoted },
+    });
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('[data-message-id="100"] button.reply-preview').click();
+    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id], {
+      info: new MessageNavigation(testChat.id, undefined, quoted.id),
+    });
+    peer.expectNone('messages.list');
+  });
+
+  it('stays in the thread when a reply quotes the root', async () => {
+    await enterThread();
+    await settleMetadata();
+    const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateForward').mockResolvedValue(true);
+    const [root, reply] = component['conversation'].items();
+    events.next({
+      type: ServerWsMessageType.messageUpdated,
+      payload: { ...reply, replyToMessage: { ...root, mentions: [] } },
+    });
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    element.querySelector<HTMLElement>('[data-message-id="100"]')!.animate = vi.fn();
+    element.querySelector<HTMLButtonElement>('[data-message-id="101"] button.reply-preview')!.click();
+    await fixture.whenStable();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component['returnMessageIds']()).toEqual([reply.id]);
+  });
+
   it('keeps the parent-chat action visible in the collapsed mobile toolbar and navigates forward', async () => {
     await enterThread();
     await settleMetadata();

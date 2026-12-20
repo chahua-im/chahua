@@ -1087,11 +1087,10 @@ export class ConversationPage implements OnDestroy {
   }
 
   /** Opening the parent chat is a destination jump, not a history Back action. */
-  protected backToChat() {
-    const threadId = this.threadId();
-    if (!threadId) return;
+  protected backToChat(messageId = this.threadId()) {
+    if (!messageId) return;
     void this.nav.navigateForward(['/chats/chat', decodeId(this.id())], {
-      info: new MessageNavigation(this.id(), undefined, threadId),
+      info: new MessageNavigation(this.id(), undefined, messageId),
     });
   }
   protected readonly subscription = computed(() => {
@@ -2505,6 +2504,7 @@ export class ConversationPage implements OnDestroy {
 
   protected navigateReply(messageId: SnowflakeID, fromId?: SnowflakeID) {
     if (this.explicitNavigation()) return;
+    if (fromId != null && fromId === this.threadId()) return this.backToChat(messageId);
     return this.goTo(
       { type: ConversationTargetKind.Message, messageId, origin: NavigationOrigin.Reply },
       false,
