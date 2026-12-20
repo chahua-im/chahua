@@ -39,6 +39,7 @@ import { OpenPdf } from './open-pdf';
 
 type Attachment = MessageResponse['attachments'][number];
 type Sticker = NonNullable<MessageResponse['sticker']>;
+const maxPreviewRatio = 4;
 export type MessageAttachmentSource = Pick<
   MessageResponse,
   'messageType' | 'createdAt' | 'sender' | 'chatId' | 'replyRootId'
@@ -83,7 +84,7 @@ export type MessageAttachmentSource = Pick<
     '[class.visual]': 'visual()',
     '[class.fill]': 'fill()',
     '[style.width.px]': 'album() ? layout().intrinsicWidth : fillWidth()',
-    '[style.min-width.px]': 'minWidth()',
+    '[style.--time-min-width.px]': 'minWidth()',
   },
 })
 export class MessageAttachments {
@@ -194,18 +195,29 @@ export class MessageAttachments {
       // Older animated stickers and uploads can lack dimensions. Keep their fallback frame after loading.
       const knownSize = width != null && height != null && width > 0 && height > 0;
       const dimensions = knownSize ? { width, height } : { width: 240, height: 240 };
-      const limit = sticker ? 160 : 420;
+      const kind = attachmentKind(message.messageType, attachment.kind);
+      // Crop only the preview. The viewer and album layout use the original dimensions.
+      const singleImage = !sticker && attachments.length === 1 && kind === MediaKind.Image;
+      const { width: w, height: h } = dimensions;
+      const previewWidth = singleImage ? Math.min(w, h * maxPreviewRatio) : w;
+      const previewHeight = singleImage ? Math.min(h, w * maxPreviewRatio) : h;
+      const maxWidth = sticker ? 160 : 420;
+      const maxHeight = sticker ? 160 : 480;
+      const displayWidth = Math.min(previewWidth, maxWidth, (maxHeight * previewWidth) / previewHeight);
       return {
         ...attachment,
         upload,
-        kind: attachmentKind(message.messageType, attachment.kind),
+        kind,
         previewKind: mediaKind(state?.contentType ?? attachment.kind),
         sticker: !!sticker,
         knownSize,
         pendingUpload:
           state?.status === UploadStatus.Processing || state?.status === UploadStatus.Uploading ? state : undefined,
         ...dimensions,
-        displayWidth: Math.min(dimensions.width, limit, (limit * dimensions.width) / dimensions.height),
+        previewWidth,
+        previewHeight,
+        displayWidth,
+        displayHeight: (displayWidth * previewHeight) / previewWidth,
       };
     });
   });
@@ -226,9 +238,10 @@ export class MessageAttachments {
    *  A real width (not flex-basis) is required: flex-basis is ignored when sizing the flex container,
    *  and the absolutely-positioned media contributes zero, collapsing media-only bubbles. */
   protected readonly fillWidth = computed(() => (this.fill() ? this.items()[0].displayWidth : null));
-  /** A media-only image narrower than twice its time pill would bury the time; widen the bubble instead. */
+  /** Keep the timestamp and its delivery status inside even the smallest media-only preview. */
   private readonly timePill = viewChild('timePill', { read: ElementRef<HTMLElement> });
   private readonly timePillWidth = signal(0);
+  protected readonly timePillHeight = signal(0);
   protected readonly minWidth = computed(() => (this.overlayTime() && this.fill() ? 2 * this.timePillWidth() : null));
   protected readonly visibleItems = computed(() => (this.album() ? this.items().slice(0, 9) : this.items()));
   private readonly viewport = signal(
@@ -308,11 +321,18 @@ export class MessageAttachments {
         window.removeEventListener('resize', updateViewport);
       });
     });
-    effect((onCleanup) => {
+    afterRenderEffect((onCleanup) => {
+      if (!this.fill()) return;
       const pill = this.timePill()?.nativeElement;
       if (!pill) return;
-      const observer = new ResizeObserver(() => this.timePillWidth.set(pill.getBoundingClientRect().width));
-      observer.observe(pill);
+      const measure = () => {
+        const { width, height } = pill.getBoundingClientRect();
+        this.timePillWidth.set(width);
+        this.timePillHeight.set(height);
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(pill, { box: 'border-box' });
       onCleanup(() => observer.disconnect());
     });
   }

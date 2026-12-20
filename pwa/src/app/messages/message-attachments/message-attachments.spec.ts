@@ -324,18 +324,54 @@ describe('MessageAttachments', () => {
     const fixture = await render({ attachments: [{ ...image, width: 1080, height: 2400 }] });
     const element: HTMLElement = fixture.nativeElement;
     expect(element.classList.contains('fill')).toBe(true);
-    expect(element.style.width).toBe('189px');
+    expect(element.style.width).toBe('216px');
     const frame = element.querySelector<HTMLElement>('.media-frame')!;
     expect(frame.classList.contains('fill')).toBe(true);
     expect(frame.style.width).toBe('');
     expect(frame.style.height).toBe('');
-    expect(frame.style.aspectRatio).toBe('1080 / 2400');
+    expect(frame.style.getPropertyValue('--preview-ratio')).toBe('1080 / 2400');
     expect(frame.querySelector('.backdrop')).toBeTruthy();
-    expect(frame.style.getPropertyValue('--media-aspect-ratio')).toBe('0.45');
+    expect(frame.style.getPropertyValue('--preview-height')).toBe('480px');
+    expect(frame.style.getPropertyValue('--media-natural-width')).toBe('216px');
     element.querySelector('img')!.dispatchEvent(new Event('error'));
     fixture.detectChanges();
     expect(frame.querySelector('.backdrop')).toBeNull();
     expect(element.querySelector('.media-error')).toBeTruthy();
+  });
+
+  it.each([
+    [600, 2400, '120px', '480px', '600 / 2400', false, false],
+    [600, 2401, '120px', '480px', '600 / 2400', true, true],
+    [2400, 600, '420px', '105px', '2400 / 600', false, false],
+    [2401, 600, '420px', '105px', '2400 / 600', true, false],
+    [80, 160, '80px', '160px', '80 / 160', false, false],
+  ] as const)(
+    'limits a %i × %i single image preview to 4:1 and opens the original',
+    async (width, height, displayWidth, displayHeight, ratio, cropped, top) => {
+      const fixture = await render({ attachments: [{ ...image, width, height }] });
+      const element: HTMLElement = fixture.nativeElement;
+      const frame = element.querySelector<HTMLElement>('.media-frame')!;
+      expect(element.style.width).toBe(displayWidth);
+      expect(frame.style.getPropertyValue('--preview-height')).toBe(displayHeight);
+      expect(frame.style.getPropertyValue('--preview-ratio')).toBe(ratio);
+      expect(frame.classList.contains('cover')).toBe(cropped);
+      expect(frame.classList.contains('crop-top')).toBe(top);
+      expect(frame.style.getPropertyValue('--media-natural-width')).toBe(top ? width + 'px' : displayWidth);
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      frame.querySelector('a')!.click();
+      await fixture.whenStable();
+      expect(navigate.mock.calls[0][1]!.state!['media'][0]).toMatchObject({ width, height, url: image.url });
+    },
+  );
+
+  it('keeps a tall single video uncropped within the height limit', async () => {
+    const fixture = await render({ attachments: [{ ...image, kind: 'video/mp4', width: 600, height: 6000 }] });
+    const element: HTMLElement = fixture.nativeElement;
+    const frame = element.querySelector<HTMLElement>('.media-frame')!;
+    expect(element.style.width).toBe('48px');
+    expect(frame.style.getPropertyValue('--preview-height')).toBe('480px');
+    expect(frame.style.getPropertyValue('--preview-ratio')).toBe('600 / 6000');
+    expect(frame.classList.contains('cover')).toBe(false);
   });
 
   it('widens a captionless image bubble to twice its time pill', async () => {
@@ -352,8 +388,29 @@ describe('MessageAttachments', () => {
     pill.getBoundingClientRect = () => ({ width: 60, height: 20 }) as DOMRect;
     resizePill(60);
     fixture.detectChanges();
-    expect(element.style.width).toBe('21px');
-    expect(element.style.minWidth).toBe('120px');
+    expect(element.style.width).toBe('40px');
+    expect(element.style.getPropertyValue('--time-min-width')).toBe('120px');
+  });
+
+  it.each(['image/png', 'video/mp4'])('reserves the measured timestamp height for tiny %s previews', async (kind) => {
+    const fixture = await render({ message: '', attachments: [{ ...image, kind, width: 32, height: 12 }] });
+    fixture.componentRef.setInput('overlayTime', true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const element: HTMLElement = fixture.nativeElement;
+    const frame = element.querySelector<HTMLElement>('.media-frame')!;
+    const pill = frame.querySelector<HTMLElement>('ion-badge.media-time')!;
+    for (const height of [21, 26]) {
+      pill.getBoundingClientRect = () => ({ width: 52, height }) as DOMRect;
+      resizePill(52);
+      fixture.detectChanges();
+      expect(frame.style.getPropertyValue('--time-pill-height')).toBe(height + 'px');
+      expect(element.style.getPropertyValue('--time-min-width')).toBe('104px');
+    }
+    fixture.componentRef.setInput('overlayTime', false);
+    fixture.detectChanges();
+    expect(frame.style.getPropertyValue('--time-pill-height')).toBe('');
+    expect(element.style.getPropertyValue('--time-min-width')).toBe('');
   });
 
   it('keeps a narrow sticker unstretched', async () => {
@@ -363,12 +420,14 @@ describe('MessageAttachments', () => {
         id: encodeId('9007199254741199'),
         emoji: '🐱',
         name: '猫',
-        media: { ...image, contentType: 'image/png' },
+        media: { ...image, contentType: 'image/png', width: 100, height: 800 },
       },
     });
     const element: HTMLElement = fixture.nativeElement;
     expect(element.classList.contains('fill')).toBe(false);
     expect(element.querySelector('.media-frame.fill')).toBeNull();
+    expect(element.querySelector<HTMLElement>('.sticker')!.style.width).toBe('20px');
+    expect(element.querySelector('.media-frame.cover')).toBeNull();
   });
 
   it('covers every album frame until its own media paints', async () => {
@@ -513,7 +572,7 @@ describe('MessageAttachments', () => {
     const element: HTMLElement = fixture.nativeElement;
     const frame = element.querySelector<HTMLElement>('.sticker')!;
     expect(frame.style.width).toBe('160px');
-    expect(frame.style.aspectRatio).toBe('240 / 240');
+    expect(frame.style.getPropertyValue('--preview-ratio')).toBe('240 / 240');
     const video = element.querySelector('video')!;
     expect(video.controls).toBe(false);
     expect(video.autoplay && video.loop && video.muted).toBe(true);
@@ -1015,7 +1074,7 @@ describe('MessageAttachments', () => {
       if (processingIcon) expect(ring.querySelector('ion-icon')?.icon).not.toBe(processingIcon);
       expect(element.querySelector(media)).toBe(node);
       if (frame === '.media-frame') {
-        expect(element.querySelector<HTMLElement>(frame)?.style.aspectRatio).toBe('600 / 1200');
+        expect(element.querySelector<HTMLElement>(frame)?.style.getPropertyValue('--preview-ratio')).toBe('600 / 1200');
       }
       local.state.set({ status: UploadStatus.Uploading, progress: 1 });
       await fixture.whenStable();

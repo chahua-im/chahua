@@ -1,4 +1,5 @@
 :host {
+  --time-inset: 6px;
   display: block;
   min-width: 0;
   margin-bottom: 4px;
@@ -13,6 +14,11 @@
 // A single image or video also stretches; the bubble is sized by the host's inline width.
 :host(.fill) {
   flex: 1 1 auto;
+  min-width: var(--time-min-width, 0px);
+}
+
+:host(.fill):has(.media-error) {
+  min-width: max(8rem, var(--time-min-width, 0px));
 }
 
 .attachments {
@@ -70,18 +76,35 @@
   }
 }
 
-.media-frame.cover img,
-.media-frame.cover video {
+.media-frame.cover :is(img, video) {
   object-fit: cover;
 }
 
-// Stretched single media keeps the image's aspect ratio against the bubble width, capped at the
-// media height limit. Images fill the remaining space with a blurred backdrop.
-// width stays definite (100%) so the max-height clamp transfers to height only, not back to width.
+.media-frame.crop-top img {
+  object-position: top;
+}
+
+.media-frame:not(.fill) {
+  aspect-ratio: var(--preview-ratio);
+}
+
+// The preview and its fallback share a grid cell. Only the preview has a height cap.
 .media-frame.fill {
-  --media-max-height: 420px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
-  max-height: var(--media-max-height);
+
+  &::before {
+    content: '';
+    grid-area: 1 / 1;
+    width: 100%;
+    aspect-ratio: var(--preview-ratio);
+    max-height: var(--preview-height);
+  }
+}
+
+:host(.overlay-time) .media-frame.fill {
+  min-height: calc(var(--time-pill-height) + 2 * var(--time-inset));
 }
 
 .backdrop {
@@ -119,6 +142,7 @@
 }
 
 .sticker {
+  --time-inset: 4px;
   background: transparent;
 }
 
@@ -131,21 +155,15 @@
   align-items: center;
   gap: 4px;
   position: absolute;
-  right: 6px;
-  bottom: 6px;
+  right: var(--time-inset);
+  bottom: var(--time-inset);
   font-size: var(--app-font-micro);
   line-height: var(--app-line-micro);
   font-weight: 400;
   pointer-events: none;
 }
 
-.sticker .media-time {
-  right: 4px;
-  bottom: 4px;
-}
-
-.media-frame img,
-.media-frame video {
+.media-frame :is(img, video) {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -153,10 +171,9 @@
   object-fit: contain;
 }
 
-// The frame keeps the image ratio until its height is capped. Size the image element to
-// the contained image itself so its opaque backing never covers the blurred side gutters.
+// Keep the opaque image backing inside the preview, leaving blurred gutters on wider bubbles.
 .media-frame.fill img {
-  width: min(100%, calc(var(--media-max-height) * var(--media-aspect-ratio)), var(--media-natural-width, 100%));
+  width: min(100%, var(--media-natural-width));
   left: 50%;
   transform: translateX(-50%);
   background: var(--ion-color-medium);
@@ -197,6 +214,16 @@
     color: inherit;
     text-decoration: underline;
   }
+}
+
+.media-frame.fill .media-error {
+  grid-area: 1 / 1;
+  position: static;
+  overflow-wrap: anywhere;
+}
+
+:host(.overlay-time) .media-frame.fill .media-error {
+  padding-bottom: calc(8px + var(--time-pill-height) + var(--time-inset));
 }
 
 .sticker .media-error {
