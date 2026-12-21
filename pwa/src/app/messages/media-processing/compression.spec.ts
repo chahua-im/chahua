@@ -346,14 +346,47 @@ describe('video compression', () => {
     },
   );
 
+  function convertedVideo(width: number, height: number) {
+    const video = document.createElement('video');
+    vi.spyOn(video, 'load').mockImplementation(() => {});
+    vi.spyOn(video, 'videoWidth', 'get').mockReturnValue(width);
+    vi.spyOn(video, 'videoHeight', 'get').mockReturnValue(height);
+    vi.spyOn(video, 'src', 'set').mockImplementation(() => {
+      queueMicrotask(() => video.dispatchEvent(new Event('loadedmetadata')));
+    });
+    vi.spyOn(document, 'createElement').mockReturnValue(video);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:output');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    mediabunnyMocks.init.mockResolvedValue({ discardedTracks: [], execute: mediabunnyMocks.execute });
+  }
+
+  it.each([
+    [1080, 1920, 1920, 1080],
+    [1920, 1080, 1080, 1920],
+    [100, 101, 101, 100],
+    [1080, 1920, 720, 960],
+    [1080, 1920, 0, 0],
+  ])('keeps the original when %i×%i becomes %i×%i', async (width, height, outputWidth, outputHeight) => {
+    const file = new File([new Uint8Array(1024)], 'phone.mov', { type: 'video/quicktime' });
+    convertedVideo(outputWidth, outputHeight);
+    const result = await compressVideo(file, { width, height });
+    expect(result.file).toBe(file);
+    expect(result.dimensions).toEqual({ width, height });
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:output');
+  });
+
+  it('uses measured portrait dimensions after scaling and even-pixel rounding', async () => {
+    const file = new File([new Uint8Array(1024)], 'phone.mov', { type: 'video/quicktime' });
+    convertedVideo(1082, 1920);
+    const result = await compressVideo(file, { width: 2160, height: 3840 });
+    expect(result.file).not.toBe(file);
+    expect(result.dimensions).toEqual({ width: 1082, height: 1920 });
+    expect(URL.createObjectURL).toHaveBeenCalledWith(result.file);
+  });
+
   it('uses a healthy conversion result', async () => {
     const file = new File([new Uint8Array(1024 * 1024)], 'video.mp4', { type: 'video/mp4' });
-    mediabunnyMocks.init.mockResolvedValue({
-      discardedTracks: [],
-      utilizedTracks: [{ type: 'video' }],
-      execute: mediabunnyMocks.execute,
-      cancel: vi.fn(),
-    });
+    convertedVideo(1920, 1080);
 
     const result = await compressVideo(file, dimensions);
 
