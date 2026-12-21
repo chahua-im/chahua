@@ -56,6 +56,7 @@ Apple, Android and web clients should track pending read progress separately for
 | Trigger | Client action |
 | --- | --- |
 | Reach the live bottom | Send immediately when the latest eligible message is visible through its end. This includes opening at the bottom, scrolling there, and following new arrivals. The end of a history page with newer messages still to load is not the live bottom. |
+| Read through a capped count on the web | While the down button still shows `999+`, send progress after each 100 newly read, countable messages. Stop these intermediate writes once the remaining count falls below the cap, whether determined from the confirmed tail or a server update. |
 | Pause in history | Send after one full second without scrolling or a change in which messages are visible. Restart the timer on either event. Do not send once per second during continuous scrolling. |
 | Leave the conversation | Cancel the timer and send pending progress immediately for the conversation being left, even if less than one second has elapsed. This includes switching chats or threads and returning to the list. Do not mark unseen messages as read. |
 

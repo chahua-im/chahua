@@ -68,7 +68,7 @@ interface Activity {
   forgottenReactions?: boolean;
 }
 
-const MAX_UNREAD = 1_000;
+export const MAX_UNREAD = 1_000;
 const MAX_DELAY = 2_147_483_647;
 const INDEFINITE_MUTE = Date.parse('9999-12-31T23:59:59Z');
 const scopeKey = ({ chatId, threadId }: ConversationRef) => `${chatId}:${threadId ?? ''}`;

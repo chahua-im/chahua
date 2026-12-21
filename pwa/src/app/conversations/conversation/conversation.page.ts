@@ -111,6 +111,7 @@ import { ChatAvatar, conversationAvatar } from '../../chats/chat-avatar/chat-ava
 import { ChatMute } from '../../chats/chat-mute/chat-mute';
 import { ChatChangeKind, ChatStore, unreadHistoryBoundary } from '../../chats/chat-store';
 import { SpeakingAction } from '../../chats/speaking';
+import { MAX_UNREAD } from '../../chats/unread-events';
 import { ForwardPicker } from '../../messages/forward-picker/forward-picker';
 import { ForwardedLabel } from '../../messages/forwarded-label';
 import {
@@ -161,6 +162,17 @@ import { DraftStore } from '../draft-store';
 import { type ReadingPosition, ReadingPositions } from '../reading-positions';
 import { messageRows, showMessageDetails, stickyAvatarOffset, viewportBottomRow } from '../message-rows';
 import { MessageListSkeleton } from './message-list-skeleton';
+import {
+  countThrough,
+  excludeRecalled,
+  includeArrival,
+  readCoverage,
+  ReadTargets,
+  remainingUnread,
+  type ReadCoverage,
+  type ReadTarget,
+  type UnreadBase,
+} from './unread-progress';
 import { SelectionRangeButton } from './selection-range-button';
 import { findSelectionInterval, selectionDirectionAfterScroll, type SelectionEdges } from './selection-range';
 
@@ -257,6 +269,7 @@ class PositioningTask {
 
 const ATTENTION_SPINNER_DELAY_MS = 150;
 const READ_PAUSE_MS = 1000;
+const CAPPED_READ_INTERVAL = 100;
 const READING_SCROLL_INTENT_MS = 1000;
 const BOTTOM_TOLERANCE_PX = 1;
 
@@ -316,7 +329,7 @@ interface ConversationEntry {
 interface ReadProgress {
   entry: ConversationEntry;
   uid: number;
-  message: MessageResponse;
+  message: ReadTarget;
 }
 
 @Component({
@@ -1352,10 +1365,12 @@ export class ConversationPage implements OnDestroy {
   protected readonly active = signal(false);
   private entered = false;
   private leaving = false;
-  private pendingRead?: ReadProgress;
-  private submittedRead?: ReadProgress;
+  private readonly readTargets = new ReadTargets();
+  private readonly pendingRead = signal<ReadProgress | undefined>(undefined);
+  private readonly submittedRead = signal<ReadProgress | undefined>(undefined);
   private readPause?: ReturnType<typeof setTimeout>;
   private acknowledgedReadId?: SnowflakeID;
+  private lastReadAttemptId?: SnowflakeID;
   private readViewport?: {
     rows: readonly { key: string }[];
     first: number;
@@ -1440,8 +1455,79 @@ export class ConversationPage implements OnDestroy {
   }
   /** Divider on screen: the read position captured on entry, so it does not follow reading progress. */
   protected readonly firstUnreadId = computed(() => this.firstUnreadAfter(this.entryReadId()));
-  private readonly unreadBoundary = computed(() => this.chatInfo.unreadBoundary(this.id(), this.threadId()));
-  /** Live unread start: the first unread after the shared read state's current boundary. */
+  // Index the loaded, countable rows once per window, not once per scroll event.
+  private readonly readableIds = computed(() => {
+    const entry = this.entryKey();
+    const ids: SnowflakeID[] = [];
+    for (const { confirmed } of this.messageEntries()) {
+      if (this.readableMessage(entry, confirmed)) ids.push(confirmed.id);
+    }
+    return ids;
+  });
+  // A read acknowledgement can advance the cursor before its count is recalibrated.
+  // Keep the previous pair together during that gap so the badge doesn't flash back.
+  private readonly downReadBase = linkedSignal({
+    source: this.entryKey,
+    computation: (entry, previous): UnreadBase => {
+      const { chatId, threadId } = entry;
+      const count = this.chatInfo.unreadCount(chatId, threadId);
+      const boundary = this.chatInfo.unreadBoundary(chatId, threadId);
+      const submitted = this.submittedRead();
+      if (
+        count > 0 &&
+        previous?.source === entry &&
+        submitted?.entry === entry &&
+        submitted.uid === this.accountUid() &&
+        !this.chatInfo.cachedReadState(chatId, threadId)
+      )
+        return previous.value;
+      return { count, boundary };
+    },
+  });
+  // Pending and submitted reads share one local index for this visit.
+  private readonly readProgress = computed(() => this.pendingRead() ?? this.submittedRead());
+  private readonly localRead = linkedSignal({
+    source: () => ({ progress: this.readProgress(), hidden: this.hideMembershipMessages() }),
+    computation: ({ progress, hidden }, previous): ReadCoverage | undefined => {
+      if (!progress || progress.entry !== this.entryKey() || progress.uid !== this.accountUid()) return;
+      const last = previous?.source.progress;
+      const prior =
+        last?.entry === progress.entry && last.uid === progress.uid && previous?.source.hidden === hidden
+          ? previous.value
+          : undefined;
+      if (this.conversation.provisional() || this.conversation.loading()) return prior;
+      return readCoverage(
+        progress.message.id,
+        { ids: this.readableIds(), olderCursor: this.olderCursor(), atLatest: this.conversation.atLatest() },
+        this.downReadBase(),
+        prior,
+      );
+    },
+  });
+  // A partial window loses recalled rows before the shared count is recalibrated.
+  // Don't let removing a local deduction temporarily increase the badge.
+  private readonly calibratingRecall = signal(false);
+  private readonly downUnread = linkedSignal({
+    source: this.readProgress,
+    computation: (progress, previous): UnreadBase => {
+      const base = this.downReadBase();
+      const coverage = this.localRead();
+      if (!progress || !coverage) return base;
+      const remaining = remainingUnread(base, progress.message.id, coverage);
+      if (
+        !coverage.complete &&
+        this.calibratingRecall() &&
+        previous?.source &&
+        previous.source.entry === progress.entry &&
+        previous.source.uid === progress.uid &&
+        remaining.count > previous.value.count
+      ) {
+        return { count: previous.value.count, boundary: previous.value.count ? remaining.boundary : undefined };
+      }
+      return remaining;
+    },
+  });
+  private readonly unreadBoundary = computed(() => this.downUnread().boundary);
   private readonly unreadStartId = computed(() => this.firstUnreadAfter(this.unreadBoundary()));
   protected readonly atBottom = signal(true);
   private readonly returnMessageIds = linkedSignal({
@@ -1463,7 +1549,7 @@ export class ConversationPage implements OnDestroy {
   );
   protected readonly navigatingDown = computed(() => this.loadingNavigation()?.origin === NavigationOrigin.Down);
   protected readonly navigatingReply = computed(() => this.loadingNavigation()?.origin === NavigationOrigin.Reply);
-  protected readonly unreadCount = computed(() => this.chatInfo.unreadCount(this.id(), this.threadId()));
+  protected readonly unreadCount = computed(() => this.downUnread().count);
   protected readonly reactionIcon = heartOutline;
   protected readonly reactionJumpIds = signal<SnowflakeID[]>([]);
   protected readonly reactionRemaining = computed(() => this.reactionJumpIds().length);
@@ -1633,6 +1719,7 @@ export class ConversationPage implements OnDestroy {
       this.threadRootRead = undefined;
       this.replyLookupGeneration = undefined;
       if (requiresMessagePurge(reason)) this.clearMessagePreviews();
+      else this.invalidateReadCoverage();
     });
     registerEscape(() => (this.active() ? this.escapeComposer() : false));
     this.chatInfo.receiptPrivacyChanges$.pipe(takeUntilDestroyed()).subscribe((peerUid) => {
@@ -1706,6 +1793,14 @@ export class ConversationPage implements OnDestroy {
     effect((onCleanup) => {
       if (this.active()) onCleanup(this.chatInfo.watchReadStates([{ chatId: this.id(), threadId: this.threadId() }]));
     });
+    // A recall and a concurrent arrival may leave the shared total unchanged.
+    this.chatInfo.unreadSync.changes$.pipe(takeUntilDestroyed()).subscribe((states) => {
+      if (
+        this.calibratingRecall() &&
+        states.some((state) => state.chatId === this.id() && (state.threadId ?? undefined) === this.threadId())
+      )
+        this.calibratingRecall.set(false);
+    });
     this.chatInfo.changes$.pipe(takeUntilDestroyed()).subscribe(({ kind, chatId, threadId, readThrough, rewound }) => {
       if (kind === ChatChangeKind.MessagePurge && chatId === this.id() && this.isCurrent()) void this.loadPins();
       if (
@@ -1727,6 +1822,7 @@ export class ConversationPage implements OnDestroy {
       if (chatId !== this.id() || (threadId ?? undefined) !== (this.threadId() ?? undefined)) return;
       if (kind === ChatChangeKind.Read) {
         if (rewound) this.resetReadProgress();
+        else if (this.chatInfo.unreadSync.isFresh(this.entryKey())) this.calibratingRecall.set(false);
         this.observeAcknowledgedRead();
         if (readThrough != null) this.dismissReadThrough(readThrough);
         return;
@@ -1738,6 +1834,14 @@ export class ConversationPage implements OnDestroy {
     });
     this.realtime.messages$.pipe(takeUntilDestroyed()).subscribe((message) => {
       if (!this.isCurrent() || !this.conversation.accepts(message)) return;
+      if (
+        this.readableMessage(this.entryKey(), message) &&
+        !(this.hideMembershipMessages() && isMembershipMessage(message))
+      ) {
+        const progress = this.readProgress();
+        if (progress)
+          this.localRead.update((coverage) => coverage && includeArrival(coverage, progress.message.id, message.id));
+      }
       if (this.automaticScrollPaused()) this.pauseFollowing();
       const follow =
         this.followingLatest() &&
@@ -1766,7 +1870,7 @@ export class ConversationPage implements OnDestroy {
         const recalled = isMessageChange(event) ? recalledMessageIds(event) : undefined;
         if (recalled?.length) {
           const ids = new Set(recalled);
-          if (this.pendingRead && ids.has(this.pendingRead.message.id)) this.pendingRead = undefined;
+          this.recallReadProgress(ids);
           const replyId = this.replyTo()?.id ?? this.savedReplyId();
           if (replyId != null && ids.has(replyId)) this.markReplyDeleted();
           if (this.selectedMessages().size) {
@@ -1836,6 +1940,7 @@ export class ConversationPage implements OnDestroy {
     });
     this.realtime.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
       if (reason === ResyncReason.Connected && !this.messageSync.active()) {
+        this.invalidateReadCoverage();
         this.stopReplyLookup();
         this.replyNeedsRefresh = true;
       }
@@ -3520,12 +3625,14 @@ export class ConversationPage implements OnDestroy {
     if (first < end && elements[first].nativeElement.getBoundingClientRect().bottom <= viewport.top) first = end;
 
     let visible: MessageResponse | undefined;
+    let visibleIndex = end - 1;
     for (let index = end - 1; index >= first; index--) {
       const message = rows[index].confirmed;
       if (!this.readableMessage(entry, message)) continue;
       const rect = elements[index].nativeElement.getBoundingClientRect();
       if (rect.height > 0 && rect.bottom > viewport.top && rect.bottom <= viewport.bottom) {
         visible = message;
+        visibleIndex = index;
         break;
       }
     }
@@ -3560,15 +3667,26 @@ export class ConversationPage implements OnDestroy {
       const id = visible.id;
       if (this.returnMessageIds().some((target) => target <= id))
         this.returnMessageIds.update((ids) => ids.filter((target) => target > id));
-      const pending = this.pendingRead;
-      const submitted = this.submittedRead;
-      if (
+      const pending = this.pendingRead();
+      const submitted = this.submittedRead();
+      const advanced =
         (acknowledged == null || id > acknowledged) &&
         (!submitted || submitted.entry !== entry || submitted.uid !== uid || id > submitted.message.id) &&
-        (!pending || pending.entry !== entry || pending.uid !== uid || id > pending.message.id)
-      )
-        this.pendingRead = { entry, uid, message: visible };
-      if (this.pendingRead && this.conversation.atLatest() && visible.id === this.lastReadableId(entry)) {
+        (!pending || pending.entry !== entry || pending.uid !== uid || id > pending.message.id);
+      if (advanced) {
+        // Rows between the first visible row and the last visible end also end in the viewport.
+        for (let index = first; index <= visibleIndex; index++) {
+          const message = rows[index].confirmed;
+          if (!this.readableMessage(entry, message)) continue;
+          if ((submitted && message.id <= submitted.message.id) || (acknowledged != null && message.id <= acknowledged))
+            continue;
+          this.readTargets.observe(message);
+        }
+        this.pendingRead.set({ entry, uid, message: visible });
+      }
+      // Capture the window now, even if a jump replaces it before the next render.
+      const coverage = advanced && !departing ? this.localRead() : undefined;
+      if (this.pendingRead() && this.conversation.atLatest() && visible.id === this.lastReadableId(entry)) {
         if (
           this.followingLatest() &&
           this.atBottom() &&
@@ -3579,8 +3697,17 @@ export class ConversationPage implements OnDestroy {
         this.flushReadProgress();
         return;
       }
+      if (coverage && this.unreadCount() >= MAX_UNREAD) {
+        // Count only new rows since the last write attempt, even if its response is late or failed.
+        const { ids } = coverage;
+        const start = Math.max(countThrough(ids, acknowledged), countThrough(ids, this.lastReadAttemptId));
+        if (countThrough(ids, id) - start >= CAPPED_READ_INTERVAL) {
+          this.flushReadProgress();
+          return;
+        }
+      }
     }
-    if (!departing && this.pendingRead && this.readPause == null) {
+    if (!departing && this.pendingRead() && this.readPause == null) {
       const pause = setTimeout(() => {
         // A native scroll or resize can precede its delivered event.
         if (this.readPause !== pause) return;
@@ -3622,19 +3749,38 @@ export class ConversationPage implements OnDestroy {
     this.readPause = undefined;
   }
 
+  private recallReadProgress(ids: ReadonlySet<SnowflakeID>) {
+    const pending = this.pendingRead();
+    if (!pending && !this.submittedRead()) return;
+    if (!this.chatInfo.unreadSync.isFresh(this.entryKey())) this.calibratingRecall.set(true);
+    this.localRead.update((coverage) => coverage && excludeRecalled(coverage, ids));
+    if (!pending) return;
+    const message = this.readTargets.recall(ids);
+    if (ids.has(pending.message.id)) this.pendingRead.set(message && { ...pending, message });
+  }
+
+  private invalidateReadCoverage() {
+    this.calibratingRecall.set(false);
+    this.localRead.set(undefined);
+    this.readTargets.clear();
+  }
+
   private resetReadProgress() {
     this.cancelReadPause();
-    this.pendingRead = undefined;
-    this.submittedRead = undefined;
+    this.invalidateReadCoverage();
+    this.pendingRead.set(undefined);
+    this.submittedRead.set(undefined);
     this.acknowledgedReadId = undefined;
+    this.lastReadAttemptId = undefined;
     this.readViewport = undefined;
   }
 
   protected flushReadProgress() {
     this.cancelReadPause();
     this.readViewport = undefined;
-    const pending = this.pendingRead;
-    this.pendingRead = undefined;
+    const pending = this.pendingRead();
+    this.readTargets.clear();
+    this.pendingRead.set(undefined);
     if (!pending || pending.uid !== this.session.user()?.uid) return;
     const { chatId, threadId } = pending.entry;
     const { message } = pending;
@@ -3647,12 +3793,17 @@ export class ConversationPage implements OnDestroy {
         (!this.preferences.showMembershipMessages() || this.chatInfo.membershipPolicy(chatId)?.canView === false))
     )
       return;
-    this.submittedRead = pending;
+    this.lastReadAttemptId = message.id;
+    this.submittedRead.set(pending);
+    const clearSubmitted = () => {
+      if (this.submittedRead() === pending) this.submittedRead.set(undefined);
+    };
     void (
       threadId ? this.chatInfo.markThreadRead(chatId, threadId, message.id) : this.chatInfo.markRead(chatId, message.id)
-    ).catch(() => {
-      if (this.submittedRead === pending) this.submittedRead = undefined;
-    });
+    ).then(() => {
+      const cursor = this.chatInfo.lastReadMessageId(chatId, threadId);
+      if (cursor != null && cursor >= message.id) clearSubmitted();
+    }, clearSubmitted);
   }
 
   private trackSelectionScroll(
