@@ -94,7 +94,7 @@ import { Connection } from '../../api/connection';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
 import { MediaKind } from '../../messages/message-attachments/media-kind';
-import { mediaDimensions } from '../../messages/media-processing/prepare-media';
+import { mediaDimensions } from '../../messages/media-processing/media-dimensions';
 import { MessagePreview } from '../../messages/message-preview/message-preview';
 import { uploadBlob } from '../../messages/upload';
 import { UploadProgress } from '../../messages/upload-progress/upload-progress';

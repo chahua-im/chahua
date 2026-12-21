@@ -232,6 +232,36 @@ describe('Media processing deadlines', () => {
     expect(media.init).not.toHaveBeenCalled();
   });
 
+  it.each(['error', 'timeout', 'abort'])(
+    'cleans up output metadata on %s and respects cancellation',
+    async (reason) => {
+      const file = new File(['video'], 'movie.mp4', { type: 'video/mp4' });
+      const video = videoElement();
+      const controller = new AbortController();
+      const timeout = new AbortController();
+      vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+      media.init.mockResolvedValue({ discardedTracks: [], execute: vi.fn() });
+      const pending = prepareMedia(file, controller.signal);
+      await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledOnce());
+      video.dispatchEvent(new Event('loadedmetadata'));
+      await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(2));
+      if (reason === 'abort') {
+        controller.abort();
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      } else {
+        if (reason === 'timeout') timeout.abort(new DOMException('Timed out', 'TimeoutError'));
+        else video.dispatchEvent(new Event('error'));
+        const result = await pending;
+        expect(result.file).toBe(file);
+        expect(result.dimensions).toEqual({ width: 800, height: 600 });
+      }
+      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+      expect(video.hasAttribute('src')).toBe(false);
+      expect(video.onloadedmetadata).toBeNull();
+      expect(video.onerror).toBeNull();
+    },
+  );
+
   it('still falls back to the original file when compression fails promptly', async () => {
     const file = new File(['image'], 'photo.jpg', { type: 'image/jpeg' });
     await expect(prepareMedia(file, new AbortController().signal)).resolves.toMatchObject({ file });

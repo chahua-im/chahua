@@ -1,5 +1,6 @@
 import { isAnimatedImageFile } from './animated-image';
 import { isHeicLikeMedia } from './file-type';
+import { mediaDimensions } from './media-dimensions';
 
 interface Dimensions {
   width: number;
@@ -34,6 +35,7 @@ const MAX_IMAGE_SHORT_SIDE = 1400;
 const MAX_IMAGE_PIXELS = 8_000_000;
 const MAX_IMAGE_LONG_SIDE = 16_000;
 const VIDEO_COMPRESSION_RATIO = 0.5;
+const VIDEO_METADATA_TIMEOUT_MS = 5_000;
 const IMAGE_COMPRESSION_RATIO = 0.75;
 const IMAGE_EXPORT_FORMATS = [
   { type: 'image/webp', quality: 0.6, extension: '.webp' },
@@ -56,29 +58,11 @@ function calculateTargetVideoDimensions(
   return width > height ? { width: max } : { height: max };
 }
 
-const ceilToMultipleOfTwo = (value: number) => (value % 2 === 0 ? value : value + 1);
-
-function calculateOutputVideoDimensions(
-  originalWidth: number,
-  originalHeight: number,
-  target: { width?: number; height?: number },
-): Dimensions {
-  const aspectRatio = originalWidth / originalHeight;
-
-  if (target.width != null) {
-    const width = ceilToMultipleOfTwo(target.width);
-    return { width, height: ceilToMultipleOfTwo(Math.round(width / aspectRatio)) };
-  }
-
-  if (target.height != null) {
-    const height = ceilToMultipleOfTwo(target.height);
-    return { width: ceilToMultipleOfTwo(Math.round(height * aspectRatio)), height };
-  }
-
-  return {
-    width: ceilToMultipleOfTwo(originalWidth),
-    height: ceilToMultipleOfTwo(originalHeight),
-  };
+function matchesVideoAspectRatio(source: Dimensions, width: number, height: number) {
+  if (Math.sign(width - height) !== Math.sign(source.width - source.height)) return false;
+  // Scaling and rounding to even encoder dimensions can shift the short edge by up to two pixels.
+  const scale = Math.max(width, height) / Math.max(source.width, source.height);
+  return Math.abs(Math.min(width, height) - Math.min(source.width, source.height) * scale) <= 2;
 }
 
 export async function compressVideo(
@@ -152,11 +136,13 @@ export async function compressVideo(
       return { file, dimensions };
     }
 
-    const outputDimensions = calculateOutputVideoDimensions(dimensions.width, dimensions.height, targetDimensions);
-    return {
-      file: new File([buffer], appendFileExtension(file.name, '.mp4'), { type: 'video/mp4' }),
-      dimensions: outputDimensions,
-    };
+    const output = new File([buffer], appendFileExtension(file.name, '.mp4'), { type: 'video/mp4' });
+    // Verify the display dimensions after the browser applies the output file's rotation metadata.
+    const timeout = AbortSignal.timeout(VIDEO_METADATA_TIMEOUT_MS);
+    const { width, height } = await mediaDimensions(output, signal ? AbortSignal.any([signal, timeout]) : timeout);
+    throwIfAborted(signal);
+    if (!width || !height || !matchesVideoAspectRatio(dimensions, width, height)) return { file, dimensions };
+    return { file: output, dimensions: { width, height } };
   } catch (error) {
     throwIfAborted(signal);
     console.warn('[upload:compression] Video compression skipped/failed', error);
