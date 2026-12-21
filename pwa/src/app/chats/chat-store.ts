@@ -1539,9 +1539,9 @@ export class ChatStore {
     return request?.queued ?? request?.target;
   }
 
-  cachedReadState(chatId: SnowflakeID) {
-    const read = this.cachedScopeRead(chatId);
-    return read && !read.dirty && this.unreadSync.isFresh({ chatId }) ? read.state : undefined;
+  cachedReadState(chatId: SnowflakeID, threadId?: SnowflakeID) {
+    const read = this.cachedScopeRead(chatId, threadId);
+    return read && !read.dirty && this.unreadSync.isFresh({ chatId, threadId }) ? read.state : undefined;
   }
 
   lastReadMessageId(chatId: SnowflakeID, threadId?: SnowflakeID) {

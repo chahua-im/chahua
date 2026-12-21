@@ -3820,17 +3820,23 @@ describe('ConversationPage', () => {
     expect(component['conversation'].items()).toEqual(previous);
   });
 
-  async function openReadHistory(newerCursor?: string) {
-    const opening = component['conversation'].open(encodeId('103'), false, false);
-    peer.expect('messages.list', { chatId: wireChat.id, around: '103', max: 50 }).flush({
+  function progressMessages(first: number, count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+      ...wireMessage,
+      id: String(first + index),
+      clientGeneratedId: `progress-${first + index}`,
+      sender: otherSender,
+    }));
+  }
+
+  async function openReadHistory(newerCursor?: string, first = 101) {
+    const around = String(first + 2);
+    const opening = component['conversation'].open(encodeId(around), false, false);
+    peer.expect('messages.list', { chatId: wireChat.id, around, max: 50 }).flush({
       chatSettings: { showMembershipMessages: true },
+      olderCursor: first > 101 ? String(first) : undefined,
       newerCursor,
-      messages: ['101', '102', '103', '104'].map((id) => ({
-        ...wireMessage,
-        id,
-        clientGeneratedId: `progress-${id}`,
-        sender: otherSender,
-      })),
+      messages: progressMessages(first, 4),
     });
     await opening;
     await settleMetadata();
@@ -3937,6 +3943,313 @@ describe('ConversationPage', () => {
       await fixture.whenStable();
     },
   );
+
+  it('updates the down badge and target while scrolling and keeps them stable until the count catches up', async () => {
+    await openReadHistory('104');
+    readProgressViewport(101, 4, 100, 10);
+    const chats = TestBed.inject(ChatStore);
+    const write = deferred<void>();
+    vi.mocked(chats.markRead).mockReturnValueOnce(write.promise);
+    const badge: HTMLElement = fixture.nativeElement.querySelector('.down-navigation ion-badge');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      component.ionViewDidEnter();
+      await settleMetadata();
+      setRead(6, encodeId('100'));
+      await component['positionAndRead']();
+      fixture.detectChanges();
+      expect(badge.textContent?.trim()).toBe('4');
+      scroll.scrollTop = 50;
+      await component['trackScroll'](true);
+      fixture.detectChanges();
+      expect(badge.textContent?.trim()).toBe('3');
+      scroll.scrollTop = 0;
+      await component['trackScroll'](true);
+      expect(component['unreadCount']()).toBe(3);
+      expect(component['unreadStartId']()).toBe(encodeId('104'));
+      expect(chats.unreadCount(testChat.id)).toBe(6);
+      expect(chats.markRead).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1000);
+      expect(chats.markRead).toHaveBeenCalledWith(testChat.id, encodeId('103'));
+      expect(component['unreadCount']()).toBe(3);
+      vi.mocked(chats.cachedReadState).mockReturnValue(undefined);
+      setRead(6, encodeId('103'));
+      expect(component['unreadCount']()).toBe(3);
+      setRead(3, encodeId('103'));
+      write.resolve();
+      await write.promise;
+      expect(component['unreadCount']()).toBe(3);
+      setRead(4, encodeId('103'));
+      expect(component['unreadCount']()).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([25, 1000])('counts the confirmed tail across a gap with %i unread', async (count) => {
+    await openReadHistory('104');
+    const viewport = readProgressViewport(101, 4, 100);
+    const chats = TestBed.inject(ChatStore);
+    component.ionViewDidEnter();
+    await settleMetadata();
+    setRead(count, encodeId('80'));
+    await component['positionAndRead']();
+    const loading = component['conversation'].load(PageDirection.Newer);
+    expect(component['unreadCount']()).toBe(count === 1000 ? 1000 : count - 2);
+    peer.expect('messages.list', { chatId: wireChat.id, after: '104', max: 50 }).flush({
+      chatSettings: { showMembershipMessages: true },
+      messages: [
+        ...progressMessages(105, 1),
+        { ...wireMessage, id: '106', clientGeneratedId: 'deleted', isDeleted: true, message: null },
+      ],
+    });
+    await loading;
+    viewport.addRow();
+    viewport.addRow();
+    fixture.detectChanges();
+    expect(component['unreadCount']()).toBe(3);
+    expect(component['unreadStartId']()).toBe(encodeId('103'));
+    scroll.scrollTop = 50;
+    await component['trackScroll'](true);
+    expect(component['unreadCount']()).toBe(2);
+    scroll.scrollTop = 0;
+    await component['trackScroll'](true);
+    expect(component['unreadCount']()).toBe(2);
+    expect(chats.unreadCount(testChat.id)).toBe(count);
+    expect(chats.markRead).not.toHaveBeenCalled();
+  });
+
+  describe('local unread progress after a reply jump', () => {
+    beforeEach(() => Object.defineProperty(Element.prototype, 'animate', { value: vi.fn(), configurable: true }));
+    afterEach(() => {
+      Reflect.deleteProperty(Element.prototype, 'animate');
+    });
+
+    async function jump(count: number, height = 100) {
+      const first = count === 1000 ? 1101 : 101;
+      await openReadHistory(count === 6 ? '104' : undefined, first);
+      readProgressViewport(first, 4, height, 110 - height);
+      const chats = TestBed.inject(ChatStore);
+      const items = component['conversation'].items();
+      component.ionViewDidEnter();
+      await settleMetadata();
+      chats.unreadSync.invalidate({ chatId: testChat.id });
+      flushRead(await peer.expectAsync('chats.getUnreadStates'), '100', count, '2');
+      await fixture.whenStable();
+      await component['positionAndRead']();
+      const opening = component['navigateReply'](encodeId('50'), items[1].id);
+      peer.expect('messages.list', { chatId: wireChat.id, around: '50', max: 50 }).flush({
+        chatSettings: { showMembershipMessages: true },
+        newerCursor: '52',
+        messages: progressMessages(49, 4),
+      });
+      await opening;
+      await fixture.whenStable();
+      expect(component['unreadCount']()).toBe(count === 6 ? 4 : 2);
+      expect(component['unreadBoundary']()).toBe(items[1].id);
+      expect(chats.markRead).not.toHaveBeenCalled();
+      return items;
+    }
+
+    it.each([4, 6])('keeps the remaining count when a read row is recalled (total %i)', async (count) => {
+      const [first, second] = await jump(count);
+      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...first, isDeleted: true } });
+      const refresh = await peer.expectAsync('chats.getUnreadStates');
+      expect(component['unreadCount']()).toBe(count - 2);
+      flushRead(refresh, '100', count - 1, '3');
+      await fixture.whenStable();
+      expect(component['unreadCount']()).toBe(count - 2);
+      expect(component['unreadBoundary']()).toBe(second.id);
+    });
+
+    it.each([4, 6])('falls back to the previous visible row on recall (total %i)', async (count) => {
+      const [first, second] = await jump(count);
+      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...second, isDeleted: true } });
+      flushRead(await peer.expectAsync('chats.getUnreadStates'), '100', count - 1, '3');
+      await fixture.whenStable();
+      expect(component['unreadCount']()).toBe(count - 2);
+      expect(component['unreadBoundary']()).toBe(first.id);
+      component['flushReadProgress']();
+      expect(TestBed.inject(ChatStore).markRead).toHaveBeenCalledExactlyOnceWith(testChat.id, first.id);
+    });
+
+    it('does not submit a loaded but unseen row when the only visible row is recalled', async () => {
+      const [, second] = await jump(4, 50);
+      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...second, isDeleted: true } });
+      flushRead(await peer.expectAsync('chats.getUnreadStates'), '100', 3, '3');
+      await fixture.whenStable();
+      component['flushReadProgress']();
+      expect(TestBed.inject(ChatStore).markRead).not.toHaveBeenCalled();
+      expect(component['unreadCount']()).toBe(3);
+    });
+
+    it('releases a partial count after recalibration even when a new arrival offsets the recall', async () => {
+      const [first] = await jump(6);
+      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...first, isDeleted: true } });
+      const refresh = await peer.expectAsync('chats.getUnreadStates');
+      expect(component['unreadCount']()).toBe(4);
+      flushRead(refresh, '100', 6, '3');
+      await fixture.whenStable();
+      expect(component['unreadCount']()).toBe(5);
+    });
+
+    it('applies a batch across the local boundary once and defers to a newer remote read', async () => {
+      const [first, second, third, last] = await jump(4);
+      events.next({
+        type: ServerWsMessageType.messagesBulkDeleted,
+        payload: { chatId: testChat.id, messageIds: [second.id, third.id] },
+      });
+      expect(component['unreadCount']()).toBe(1);
+      expect(component['unreadBoundary']()).toBe(first.id);
+      flushRead(await peer.expectAsync('chats.getUnreadStates'), '100', 2, '3');
+      await fixture.whenStable();
+      expect(component['unreadCount']()).toBe(1);
+      setRead(0, last.id);
+      expect(component['unreadCount']()).toBe(0);
+      component['flushReadProgress']();
+      expect(TestBed.inject(ChatStore).markRead).not.toHaveBeenCalled();
+    });
+
+    it('drops a detached tail when reconnecting without event replay', async () => {
+      await jump(1000);
+      resync.next(ResyncReason.Connected);
+      peer.expect('users.getNotificationSettings').flush(testUser);
+      peer.expect('groups.get', { chatId: wireChat.id }).flush(wireChat);
+      await settleMetadata();
+      await fixture.whenStable();
+      setRead(1000, encodeId('100'));
+      expect(component['unreadCount']()).toBe(1000);
+    });
+
+    it('counts arrivals and recalls once while the shared count stays capped', async () => {
+      const [first] = await jump(1000);
+      const message = { ...first, id: encodeId('1105'), clientGeneratedId: 'new' };
+      incoming.next({ ...message, replyRootId: first.id });
+      incoming.next({ ...message, audioPending: true });
+      expect(component['unreadCount']()).toBe(2);
+      incoming.next(message);
+      incoming.next(message);
+      expect(component['unreadCount']()).toBe(3);
+      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...message, isDeleted: true } });
+      expect(component['unreadCount']()).toBe(2);
+      flushRead(await peer.expectAsync('chats.getUnreadStates'), '100', 1000, '3');
+      await fixture.whenStable();
+      expect(component['unreadCount']()).toBe(2);
+    });
+  });
+
+  it.each([false, true])('keeps the local read through a reply jump (submitted: %s)', async (submitted) => {
+    await openReadHistory('104');
+    readProgressViewport(101, 4, 100, 10);
+    const chats = TestBed.inject(ChatStore);
+    const write = deferred<void>();
+    vi.mocked(chats.markRead).mockReturnValueOnce(write.promise);
+    component.ionViewDidEnter();
+    await settleMetadata();
+    setRead(6, encodeId('100'));
+    await component['positionAndRead']();
+    expect(component['unreadCount']()).toBe(4);
+    if (submitted) component['flushReadProgress']();
+
+    const opening = component['navigateReply'](encodeId('50'), encodeId('101'));
+    expect(component['unreadCount']()).toBe(4);
+    peer.expect('messages.list', { chatId: wireChat.id, around: '50', max: 50 }).flush({
+      chatSettings: { showMembershipMessages: true },
+      newerCursor: '52',
+      messages: progressMessages(49, 4),
+    });
+    await opening;
+    fixture.detectChanges();
+    expect(component['unreadCount']()).toBe(4);
+    expect(component['unreadBoundary']()).toBe(encodeId('102'));
+    expect(chats.markRead).toHaveBeenCalledTimes(submitted ? 1 : 0);
+
+    setRead(7, encodeId('100'));
+    expect(component['unreadCount']()).toBe(5);
+    setRead(6, encodeId('101'));
+    expect(component['unreadCount']()).toBe(5);
+    component.ionViewWillLeave();
+    peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id }).flush({ unreadReactions: 0 });
+    expect(vi.mocked(chats.markRead).mock.calls).toEqual([[testChat.id, encodeId('102')]]);
+    setRead(5, encodeId('102'));
+    write.resolve();
+    await write.promise;
+    expect(component['unreadCount']()).toBe(5);
+  });
+
+  it('reports every 100 newly read messages while capped and resumes the normal pause once calibrated', async () => {
+    await openReadHistory('104');
+    for (let after = 104; after < 304; after += 50) {
+      const loading = component['conversation'].load(PageDirection.Newer);
+      peer.expect('messages.list', { chatId: wireChat.id, after: String(after), max: 50 }).flush({
+        chatSettings: { showMembershipMessages: true },
+        newerCursor: String(after + 50),
+        messages: progressMessages(after + 1, 50),
+      });
+      await loading;
+    }
+    fixture.detectChanges();
+    readProgressViewport(101, 204, 100);
+    const chats = TestBed.inject(ChatStore);
+    const markRead = vi.mocked(chats.markRead);
+    const scrollThrough = async (id: number) => {
+      scroll.scrollTop = (id - 102) * 50;
+      await component['trackScroll'](true);
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      component.ionViewDidEnter();
+      await settleMetadata();
+      setRead(1000, encodeId('101'));
+      await component['positionAndRead']();
+      await scrollThrough(200);
+      expect(markRead).not.toHaveBeenCalled();
+      await scrollThrough(201);
+      expect(markRead.mock.calls).toEqual([[testChat.id, encodeId('201')]]);
+      await scrollThrough(150);
+      await scrollThrough(300);
+      expect(markRead).toHaveBeenCalledOnce();
+      await scrollThrough(301);
+      expect(markRead).toHaveBeenCalledTimes(2);
+      expect(markRead).toHaveBeenLastCalledWith(testChat.id, encodeId('301'));
+      await scrollThrough(302);
+      expect(component['unreadCount']()).toBe(1000);
+      setRead(940, encodeId('301'));
+      expect(component['unreadCount']()).toBe(939);
+      vi.advanceTimersByTime(999);
+      expect(markRead).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(1);
+      expect(markRead).toHaveBeenLastCalledWith(testChat.id, encodeId('302'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves capped counts and restores the shared count on a failed read', async () => {
+    await openReadHistory('104');
+    readProgressViewport(101, 4, 100);
+    const chats = TestBed.inject(ChatStore);
+    vi.mocked(chats.markRead).mockRejectedValueOnce(new Error('offline'));
+    component.ionViewDidEnter();
+    await settleMetadata();
+    setRead(1000, encodeId('100'));
+    await component['positionAndRead']();
+    expect(component['unreadCount']()).toBe(1000);
+    setRead(6, encodeId('100'));
+    expect(component['unreadCount']()).toBe(4);
+    component['flushReadProgress']();
+    await Promise.resolve();
+    expect(component['unreadCount']()).toBe(6);
+    scroll.scrollTop = 50;
+    await component['trackScroll'](true);
+    expect(component['unreadCount']()).toBe(3);
+    component['flushReadProgress']();
+    expect(vi.mocked(chats.markRead).mock.calls).toEqual([
+      [testChat.id, encodeId('102')],
+      [testChat.id, encodeId('103')],
+    ]);
+  });
 
   it('waits a fresh second after scroll and visible-row changes, without dropping later progress when scrolling up', async () => {
     await openReadHistory('104');
@@ -4123,12 +4436,18 @@ describe('ConversationPage', () => {
     try {
       component.ionViewDidEnter();
       await settleMetadata();
+      setRead(2, undefined, encodeId('100'));
       await component['positionAndRead']();
+      expect(component['unreadCount']()).toBe(2);
       vi.advanceTimersByTime(1000);
       expect(markThreadRead).not.toHaveBeenCalled();
 
+      scroll.scrollTop = 50;
+      await component['trackScroll'](true);
+      expect(component['unreadCount']()).toBe(1);
       scroll.scrollTop = 100;
       await component['trackScroll'](true);
+      expect(component['unreadCount']()).toBe(0);
       expect(vi.mocked(markThreadRead).mock.calls).toEqual([[testChat.id, encodeId('100'), encodeId('102')]]);
       expect(markRead).not.toHaveBeenCalled();
     } finally {
