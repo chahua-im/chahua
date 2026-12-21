@@ -164,6 +164,7 @@ describe('Message composer upload ownership', () => {
     } finally {
       for (const alert of document.querySelectorAll('ion-alert')) alert.remove();
       TestBed.resetTestingModule();
+      vi.useRealTimers();
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
     }
@@ -919,7 +920,13 @@ describe('Message composer upload ownership', () => {
     joinedAt: testMessage.createdAt,
   };
 
+  async function mentionRequest(q: string) {
+    await vi.advanceTimersByTimeAsync(200);
+    return peer.expect('groups.listMembers', { chatId: wireChat.id, q, mode: 'autocomplete', limit: 8 });
+  }
+
   async function typeMention(query: string) {
+    if (!vi.isFakeTimers()) vi.useFakeTimers();
     const input = await composer['textarea']()!.getInputElement();
     input.value = '@' + query;
     input.setSelectionRange(input.value.length, input.value.length);
@@ -929,12 +936,7 @@ describe('Message composer upload ownership', () => {
 
   async function searchMention(query: string, members: MemberResponse[]) {
     await typeMention(query);
-    const request = await peer.expectAsync('groups.listMembers', {
-      chatId: wireChat.id,
-      q: query,
-      mode: 'autocomplete',
-      limit: 8,
-    });
+    const request = await mentionRequest(query);
     request.flush({ members });
     fixture.detectChanges();
   }
@@ -954,7 +956,6 @@ describe('Message composer upload ownership', () => {
     fixture.componentRef.setInput('mentionMessages', [...messages, from(20)]);
     fixture.detectChanges();
     await vi.advanceTimersByTimeAsync(250);
-    vi.useRealTimers();
     peer.expectNone('groups.listMembers');
     composer['key'](new KeyboardEvent('keydown', { key: 'Enter' }));
     expect(composer.text()).toBe('@[uid:10] ');
@@ -987,7 +988,7 @@ describe('Message composer upload ownership', () => {
     expect(suggestionIds()).toEqual([5, 4]);
     const row = fixture.nativeElement.querySelector('.mentions ion-item.selected');
     composer['key'](new KeyboardEvent('keydown', { key: 'ArrowDown' }));
-    const request = await peer.expectAsync('groups.listMembers');
+    const request = await mentionRequest('');
     request.flush({ members: [testUser.uid, 2, 3, 4, 8, 9].map((uid) => ({ ...alice, uid })) });
     fixture.detectChanges();
     expect(suggestionIds()).toEqual([5, 4, 8]);
@@ -1002,7 +1003,7 @@ describe('Message composer upload ownership', () => {
     fixture.componentRef.setInput('mentionMessages', [speaker]);
     fixture.detectChanges();
     await typeMention('Al');
-    const request = await peer.expectAsync('groups.listMembers');
+    const request = await mentionRequest('Al');
     expect(suggestionIds()).toEqual([alice.uid]);
     fixture.componentRef.setInput('mentionMessages', [speaker, left]);
     fixture.detectChanges();
@@ -1027,7 +1028,7 @@ describe('Message composer upload ownership', () => {
     fixture.componentRef.setInput('mentionMessages', [speaker]);
     fixture.detectChanges();
     await typeMention('Al');
-    const request = await peer.expectAsync('groups.listMembers');
+    const request = await mentionRequest('Al');
     fixture.componentRef.setInput('mentionMessages', [
       speaker,
       {
@@ -1060,7 +1061,7 @@ describe('Message composer upload ownership', () => {
     fixture.detectChanges();
     await typeMention('AL');
     expect(suggestionIds()).toEqual([alice.uid]);
-    const request = await peer.expectAsync('groups.listMembers', (p) => p['q'] === 'AL');
+    const request = await mentionRequest('AL');
     request.flush({ members: [{ ...alice, uid: 7, username: 'Alan' }, alice] });
     fixture.detectChanges();
     expect(suggestionIds()).toEqual([alice.uid, 7]);
@@ -1072,7 +1073,7 @@ describe('Message composer upload ownership', () => {
     fixture.componentRef.setInput('mentionMessages', [from(3), ...Array(100).fill(from(4))]);
     fixture.detectChanges();
     await typeMention('');
-    (await peer.expectAsync('groups.listMembers')).error(RpcErrorCode.Unavailable);
+    (await mentionRequest('')).error(RpcErrorCode.Unavailable);
     fixture.detectChanges();
     expect(suggestionIds()).toEqual([4]);
     expect(composer['selectedSuggestion']()).toMatchObject({ uid: 4 });
@@ -1100,7 +1101,7 @@ describe('Message composer upload ownership', () => {
       input.value = '@' + query;
       input.setSelectionRange(input.value.length, input.value.length);
       await composer['changed'](input.value);
-      const request = await peer.expectAsync('groups.listMembers');
+      const request = await mentionRequest(query);
       fixture.detectChanges();
       expect(composer['candidates']()).toEqual(['all', bob]);
       expect(fixture.nativeElement.querySelector('.mentions ion-item.selected')).toBeNull();
@@ -1201,7 +1202,7 @@ describe('Message composer upload ownership', () => {
     input.value = '@az';
     input.setSelectionRange(3, 3);
     await composer['changed'](input.value);
-    const request = await peer.expectAsync('groups.listMembers', (params) => params['q'] === 'az');
+    const request = await mentionRequest('az');
     fixture.detectChanges();
     const picker = fixture.nativeElement.querySelector('.mentions');
     expect(picker).not.toBeNull();
@@ -1257,6 +1258,7 @@ describe('Message composer upload ownership', () => {
   );
 
   it('keeps a highlighted member when the admin role arrives after the members', async () => {
+    vi.useFakeTimers();
     const input = await composer['textarea']()!.getInputElement();
     input.value = '@';
     input.setSelectionRange(1, 1);
@@ -1264,7 +1266,7 @@ describe('Message composer upload ownership', () => {
     const members = [
       { uid: 42, username: 'Alice', gender: 0, role: GroupRole.member, joinedAt: testMessage.createdAt },
     ];
-    (await peer.expectAsync('groups.listMembers')).flush({ members });
+    (await mentionRequest('')).flush({ members });
     fixture.detectChanges();
     expect(composer['selectedSuggestion']()).toEqual(members[0]);
     fixture.componentRef.setInput('allMentionEnabled', true);
@@ -1275,6 +1277,7 @@ describe('Message composer upload ownership', () => {
   });
 
   it('defaults to a member and requires deliberate keyboard selection of everyone', async () => {
+    vi.useFakeTimers();
     fixture.componentRef.setInput('allMentionEnabled', true);
     fixture.detectChanges();
     const input = await composer['textarea']()!.getInputElement();
@@ -1293,7 +1296,7 @@ describe('Message composer upload ownership', () => {
     composer['key'](shiftEnter);
     expect(shiftEnter.defaultPrevented).toBe(false);
 
-    (await peer.expectAsync('groups.listMembers')).flush({ members: [alice] });
+    (await mentionRequest('')).flush({ members: [alice] });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.mentions ion-item.selected')?.textContent).toContain('Alice');
     expect(
@@ -1380,7 +1383,7 @@ describe('Message composer upload ownership', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.mentions')).toBe(list);
     expect(composer['selectedSuggestion']()).toBeUndefined();
-    const request = await peer.expectAsync('groups.listMembers', (params) => params['q'] === 'al');
+    const request = await mentionRequest('al');
     request.flush({ members: [alice] });
     fixture.detectChanges();
     input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', isComposing: true }));
@@ -1392,17 +1395,18 @@ describe('Message composer upload ownership', () => {
   });
 
   it('uses the final caret on compositionend without requiring another input event', async () => {
+    vi.useFakeTimers();
     const input = await composer['textarea']()!.getInputElement();
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
     input.value = '@zhong';
     input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
-    const previous = await peer.expectAsync('groups.listMembers', (params) => params['q'] === 'zhong');
+    const previous = await mentionRequest('zhong');
     input.value = '@中';
     input.setSelectionRange(1, 2);
     input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
     input.setSelectionRange(2, 2);
     input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中' }));
-    const current = await peer.expectAsync('groups.listMembers', (params) => params['q'] === '中');
+    const current = await mentionRequest('中');
     const member = { ...alice, username: '中文' };
     current.flush({ members: [member] });
     previous.flush({ members: [alice] });

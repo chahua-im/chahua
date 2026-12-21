@@ -79,6 +79,9 @@ describe('local unread progress', () => {
     const arrived = includeArrival(older, id(123), id(126));
     expect(includeArrival(arrived, id(123), id(126))).toBe(arrived);
     expect(remainingUnread(shared, id(123), arrived).count).toBe(3);
+    const readRecalled = excludeRecalled(older, new Set([id(122)]));
+    expect(remainingUnread(shared, id(123), readRecalled)).toEqual({ count: 2, boundary: id(123) });
+    expect(remainingUnread({ ...shared, count: count - 1 }, id(123), readRecalled).count).toBe(2);
     const recalled = excludeRecalled(arrived, new Set([id(122), id(125)]));
     expect(remainingUnread(shared, id(123), recalled).count).toBe(2);
     const refreshed = readCoverage(id(123), page([123, 125], true), shared, older)!;

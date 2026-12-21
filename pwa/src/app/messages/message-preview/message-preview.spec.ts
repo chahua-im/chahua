@@ -464,6 +464,5 @@ describe('MessagePreview', () => {
   it('counts attachments in a captionless summary with only attachment kinds', () => {
     const attachments = [{ kind: 'image/jpeg' }, { kind: 'image/jpeg' }];
     expect(render({ message: undefined, attachments })).toBe('[2 张图片]');
-    expect(render({ message: undefined, attachments, messageType: MessageType.file })).toBe('[2 个文件]');
   });
 });

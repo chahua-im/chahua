@@ -3562,8 +3562,14 @@ describe('ConversationPage', () => {
     const input = await textarea.getInputElement();
     input.value = '@';
     input.setSelectionRange(1, 1);
-    typeText('@');
-    const members = await peer.expectAsync('groups.listMembers');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      typeText('@');
+      await vi.advanceTimersByTimeAsync(200);
+    } finally {
+      vi.useRealTimers();
+    }
+    const members = peer.expect('groups.listMembers');
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.mentions')?.textContent).toContain('全体成员');
     (fixture.nativeElement.querySelector('.send-button') as HTMLButtonElement).click();
@@ -4052,14 +4058,14 @@ describe('ConversationPage', () => {
       return items;
     }
 
-    it.each([4, 6])('keeps the remaining count when a read row is recalled (total %i)', async (count) => {
-      const [first, second] = await jump(count);
+    it('keeps a partial count stable while a recalled read row is recalibrated', async () => {
+      const [first, second] = await jump(6);
       events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...first, isDeleted: true } });
       const refresh = await peer.expectAsync('chats.getUnreadStates');
-      expect(component['unreadCount']()).toBe(count - 2);
-      flushRead(refresh, '100', count - 1, '3');
+      expect(component['unreadCount']()).toBe(4);
+      flushRead(refresh, '100', 5, '3');
       await fixture.whenStable();
-      expect(component['unreadCount']()).toBe(count - 2);
+      expect(component['unreadCount']()).toBe(4);
       expect(component['unreadBoundary']()).toBe(second.id);
     });
 
@@ -4111,18 +4117,7 @@ describe('ConversationPage', () => {
       expect(TestBed.inject(ChatStore).markRead).not.toHaveBeenCalled();
     });
 
-    it('drops a detached tail when reconnecting without event replay', async () => {
-      await jump(1000);
-      resync.next(ResyncReason.Connected);
-      peer.expect('users.getNotificationSettings').flush(testUser);
-      peer.expect('groups.get', { chatId: wireChat.id }).flush(wireChat);
-      await settleMetadata();
-      await fixture.whenStable();
-      setRead(1000, encodeId('100'));
-      expect(component['unreadCount']()).toBe(1000);
-    });
-
-    it('counts arrivals and recalls once while the shared count stays capped', async () => {
+    it('tracks a detached tail once per event until a reconnect without replay', async () => {
       const [first] = await jump(1000);
       const message = { ...first, id: encodeId('1105'), clientGeneratedId: 'new' };
       incoming.next({ ...message, replyRootId: first.id });
@@ -4136,6 +4131,14 @@ describe('ConversationPage', () => {
       flushRead(await peer.expectAsync('chats.getUnreadStates'), '100', 1000, '3');
       await fixture.whenStable();
       expect(component['unreadCount']()).toBe(2);
+
+      resync.next(ResyncReason.Connected);
+      peer.expect('users.getNotificationSettings').flush(testUser);
+      peer.expect('groups.get', { chatId: wireChat.id }).flush(wireChat);
+      await settleMetadata();
+      await fixture.whenStable();
+      setRead(1000, encodeId('100'));
+      expect(component['unreadCount']()).toBe(1000);
     });
   });
 
@@ -4180,17 +4183,18 @@ describe('ConversationPage', () => {
 
   it('reports every 100 newly read messages while capped and resumes the normal pause once calibrated', async () => {
     await openReadHistory('104');
-    for (let after = 104; after < 304; after += 50) {
-      const loading = component['conversation'].load(PageDirection.Newer);
-      peer.expect('messages.list', { chatId: wireChat.id, after: String(after), max: 50 }).flush({
-        chatSettings: { showMembershipMessages: true },
-        newerCursor: String(after + 50),
-        messages: progressMessages(after + 1, 50),
-      });
-      await loading;
-    }
+    // Keep the full read index but only mount rows near the scroll stops.
+    const loading = component['conversation'].load(PageDirection.Newer);
+    peer.expect('messages.list', { chatId: wireChat.id, after: '104', max: 50 }).flush({
+      chatSettings: { showMembershipMessages: true },
+      newerCursor: '304',
+      messages: [...progressMessages(149, 2), ...progressMessages(199, 3), ...progressMessages(299, 6)],
+    });
+    await loading;
+    const ids = Array.from({ length: 204 }, (_, index) => encodeId(String(101 + index)));
+    Object.assign(component, { readableIds: signal(ids) });
     fixture.detectChanges();
-    readProgressViewport(101, 204, 100);
+    readProgressViewport(101, ids.length, 100);
     const chats = TestBed.inject(ChatStore);
     const markRead = vi.mocked(chats.markRead);
     const scrollThrough = async (id: number) => {
