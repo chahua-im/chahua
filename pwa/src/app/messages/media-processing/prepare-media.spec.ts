@@ -167,7 +167,8 @@ describe('Media processing deadlines', () => {
       new AbortController().signal,
     );
     const rejected = expect(pending).rejects.toMatchObject({ code: UploadErrorCode.ProcessingTimeout });
-    await vi.waitFor(() => expect(decode).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(decode).toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(30_000);
     await rejected;
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:metadata');
@@ -179,6 +180,10 @@ describe('Media processing deadlines', () => {
   it('allows long processing while progress increases, but repeated progress does not extend the deadline', async () => {
     const video = videoElement();
     let complete!: () => void;
+    let started!: () => void;
+    const executing = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     const conversion = {
       discardedTracks: [],
       onProgress: undefined as ((value: number) => void) | undefined,
@@ -186,6 +191,7 @@ describe('Media processing deadlines', () => {
         () =>
           new Promise<void>((resolve) => {
             complete = resolve;
+            started();
           }),
       ),
       cancel: vi.fn().mockResolvedValue(undefined),
@@ -195,9 +201,11 @@ describe('Media processing deadlines', () => {
     const progress = vi.fn();
     const pending = prepareMedia(file, new AbortController().signal, progress);
     const rejected = expect(pending).rejects.toMatchObject({ code: UploadErrorCode.ProcessingTimeout });
-    await vi.waitFor(() => expect(video.getAttribute('src')).toBe('blob:metadata'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(video.getAttribute('src')).toBe('blob:metadata');
     video.dispatchEvent(new Event('loadedmetadata'));
-    await vi.waitFor(() => expect(conversion.execute).toHaveBeenCalled());
+    await executing;
+    expect(conversion.execute).toHaveBeenCalledOnce();
     for (const value of [0.1, 0.2, 0.3]) {
       await vi.advanceTimersByTimeAsync(25_000);
       expect(conversion.cancel).not.toHaveBeenCalled();
@@ -221,7 +229,8 @@ describe('Media processing deadlines', () => {
     const controller = new AbortController();
     const pending = prepareMedia(new File(['video'], 'movie.mp4', { type: 'video/mp4' }), controller.signal);
     const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-    await vi.waitFor(() => expect(video.getAttribute('src')).toBe('blob:metadata'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(video.getAttribute('src')).toBe('blob:metadata');
     controller.abort();
     await rejected;
     expect(video.onloadedmetadata).toBeNull();
@@ -242,9 +251,17 @@ describe('Media processing deadlines', () => {
       vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
       media.init.mockResolvedValue({ discardedTracks: [], execute: vi.fn() });
       const pending = prepareMedia(file, controller.signal);
-      await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(URL.createObjectURL).toHaveBeenCalledOnce();
+      const outputReady = new Promise<void>((resolve) => {
+        vi.mocked(URL.createObjectURL).mockImplementationOnce(() => {
+          resolve();
+          return 'blob:output';
+        });
+      });
       video.dispatchEvent(new Event('loadedmetadata'));
-      await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(2));
+      await outputReady;
+      expect(video.getAttribute('src')).toBe('blob:output');
       if (reason === 'abort') {
         controller.abort();
         await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
@@ -256,6 +273,7 @@ describe('Media processing deadlines', () => {
         expect(result.dimensions).toEqual({ width: 800, height: 600 });
       }
       expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:output');
       expect(video.hasAttribute('src')).toBe(false);
       expect(video.onloadedmetadata).toBeNull();
       expect(video.onerror).toBeNull();

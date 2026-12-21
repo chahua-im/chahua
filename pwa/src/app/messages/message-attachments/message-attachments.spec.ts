@@ -374,24 +374,6 @@ describe('MessageAttachments', () => {
     expect(frame.classList.contains('cover')).toBe(false);
   });
 
-  it('widens a captionless image bubble to twice its time pill', async () => {
-    const fixture = await render({
-      messageType: MessageType.text,
-      message: '',
-      attachments: [{ ...image, width: 40, height: 800 }],
-    });
-    fixture.componentRef.setInput('overlayTime', true);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    const element: HTMLElement = fixture.nativeElement;
-    const pill = element.querySelector<HTMLElement>('ion-badge.media-time')!;
-    pill.getBoundingClientRect = () => ({ width: 60, height: 20 }) as DOMRect;
-    resizePill(60);
-    fixture.detectChanges();
-    expect(element.style.width).toBe('40px');
-    expect(element.style.getPropertyValue('--time-min-width')).toBe('120px');
-  });
-
   it.each(['image/png', 'video/mp4'])('reserves the measured timestamp height for tiny %s previews', async (kind) => {
     const fixture = await render({ message: '', attachments: [{ ...image, kind, width: 32, height: 12 }] });
     fixture.componentRef.setInput('overlayTime', true);
@@ -405,6 +387,7 @@ describe('MessageAttachments', () => {
       resizePill(52);
       fixture.detectChanges();
       expect(frame.style.getPropertyValue('--time-pill-height')).toBe(height + 'px');
+      expect(element.style.width).toBe('32px');
       expect(element.style.getPropertyValue('--time-min-width')).toBe('104px');
     }
     fixture.componentRef.setInput('overlayTime', false);
@@ -689,11 +672,7 @@ describe('MessageAttachments', () => {
     fixture.destroy();
   });
 
-  it.each([
-    { pointerType: 'mouse', button: 1, isPrimary: true },
-    { pointerType: 'mouse', button: 2, isPrimary: true },
-    { pointerType: 'touch', button: 0, isPrimary: false },
-  ])('keeps live file audio progress when $pointerType button $button is released outside', async (pointer) => {
+  it('keeps live file audio progress after non-primary pointers are released outside', async () => {
     const { play } = mockFileAudio();
     const attachment = { ...image, url: '/audio.mp3', kind: 'audio/mpeg' };
     const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
@@ -705,13 +684,20 @@ describe('MessageAttachments', () => {
     audio.dispatchEvent(new Event('durationchange'));
     fixture.detectChanges();
 
-    slider.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, bubbles: true }));
-    element.dispatchEvent(new PointerEvent('pointerup', { ...pointer, bubbles: true }));
-    audio.currentTime = 15;
-    audio.dispatchEvent(new Event('timeupdate'));
-    fixture.detectChanges();
-    expect(slider.valueAsNumber).toBe(15);
-    expect(element.textContent).toContain('00:15 / 01:30');
+    const pointers = [
+      { pointerType: 'mouse', button: 1, isPrimary: true },
+      { pointerType: 'mouse', button: 2, isPrimary: true },
+      { pointerType: 'touch', button: 0, isPrimary: false },
+    ];
+    for (const [index, pointer] of pointers.entries()) {
+      slider.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, bubbles: true }));
+      element.dispatchEvent(new PointerEvent('pointerup', { ...pointer, bubbles: true }));
+      audio.currentTime = 15 + index;
+      audio.dispatchEvent(new Event('timeupdate'));
+      fixture.detectChanges();
+      expect(slider.valueAsNumber).toBe(15 + index);
+      expect(element.textContent).toContain(`00:${15 + index} / 01:30`);
+    }
     TestBed.inject(VoicePlayback).active()?.dismiss();
   });
 
