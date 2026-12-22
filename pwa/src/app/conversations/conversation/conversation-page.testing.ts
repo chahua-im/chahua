@@ -15,8 +15,16 @@ import {
   type ThreadSubscriptionStatusResponse,
 } from '../../../generated/models';
 import { Connection, ResyncReason } from '../../api/connection';
-import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
-import { mockRealtime, testChat, testUser, wireChat, wireMessage, wireUnreadState } from '../../api/testing';
+import { encodeId, decodeId, type SnowflakeID } from '../../api/snowflake-id';
+import {
+  mockRealtime,
+  testChat,
+  testMessage,
+  testUser,
+  wireChat,
+  wireMessage,
+  wireUnreadState,
+} from '../../api/testing';
 import { ChatStore } from '../../chats/chat-store';
 import { MessageSync } from '../../messages/message-sync';
 import { SavedMessageStore } from '../../messages/saved-message-store';
@@ -38,6 +46,11 @@ export function deferred<T>() {
     reject = rejectPromise;
   });
   return { promise, resolve, reject };
+}
+
+export function notificationSettled() {
+  // RPC responses settle through promises. Only mention coalescing needs a timer.
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
 export function setupConversationPage() {
@@ -374,7 +387,86 @@ export function setupConversationPage() {
     window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
   }
 
+  async function enterThread(rootId = '100', read: { lastReadMessageId?: string } = { lastReadMessageId: '101' }) {
+    fixture.componentRef.setInput('threadId', rootId);
+    fixture.detectChanges();
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: rootId }).flush({
+      ...wireMessage,
+      id: rootId,
+      clientGeneratedId: `root-${rootId}`,
+    });
+    expect(TestBed.inject(ChatStore).loadSubscription).toHaveBeenCalledWith(testChat.id, encodeId(rootId));
+    subscriptions.update((statuses) => new Map(statuses).set(encodeId(rootId), { subscribed: false, archived: false }));
+    flushRead(await threadRead(rootId), read.lastReadMessageId);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    peer
+      .expect('messages.list', {
+        chatId: wireChat.id,
+        max: 50,
+        around: read.lastReadMessageId ?? rootId,
+        threadId: rootId,
+      })
+      .flush({
+        chatSettings: { showMembershipMessages: true },
+        messages: [
+          { ...wireMessage, id: rootId, clientGeneratedId: `root-${rootId}` },
+          {
+            ...wireMessage,
+            id: '101',
+            clientGeneratedId: `reply-${rootId}-101`,
+            replyRootId: rootId,
+            sender: otherSender,
+          },
+          {
+            ...wireMessage,
+            id: '102',
+            clientGeneratedId: `reply-${rootId}-102`,
+            replyRootId: rootId,
+            sender: otherSender,
+          },
+        ],
+      });
+    await fixture.whenStable();
+  }
+
+  async function reenter() {
+    component.ionViewWillEnter();
+    const threadId = component.threadId();
+    if (threadId) {
+      for (const req of peer.match('messages.get')) req.flush({ ...wireMessage, id: decodeId(threadId) });
+      peer.expectNone('chats.getUnreadStates');
+    }
+    const request = await peer.expectAsync(
+      'messages.list',
+      threadId
+        ? { chatId: wireChat.id, max: 50, around: '101', threadId: decodeId(threadId) }
+        : { chatId: wireChat.id, max: 50 },
+    );
+    request.flush({
+      chatSettings: { showMembershipMessages: true },
+      messages: [{ ...wireMessage, ...(threadId ? { replyRootId: decodeId(threadId) } : {}) }],
+      olderCursor: wireMessage.id,
+    });
+    await fixture.whenStable();
+  }
+
+  function pinMessage(id: string, message = testMessage) {
+    events.next({
+      type: component.threadId() ? ServerWsMessageType.threadPinAdded : ServerWsMessageType.pinAdded,
+      payload: {
+        chatId: testChat.id,
+        threadRootId: component.threadId(),
+        messageId: message.id,
+        pinId: encodeId(id),
+        pin: { id: encodeId(id), chatId: testChat.id, message, pinnedBy: 1, pinnedAt: message.createdAt },
+      },
+    });
+  }
+
   return {
+    enterThread,
+    reenter,
+    pinMessage,
     createPage,
     avatars,
     dmDetails,
