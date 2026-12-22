@@ -270,7 +270,8 @@
       "friendsLoadFailed": "Could not load friends"
     },
     "advanced": {
-      "title": "Advanced",
+      "title": "Labs",
+      "hideBlocked": "Hide group messages from blocked users",
       "showDiagnosticsOnError": "Show a diagnostics copy option on errors"
     }
   },
@@ -616,6 +617,10 @@
     }
   },
   "conversation": {
+    "blockedPreview": "[Blocked message]",
+    "blockedMessage": "Blocked message",
+    "blockedMessages": "{{ count }} messages from blocked users",
+    "collapseBlocked": "Collapse blocked messages",
     "actions": {
       "openThread": "Open topic",
       "parentChat": "Go to parent chat",

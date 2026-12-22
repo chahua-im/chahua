@@ -270,7 +270,8 @@
       "friendsLoadFailed": "好友清單載入失敗"
     },
     "advanced": {
-      "title": "進階",
+      "title": "實驗室",
+      "hideBlocked": "隱藏已封鎖使用者的群組訊息",
       "showDiagnosticsOnError": "發生錯誤時顯示診斷資訊複製入口"
     }
   },
@@ -616,6 +617,10 @@
     }
   },
   "conversation": {
+    "blockedPreview": "[已隱藏的訊息]",
+    "blockedMessage": "已隱藏的訊息",
+    "blockedMessages": "{{ count }} 則來自已封鎖使用者的訊息",
+    "collapseBlocked": "收起已隱藏的訊息",
     "actions": {
       "openThread": "進入話題",
       "parentChat": "前往所屬聊天",

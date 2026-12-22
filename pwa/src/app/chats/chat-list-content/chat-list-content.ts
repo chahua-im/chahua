@@ -30,6 +30,7 @@ import {
   IonNote,
   IonRefresher,
   IonRefresherContent,
+  IonSkeletonText,
   IonText,
   type InfiniteScrollCustomEvent,
 } from '@ionic/angular';
@@ -65,6 +66,7 @@ import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { LoadError } from '../../ui/load-error/load-error';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
+import { BlockedGroupMessages } from '../blocked-group-messages';
 import { threadAvatar } from '../chat-avatar/chat-avatar';
 import { ChatListItem, type ChatListEntry } from '../chat-list-item/chat-list-item';
 import { ChatListError, ChatListStore, FriendRequestAction } from '../chat-list-store';
@@ -96,6 +98,7 @@ enum ListRowKind {
     IonNote,
     IonRefresher,
     IonRefresherContent,
+    IonSkeletonText,
     IonInfiniteScroll,
     IonInfiniteScrollContent,
     IonText,
@@ -108,6 +111,7 @@ enum ListRowKind {
 export class ChatListContent {
   readonly active = input(true);
   private readonly muteMenu = viewChild.required(ChatMute);
+  private readonly blocks = inject(BlockedGroupMessages);
   private readonly drafts = inject(DraftStore);
   protected readonly lists = inject(ChatListStore);
   private readonly connection = inject(Connection);
@@ -193,6 +197,8 @@ export class ChatListContent {
       const pendingPreview =
         pending && (!chat.lastMessageAt || pending.message.createdAt > chat.lastMessageAt) ? pending : undefined;
       const preview = pendingPreview?.message ?? last;
+      const waiting = chat.kind === GroupKind.group && this.blocks.waiting();
+      const blocked = chat.kind === GroupKind.group && preview && this.blocks.hides(preview);
       const activityAt = pendingPreview?.message.createdAt ?? last?.createdAt ?? chat.lastMessageAt;
       const draft = this.drafts.get(chat.id);
       const hasDraft = !!draft;
@@ -204,6 +210,8 @@ export class ChatListContent {
         draft,
         draftMentionsEveryone:
           !!draft && chat.kind === GroupKind.group && this.metadata.get(chat.id)?.myRole === GroupRole.admin,
+        blocked,
+        waiting,
         preview,
         sortTime: Math.max(
           Date.parse(chat.lastMessageAt ?? '') || -Infinity,
@@ -220,7 +228,12 @@ export class ChatListContent {
             chat.kind === GroupKind.dm ? chat.peerLastReadMessageId : undefined,
           ),
           sender:
-            !hasDraft && chat.kind === GroupKind.group && preview && preview.messageType !== MessageType.system
+            !waiting &&
+            !blocked &&
+            !hasDraft &&
+            chat.kind === GroupKind.group &&
+            preview &&
+            preview.messageType !== MessageType.system
               ? (preview.sender.name ?? String(preview.sender.uid))
               : undefined,
           link: ['/chats/chat', decodeId(chat.id)],
@@ -274,10 +287,16 @@ export class ChatListContent {
         const preview = pendingPreview?.message ?? last;
         const latestAt = preview?.createdAt ?? thread.lastReplyAt;
         const isDm = thread.chatKind === GroupKind.dm;
+        const blocked = !isDm && preview && this.blocks.hides(preview);
+        const waiting = !isDm && this.blocks.waiting();
+        const blockedRoot = !isDm && this.blocks.hides(root);
         return {
           kind: ListRowKind.Thread as const,
           key: root.id,
           thread,
+          blocked,
+          blockedRoot,
+          waiting,
           draft,
           preview,
           sortTime: Math.max(
@@ -291,9 +310,9 @@ export class ChatListContent {
               pendingPreview,
               isDm ? thread.peerLastReadMessageId : undefined,
             ),
-            ...threadAvatar(thread, chat),
+            ...threadAvatar(thread, chat, waiting || blockedRoot),
             sender:
-              !hasDraft && !isDm && preview && preview.messageType !== MessageType.system
+              !waiting && !blocked && !hasDraft && !isDm && preview && preview.messageType !== MessageType.system
                 ? (preview.sender.name ?? String(preview.sender.uid))
                 : undefined,
             time: draft && draft.savedAt > Date.parse(latestAt) ? new Date(draft.savedAt).toISOString() : latestAt,

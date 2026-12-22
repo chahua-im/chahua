@@ -46,6 +46,7 @@ import {
   type SnowflakeID,
 } from '../../../generated/models';
 import { RpcApi } from '../../../generated/rpc-api';
+import { BlockedGroupMessages } from '../blocked-group-messages';
 import { ChatListStore } from '../chat-list-store';
 import { ChatStore } from '../chat-store';
 import { ChatAvatar, conversationAvatar, threadAvatar, type ChatAvatarData } from '../chat-avatar/chat-avatar';
@@ -196,6 +197,7 @@ export class ChatPicker {
     };
     if (this.scope() === ChatPickerScope.Chats) return [chatSource(false), chatSource(true)];
     const threads = lists.threads(false);
+    const blocks = untracked(() => this.injector.get(BlockedGroupMessages));
     return [
       chatSource(false),
       {
@@ -204,16 +206,15 @@ export class ChatPicker {
         targets: () =>
           threads.items().map((thread) => {
             const root = thread.threadRootMessage;
-            const avatar = threadAvatar(
-              thread,
-              thread.chatKind === GroupKind.dm ? metadata.get(thread.chatId) : undefined,
-            );
+            const dm = thread.chatKind === GroupKind.dm;
+            const hidden = !dm && (blocks.waiting() || blocks.hides(root));
+            const avatar = threadAvatar(thread, dm ? metadata.get(thread.chatId) : undefined, hidden);
             return {
               chatId: thread.chatId,
               kind: thread.chatKind,
               threadId: root.id,
               name: avatar.avatarName,
-              preview: root,
+              preview: hidden ? undefined : root,
               avatar,
               time: Date.parse(thread.lastReplyAt),
             };

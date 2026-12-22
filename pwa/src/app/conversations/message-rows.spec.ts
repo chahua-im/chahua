@@ -1,7 +1,7 @@
 import { MessageType } from '../../generated/models';
 import { encodeId } from '../api/snowflake-id';
 import { testMessage } from '../api/testing';
-import { messageRows } from './message-rows';
+import { groupBlockedRows, messageRows } from './message-rows';
 
 describe('messageRows', () => {
   it('handles empty and single-message ranges', () => {
@@ -58,5 +58,21 @@ describe('messageRows', () => {
     expect(rows.every((row) => row.first && row.last)).toBe(true);
     expect(rows.map((row) => row.dateBreak)).toEqual([true, false, false]);
     expect(rows.map((row) => row.message.id)).toEqual([encodeId('99'), testMessage.id, encodeId('101')]);
+  });
+});
+
+describe('groupBlockedRows', () => {
+  it('breaks at local dates, unread dividers, normal messages and both types of thread root', () => {
+    const messages = Array.from({ length: 12 }, (_, index) => ({
+      ...testMessage,
+      id: encodeId(String(index + 100)),
+      createdAt: new Date(2026, 8, index < 2 ? 5 : 6, 12, index).toISOString(),
+      threadInfo: index === 6 ? { replyCount: 0 } : undefined,
+    }));
+    const rows = messageRows(messages, 4).map((row) => ({ ...row, confirmed: row.message }));
+    const grouped = groupBlockedRows(rows, (message) => message !== messages[8], new Set(), 4, messages[10].id);
+    expect(grouped.map((row) => row.blockedGroup?.messages.length ?? 0)).toEqual([2, 2, 2, 1, 1, 0, 1, 1, 1]);
+    expect(grouped[1].dateBreak).toBe(true);
+    expect(grouped[2].message.id).toBe(messages[4].id);
   });
 });

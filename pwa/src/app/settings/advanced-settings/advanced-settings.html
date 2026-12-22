@@ -12,6 +12,16 @@
 <ion-content appScrollbars color="light">
   <ion-list [inset]="true">
     <ion-item lines="none">
+      <ion-toggle [checked]="blocks.enabled()" (ionChange)="blocks.setEnabled($event.detail.checked)">
+        <span class="ion-text-wrap">{{ 'settings.advanced.hideBlocked' | transloco }}</span>
+      </ion-toggle>
+    </ion-item>
+    @if (blocks.failed()) {
+      <app-load-error compact [message]="'settings.privacy.blocksLoadFailed' | transloco" (retry)="blocks.refresh()" />
+    }
+  </ion-list>
+  <ion-list [inset]="true">
+    <ion-item lines="none">
       <ion-toggle
         [checked]="preferences.showDiagnosticsOnError()"
         (ionChange)="preferences.setShowDiagnosticsOnError($event.detail.checked)">

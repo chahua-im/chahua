@@ -35,7 +35,10 @@ function fixture(initial: Partial<UnreadState> = {}) {
     const before = states.get(key(scope));
     if (before) states.set(key(scope), { ...before, ...changes });
   };
+  const blocked = new Set<number>();
   const events = createUnreadEvents({
+    isBlocked: (uid) => blocked.has(uid),
+    isGroup: (scope) => scope.threadId === thread.threadId,
     get: (scope) => states.get(key(scope)),
     tracks: (scope) => watched.has(key(scope)) || states.has(key(scope)),
     patch,
@@ -120,6 +123,7 @@ function fixture(initial: Partial<UnreadState> = {}) {
     });
   return {
     ...events,
+    blocked,
     state: (scope = chat) => states.get(key(scope)),
     settings,
     watch: (scope: ConversationRef) => watched.add(key(scope)),
@@ -136,6 +140,47 @@ function fixture(initial: Partial<UnreadState> = {}) {
 }
 
 describe('negotiated unread events', () => {
+  it('ignores blocked group and thread alerts while preserving ordinary unread counts and DM reactions', () => {
+    const f = fixture();
+    f.blocked.add(2);
+    f.install(thread, { subscribed: true });
+    const metadata = { mentionsEveryone: true, linkPreviews: [] };
+    f.publish(51, { metadata });
+    f.publish(52, { metadata, replyRootId: thread.threadId });
+    f.receive({ type: ServerWsMessageType.messageUpdated, payload: f.message(51, { metadata }) });
+    for (const notificationType of [NotificationType.mention, NotificationType.reply]) {
+      f.receive({
+        type: ServerWsMessageType.notification,
+        payload: { ...chat, threadRootId: thread.threadId, notificationType, actorUid: 2, messageId: id(52) },
+      });
+    }
+    const createdAt = '2026-10-23T00:00:01Z';
+    f.reaction(createdAt);
+    for (const scope of [chat, thread])
+      expect(f.state(scope)).toMatchObject({
+        unreadMessageCount: 1,
+        hasUnreadMention: false,
+        hasUnreadReaction: false,
+      });
+    expect(f.invalidate).not.toHaveBeenCalled();
+    f.forget(chat);
+    f.receive({
+      type: ServerWsMessageType.notification,
+      payload: {
+        ...chat,
+        threadRootId: thread.threadId,
+        notificationType: NotificationType.reaction,
+        actorUid: 2,
+        messageId: id(51),
+        reaction: { added: true, createdAt },
+      },
+    });
+    expect(f.state(thread)?.hasUnreadReaction).toBe(false);
+    f.install(chat, { category: UnreadCategory.dm });
+    f.reaction(createdAt);
+    expect(f.state()?.hasUnreadReaction).toBe(true);
+  });
+
   it('deduplicates visible arrivals and does not query for their sync updates or thread activity echoes', () => {
     const f = fixture();
     f.install(thread, { subscribed: true });

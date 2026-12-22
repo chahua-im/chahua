@@ -1,22 +1,27 @@
 <ion-list>
   @for (root of items(); track root.id) {
+    @let blocked = group() && (blocks.waiting() || blocks.hides(root));
     <app-chat-list-item
       [button]="true"
       [entry]="{
-        avatar: root.sender.avatarUrl,
-        avatarName: root.sender.name ?? root.sender.uid.toString(),
+        avatar: blocked ? undefined : root.sender.avatarUrl,
+        avatarName: blocked ? ('chats.threads.title' | transloco) : (root.sender.name ?? root.sender.uid.toString()),
         time: root.createdAt,
       }"
       (selected)="open(root)">
       <span slot="title">
-        @if (root.isDeleted) {
+        @if (blocked) {
+          {{ 'conversation.blockedPreview' | transloco }}
+        } @else if (root.isDeleted) {
           {{ 'chats.threads.title' | transloco }}
         } @else {
           <app-message-preview [message]="root" />
         }
       </span>
       <span slot="preview">
-        {{ root.sender.name ?? root.sender.uid }} ·
+        @if (!blocked) {
+          {{ root.sender.name ?? root.sender.uid }} ·
+        }
         {{ 'chats.threads.replies' | transloco: { count: root.threadInfo?.replyCount } }}
       </span>
     </app-chat-list-item>

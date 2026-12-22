@@ -1,6 +1,7 @@
 import { computed, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { TranslocoService } from '@jsverse/transloco';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { ChatPicker } from '../../chats/chat-picker/chat-picker';
 import { TestBed } from '@angular/core/testing';
 import { AlertController, ToastController } from '@ionic/angular';
@@ -52,6 +53,7 @@ describe('ForwardPicker', () => {
     vi.unstubAllGlobals();
   });
   function setup(messages: readonly ForwardSource[] = [testMessage], topic?: ForwardTopic) {
+    const hidden = signal(false);
     const chats = query([testChat]);
     const chatInfo = signal<ChatInfo | undefined>({ ...testChat, peer: { uid: 2, gender: 0 } });
     const threads = query([
@@ -69,6 +71,7 @@ describe('ForwardPicker', () => {
     const toasts = vi.fn().mockResolvedValue({ present: vi.fn(), dismiss: vi.fn(), remove: vi.fn() });
     TestBed.configureTestingModule({
       providers: [
+        { provide: BlockedGroupMessages, useValue: { waiting: () => false, hides: hidden } },
         { provide: MessageOutbox, useValue: { enqueue: vi.fn() } },
         { provide: ChatListStore, useValue: { chats: () => chats, threads: () => threads } },
         {
@@ -115,6 +118,7 @@ describe('ForwardPicker', () => {
     const picker = fixture.debugElement.query(By.directive(ChatPicker)).componentInstance as ChatPicker;
     return {
       fixture,
+      hidden,
       picker,
       forward: fixture.componentInstance,
       listForwardSources,
@@ -141,8 +145,26 @@ describe('ForwardPicker', () => {
     );
   });
 
+  it('passes a masked group topic to confirmation while keeping the destination selectable', async () => {
+    const { picker, threads, forward, hidden } = setup();
+    hidden.set(true);
+    const topic = () => picker['targets']().find((item) => item.threadId === threadId)!;
+    const target = topic();
+    expect(target.preview).toBeUndefined();
+    expect(target.avatar.badgeName).toBeUndefined();
+    expect(target.avatar.badgeAvatar).toBeUndefined();
+    expect(target.avatar.badgeIcon).toBe(chatbubbles);
+    await picker['select'](target);
+    expect(forward['selection']()?.target).toBe(target);
+
+    hidden.set(false);
+    expect(topic().preview).toBe(threads.items()[0].threadRootMessage);
+    expect(topic().avatar.badgeName).toBe(testMessage.sender.name);
+  });
+
   it('shows and finds a DM topic by its peer before and after the parent chat loads', async () => {
-    const { picker, chatInfo, threads, forward } = setup();
+    const { picker, chatInfo, threads, forward, hidden } = setup();
+    hidden.set(true);
     const peer = { uid: 2, username: 'Alice', gender: 0, avatarUrl: '/alice.png' };
     chatInfo.set(undefined);
     threads.items.update((items) => items.map((item) => ({ ...item, chatKind: GroupKind.dm, chatName: '', peer })));
@@ -151,6 +173,7 @@ describe('ForwardPicker', () => {
       expect.objectContaining({
         threadId,
         name: 'Alice',
+        preview: threads.items()[0].threadRootMessage,
         avatar: expect.objectContaining({ avatarName: 'Alice', avatar: '/alice.png', badgeIcon: chatbubbles }),
       }),
     ]);

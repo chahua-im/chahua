@@ -362,3 +362,37 @@
   opacity: 0.5;
   cursor: default;
 }
+
+.blocked-group {
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 8px auto;
+  border-radius: 16px;
+  background: var(--app-received-bubble-background);
+  color: var(--ion-color-step-600, var(--ion-color-medium));
+
+  &.with-thread {
+    min-width: min(200px, 90%);
+  }
+
+  app-message-thread {
+    margin: 0;
+  }
+}
+
+.blocked-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 14px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--app-font-compact);
+  line-height: var(--app-line-compact);
+
+  ion-icon {
+    flex-shrink: 0;
+  }
+}

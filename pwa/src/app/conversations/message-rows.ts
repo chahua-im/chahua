@@ -1,4 +1,5 @@
 import type { ElementRef } from '@angular/core';
+import type { SnowflakeID } from '../api/snowflake-id';
 import type { Preferences } from '../settings/preferences';
 import { GroupKind, MessageType, type MessageResponse } from '../../generated/models';
 
@@ -62,4 +63,46 @@ export function stickyAvatarOffset(element: HTMLElement | undefined, bottom: num
   const avatar = element?.querySelector('.avatar')?.getBoundingClientRect();
   if (avatar && avatar.bottom <= bottom) return;
   return first ? Math.max(0, bubble.top + 34 - bottom) : 0;
+}
+
+export interface BlockedGroup {
+  messages: MessageResponse[];
+  expanded: boolean;
+}
+
+export function groupBlockedRows<
+  T extends { confirmed?: MessageResponse; dateBreak: boolean; first: boolean; last: boolean },
+>(
+  rows: T[],
+  hides: ((message: MessageResponse) => boolean) | undefined,
+  expanded: ReadonlySet<SnowflakeID>,
+  unreadIndex: number,
+  threadId?: SnowflakeID,
+): (T & { blockedGroup?: BlockedGroup })[] {
+  if (!hides) return rows;
+  const result: (T & { blockedGroup?: BlockedGroup })[] = [];
+  let group: BlockedGroup | undefined;
+  for (const [index, row] of rows.entries()) {
+    const message = row.confirmed;
+    if (!message || !hides(message)) {
+      group = undefined;
+      result.push(row);
+      continue;
+    }
+
+    const open = expanded.has(message.id);
+    const root = !!message.threadInfo || message.id === threadId;
+    if (!group || root || row.dateBreak || index === unreadIndex || group.expanded !== open) {
+      // Also break the ordinary avatar group on either side of a fold control.
+      const previous = result.at(-1);
+      if (previous && !previous.last) result[result.length - 1] = { ...previous, last: true };
+      const blockedGroup = { messages: [message], expanded: open };
+      result.push({ ...row, first: true, blockedGroup });
+      group = root ? undefined : blockedGroup;
+    } else {
+      group.messages.push(message);
+      if (open) result.push(row);
+    }
+  }
+  return result;
 }

@@ -11,7 +11,11 @@
         <div class="conversation-heading" #titleText>
           <div class="conversation-name">
             @if (threadId()) {
-              @if (threadRoot(); as root) {
+              @if (waitingForBlocks()) {
+                {{ 'conversation.thread' | transloco }}
+              } @else if (blockedRoot()) {
+                {{ 'conversation.blockedMessage' | transloco }}
+              } @else if (threadRoot(); as root) {
                 <app-message-preview [message]="root" />
               } @else {
                 {{ 'conversation.thread' | transloco }}
@@ -151,6 +155,9 @@
   <app-selection-range-button slot="fixed" [range]="selectionRange()" (extend)="selectToHere($event)" />
   <!-- Keep the default slot stable when pagination adds loading indicators or changes paging controls. -->
   <div #messageContent [class.load-error-page]="!!conversation.error() && !conversation.page() && !rows().length">
+    @if (isGroup() && blocks.failed()) {
+      <app-load-error compact [message]="'settings.privacy.blocksLoadFailed' | transloco" (retry)="blocks.refresh()" />
+    }
     @if (threadError()) {
       <app-load-error
         compact
@@ -182,7 +189,7 @@
         <ion-spinner [paused]="!paging" />
       </button>
     }
-    @if (!conversation.page() && conversation.loading()) {
+    @if ((!conversation.page() && conversation.loading()) || (conversation.page() && waitingForBlocks())) {
       <app-message-list-skeleton [showDetails]="showMessageDetails()" [showAllAvatars]="preferences.showAllAvatars()" />
     }
     <div class="message-list">
@@ -202,13 +209,17 @@
         }
         <app-message
           [groupId]="profileGroupId()"
+          [blockedReactors]="blockedGroupUsers()"
           [stickyAvatar]="stickyAvatarsEnabled() && stickyRow() === index"
           [showAllAvatars]="preferences.showAllAvatars()"
           [showDetails]="showMessageDetails()"
           [message]="row.message"
+          [blockedGroup]="row.blockedGroup"
+          (toggleBlocked)="toggleBlocked($event)"
           [selecting]="selecting()"
           [selected]="isSelected(row.message.id, row.key)"
           [selectable]="
+            (!row.blockedGroup || row.blockedGroup.expanded) &&
             !recalling() &&
             canSelect(row.outgoing ?? row.confirmed!) &&
             (selectedMessages().size < selectionLimit || isSelected(row.message.id, row.key))
@@ -257,6 +268,7 @@
       } @empty {
         @if (
           conversation.page() &&
+          !waitingForBlocks() &&
           (conversation.provisional() || (!conversation.loading() && !conversation.error())) &&
           !conversation.page()?.olderCursor &&
           !conversation.page()?.newerCursor

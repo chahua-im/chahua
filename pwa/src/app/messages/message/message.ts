@@ -1,3 +1,4 @@
+import type { BlockedGroup } from '../../conversations/message-rows';
 import { profileRoute } from '../../navigation/profile-route';
 import { NgTemplateOutlet } from '@angular/common';
 import { Router } from '@angular/router';
@@ -16,7 +17,7 @@ import {
 import { TranslocoPipe } from '@jsverse/transloco';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import { IonBadge, IonIcon, IonSpinner } from '@ionic/angular';
-import { alertCircleOutline, arrowUndoOutline, chatbubbles } from 'ionicons/icons';
+import { alertCircleOutline, arrowUndoOutline, chatbubbles, chevronDown, chevronUp } from 'ionicons/icons';
 import { ForwardedLabel } from '../forwarded-label';
 import { ForwardedCard } from '../forwarded-card';
 import { showsForwardOrigin } from '../forwarding';
@@ -30,6 +31,7 @@ import { MessageAuthor } from '../message-author/message-author';
 import { MessageDelivery } from '../message-delivery';
 import { MessagePreview } from '../message-preview/message-preview';
 import { MessageLinkPreviews } from '../message-link-previews';
+import { visibleReactions } from '../reaction-state';
 import { MessageReactions } from '../message-reactions/message-reactions';
 import { MessageStatus } from '../message-status/message-status';
 import { MessageText } from '../message-text/message-text';
@@ -124,6 +126,11 @@ export class Message<T extends MessageContent = MessageResponse> {
     return id != null ? decodeId(id) : undefined;
   });
   readonly message = input.required<T>();
+  readonly blockedGroup = input<BlockedGroup>();
+  readonly blockedReactors = input<ReadonlySet<number>>();
+  readonly toggleBlocked = output<BlockedGroup>();
+  protected readonly down = chevronDown;
+  protected readonly up = chevronUp;
   readonly groupId = input<SnowflakeID>();
   protected readonly system = MessageType.system;
   protected readonly isPinNotice = isPinNotice;
@@ -306,7 +313,12 @@ export class Message<T extends MessageContent = MessageResponse> {
   protected readonly mediaOnly = computed(
     () => this.mediaOverlay() && !this.origin() && this.message().messageType !== MessageType.audio,
   );
-  protected readonly hasReactions = computed(() => !this.message().isDeleted && !!this.message().reactions?.length);
+  protected readonly reactions = computed(() => {
+    const message = this.message();
+    return message.isDeleted || !message.reactions?.length
+      ? []
+      : visibleReactions(message.reactions, this.blockedReactors());
+  });
   protected readonly threadInfo = computed(() => {
     const message = this.message();
     return this.canOpenThread() && message.id != null && !message.replyRootId ? message.threadInfo : undefined;

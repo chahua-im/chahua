@@ -133,6 +133,8 @@ import { MessageOutbox, type OutgoingMessage } from '../../messages/message-outb
 import { MessageSync, requiresMessagePurge } from '../../messages/message-sync';
 import { MessagePreview } from '../../messages/message-preview/message-preview';
 import { isVisibleMessage } from '../../messages/message-visibility';
+import { visibleReactions } from '../../messages/reaction-state';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { Message, type MessageContent } from '../../messages/message/message';
 import { isMembershipMessage } from '../../messages/system-message';
 import { userColors } from '../../messages/user-colors';
@@ -160,7 +162,14 @@ import { ConversationViewportHeader } from '../conversation-viewport-header';
 import { ReactionVisibility } from '../reaction-visibility';
 import { DraftStore } from '../draft-store';
 import { type ReadingPosition, ReadingPositions } from '../reading-positions';
-import { messageRows, showMessageDetails, stickyAvatarOffset, viewportBottomRow } from '../message-rows';
+import {
+  groupBlockedRows,
+  type BlockedGroup,
+  messageRows,
+  showMessageDetails,
+  stickyAvatarOffset,
+  viewportBottomRow,
+} from '../message-rows';
 import { MessageListSkeleton } from './message-list-skeleton';
 import {
   countThrough,
@@ -278,6 +287,7 @@ type SelectedMessage = MessageResponse | OutgoingMessage;
 type ViewportAnchor = MessageAnchor & {
   type: PositionKind.Anchor;
   alignFallbackToTop?: boolean;
+  topInset?: number;
   skipDeleted?: boolean;
 };
 type ViewportPosition = { type: PositionKind.Bottom; pausedAnchor?: ViewportAnchor } | ViewportAnchor;
@@ -298,10 +308,6 @@ type ScrollPosition =
   | { type: PositionKind.Follow }
   | { type: PositionKind.Unread; boundary: SnowflakeID; divider: boolean; lastRequestedCursor?: SnowflakeID }
   | { type: PositionKind.Message | PositionKind.Reaction; messageId: SnowflakeID };
-
-function hasReaction(message?: MessageResponse) {
-  return !!message && !message.isDeleted && !!message.reactions?.length;
-}
 
 function viewportTarget(viewport?: ViewportPosition, pausedAnchor?: ViewportAnchor) {
   if (!viewport) return;
@@ -715,6 +721,7 @@ export class ConversationPage implements OnDestroy {
   private readonly selectionCandidates = computed(() => {
     const byId = new Map<SnowflakeID, SelectedMessage>();
     for (const row of this.rows()) {
+      if (row.blockedGroup && !row.blockedGroup.expanded) continue;
       const source = row.outgoing ?? row.confirmed!;
       const message = forwardSourceMessage(source);
       if (message && canSelect(message)) byId.set(message.id, source);
@@ -945,9 +952,8 @@ export class ConversationPage implements OnDestroy {
   private readonly readingCovered = computed(() => this.panels.covered() || this.forwardCovered());
   private readonly messages = viewChildren(Message);
   private readonly messageElements = viewChildren(Message, { read: ElementRef<HTMLElement> });
-  protected readonly profileGroupId = computed(() =>
-    this.chatInfo.conversationInfo(this.id(), this.threadId())?.kind === GroupKind.group ? this.id() : undefined,
-  );
+  protected readonly isGroup = computed(() => this.conversationInfo()?.kind === GroupKind.group);
+  protected readonly profileGroupId = computed(() => (this.isGroup() ? this.id() : undefined));
   readonly id = input.required<SnowflakeID, string>({ transform: encodeId });
   readonly threadId = input<SnowflakeID | undefined, string | undefined>(undefined, {
     transform: (id) => (id ? encodeId(id) : undefined),
@@ -962,13 +968,20 @@ export class ConversationPage implements OnDestroy {
     version: this.entryVersion(),
   }));
   protected readonly accessible = computed(() => this.chatInfo.isAccessible(this.id(), this.threadId()));
+  protected readonly blocks = inject(BlockedGroupMessages);
+  protected readonly blockedGroupUsers = computed(() => (this.isGroup() ? this.blocks.activeIds() : undefined));
+  protected readonly waitingForBlocks = computed(() => this.isGroup() && this.blocks.waiting());
   protected readonly chatTitle = computed(() => {
     const chat = this.chatInfo.get(this.id());
     const isDm = chat?.kind === GroupKind.dm;
     return {
       name: isDm ? chat.peer?.username : chat?.name,
       isDm,
-      avatar: conversationAvatar(chat, this.threadRoot(), !!this.threadId()),
+      avatar: conversationAvatar(
+        chat,
+        this.waitingForBlocks() || this.blockedRoot() ? undefined : this.threadRoot(),
+        !!this.threadId(),
+      ),
     };
   });
   protected readonly showMessageDetails = computed(() =>
@@ -988,6 +1001,10 @@ export class ConversationPage implements OnDestroy {
   private threadRootUpdate?: ThreadUpdatePayload;
   private threadRootVersion = 0;
   private threadRootRead?: { entry: ConversationEntry; request: Observable<MessageResponse> };
+  protected readonly blockedRoot = computed(() => {
+    const root = this.threadRoot();
+    return root && this.isGroup() && this.blocks.hides(root);
+  });
   protected readonly threadRoot = computed(() => {
     if (!this.accessible()) return undefined;
     const rootId = this.threadId();
@@ -1302,23 +1319,61 @@ export class ConversationPage implements OnDestroy {
     }
     return entries;
   });
+  private readonly expandedMessages = linkedSignal(() => {
+    this.entryKey();
+    this.blocks.activeIds();
+    return new Set<SnowflakeID>();
+  });
+
+  protected toggleBlocked(group: BlockedGroup) {
+    const messageId = group.messages[0].id;
+    const topInset =
+      this.messageElement(messageId)!.getBoundingClientRect().top -
+      this.contentElement()!.nativeElement.getBoundingClientRect().top;
+    this.pauseFollowing();
+    this.adjustLayout({ type: PositionKind.Anchor, messageId, topInset });
+    this.expandedMessages.update((current) => {
+      const next = new Set(current);
+      for (const message of group.messages) {
+        if (group.expanded) next.delete(message.id);
+        else next.add(message.id);
+      }
+      return next;
+    });
+  }
+
   protected readonly rows = computed(() => {
-    const entries = this.messageEntries();
+    const entries = this.waitingForBlocks() ? [] : this.messageEntries();
     const unreadId = this.firstUnreadId();
     const unreadIndex = unreadId == null ? -1 : entries.findIndex((entry) => entry.message.id === unreadId);
-    return messageRows(
+    const rows = messageRows(
       entries.map((entry) => entry.message),
       unreadIndex,
     ).map((row, index) => ({
       ...row,
       ...entries[index],
     }));
+    const filter = this.isGroup() && !!this.blocks.activeIds()?.size;
+    return groupBlockedRows(
+      rows,
+      filter ? (message) => this.blocks.hides(message) : undefined,
+      this.expandedMessages(),
+      unreadIndex,
+      this.threadId(),
+    );
   });
   // Compare the actual bindings once per change, not on every scroll event.
   private readonly rowsRendered = computed(() => {
     const rows = this.rows();
     const messages = this.messages();
-    return rows.length === messages.length && rows.every((row, index) => messages[index].message() === row.message);
+    return (
+      !this.waitingForBlocks() &&
+      rows.length === messages.length &&
+      rows.every(
+        (row, index) =>
+          messages[index].message() === row.message && messages[index].blockedGroup() === row.blockedGroup,
+      )
+    );
   });
   private renderedWindow?: {
     entry: ConversationEntry;
@@ -1328,7 +1383,11 @@ export class ConversationPage implements OnDestroy {
 
   /** Message node by id; messageElements stays index-aligned with messages. */
   private messageElement(messageId: SnowflakeID): HTMLElement | undefined {
-    const index = this.messages().findIndex((message) => message.message().id === messageId);
+    const index = this.messages().findIndex((message) => {
+      if (message.message().id === messageId) return true;
+      const group = message.blockedGroup();
+      return group && !group.expanded && group.messages.some((item) => item.id === messageId);
+    });
     return this.messageElements()[index]?.nativeElement;
   }
   protected readonly peerUid = computed(() => this.conversationInfo()?.peer?.uid);
@@ -1550,13 +1609,36 @@ export class ConversationPage implements OnDestroy {
   protected readonly navigatingDown = computed(() => this.loadingNavigation()?.origin === NavigationOrigin.Down);
   protected readonly navigatingReply = computed(() => this.loadingNavigation()?.origin === NavigationOrigin.Reply);
   protected readonly unreadCount = computed(() => this.downUnread().count);
+  // Unread lists only contain IDs. Keep unknown targets until an ordinary jump loads them.
+  private readonly loadedTargets = computed(
+    () => new Map(this.conversation.items().map((message) => [message.id, message])),
+  );
   protected readonly reactionIcon = heartOutline;
   protected readonly reactionJumpIds = signal<SnowflakeID[]>([]);
-  protected readonly reactionRemaining = computed(() => this.reactionJumpIds().length);
+  private readonly reactionTargets = computed(() => {
+    const ids = this.reactionJumpIds();
+    if (!ids.length || !this.blockedGroupUsers()?.size) return ids;
+    const messages = this.loadedTargets();
+    return ids.filter((id) => {
+      const message = messages.get(id);
+      return !message?.reactions?.length || this.hasReaction(message);
+    });
+  });
+  protected readonly reactionRemaining = computed(() => this.reactionTargets().length);
   protected readonly canJumpReaction = computed(() => this.active() && this.reactionRemaining() > 0);
   protected readonly mentionIcon = at;
   protected readonly mentionJumpIds = signal<SnowflakeID[]>([]);
-  protected readonly mentionRemaining = computed(() => this.mentionJumpIds().length);
+  private readonly mentionTargets = computed(() => {
+    const ids = this.mentionJumpIds();
+    const blocked = this.blockedGroupUsers();
+    if (!ids.length || !blocked?.size) return ids;
+    const messages = this.loadedTargets();
+    return ids.filter((id) => {
+      const uid = messages.get(id)?.sender.uid ?? this.chatInfo.knownSender(id);
+      return uid == null || !blocked.has(uid);
+    });
+  });
+  protected readonly mentionRemaining = computed(() => this.mentionTargets().length);
   protected readonly canJumpMention = computed(
     () => this.active() && this.mentionsEnabled() && this.mentionRemaining() > 0,
   );
@@ -1701,6 +1783,15 @@ export class ConversationPage implements OnDestroy {
       untracked(() => {
         if (this.readingScroll && !this.rowsRendered()) this.measurePendingReadingScroll();
       });
+    });
+    effect(() => {
+      if (!this.selecting() || !this.isGroup() || !this.blocks.enabled()) return;
+      const selected = this.selectedMessages();
+      const visible = [...selected].filter(([, source]) => {
+        const message = forwardSourceMessage(source);
+        return !message || !this.blocks.hides(message) || this.expandedMessages().has(message.id);
+      });
+      if (visible.length !== selected.size) this.selectedMessages.set(new Map(visible));
     });
     this.conversation.setSyncWindow(() => {
       if (!this.isCurrent()) return;
@@ -1890,22 +1981,7 @@ export class ConversationPage implements OnDestroy {
           if (this.selectedMessages().has(key))
             this.selectedMessages.update((selected) => new Map(selected).set(key, event.payload));
         }
-        if (
-          event.type === ServerWsMessageType.notification &&
-          event.payload.notificationType !== NotificationType.reaction &&
-          (event.payload.threadRootId ?? null) === (this.threadId() ?? null)
-        ) {
-          this.mentionDirty = true;
-          this.mentionChanged = true;
-        }
       }
-      if (
-        event.type === ServerWsMessageType.notification &&
-        event.payload.notificationType === NotificationType.reaction &&
-        event.payload.chatId === this.id() &&
-        (event.payload.threadRootId ?? null) === (this.threadId() ?? null)
-      )
-        this.invalidateReactions(event.payload.messageId);
       if (
         this.accessible() &&
         event.type === ServerWsMessageType.threadUpdate &&
@@ -1931,9 +2007,17 @@ export class ConversationPage implements OnDestroy {
         event.payload.chatId === this.id() &&
         (event.payload.threadRootId ?? null) === (this.threadId() ?? null)
       ) {
-        if (event.payload.notificationType === NotificationType.reaction) {
+        const { actorUid, messageId, notificationType } = event.payload;
+        if (this.blockedGroupUsers()?.has(actorUid)) {
+          if (notificationType !== NotificationType.reaction) this.dismissMentions([messageId]);
+          return;
+        }
+        if (notificationType === NotificationType.reaction) {
+          this.invalidateReactions(messageId);
           void this.enterReactionSession();
         } else {
+          this.mentionDirty = true;
+          this.mentionChanged = true;
           void this.enterMentionSession();
         }
       }
@@ -2417,7 +2501,11 @@ export class ConversationPage implements OnDestroy {
         target.type === ConversationTargetKind.Message,
         this.hideMembershipMessages(),
         {
-          acceptTarget: reaction ? hasReaction : undefined,
+          acceptTarget: reaction
+            ? (message) => this.hasReaction(message)
+            : target.origin === NavigationOrigin.Mention && this.blockedGroupUsers()?.size
+              ? (message) => !this.blocks.hides(message)
+              : undefined,
           unreadAfter: unread ? around : undefined,
           needsMessagesAfterAnchor:
             provisional && resume && (!resumeAnchor || resumeAnchor.resumeAfter != null) && !resumeViewport(),
@@ -2436,7 +2524,7 @@ export class ConversationPage implements OnDestroy {
       if (
         reaction &&
         target.type === ConversationTargetKind.Message &&
-        !hasReaction(this.conversation.items().find((item) => item.id === target.messageId))
+        !this.hasReaction(this.conversation.items().find((item) => item.id === target.messageId))
       )
         return LoadResult.Missing;
       if (!resume) this.resumeAfter = undefined;
@@ -2820,11 +2908,17 @@ export class ConversationPage implements OnDestroy {
     if (entered) await this.ackReactions(entry);
   }
 
+  private hasReaction(message?: MessageResponse) {
+    return (
+      !!message && !message.isDeleted && !!visibleReactions(message.reactions ?? [], this.blockedGroupUsers()).length
+    );
+  }
+
   protected async jumpToNextReaction() {
     if (this.explicitNavigation()) return;
     const startedAt = performance.now();
-    while (this.reactionJumpIds().length) {
-      const target = this.reactionJumpIds().at(-1)!;
+    while (this.reactionTargets().length) {
+      const target = this.reactionTargets().at(-1)!;
       const entry = this.entryKey();
       const reached = await this.goTo(
         { type: ConversationTargetKind.Message, messageId: target, origin: NavigationOrigin.Reaction },
@@ -2835,7 +2929,7 @@ export class ConversationPage implements OnDestroy {
       if (entry !== this.entryKey() || !this.reactionSessionEntered) return;
       const message = this.conversation.items().find((item) => item.id === target);
       const missing = reached === LoadResult.Missing;
-      if (missing || (reached === LoadResult.Success && message && !hasReaction(message))) {
+      if (missing || (reached === LoadResult.Success && message && !this.hasReaction(message))) {
         this.dismissReaction(target);
         continue;
       }
@@ -2877,7 +2971,7 @@ export class ConversationPage implements OnDestroy {
   }
 
   private syncReactionVisibility() {
-    const ids = new Set(this.reactionJumpIds());
+    const ids = new Set(this.reactionTargets());
     const elements = this.messageElements();
     const rows = this.rows();
     const targets = new Map<Element, SnowflakeID>();
@@ -2970,8 +3064,8 @@ export class ConversationPage implements OnDestroy {
   protected async jumpToNextMention() {
     if (this.explicitNavigation()) return;
     const startedAt = performance.now();
-    while (this.mentionJumpIds().length) {
-      const target = this.mentionJumpIds().at(-1)!;
+    while (this.mentionTargets().length) {
+      const target = this.mentionTargets().at(-1)!;
       const entry = this.entryKey();
       const reached = await this.goTo(
         { type: ConversationTargetKind.Message, messageId: target, origin: NavigationOrigin.Mention },
@@ -3194,13 +3288,15 @@ export class ConversationPage implements OnDestroy {
             ? (message.querySelector<HTMLElement>('app-message-reactions') ?? message)
             : message;
         const rect = element.getBoundingClientRect();
-        const anchored = position.type === PositionKind.Anchor;
         let offset = position.type === PositionKind.Anchor ? position.offset : undefined;
         // Ignore a stale inset only when a measurable viewport would exclude the entire row.
         if (offset != null && scroll.clientHeight > 0 && (offset <= 0 || offset - rect.height >= scroll.clientHeight))
           offset = undefined;
         const edge = offset == null ? rect.top : rect.bottom;
-        const inset = anchored ? (offset ?? 0) : Math.max(0, (scroll.clientHeight - element.offsetHeight) / 2);
+        const inset =
+          position.type === PositionKind.Anchor
+            ? (offset ?? position.topInset ?? 0)
+            : Math.max(0, (scroll.clientHeight - element.offsetHeight) / 2);
         const before = scroll.scrollTop;
         const top = before + edge - scroll.getBoundingClientRect().top - inset;
         scroll.scrollTop = top;
@@ -3419,7 +3515,7 @@ export class ConversationPage implements OnDestroy {
     let last = Math.min(bottomRow, rows.length - 1);
     if (last >= first && elements[last].nativeElement.getBoundingClientRect().top >= viewport.bottom) last--;
     while (last >= first && !rows[last].confirmed) last--;
-    const visibleThrough = last >= first ? rows[last]?.confirmed?.id : undefined;
+    const visibleThrough = last >= first ? this.readThrough(rows[last])?.id : undefined;
     let anchor = first;
     while (rows[anchor] && !rows[anchor].confirmed) anchor++;
     const confirmed = rows[anchor]?.confirmed;
@@ -3504,10 +3600,19 @@ export class ConversationPage implements OnDestroy {
     return !!message && !message.isDeleted && !message.audioPending && message.id !== entry.threadId;
   }
 
+  private readThrough(row: ReturnType<ConversationPage['rows']>[number]) {
+    const group = row.blockedGroup;
+    if (!group || group.expanded) return row.confirmed;
+    for (let index = group.messages.length - 1; index >= 0; index--) {
+      if (!group.messages[index].audioPending) return group.messages[index];
+    }
+    return undefined;
+  }
+
   private lastReadableId(entry: ConversationEntry) {
     const rows = this.rows();
     for (let index = rows.length - 1; index >= 0; index--) {
-      const message = rows[index].confirmed;
+      const message = this.readThrough(rows[index]);
       if (this.readableMessage(entry, message)) return message.id;
     }
     return undefined;
@@ -3627,7 +3732,7 @@ export class ConversationPage implements OnDestroy {
     let visible: MessageResponse | undefined;
     let visibleIndex = end - 1;
     for (let index = end - 1; index >= first; index--) {
-      const message = rows[index].confirmed;
+      const message = this.readThrough(rows[index]);
       if (!this.readableMessage(entry, message)) continue;
       const rect = elements[index].nativeElement.getBoundingClientRect();
       if (rect.height > 0 && rect.bottom > viewport.top && rect.bottom <= viewport.bottom) {
@@ -3676,11 +3781,16 @@ export class ConversationPage implements OnDestroy {
       if (advanced) {
         // Rows between the first visible row and the last visible end also end in the viewport.
         for (let index = first; index <= visibleIndex; index++) {
-          const message = rows[index].confirmed;
+          const message = this.readThrough(rows[index]);
           if (!this.readableMessage(entry, message)) continue;
           if ((submitted && message.id <= submitted.message.id) || (acknowledged != null && message.id <= acknowledged))
             continue;
-          this.readTargets.observe(message);
+          const group = rows[index].blockedGroup;
+          if (group && !group.expanded) {
+            for (const item of group.messages) {
+              if (this.readableMessage(entry, item)) this.readTargets.observe(item);
+            }
+          } else this.readTargets.observe(message);
         }
         this.pendingRead.set({ entry, uid, message: visible });
       }
@@ -3849,6 +3959,7 @@ export class ConversationPage implements OnDestroy {
     let newest: SnowflakeID | undefined;
     for (let index = first; index <= last; index++) {
       const row = rows[index];
+      if (row.blockedGroup && !row.blockedGroup.expanded) continue;
       const message = forwardSourceMessage(row.outgoing ?? row.confirmed!);
       if (!message || !canSelect(message)) continue;
       const rect = elements[index].nativeElement.getBoundingClientRect();

@@ -20,6 +20,7 @@ import { GroupKind, type MessageResponse } from '../../../generated/models';
 import { Connection } from '../../api/connection';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { conversationRoute, ConversationNavigation } from '../conversation-navigation';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { ChatChangeKind, ChatStore } from '../../chats/chat-store';
 import { MessageDatePipe } from '../../messages/message-date.pipe';
 import { MessageMenu } from '../../messages/message-menu/message-menu';
@@ -53,6 +54,7 @@ import { messageRows } from '../message-rows';
   ],
 })
 export class PinnedMessagesPage {
+  protected readonly blocks = inject(BlockedGroupMessages);
   protected readonly profileGroupId = computed(() =>
     this.chatInfo.conversationInfo(this.id(), this.threadId())?.kind === GroupKind.group ? this.id() : undefined,
   );

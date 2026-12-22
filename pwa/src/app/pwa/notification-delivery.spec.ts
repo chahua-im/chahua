@@ -17,6 +17,7 @@ import { Connection } from '../api/connection';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
 import { decodeId, encodeId, type SnowflakeID } from '../api/snowflake-id';
 import { testChat, testMessage, testUser } from '../api/testing';
+import { BlockedGroupMessages } from '../chats/blocked-group-messages';
 import { ChatListStore } from '../chats/chat-list-store';
 import { ChatStore, type ChatInfo } from '../chats/chat-store';
 import { ListTab } from '../chats/list-tabs';
@@ -391,10 +392,12 @@ describe('online notifications', () => {
       events.next({ type: ServerWsMessageType.message, payload: message });
     await settle();
     expect(commands).toHaveLength(0);
-    events.next({
-      type: ServerWsMessageType.message,
-      payload: { ...incoming, mentions: [{ uid: 1, username: '我', gender: 0 }] },
-    });
+    const payload = { ...incoming, mentions: [{ uid: 1, username: '我', gender: 0 }] };
+    vi.spyOn(TestBed.inject(BlockedGroupMessages), 'hides').mockReturnValueOnce(true);
+    events.next({ type: ServerWsMessageType.message, payload });
+    await settle();
+    expect(commands).toHaveLength(0);
+    events.next({ type: ServerWsMessageType.message, payload });
     await settle();
     expect(commands).toHaveLength(1);
     expect(commands[0]).toMatchObject({ type: 'CHAHUA_NOTIFY', suppress: false });

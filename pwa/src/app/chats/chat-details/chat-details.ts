@@ -118,6 +118,7 @@ import { effectiveSpeakingMode } from '../speaking';
 import { ChatMute } from '../chat-mute/chat-mute';
 import { notificationPermanentlyMuted } from '../notification-setting';
 import { ChatMembers } from '../chat-members/chat-members';
+import { BlockedGroupMessages } from '../blocked-group-messages';
 import { ChatStore } from '../chat-store';
 import { ChatThreads } from '../chat-threads/chat-threads';
 import { dismissChatOverlays } from '../dismiss-chat-overlays';
@@ -222,6 +223,10 @@ export class ChatDetails {
   readonly friendRequest = input<FriendRequestHistoryEntry>();
   readonly currentConversation = input(false);
   readonly threadId = input<SnowflakeID>();
+  protected readonly blockedRoot = computed(() => {
+    const root = this.threadRoot();
+    return root && this.chat()?.kind === GroupKind.group && (this.blocks.waiting() || this.blocks.hides(root));
+  });
   readonly threadRoot = input<MessageResponse | MessagePreviewData>();
   protected readonly icons = {
     archive,
@@ -275,6 +280,7 @@ export class ChatDetails {
   private readonly router = inject(Router);
   private readonly session = inject(SessionStore);
   private readonly presence = inject(Presence);
+  private readonly blocks = inject(BlockedGroupMessages);
   private readonly store = inject(ChatStore);
   private readonly lists = inject(ChatListStore);
   private readonly alerts = inject(AlertController);
@@ -445,7 +451,7 @@ export class ChatDetails {
   protected readonly avatarEntry = computed(() =>
     conversationAvatar(
       this.chat() ?? (this.person() ? { kind: GroupKind.dm, peer: this.person() } : undefined),
-      this.threadRoot(),
+      this.blockedRoot() ? undefined : this.threadRoot(),
       !!this.threadId(),
     ),
   );
@@ -1009,10 +1015,11 @@ export class ChatDetails {
     const scope = this.scope();
     const blocking = this.relationship()!.blocking;
     const alert = await this.alerts.create({
+      cssClass: blocking ? undefined : 'block-user-confirmation',
       header: this.transloco.translate(blocking ? 'chats.details.unblockTitle' : 'chats.details.blockTitle'),
       buttons: [
         { text: this.transloco.translate('common.cancel'), role: 'cancel' },
-        { text: this.transloco.translate('common.confirm'), role: 'confirm' },
+        { text: this.transloco.translate('common.confirm'), role: 'confirm', cssClass: 'confirm-action' },
       ],
     });
     await alert.present();
@@ -1021,6 +1028,8 @@ export class ChatDetails {
       await firstValueFrom(
         blocking ? this.api.blocks.delete({ uid: user.uid }) : this.api.blocks.create({ uid: user.uid }),
       );
+      if (scope.account !== this.accountId()) return;
+      this.blocks.setBlocked(user.uid, !blocking);
       this.store.invalidateReadReceiptPrivacy(user.uid);
       this.lists.refreshChats();
       await this.store.relationship(user.uid).refresh();

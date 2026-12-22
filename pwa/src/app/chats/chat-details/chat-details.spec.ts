@@ -1429,6 +1429,22 @@ describe('ChatDetails', () => {
     expect(fixture.nativeElement.querySelector('app-chat-avatar').style.getPropertyValue('--avatar-size')).toBe('88px');
   });
 
+  it.each([false, true])('uses danger styling only when blocking a user (already blocked: %s)', async (blocking) => {
+    const fixture = createDetails();
+    fixture.componentRef.setInput('user', { uid: 2, username: '小李', gender: 0 });
+    fixture.detectChanges();
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: false, blocking });
+    await fixture.whenStable();
+    alert.onDidDismiss.mockResolvedValueOnce({ role: 'cancel' });
+    await fixture.componentInstance['blockUser']();
+    const [options] = vi.mocked(TestBed.inject(AlertController).create).mock.calls[0];
+    expect(options?.cssClass).toBe(blocking ? undefined : 'block-user-confirmation');
+    expect(options?.buttons?.map((button) => (typeof button === 'string' ? undefined : button.cssClass))).toEqual([
+      undefined,
+      'confirm-action',
+    ]);
+  });
+
   it('deletes a confirmed friend through the friend endpoint, not the group member endpoint', async () => {
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const fixture = createDetails();

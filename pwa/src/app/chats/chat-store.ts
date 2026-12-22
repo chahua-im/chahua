@@ -5,6 +5,7 @@ import { computed, DestroyRef, effect, inject, linkedSignal, Service, signal } f
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { EmptyError, finalize, firstValueFrom, share, Subject, takeUntil, type Observable } from 'rxjs';
 import { RpcApi } from '../../generated/rpc-api';
+import { BlockedGroupMessages } from './blocked-group-messages';
 import { notificationMuted } from './notification-setting';
 import { allowsSpeaking, effectiveSpeakingMode, SpeakingAction } from './speaking';
 import type { FriendRelationshipResponse } from '../../generated/models';
@@ -227,6 +228,7 @@ export class ChatStore {
   private readonly destroyRef = inject(DestroyRef);
   private readonly realtime = inject(Connection);
   private readonly session = inject(SessionStore);
+  private readonly blocks = inject(BlockedGroupMessages);
   private readonly messageSync = inject(MessageSync);
   private readonly joinRequests = inject(JoinRequestInbox);
   private readonly revokedChats = new Set<SnowflakeID>();
@@ -301,7 +303,7 @@ export class ChatStore {
     return current;
   }
 
-  private readonly knownMentions = new Map<SnowflakeID, { mentioned: boolean; version: number }>();
+  private readonly knownMentions = new Map<SnowflakeID, { senderUid: number; mentioned: boolean; version: number }>();
   private readonly entries = linkedSignal(() => {
     this.mentionAccount();
     return new Map<SnowflakeID, ChatInfo>();
@@ -368,7 +370,13 @@ export class ChatStore {
   }>();
   private markedUnreadKey?: SnowflakeID;
   readonly changes$ = this.changes.asObservable();
-  readonly unreadSync = createUnreadSync(this.realtime, this.session, this.rpc, this.destroyRef);
+  readonly unreadSync = createUnreadSync(
+    this.realtime,
+    this.session,
+    this.rpc,
+    this.destroyRef,
+    ({ chatId, threadId }) => this.conversationInfo(chatId, threadId)?.kind === GroupKind.group,
+  );
   private readonly stateWatch = conversationStates(this.session, this.unreadSync, (states) =>
     this.acceptReadStates(states),
   );
@@ -796,6 +804,7 @@ export class ChatStore {
     this.realtime.events$.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event.type === ServerWsMessageType.messageUpdated) {
         const message = event.payload;
+        const kind = this.conversationInfo(message.chatId, message.replyRootId)?.kind;
         const previous = this.knownMentions.get(message.id)?.mentioned;
         const next = mentionsUser(message, this.session.user()?.uid);
         this.rememberMentions([message]);
@@ -803,7 +812,8 @@ export class ChatStore {
           (previous == null
             ? next || this.cachedUnreadMentions(message.chatId, message.replyRootId) !== 0
             : previous !== next) &&
-          this.get(message.chatId)?.kind !== GroupKind.dm
+          kind !== GroupKind.dm &&
+          !(kind === GroupKind.group && this.blocks.hides(message))
         ) {
           this.changed(ChatChangeKind.Attention, message.chatId, message.replyRootId);
         }
@@ -1492,6 +1502,10 @@ export class ChatStore {
     });
   }
 
+  knownSender(id: SnowflakeID) {
+    return this.knownMentions.get(id)?.senderUid;
+  }
+
   rememberMentions(
     messages: readonly (Pick<MessageResponse, 'id' | 'message' | 'sender' | 'mentions' | 'metadata' | 'forwardedFrom'> &
       Pick<MessagePreview, 'forwardedFromName'>)[],
@@ -1501,6 +1515,7 @@ export class ChatStore {
       if ((this.knownMentions.get(message.id)?.version ?? 0) > version) continue;
       this.knownMentions.delete(message.id);
       this.knownMentions.set(message.id, {
+        senderUid: message.sender.uid,
         mentioned: !message.forwardedFromName && mentionsUser(message, this.session.user()?.uid),
         version,
       });
