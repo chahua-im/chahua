@@ -4,7 +4,7 @@ import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
 import { decodeId, encodeId } from '../api/snowflake-id';
 import { testMessage } from '../api/testing';
 import { ChatDetails } from '../chats/chat-details/chat-details';
-import { ConversationPage } from '../conversations/conversation/conversation.page';
+import { ConversationPage } from '../conversations/page/conversation.page';
 import {
   FriendRequestDirection,
   FriendRequestStatus,

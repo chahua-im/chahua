@@ -1,0 +1,243 @@
+import { computed, DestroyRef, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Router } from '@angular/router';
+import { archive, archiveOutline, notificationsOutline } from 'ionicons/icons';
+import { finalize, firstValueFrom, shareReplay, type Observable } from 'rxjs';
+import { type MessageResponse, type ThreadUpdatePayload } from '../../../generated/models';
+import { RpcApi } from '../../../generated/rpc-api';
+import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
+import { ChatStore } from '../../chats/chat-store';
+import { SpeakingAction } from '../../chats/speaking';
+import { MAX_FORWARD_MESSAGES } from '../../messages/forwarding';
+import { ConversationStore } from '../conversation-store';
+import { type ConversationEntry, type ConversationScope } from './scope';
+
+export enum ThreadError {
+  Load = 1,
+  Update,
+}
+
+enum ThreadActionKind {
+  Subscribe,
+  Archive,
+  Unarchive,
+}
+
+/** Thread root, reply permissions and subscription actions. */
+export class ConversationThread {
+  private readonly conversation = inject(ConversationStore);
+  private readonly chatInfo = inject(ChatStore);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly api = inject(RpcApi);
+  private readonly blocks = inject(BlockedGroupMessages);
+
+  readonly topicForwardOpen = signal(false);
+  private readonly loadedThreadRoot = linkedSignal({
+    source: () => this.scope.entryKey(),
+    computation: (): MessageResponse | undefined => undefined,
+  });
+  private threadRootUpdate?: ThreadUpdatePayload;
+  private threadRootVersion = 0;
+  private threadRootRead?: { entry: ConversationEntry; request: Observable<MessageResponse> };
+  readonly blockedRoot = computed(() => {
+    const root = this.threadRoot();
+    return root && this.scope.isGroup() && this.blocks.hides(root);
+  });
+  readonly threadRoot = computed(() => {
+    if (!this.scope.accessible()) return undefined;
+    const rootId = this.scope.threadId();
+    return rootId
+      ? (this.conversation.items().find((message) => message.id === rootId) ??
+          this.chatInfo.threadSummary(rootId)?.threadRootMessage ??
+          this.loadedThreadRoot())
+      : undefined;
+  });
+  /** Root plus replies; a root without threadInfo has no live replies. */
+  private readonly topicMessageCount = computed(() => {
+    if (!this.scope.accessible()) return undefined;
+    const rootId = this.scope.threadId();
+    if (!rootId) return undefined;
+    const root = this.threadRoot();
+    const rootCount = root?.isDeleted ? 0 : 1;
+    if (root && 'threadInfo' in root) return (root.threadInfo?.replyCount ?? 0) + rootCount;
+    const replies = this.chatInfo.threadSummary(rootId)?.replyCount;
+    if (replies != null) return replies + rootCount;
+    return root ? rootCount : undefined;
+  });
+  readonly canSendMessage = computed(() => {
+    if (!this.scope.accessible()) return false;
+    const threadId = this.scope.threadId();
+    const root = this.threadRoot();
+    const existing =
+      root && 'threadInfo' in root
+        ? !!root.threadInfo
+        : !!(threadId && this.chatInfo.threadSummary(threadId)?.replyCount);
+    return this.chatInfo.canSpeak(
+      this.scope.id(),
+      !threadId ? SpeakingAction.ChatMessage : existing ? SpeakingAction.ThreadReply : SpeakingAction.CreateThread,
+      this.scope.conversationInfo()?.kind,
+    );
+  });
+  readonly canForwardTopic = computed(() => {
+    const count = this.topicMessageCount();
+    return count != null && count > 0 && count <= MAX_FORWARD_MESSAGES;
+  });
+
+  constructor(private readonly scope: ConversationScope) {}
+
+  openTopicForward() {
+    if (this.canForwardTopic()) this.topicForwardOpen.set(true);
+  }
+
+  invalidateRootRead() {
+    this.threadRootRead = undefined;
+  }
+
+  clearRoot() {
+    this.threadRootVersion++;
+    this.threadRootRead = undefined;
+    this.threadRootUpdate = undefined;
+    this.loadedThreadRoot.set(undefined);
+  }
+
+  updateRoot(update: ThreadUpdatePayload) {
+    this.threadRootUpdate = update;
+    const threadInfo = update.replyCount > 0 ? { replyCount: update.replyCount } : undefined;
+    this.loadedThreadRoot.update((root) => root && { ...root, threadInfo });
+  }
+
+  replaceRoot(message: MessageResponse) {
+    this.loadedThreadRoot.set(message);
+  }
+
+  async loadThreadRoot() {
+    const entry = this.scope.entryKey();
+    if (!entry.threadId || !this.scope.accessible() || this.threadRoot()) return;
+    const previousUpdate = this.threadRootUpdate;
+    const version = this.threadRootVersion;
+    try {
+      const root = await firstValueFrom(
+        this.readMessage(entry, entry.threadId).pipe(takeUntilDestroyed(this.destroyRef)),
+      );
+      if (
+        version === this.threadRootVersion &&
+        this.scope.isCurrent(entry) &&
+        this.scope.accessible() &&
+        !this.loadedThreadRoot()
+      ) {
+        const update = this.threadRootUpdate;
+        this.loadedThreadRoot.set(
+          update && update !== previousUpdate
+            ? { ...root, threadInfo: update.replyCount > 0 ? { replyCount: update.replyCount } : undefined }
+            : root,
+        );
+      }
+    } catch {
+      /* The conversation can remain usable when the root is unavailable. */
+    }
+  }
+
+  readMessage(entry: ConversationEntry, messageId: SnowflakeID) {
+    if (messageId !== entry.threadId) return this.api.messages.get({ chatId: entry.chatId, messageId });
+    if (this.threadRootRead?.entry === entry) return this.threadRootRead.request;
+    const request = this.api.messages.get({ chatId: entry.chatId, messageId }).pipe(
+      finalize(() => {
+        if (this.threadRootRead?.request === request) this.threadRootRead = undefined;
+      }),
+      shareReplay({ bufferSize: 1, refCount: true }),
+    );
+    this.threadRootRead = { entry, request };
+    return request;
+  }
+
+  private readonly subscription = computed(() => {
+    const threadId = this.scope.threadId();
+    return threadId ? this.chatInfo.subscription(this.scope.id(), threadId) : undefined;
+  });
+  private readonly threadLoading = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });
+  readonly threadUpdating = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });
+  /** The button renders before the subscription status arrives, assuming an unsubscribed thread. */
+  readonly threadAction = computed(() => {
+    if (!this.scope.threadId()) return undefined;
+    const status = this.subscription();
+    if (!status?.subscribed)
+      return {
+        kind: ThreadActionKind.Subscribe,
+        icon: notificationsOutline,
+        label: 'conversation.actions.subscribeThread',
+      };
+    return status.archived
+      ? { kind: ThreadActionKind.Unarchive, icon: archive, label: 'conversation.actions.unarchiveThread' }
+      : { kind: ThreadActionKind.Archive, icon: archiveOutline, label: 'conversation.actions.archiveThread' };
+  });
+  readonly threadError = linkedSignal({
+    source: () => this.scope.entryKey(),
+    computation: (): ThreadError | undefined => undefined,
+  });
+  private subscriptionVersion = 0;
+
+  async loadSubscription() {
+    const threadId = this.scope.threadId();
+    if (!threadId || this.threadLoading()) return;
+    const entry = this.scope.entryKey();
+    const version = ++this.subscriptionVersion;
+    this.threadLoading.set(true);
+    this.threadError.set(undefined);
+    try {
+      await this.chatInfo.loadSubscription(this.scope.id(), threadId);
+    } catch {
+      if (this.scope.isCurrent(entry) && version === this.subscriptionVersion) this.threadError.set(ThreadError.Load);
+    } finally {
+      if (this.scope.isCurrent(entry) && version === this.subscriptionVersion) this.threadLoading.set(false);
+    }
+  }
+
+  async updateThread() {
+    const threadId = this.scope.threadId();
+    const action = this.threadAction();
+    if (!threadId || !action || this.threadUpdating()) return;
+    const entry = this.scope.entryKey();
+    this.threadUpdating.set(true);
+    this.threadError.set(undefined);
+    try {
+      let status = this.subscription();
+      if (!status) {
+        // The tap landed before the status arrived; wait for the shared read instead of acting blind.
+        try {
+          await this.chatInfo.loadSubscription(this.scope.id(), threadId);
+        } catch {
+          if (this.scope.isCurrent(entry)) this.threadError.set(ThreadError.Load);
+          return;
+        }
+        if (!this.scope.isCurrent(entry)) return;
+        status = this.subscription();
+        if (!status) return;
+      }
+      const archived = status.subscribed && status.archived;
+      if (action.kind === ThreadActionKind.Subscribe && !status.subscribed) {
+        await this.chatInfo.subscribeThread(this.scope.id(), threadId);
+      } else if (action.kind === ThreadActionKind.Archive && status.subscribed && !archived) {
+        await this.chatInfo.setThreadArchived(this.scope.id(), threadId, true);
+      } else if (action.kind === ThreadActionKind.Unarchive && archived) {
+        await this.chatInfo.setThreadArchived(this.scope.id(), threadId, false);
+      }
+    } catch {
+      if (this.scope.isCurrent(entry)) this.threadError.set(ThreadError.Update);
+    } finally {
+      if (this.scope.isCurrent(entry)) this.threadUpdating.set(false);
+    }
+  }
+
+  openThread(rootId: SnowflakeID) {
+    void this.router.navigate(['/chats/chat', decodeId(this.scope.id()), 'thread', decodeId(rootId)]);
+  }
+
+  watchSubscription() {
+    effect(() => {
+      const { threadId } = this.scope.entryKey();
+      if (this.scope.active() && threadId && !this.subscription()) untracked(() => void this.loadSubscription());
+    });
+  }
+}

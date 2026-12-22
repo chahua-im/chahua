@@ -24,7 +24,7 @@ import { encodeId } from '../api/snowflake-id';
 import { ChatDetails, DetailView } from '../chats/chat-details/chat-details';
 import { StartChat } from '../chats/start-chat/start-chat';
 import { ChatListStore } from '../chats/chat-list-store';
-import { ConversationPage } from '../conversations/conversation/conversation.page';
+import { ConversationPage } from '../conversations/page/conversation.page';
 import { ModalButton } from '../ui/modal-button';
 import { MediaViewer, type DraftMediaSelection, type ViewerMedia } from '../messages/media-viewer/media-viewer';
 import { StickerPicker } from '../messages/sticker-picker/sticker-picker';

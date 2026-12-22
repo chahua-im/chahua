@@ -32,7 +32,7 @@ import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import { filter, map, TimeoutError } from 'rxjs';
 import { encodeId } from '../api/snowflake-id';
 import { MessageNavigation } from '../conversations/conversation-navigation';
-import { ConversationPage } from '../conversations/conversation/conversation.page';
+import { ConversationPage } from '../conversations/page/conversation.page';
 import { ChatLink } from '../chats/chat-link/chat-link';
 import { ChatList } from '../chats/chat-list/chat-list';
 import { listSelection, ListTab, type ListSelection } from '../chats/list-tabs';

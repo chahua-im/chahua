@@ -101,16 +101,25 @@ ChatDetails 的可选 friendRequest 输入承载请求快照，在资料首页�
 
 ## 消息页面
 
-| 组件               | 输入与局部字段                                                                                                                       | 数据依赖与传递                                                                                                                                                                                            |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ConversationPage   | id、threadId、message、reply；进入上下文、定位目标、未读边界、滚动锚点、输入/回复/编辑、置顶选择、信息栏开关、当前 DM 范围的授权回执 | 提供 ConversationStore；消费 ChatStore、MessageOutbox、DraftStore、ConversationNavigation；向 Message、MessageMenu、MessageComposer 和 Presence 展示组件传值；应用壳向路由 ChatDetails 传递当前话题上下文 |
-| PinnedMessagesPage | id、threadId；活跃版本、loading/failed、滚动状态与浮动日期                                                                           | 从共享 ChatPins 派生消息，复用 Message 和 MessageMenu；无需 ConversationStore                                                                                                                             |
-| SavedMessagesPage  | active                                                                                                                               | 路由及 toolbar；阅读转发记录时保留 SavedMessageList，真正离开收藏范围时释放                                                                                                                               |
-| SavedMessageList   | saved、nextCursor、loading/failed、取消收藏状态                                                                                      | 全局收藏接口；快照映射给非交互 Message                                                                                                                                                                    |
+| 组件               | 输入与局部字段                                             | 数据依赖与传递                                                                                                                                                   |
+| ------------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ConversationPage   | id、threadId、reply，Ionic 生命周期、视图查询和页面级状态  | 提供 ConversationStore 和 MessageActions，分发实时事件，向 Message、MessageMenu、MessageComposer 和在线状态组件传值，通过应用壳向 ChatDetails 提供当前话题上下文 |
+| PinnedMessagesPage | id、threadId；活跃版本、loading/failed、滚动状态与浮动日期 | 从共享 ChatPins 派生消息，复用 Message 和 MessageMenu；无需 ConversationStore                                                                                    |
+| SavedMessagesPage  | active                                                     | 路由及 toolbar；阅读转发记录时保留 SavedMessageList，真正离开收藏范围时释放                                                                                      |
+| SavedMessageList   | saved、nextCursor、loading/failed、取消收藏状态            | 全局收藏接口；快照映射给非交互 Message                                                                                                                           |
 
-ConversationPage.rows 合并已确认区间与队尾，按 clientGeneratedId 保持行身份，在原位置覆盖待保存的编辑，过滤撤回意图不可见的消息（撤回的普通消息整行移除，话题根保留为墓碑行）。日期与连续作者分组从最终可见行派生；未读分界线断开连续作者分组，分界线两侧各自显示组尾头像并独立处理悬浮头像。
+### 会话页面的状态归属
 
-ConversationPage 持有展开的消息 ID 集合。groupBlockedRows 从消息行派生折叠段，沿用段首消息的行身份。Message 渲染折叠提示和可独立打开的 MessageThread，通过 toggleBlocked 交给页面切换展示并保留提示位置。
+ConversationPage 为每个页面实例创建以下对象。它们随页面销毁，Ionic 缓存页面时由进入和离开回调控制活动范围。ConversationView 只提供视图查询和遮挡状态，各对象只读取所需字段。
+
+- ConversationScope 用聊天 ID、话题 ID 和进入版本标识一次访问。路由变化时，页面先保存旧会话的草稿和阅读进度，再激活新会话。显式跳转、话题订阅、读状态观察和发件箱交接使用新会话。
+- ConversationTimeline 生成消息行和可读消息索引。ConversationHistory 负责打开、分页、重试及跳转，在渲染后执行定位。ConversationPosition 保存定位任务、跟随模式和阅读锚点。ConversationScroll 测量视口，区分用户滚动与布局变化。
+- ConversationReads 根据视口推进本地阅读进度并提交已读。PeerReadReceipts 管理私聊及其话题的对方已读回执。ConversationAttention 管理提及和表态提醒，委托 ConversationHistory 定位目标。
+- ConversationHeader 管理标题、工具栏布局与静音操作。ConversationThread 管理话题根消息、订阅和发言权限。ConversationPins 管理置顶栏。ConversationEditor 管理草稿、回复、编辑和发送。MessageSelection 管理多选、转发及批量撤回。
+
+ConversationTimeline.rows 合并已确认区间与队尾，按 clientGeneratedId 保持行身份，在原位置覆盖待保存的编辑，过滤撤回意图不可见的消息（撤回的普通消息整行移除，话题根保留为墓碑行）。日期与连续作者分组从最终可见行派生；未读分界线断开连续作者分组，分界线两侧各自显示组尾头像并独立处理悬浮头像。
+
+ConversationTimeline 持有展开的消息 ID 集合。groupBlockedRows 从消息行派生折叠段，沿用段首消息的行身份。Message 渲染折叠提示和可独立打开的 MessageThread，由 ConversationHistory.toggleBlocked 记录提示位置后切换展开状态。
 
 MessageListSkeleton 复用消息行的布局样式，根据 showDetails 和 showAllAvatars 渲染首次加载的占位行。ConversationPage 决定占位何时显示。
 
@@ -122,13 +131,13 @@ MessageLinkPreviews 接收完整消息的链接元数据，管理本地待处理
 会话标题在普通私聊显示 `UserPresenceDisplay`，普通群聊显示 `GroupPresenceDisplay`；话题不显示群人数。展示组件注册可见范围到应用级 Presence，ChatDetails 的私聊资料和群资料复用相同展示组件，不自行保存在线或人数副本。
 UserPresenceDisplay 按 online、away、模糊区间、精确时间的顺序展示；away 使用普通状态文字，不向头像传递在线断言。UserPresenceDisplay 和 GroupPresenceDisplay 始终保留状态行，仅在对应有效范围等待快照时展示紧凑线框；pending 范围属于 Presence，而不是组件自行启动的定时器。列表行的在线布尔值直接派生自同一 Presence，不向 ChatStore 或聊天列表响应复制在线字段。
 
-输入文字、回复对象与编辑目标由页面持有；Composer 通过 model 和输出传递变化。引用来源栈、当前置顶选择等只保留需要重新查找的 ID；已有同一对象引用无需转成 ID。下箭头的未读数字和定位边界由 ChatStore 的共享读状态与[本地阅读进度](data-flow.md)共同决定。滚动中的已读与分页判断共用一次滚动尺寸读取；已确认消息的元素集合随消息行和视图变化派生，不在每次滚动时重新过滤。置顶栏持有当前显示的置顶对象引用，仅在栏位出现或消失时等待触摸与惯性结束；共享的置顶数据仍即时更新。
+输入文字、回复对象与编辑目标由 ConversationEditor 持有。Composer 通过 model 和输出传递变化。引用来源栈、当前置顶选择等只保留需要重新查找的 ID；已有同一对象引用无需转成 ID。下箭头的未读数字和定位边界由 ChatStore 的共享读状态与[本地阅读进度](data-flow.md)共同决定。滚动中的已读与分页判断共用一次滚动尺寸读取；已确认消息的元素集合随消息行和视图变化派生，不在每次滚动时重新过滤。置顶栏持有当前显示的置顶对象引用，仅在栏位出现或消失时等待触摸与惯性结束；共享的置顶数据仍即时更新。
 
-ConversationPage 持有当前群聊或群聊话题的 mention 跳转 ID、请求及过期状态；私聊及其话题不显示 mention 跳转入口。所有会话的 reaction 跳转 ID、已查看目标、查询快照边界及确认请求均由 ConversationPage 持有。ReactionVisibility 是会话页面内的 DOM 观察器，管理 reaction 区域的连续可见计时；页面负责观察范围、前后台及面板状态。新目标与尚未处理的目标去重合并，加载、确认及并发规则见[数据流](data-flow.md)。FAB 按消息时间从旧到新逐个定位，同时可见时纵向堆叠。消息已读游标推进时仅移除游标及之前的 mention 目标；reaction 目标在对应表态区域达到可见条件后移除；FAB 定位表态区域，使用同一判断，目标已删除或确认没有表态时跳过，临时失败保留。表态 FAB 的消失及退出语义见[需求与边界](requirements.md)。
+ConversationAttention 持有当前群聊或群聊话题的 mention 跳转 ID、请求及过期状态。私聊及其话题不显示 mention 跳转入口。所有会话的 reaction 跳转 ID、已查看目标、查询快照边界及确认请求也由 ConversationAttention 持有。ReactionVisibility 是会话页面内的 DOM 观察器，管理 reaction 区域的连续可见计时；页面负责观察范围、前后台及面板状态。新目标与尚未处理的目标去重合并，加载、确认及并发规则见[数据流](data-flow.md)。FAB 按消息时间从旧到新逐个定位，同时可见时纵向堆叠。消息已读游标推进时仅移除游标及之前的 mention 目标；reaction 目标在对应表态区域达到可见条件后移除；FAB 定位表态区域，使用同一判断，目标已删除或确认没有表态时跳过，临时失败保留。表态 FAB 的消失及退出语义见[需求与边界](requirements.md)。
 
 时间线普通头像通过 Message 的 canMention 输入与 mention 输出交给 ConversationPage，浮动头像由页面直接交给 MessageComposer.insertMention。两种头像复用 AvatarMention 指令处理右键、长按、移动取消及后续点击抑制；Composer 复用候选选择的提及编码与用户展示快照，在原生输入选区插入。
 
-scrollActivity.moving 控制浮动日期，idle 同时要求没有触摸与惯性，用于分页合并和置顶栏显隐；visibleDate 来自已有视口测量。ConversationPage 测量多选的可见首尾、滚动方向与边界，`selection-range.ts` 根据这些数据及已加载区间决定可扩选范围和按钮方向。Ionic 缓存页面通常在离开时释放区间和组件资源；群聊被其话题覆盖时保留消息节点和位置，返回时补取消息，离开这组群聊/话题后释放。DraftStore 与 MessageOutbox 的生命周期独立于页面。
+scrollActivity.moving 控制浮动日期，idle 同时要求没有触摸与惯性，用于分页合并和置顶栏显隐；visibleDate 来自已有视口测量。MessageSelection 根据 ConversationScroll 的测量结果记录多选的可见首尾、滚动方向与边界，`selection-range.ts` 根据这些数据及已加载区间决定可扩选范围和按钮方向。Ionic 缓存页面通常在离开时释放区间和组件资源；群聊被其话题覆盖时保留消息节点和位置，返回时补取消息，离开这组群聊/话题后释放。DraftStore 与 MessageOutbox 的生命周期独立于页面。
 
 ## 消息展示与操作
 
@@ -170,15 +179,15 @@ MessageActions 由菜单和会话页各自提供，复用逐条撤回及表态�
 | ForwardedCard    | preview 输入；只展示标题、前三条摘要与总数，不请求详情                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ForwardedRecords | 路由 id／messageId 或 savedId，以及可选 bundleId；独立只读会话页面，复用 conversation-header、messageRows、Message 和 scrollActivity，视口测量同时派生浮动头像与日期；内部引用定位，子记录路由导航；持有详情失效与后台校验状态，订阅根消息删除和共享聊天权限事件                                                                                                                                                                                                                                                                                             |
 
-ConversationPage 的选择项保存已确认消息或 OutgoingMessage 引用，分别用服务端 ID 或 clientGeneratedId 标识；仅已获得服务端 ID 的队列消息可选；发布后沿用选择，选择目标时读取其最新确认数据并脱离队列对象。多选期间停用浮动头像，显示消息行原位头像，点击统一用于选择。页面持有多选撤回确认快照、处理状态与结果提示；权限沿用单条撤回规则，失败项保留选中。
+MessageSelection 的选择项保存已确认消息或 OutgoingMessage 引用，分别用服务端 ID 或 clientGeneratedId 标识；仅已获得服务端 ID 的队列消息可选；发布后沿用选择，选择目标时读取其最新确认数据并脱离队列对象。多选期间停用浮动头像，显示消息行原位头像，点击统一用于选择。MessageSelection 持有多选撤回确认快照、处理状态与结果提示；权限沿用单条撤回规则，失败项保留选中。
 
-SelectionRangeButton 在消息区的固定槽内显示范围操作，根据页面传入的方向、数量和剩余名额渲染，点击后将扩选方向交回 ConversationPage。
+SelectionRangeButton 在消息区的固定槽内显示范围操作，根据页面传入的方向、数量和剩余名额渲染，点击后将扩选方向交回 MessageSelection。
 
 ForwardPanel 复用 Message 展示待发气泡和记录卡片，使用 MessageComposer 的 forwarding 模式提供纯文本附言、空文本发送和现有提及编辑；disabled 输入统一禁用等待期间的输入及发送。附言在转发成功前保存在面板中，成功后交给普通消息队列。静态语音预览显示麦克风图标和语音标签，不加载音频。
 
 Message 的 selecting／selected／selectable 与 toggleSelected 输出用于会话多选；多选时内部消息行设为 inert，使禁用按钮、媒体控件及其他内容均不参与点击命中，由外层宿主统一捕获点击并按 selectable 切换选择。record 输入禁用内嵌消息菜单、普通回复及语音源位置跳转，bundleOpened 由详情处理。savedId 指定收藏卡片的读取入口。MessageMenu 持有直接转发的选择器，仅 allowSelect 为真时显示多选并向页面输出 select；置顶列表支持直接转发。
 
-ConversationPage 持有 selecting、selectedMessages 与 forwardSources；输入组件在多选时隐藏而不销毁。转发面板按所选消息的转码和嵌套状态确认占位。正式提交后的重试沿用操作 ID。详情快照不写入活消息缓存。
+MessageSelection 持有 selecting、selectedMessages 与 forwardSources。输入组件在多选时隐藏而不销毁。转发面板按所选消息的转码和嵌套状态确认占位。正式提交后的重试沿用操作 ID。详情快照不写入活消息缓存。
 
 ForwardPlaceholder 枚举定义后端原因代码，placeholderLabel 返回翻译键；MessagePreview 和应用通知共同使用，Message 正文复用预览展示占位内容。
 

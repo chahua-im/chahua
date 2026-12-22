@@ -34,8 +34,9 @@ import { stubWaveform } from '../../messages/voice-player/voice-player.testing';
 import { ConversationNavigation, ConversationTargetKind } from '../conversation-navigation';
 import { ConversationError, LoadResult, PageDirection } from '../conversation-store';
 import { DraftStore } from '../draft-store';
-import { ConversationPage, ThreadError } from './conversation.page';
-import { setupConversationPage, otherSender, deferred, notificationSettled } from './conversation-page.testing';
+import { ConversationPage } from './conversation.page';
+import { ThreadError } from './thread';
+import { setupConversationPage, otherSender, deferred, notificationSettled } from './page.testing';
 
 describe('ConversationPage sync', () => {
   let component: ConversationPage;
@@ -66,14 +67,14 @@ describe('ConversationPage sync', () => {
 
   it('immediately hides revoked messages, pins and composer even during scrolling while retaining the draft', () => {
     const chats = TestBed.inject(ChatStore);
-    component['updateDraft']('local draft');
+    component['editor'].updateDraft('local draft');
     pinMessage('201');
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.pinned-bar')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('app-message')).not.toBeNull();
     const composer = fixture.nativeElement.querySelector('app-message-composer');
-    component['scrolling'].touchStart();
-    component['scrolling'].scrollStart();
+    component['positioning'].scrolling.touchStart();
+    component['positioning'].scrolling.scrollStart();
     chats['acceptReadStates']([
       {
         chatId: testChat.id,
@@ -87,7 +88,7 @@ describe('ConversationPage sync', () => {
     expect(fixture.nativeElement.querySelector('.pinned-bar')).toBeNull();
     expect(fixture.nativeElement.querySelector('app-message')).toBeNull();
     expect(fixture.nativeElement.querySelector('app-message-composer')).toBe(composer);
-    expect(component['draft']()).toBe('local draft');
+    expect(component['editor'].draft()).toBe('local draft');
     expect(component['conversation'].error()).toBe(ConversationError.Open);
   });
 
@@ -155,7 +156,7 @@ describe('ConversationPage sync', () => {
     const rootId = encodeId('100');
     fixture.componentRef.setInput('threadId', '100');
     component['conversation'].reset(testChat.id, rootId);
-    const loading = component['loadThreadRoot']();
+    const loading = component['thread'].loadThreadRoot();
     const held = peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' });
     const state = {
       chatId: testChat.id,
@@ -166,19 +167,19 @@ describe('ConversationPage sync', () => {
       unreadReactions: 0,
     };
     chats['acceptReadStates']([state]);
-    expect(component['accessible']()).toBe(true);
+    expect(component['scope'].accessible()).toBe(true);
     events.next({
       type: ServerWsMessageType.messageUpdated,
       payload: { ...testMessage, id: rootId, message: 'protected root' },
     });
-    expect(component['threadRoot']()?.message).toBe('protected root');
+    expect(component['thread'].threadRoot()?.message).toBe('protected root');
     chats['acceptReadStates']([{ ...state, threadId: rootId }]);
-    expect(component['threadRoot']()).toBeUndefined();
-    expect(component['canSendMessage']()).toBe(false);
+    expect(component['thread'].threadRoot()).toBeUndefined();
+    expect(component['thread'].canSendMessage()).toBe(false);
     held.flush({ ...wireMessage, id: '100', message: 'stale root' });
     await loading;
     chats['acceptReadStates']([{ ...state, threadId: rootId, accessible: true }]);
-    expect(component['threadRoot']()).toBeUndefined();
+    expect(component['thread'].threadRoot()).toBeUndefined();
   });
 
   it('distinguishes new threads, existing replies and editing the root under replies-only restrictions', () => {
@@ -189,18 +190,18 @@ describe('ConversationPage sync', () => {
         speakingMode: SpeakingMode.repliesOnly,
       },
     });
-    expect(component['canSendMessage']()).toBe(false);
+    expect(component['thread'].canSendMessage()).toBe(false);
     fixture.componentRef.setInput('threadId', wireMessage.id);
-    expect(component['canSendMessage']()).toBe(false);
+    expect(component['thread'].canSendMessage()).toBe(false);
     events.next({
       type: ServerWsMessageType.messageUpdated,
       payload: { ...testMessage, threadInfo: { replyCount: 1 } },
     });
-    expect(component['canSendMessage']()).toBe(true);
-    component['editTarget'].set(testMessage);
-    expect(component['speakingRestriction']()).toBe(SpeakingMode.repliesOnly);
-    component['editTarget'].set({ ...testMessage, replyRootId: testMessage.id });
-    expect(component['speakingRestriction']()).toBeUndefined();
+    expect(component['thread'].canSendMessage()).toBe(true);
+    component['editor']['editTarget'].set(testMessage);
+    expect(component['editor'].speakingRestriction()).toBe(SpeakingMode.repliesOnly);
+    component['editor']['editTarget'].set({ ...testMessage, replyRootId: testMessage.id });
+    expect(component['editor'].speakingRestriction()).toBeUndefined();
     events.next({
       type: ServerWsMessageType.groupSpeakingModeChanged,
       payload: {
@@ -208,7 +209,7 @@ describe('ConversationPage sync', () => {
         speakingMode: SpeakingMode.readOnly,
       },
     });
-    expect(component['speakingRestriction']()).toBe(SpeakingMode.readOnly);
+    expect(component['editor'].speakingRestriction()).toBe(SpeakingMode.readOnly);
   });
 
   it('keeps replies-only permission after unsubscribing, but revokes it when the thread loses its replies', async () => {
@@ -233,19 +234,19 @@ describe('ConversationPage sync', () => {
       type: ServerWsMessageType.groupSpeakingModeChanged,
       payload: { chatId: testChat.id, speakingMode: SpeakingMode.repliesOnly },
     });
-    await component['loadThreadRoot']();
-    expect(component['loadedThreadRoot']()).toBeUndefined();
-    expect(component['canSendMessage']()).toBe(true);
-    const root = component['threadRoot']();
+    await component['thread'].loadThreadRoot();
+    expect(component['thread']['loadedThreadRoot']()).toBeUndefined();
+    expect(component['thread'].canSendMessage()).toBe(true);
+    const root = component['thread'].threadRoot();
     events.next({
       type: ServerWsMessageType.threadMembershipChanged,
       payload: { chatId: testChat.id, threadRootId: rootId, status: { subscribed: false, archived: false } },
     });
     expect(store.thread(rootId)).toBeUndefined();
-    expect(component['threadRoot']()).toBe(root);
-    expect(component['topicMessageCount']()).toBe(101);
-    expect(component['canSendMessage']()).toBe(true);
-    expect(component['speakingRestriction']()).toBeUndefined();
+    expect(component['thread'].threadRoot()).toBe(root);
+    expect(component['thread']['topicMessageCount']()).toBe(101);
+    expect(component['thread'].canSendMessage()).toBe(true);
+    expect(component['editor'].speakingRestriction()).toBeUndefined();
 
     const readVersion = store.snapshot();
     const subscriptionVersion = store.subscriptionSnapshot();
@@ -253,10 +254,10 @@ describe('ConversationPage sync', () => {
       type: ServerWsMessageType.threadUpdate,
       payload: { chatId: testChat.id, threadRootId: rootId, replyCount: 0, lastReplyAt: testMessage.createdAt },
     });
-    expect(component['canSendMessage']()).toBe(false);
-    expect(component['topicMessageCount']()).toBe(1);
+    expect(component['thread'].canSendMessage()).toBe(false);
+    expect(component['thread']['topicMessageCount']()).toBe(1);
     store.acceptThreads([thread], readVersion, subscriptionVersion);
-    expect(component['canSendMessage']()).toBe(false);
+    expect(component['thread'].canSendMessage()).toBe(false);
     peer.verify();
   });
 
@@ -266,12 +267,12 @@ describe('ConversationPage sync', () => {
       const rootId = encodeId('100');
       fixture.componentRef.setInput('threadId', '100');
       component['conversation'].reset(testChat.id, rootId);
-      component['draft'].set('保留草稿');
+      component['editor'].draft.set('保留草稿');
       events.next({
         type: ServerWsMessageType.groupSpeakingModeChanged,
         payload: { chatId: testChat.id, speakingMode: SpeakingMode.repliesOnly },
       });
-      const loading = component['loadThreadRoot']();
+      const loading = component['thread'].loadThreadRoot();
       const read = peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' });
       const update = (replyCount: number) =>
         events.next({
@@ -282,15 +283,15 @@ describe('ConversationPage sync', () => {
       read.flush({ ...wireMessage, id: '100', threadInfo: { replyCount: 1 } });
       await loading;
       if (!duringRead) {
-        expect(component['canSendMessage']()).toBe(true);
+        expect(component['thread'].canSendMessage()).toBe(true);
         update(0);
       }
-      expect(component['canSendMessage']()).toBe(false);
-      expect(component['topicMessageCount']()).toBe(1);
-      expect(component['threadRoot']()?.message).toBe(testMessage.message);
-      expect(component['draft']()).toBe('保留草稿');
+      expect(component['thread'].canSendMessage()).toBe(false);
+      expect(component['thread']['topicMessageCount']()).toBe(1);
+      expect(component['thread'].threadRoot()?.message).toBe(testMessage.message);
+      expect(component['editor'].draft()).toBe('保留草稿');
       update(1);
-      expect(component['canSendMessage']()).toBe(true);
+      expect(component['thread'].canSendMessage()).toBe(true);
       peer.verify();
     },
   );
@@ -299,7 +300,7 @@ describe('ConversationPage sync', () => {
     const rootId = encodeId('100');
     fixture.componentRef.setInput('threadId', '100');
     component['conversation'].reset(testChat.id, rootId);
-    const loading = component['loadThreadRoot']();
+    const loading = component['thread'].loadThreadRoot();
     events.next({
       type: ServerWsMessageType.messageUpdated,
       payload: { ...testMessage, id: rootId, message: '新内容', threadInfo: { replyCount: 2 } },
@@ -310,8 +311,8 @@ describe('ConversationPage sync', () => {
       threadInfo: { replyCount: 1 },
     });
     await loading;
-    expect(component['threadRoot']()?.message).toBe('新内容');
-    expect(component['topicMessageCount']()).toBe(3);
+    expect(component['thread'].threadRoot()?.message).toBe('新内容');
+    expect(component['thread']['topicMessageCount']()).toBe(3);
   });
 
   const testDock: VoiceDock = {
@@ -496,7 +497,7 @@ describe('ConversationPage sync', () => {
     component.ionViewWillLeave();
     await fixture.whenStable();
     peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id }).flush({ unreadReactions: 0 });
-    expect(component['reactionJumpIds']()).toEqual([]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([]);
   });
 
   it('ignores a snapshot covered in flight and refreshes reactions when the panel closes', async () => {
@@ -527,7 +528,7 @@ describe('ConversationPage sync', () => {
     await Promise.resolve();
     peer.expectNone('chats.acknowledgeReactions');
     await fixture.whenStable();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
   });
 
   it('keeps offscreen reaction targets and server unread state on entry', async () => {
@@ -548,8 +549,8 @@ describe('ConversationPage sync', () => {
     await Promise.resolve();
 
     expect(applied).not.toHaveBeenCalled();
-    expect(component['reactionJumpIds']()).toEqual(ids);
-    expect(component['canJumpReaction']()).toBe(true);
+    expect(component['attention']['reactionJumpIds']()).toEqual(ids);
+    expect(component['attention'].canJumpReaction()).toBe(true);
   });
 
   async function reactionViewport(enter = true) {
@@ -595,10 +596,10 @@ describe('ConversationPage sync', () => {
     useVisibilityClock();
     intersections.get(oldRegion)!(0);
     intersections.get(visibleRegion)!(1);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102'), encodeId('101')]);
     await vi.advanceTimersByTimeAsync(550);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('101')]);
-    expect(component['canJumpReaction']()).toBe(true);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('101')]);
+    expect(component['attention'].canJumpReaction()).toBe(true);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -613,7 +614,7 @@ describe('ConversationPage sync', () => {
     await vi.advanceTimersByTimeAsync(499);
     peer.expectNone('chats.acknowledgeReactions');
     await vi.advanceTimersByTimeAsync(1);
-    expect(component['canJumpReaction']()).toBe(false);
+    expect(component['attention'].canJumpReaction()).toBe(false);
     peer
       .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary })
       .flush({ unreadReactions: 0 });
@@ -631,7 +632,7 @@ describe('ConversationPage sync', () => {
     const row = region.closest('app-message')!;
     vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, -scroll.scrollTop, 300, 1000));
     intersections.get(region)!(0);
-    await component['jumpToNextReaction']();
+    await component['attention'].jumpToNextReaction();
     await fixture.whenStable();
     expect(scroll.scrollTop).toBe(815);
     expect(row.animate).toHaveBeenCalledWith(
@@ -639,11 +640,11 @@ describe('ConversationPage sync', () => {
       { duration: 1200 },
     );
     expect(region.animate).not.toHaveBeenCalled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
     useVisibilityClock();
     intersections.get(region)!(1);
     await vi.advanceTimersByTimeAsync(550);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -659,7 +660,7 @@ describe('ConversationPage sync', () => {
     hidden.mockReturnValue(true);
     component['visibilityChanged']();
     await vi.advanceTimersByTimeAsync(550);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
     expect(intersections.has(region)).toBe(false);
     peer.expectNone('chats.acknowledgeReactions');
     hidden.mockReturnValue(false);
@@ -669,7 +670,7 @@ describe('ConversationPage sync', () => {
     fixture.detectChanges();
     intersections.get(region)!(1);
     await vi.advanceTimersByTimeAsync(550);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
   });
 
   it('cancels visibility behind a panel and resumes after closing it', async () => {
@@ -689,7 +690,7 @@ describe('ConversationPage sync', () => {
     };
     cover(true);
     await vi.advanceTimersByTimeAsync(550);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
     expect(intersections.has(region)).toBe(false);
     peer.expectNone('chats.acknowledgeReactions');
     cover(false);
@@ -701,7 +702,7 @@ describe('ConversationPage sync', () => {
     fixture.detectChanges();
     intersections.get(region)!(1);
     await vi.advanceTimersByTimeAsync(550);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
   });
 
   it('does not observe reactions during the page entry transition', async () => {
@@ -710,7 +711,7 @@ describe('ConversationPage sync', () => {
     await fixture.whenStable();
     const region = regions.get('101')!;
     expect(intersections.has(region)).toBe(false);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
     component.ionViewDidEnter();
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: [] });
     await fixture.whenStable();
@@ -735,9 +736,9 @@ describe('ConversationPage sync', () => {
     fixture.detectChanges();
     intersections.get(region)!(1);
     await vi.advanceTimersByTimeAsync(300);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
     await vi.advanceTimersByTimeAsync(250);
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -748,18 +749,18 @@ describe('ConversationPage sync', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    component['dismissReaction'](encodeId('101'));
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
-    expect(component['canJumpReaction']()).toBe(true);
+    component['attention']['dismissReaction'](encodeId('101'));
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
+    expect(component['attention'].canJumpReaction()).toBe(true);
     peer.expectNone('chats.acknowledgeReactions');
-    component['dismissReaction'](encodeId('102'));
-    expect(component['canJumpReaction']()).toBe(false);
+    component['attention']['dismissReaction'](encodeId('102'));
+    expect(component['attention'].canJumpReaction()).toBe(false);
     const ack = peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary });
-    await component['jumpToNextReaction']();
+    await component['attention'].jumpToNextReaction();
     peer.expectNone('chats.acknowledgeReactions');
     ack.flush({ unreadReactions: 0 });
     await notificationSettled();
-    await component['enterReactionSession']();
+    await component['attention']['enterReactionSession']();
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -770,21 +771,21 @@ describe('ConversationPage sync', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    component['dismissReaction'](encodeId('101'));
+    component['attention']['dismissReaction'](encodeId('101'));
     reactionNotification(encodeId('103'));
     peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
       messageIds: ['103'],
       readThrough: '2026-10-20T00:00:01Z',
     });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102')]);
     reactionNotification(encodeId('101'));
     peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: '2026-10-20T00:00:01Z' }).flush({
       messageIds: ['101'],
       readThrough: '2026-10-20T00:00:02Z',
     });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102'), encodeId('101')]);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -795,7 +796,7 @@ describe('ConversationPage sync', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    component['dismissReaction'](encodeId('101'));
+    component['attention']['dismissReaction'](encodeId('101'));
     // A delayed notification or removal need not produce a new target.
     reactionNotification(encodeId('101'));
     const nextBoundary = '2026-10-20T00:00:01Z';
@@ -804,7 +805,7 @@ describe('ConversationPage sync', () => {
       readThrough: nextBoundary,
     });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
     peer.expectNone('chats.acknowledgeReactions');
     reactionNotification(encodeId('103'));
     peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: nextBoundary }).flush({
@@ -812,7 +813,7 @@ describe('ConversationPage sync', () => {
       readThrough: '2026-10-20T00:00:02Z',
     });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102')]);
   });
 
   it('retries a failed reaction delta from the last successful boundary', async () => {
@@ -827,15 +828,15 @@ describe('ConversationPage sync', () => {
       .expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary })
       .error(RpcErrorCode.Unavailable);
     await notificationSettled();
-    component['dismissReaction'](encodeId('101'));
+    component['attention']['dismissReaction'](encodeId('101'));
     peer.expectNone('chats.acknowledgeReactions');
-    const retry = component['enterReactionSession']();
+    const retry = component['attention']['enterReactionSession']();
     peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
       messageIds: ['102'],
       readThrough: '2026-10-20T00:00:01Z',
     });
     await retry;
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -846,17 +847,17 @@ describe('ConversationPage sync', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    component['dismissReaction'](encodeId('101'));
+    component['attention']['dismissReaction'](encodeId('101'));
     reactionNotification(encodeId('102'));
     const delta = peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary });
-    component['dismissReaction'](encodeId('102'));
+    component['attention']['dismissReaction'](encodeId('102'));
     // A newer reaction on 101 was committed before this snapshot; its notification is delayed.
     const nextBoundary = '2026-10-20T00:00:01Z';
     delta.flush({ messageIds: ['101'], readThrough: nextBoundary });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('101')]);
     peer.expectNone('chats.acknowledgeReactions');
-    component['dismissReaction'](encodeId('101'));
+    component['attention']['dismissReaction'](encodeId('101'));
     peer
       .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: nextBoundary })
       .flush({ unreadReactions: 0 });
@@ -885,7 +886,7 @@ describe('ConversationPage sync', () => {
       readThrough: '2026-10-20T00:00:02Z',
     });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('103'), encodeId('102'), encodeId('101')]);
   });
 
   it('restores visited reaction targets on reconnect before acknowledging a newer snapshot', async () => {
@@ -895,8 +896,8 @@ describe('ConversationPage sync', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    component['dismissReaction'](encodeId('101'));
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
+    component['attention']['dismissReaction'](encodeId('101'));
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
     reactionNotification(encodeId('103'));
     const obsolete = peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary });
 
@@ -917,12 +918,12 @@ describe('ConversationPage sync', () => {
     flushRead(previousRead, '101', 2);
     expect(TestBed.inject(ChatStore).unreadCount(testChat.id)).toBe(0);
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
 
-    component['dismissReaction'](encodeId('102'));
+    component['attention']['dismissReaction'](encodeId('102'));
     peer.expectNone('chats.acknowledgeReactions');
-    expect(component['reactionJumpIds']()).toEqual([encodeId('101')]);
-    component['dismissReaction'](encodeId('101'));
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('101')]);
+    component['attention']['dismissReaction'](encodeId('101'));
     peer
       .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: nextBoundary })
       .flush({ unreadReactions: 0 });
@@ -938,14 +939,14 @@ describe('ConversationPage sync', () => {
     await notificationSettled();
     reactionNotification(encodeId('102'));
     const snapshot = peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary });
-    component['dismissReaction'](encodeId('101'));
+    component['attention']['dismissReaction'](encodeId('101'));
     peer.expectNone('chats.acknowledgeReactions');
     const nextBoundary = '2026-10-20T00:00:01Z';
     snapshot.flush({ messageIds: ['102'], readThrough: nextBoundary });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
     peer.expectNone('chats.acknowledgeReactions');
-    component['dismissReaction'](encodeId('102'));
+    component['attention']['dismissReaction'](encodeId('102'));
     peer
       .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: nextBoundary })
       .flush({ unreadReactions: 0 });
@@ -960,12 +961,12 @@ describe('ConversationPage sync', () => {
     });
     await notificationSettled();
     let finish!: (reached: LoadResult) => void;
-    component['goTo'] = vi.fn().mockReturnValue(
+    component['history'].goTo = vi.fn().mockReturnValue(
       new Promise<LoadResult>((resolve) => {
         finish = resolve;
       }),
     );
-    const jumping = component['jumpToNextReaction']();
+    const jumping = component['attention'].jumpToNextReaction();
     reactionNotification(encodeId('101'));
     peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
       messageIds: ['101'],
@@ -974,7 +975,7 @@ describe('ConversationPage sync', () => {
     await notificationSettled();
     finish(LoadResult.Success);
     await jumping;
-    expect(component['reactionJumpIds']()).toEqual([encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('101')]);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -985,7 +986,7 @@ describe('ConversationPage sync', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    component['dismissReaction'](encodeId('101'));
+    component['attention']['dismissReaction'](encodeId('101'));
     peer
       .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary })
       .flush({ unreadReactions: 1 });
@@ -995,7 +996,7 @@ describe('ConversationPage sync', () => {
       readThrough: '2026-10-20T00:00:01Z',
     });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('101')]);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -1006,7 +1007,7 @@ describe('ConversationPage sync', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    component['dismissReaction'](encodeId('101'));
+    component['attention']['dismissReaction'](encodeId('101'));
     const ack = peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary });
     reactionNotification(encodeId('101'));
     peer.expectNone('chats.listUnreadReactions');
@@ -1017,7 +1018,7 @@ describe('ConversationPage sync', () => {
       readThrough: '2026-10-20T00:00:01Z',
     });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('101')]);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -1029,16 +1030,16 @@ describe('ConversationPage sync', () => {
     });
     await notificationSettled();
     const jump = vi.fn().mockResolvedValue(LoadResult.Failed);
-    component['goTo'] = jump;
-    await component['jumpToNextReaction']();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    component['history'].goTo = jump;
+    await component['attention'].jumpToNextReaction();
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
     peer.expectNone('chats.acknowledgeReactions');
     jump.mockResolvedValueOnce(LoadResult.Missing).mockResolvedValueOnce(LoadResult.Success);
-    await component['jumpToNextReaction']();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102')]);
+    await component['attention'].jumpToNextReaction();
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102')]);
     peer.expectNone('chats.acknowledgeReactions');
-    component['dismissReaction'](encodeId('102'));
-    expect(component['canJumpReaction']()).toBe(false);
+    component['attention']['dismissReaction'](encodeId('102'));
+    expect(component['attention'].canJumpReaction()).toBe(false);
     peer
       .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary })
       .flush({ unreadReactions: 0 });
@@ -1052,12 +1053,12 @@ describe('ConversationPage sync', () => {
       readThrough: reactionBoundary,
     });
     await notificationSettled();
-    component['dismissReaction'](encodeId('101'));
+    component['attention']['dismissReaction'](encodeId('101'));
     peer
       .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary })
       .error(RpcErrorCode.Unavailable);
     await notificationSettled();
-    expect(component['canJumpReaction']()).toBe(false);
+    expect(component['attention'].canJumpReaction()).toBe(false);
     component['visibilityChanged']();
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: [] });
     peer
@@ -1073,7 +1074,7 @@ describe('ConversationPage sync', () => {
     peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id }).flush({ unreadReactions: 0 });
     snapshot.flush({ messageIds: ['101'], readThrough: reactionBoundary });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([]);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -1084,7 +1085,7 @@ describe('ConversationPage sync', () => {
     peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id }).flush({ unreadReactions: 0 });
     snapshot.flush({ messageIds: ['101'], readThrough: reactionBoundary });
     await settleMetadata();
-    expect(component['reactionJumpIds']()).toEqual([]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([]);
     component.ionViewDidEnter();
     peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, threadId: '100' }).flush({
       messageIds: ['102'],
@@ -1092,7 +1093,7 @@ describe('ConversationPage sync', () => {
     });
     peer.expect('chats.listMentions', { chatId: wireChat.id, threadId: '100' }).flush({ messageIds: [] });
     await notificationSettled();
-    component['dismissReaction'](encodeId('102'));
+    component['attention']['dismissReaction'](encodeId('102'));
     peer
       .expect('chats.acknowledgeReactions', {
         chatId: wireChat.id,
@@ -1116,41 +1117,41 @@ describe('ConversationPage sync', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(component['mentionJumpIds']()).toEqual(ids);
-    expect(component['canJumpMention']()).toBe(true);
+    expect(component['attention']['mentionJumpIds']()).toEqual(ids);
+    expect(component['attention'].canJumpMention()).toBe(true);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
   it('shares lifecycle requests and keeps mention targets through healthy foreground restores', async () => {
-    const first = component['enterMentionSession']();
-    const second = component['enterMentionSession']();
+    const first = component['attention']['enterMentionSession']();
+    const second = component['attention']['enterMentionSession']();
     expect(second).toBe(first);
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: ['201'] });
     await first;
-    await component['enterMentionSession']();
+    await component['attention']['enterMentionSession']();
     vi.spyOn(TestBed.inject(ChatStore), 'cachedUnreadReactions').mockReturnValue(0);
     component['visibilityChanged']();
     await notificationSettled();
     peer.expectNone('chats.listMentions');
-    expect(component['mentionJumpIds']()).toEqual([encodeId('201')]);
+    expect(component['attention']['mentionJumpIds']()).toEqual([encodeId('201')]);
   });
 
   it('skips a confirmed zero but reads unknown counts, cancelling the query when the page leaves', async () => {
     const known = vi.spyOn(TestBed.inject(ChatStore), 'cachedUnreadMentions').mockReturnValue(0);
-    await component['enterMentionSession']();
+    await component['attention']['enterMentionSession']();
     peer.expectNone('chats.listMentions');
-    component['resetMentionSession']();
+    component['attention'].resetMentionSession();
     known.mockReturnValue(undefined);
-    const reading = component['enterMentionSession']();
+    const reading = component['attention']['enterMentionSession']();
     const request = peer.expect('chats.listMentions', { chatId: wireChat.id });
     component['leave'](true);
     request.flush({ messageIds: ['201'] });
     await reading;
-    expect(component['mentionJumpIds']()).toEqual([]);
+    expect(component['attention']['mentionJumpIds']()).toEqual([]);
   });
 
   it('removes withdrawn mention targets before jumping and ignores them in delayed snapshots', async () => {
-    const reading = component['enterMentionSession']();
+    const reading = component['attention']['enterMentionSession']();
     const request = peer.expect('chats.listMentions', { chatId: wireChat.id });
     events.next({
       type: ServerWsMessageType.messagesBulkDeleted,
@@ -1158,12 +1159,12 @@ describe('ConversationPage sync', () => {
     });
     request.flush({ messageIds: ['203', '202', '201'] });
     await reading;
-    expect(component['mentionJumpIds']()).toEqual([encodeId('203')]);
+    expect(component['attention']['mentionJumpIds']()).toEqual([encodeId('203')]);
     const jump = vi.fn().mockResolvedValue(LoadResult.Success);
-    component['goTo'] = jump;
-    await component['jumpToNextMention']();
+    component['history'].goTo = jump;
+    await component['attention'].jumpToNextMention();
     expect(jump).toHaveBeenCalledOnce();
-    expect(component['mentionJumpIds']()).toEqual([]);
+    expect(component['attention']['mentionJumpIds']()).toEqual([]);
   });
 
   it('refreshes mention IDs on a mention notification while the conversation is active', async () => {
@@ -1190,7 +1191,7 @@ describe('ConversationPage sync', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(component['mentionJumpIds']()).toEqual([testMessage.id]);
+    expect(component['attention']['mentionJumpIds']()).toEqual([testMessage.id]);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -1217,7 +1218,7 @@ describe('ConversationPage sync', () => {
     peer.expectNone('chats.acknowledgeReactions');
     await Promise.resolve();
 
-    expect(component['reactionJumpIds']()).toEqual([testMessage.id]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([testMessage.id]);
   });
 
   it('acknowledges reactions when leaving without using the FAB', async () => {
@@ -1245,16 +1246,16 @@ describe('ConversationPage sync', () => {
   it('retains loaded and delayed reaction targets after reading newer messages', async () => {
     reactionNotification(encodeId('101'));
     const snapshot = peer.expect('chats.listUnreadReactions', { chatId: wireChat.id });
-    component['reactionJumpIds'].set([encodeId('101')]);
+    component['attention']['reactionJumpIds'].set([encodeId('101')]);
     const changes = TestBed.inject(ChatStore) as unknown as {
       changes: { next: (change: object) => void };
     };
     changes.changes.next({ kind: ChatChangeKind.Read, chatId: testChat.id, readThrough: encodeId('300') });
-    expect(component['reactionJumpIds']()).toEqual([encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('101')]);
     snapshot.flush({ messageIds: ['101', '102'], readThrough: reactionBoundary });
     await notificationSettled();
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
-    expect(component['canJumpReaction']()).toBe(true);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention'].canJumpReaction()).toBe(true);
     peer.expectNone('chats.acknowledgeReactions');
   });
 
@@ -1271,7 +1272,7 @@ describe('ConversationPage sync', () => {
       .flush({ messageIds: ['102'], readThrough: '2026-10-20T00:00:01Z' });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
   });
 
   it('shares reaction lifecycle refreshes without scheduling a second snapshot', async () => {
@@ -1286,7 +1287,7 @@ describe('ConversationPage sync', () => {
     await notificationSettled();
     component['visibilityChanged']();
     peer.expectNone('chats.listUnreadReactions');
-    expect(component['reactionJumpIds']()).toEqual([encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('101')]);
   });
 
   it('skips a fresh known zero reaction count but still fetches a new notification', async () => {
@@ -1315,7 +1316,7 @@ describe('ConversationPage sync', () => {
       .flush({ messageIds: ['102'], readThrough: '2026-10-20T00:00:01Z' });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    expect(component['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
   });
 
   it('defers hidden notifications until the page becomes visible', async () => {
@@ -1374,8 +1375,8 @@ describe('ConversationPage sync', () => {
     });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    expect(component['reactionRemaining']()).toBe(1);
-    expect(component['mentionRemaining']()).toBe(1);
+    expect(component['attention'].reactionRemaining()).toBe(1);
+    expect(component['attention'].mentionRemaining()).toBe(1);
   });
 
   it('refreshes a thread on reconnect even when cached notification counts are zero', async () => {
@@ -1404,7 +1405,7 @@ describe('ConversationPage sync', () => {
     (await peer.expectAsync('pins.listForThread', { chatId: wireChat.id, threadRootId: wireMessage.id })).flush({
       pins: [],
     });
-    expect(component['reactionRemaining']()).toBe(1);
+    expect(component['attention'].reactionRemaining()).toBe(1);
   });
 
   it('coalesces mention notifications during a fetch and retains their targets', async () => {
@@ -1432,7 +1433,7 @@ describe('ConversationPage sync', () => {
     await vi.advanceTimersByTimeAsync(100);
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: ['102', '101'] });
     await vi.advanceTimersByTimeAsync(100);
-    expect(component['mentionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
+    expect(component['attention']['mentionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
   });
 
   it('keeps the server reaction cursor unchanged when fetching targets fails', async () => {
@@ -1461,21 +1462,21 @@ describe('ConversationPage sync', () => {
     try {
       component.ionViewDidEnter();
       await settleMetadata();
-      await component['trackScroll']();
+      await component['scroll'].trackScroll();
       vi.advanceTimersByTime(1000);
       expect(vi.mocked(markRead).mock.calls).toEqual([[testChat.id, encodeId('101')]]);
       hidden.mockReturnValue(true);
-      await component['trackScroll']();
+      await component['scroll'].trackScroll();
       hidden.mockReturnValue(false);
       component.ionViewDidLeave();
-      await component['trackScroll']();
+      await component['scroll'].trackScroll();
       expect(markRead).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }
     expect(component['conversation'].items()).toEqual([]);
     expect(fixture.nativeElement.querySelectorAll('app-message')).toHaveLength(0);
-    expect(component['rows']()).toEqual([]);
+    expect(component['timeline'].rows()).toEqual([]);
     await settleMetadata();
   });
 
@@ -1517,7 +1518,7 @@ describe('ConversationPage sync', () => {
       const targetId = encodeId('9007199254741009');
       const target = { type: ConversationTargetKind.Message as const, messageId: targetId };
       const params = { chatId: wireChat.id, max: 50, around: decodeId(targetId) };
-      const opening = component['goTo'](target);
+      const opening = component['history'].goTo(target);
       peer.expect('messages.list', params).error(RpcErrorCode.Unavailable);
       await opening;
       expect(component['conversation'].error()).toBe(ConversationError.Open);
@@ -1542,7 +1543,7 @@ describe('ConversationPage sync', () => {
       expect(component['conversation'].error()).toBeUndefined();
       expect(component['conversation'].items().map(({ id }) => id)).toEqual([targetId]);
       expect(animate).toHaveBeenCalledOnce();
-      expect(component['viewportConfirmed']()).toBe(true);
+      expect(component['positioning'].viewportConfirmed()).toBe(true);
     } finally {
       Reflect.deleteProperty(Element.prototype, 'animate');
     }
@@ -1550,7 +1551,7 @@ describe('ConversationPage sync', () => {
 
   it('ignores a recovered message response after leaving and does not retry the old conversation', async () => {
     component['conversation'].reset(testChat.id);
-    const opening = component['goTo']({ type: ConversationTargetKind.Latest });
+    const opening = component['history'].goTo({ type: ConversationTargetKind.Latest });
     peer.expect('messages.list').error(RpcErrorCode.Unavailable);
     await opening;
     resync.next(ResyncReason.Foreground);
@@ -1581,7 +1582,7 @@ describe('ConversationPage sync', () => {
     peer.expectNone('chats.acknowledgeReactions');
     await fixture.whenStable();
     peer.expectNone('chats.getReadReceipt');
-    expect(component['isReadByPeer'](testMessage)).toBe(true);
+    expect(component['receipts'].isReadByPeer(testMessage)).toBe(true);
     events.next({ type: ServerWsMessageType.readReceiptChanged, payload: { chatId: testChat.id, readerUid: 2 } });
     peer.expect('chats.getReadReceipt', { chatId: wireChat.id }).error(RpcErrorCode.Unavailable, 'Unavailable');
     await fixture.whenStable();
@@ -1648,13 +1649,13 @@ describe('ConversationPage sync', () => {
     await settleMetadata();
     subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: false }));
     await fixture.whenStable();
-    expect(component['subscription']()).toEqual({ subscribed: true, archived: false });
+    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: false });
     expect(loadSubscription).toHaveBeenCalledWith(testChat.id, encodeId('100'));
     expect(TestBed.inject(ChatStore).getReadState).not.toHaveBeenCalled();
   });
 
   it('retries a failed page without reloading the resume position', async () => {
-    let loading = component['loadPage'](PageDirection.Older);
+    let loading = component['history'].loadPage(PageDirection.Older);
     await Promise.resolve();
     peer
       .expect('messages.list', { chatId: wireChat.id, max: 50, before: wireMessage.id })
@@ -1675,7 +1676,7 @@ describe('ConversationPage sync', () => {
     const message = fixture.nativeElement.querySelector('app-message');
     expect(error.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // A scroll at the opposite end has nothing to load and must not replace the failed action.
-    await component['loadPage'](PageDirection.Newer);
+    await component['history'].loadPage(PageDirection.Newer);
     error.querySelector('ion-button').click();
     await Promise.resolve();
     peer.expect('messages.list', { chatId: wireChat.id, max: 50, before: wireMessage.id }).flush({
@@ -1711,22 +1712,22 @@ describe('ConversationPage sync', () => {
   });
 
   it('resumes a deep-linked topic at its own read boundary and resets drafts between topics', async () => {
-    component['draft'].set('主会话草稿');
+    component['editor'].draft.set('主会话草稿');
     await enterThread();
     await settleMetadata();
     expect(component.threadId()).toBe(encodeId('100'));
     expect(TestBed.inject(DraftStore).get(testChat.id)?.text).toBe('主会话草稿');
     expect(TestBed.inject(DraftStore).get(testChat.id, encodeId('100'))).toBeUndefined();
-    expect(component['draft']()).toBe('');
-    expect(component['firstUnreadId']()).toBe(encodeId('102'));
+    expect(component['editor'].draft()).toBe('');
+    expect(component['timeline'].firstUnreadId()).toBe(encodeId('102'));
     expect(fixture.nativeElement.querySelector('.conversation-name').textContent.trim()).toBe('测试消息');
     expect(component['showBackToChat']()).toBe(true);
-    component['draft'].set('话题草稿');
+    component['editor'].draft.set('话题草稿');
     await enterThread('99', {});
     await settleMetadata();
-    expect(component['draft']()).toBe('');
-    expect(component['entryReadId']()).toBe(encodeId('99'));
-    expect(component['firstUnreadId']()).toBe(encodeId('101'));
+    expect(component['editor'].draft()).toBe('');
+    expect(component['timeline'].entryReadId()).toBe(encodeId('99'));
+    expect(component['timeline'].firstUnreadId()).toBe(encodeId('101'));
     expect(TestBed.inject(ChatStore).getReadState).not.toHaveBeenCalled();
   });
 
@@ -1751,7 +1752,7 @@ describe('ConversationPage sync', () => {
     );
     component.ionViewDidEnter();
     await settleMetadata();
-    await component['trackScroll']();
+    await component['scroll'].trackScroll();
     expect(TestBed.inject(ChatStore).markThreadRead).toHaveBeenLastCalledWith(
       testChat.id,
       encodeId('100'),
@@ -1804,7 +1805,7 @@ describe('ConversationPage sync', () => {
       payload: { chatId: testChat.id, threadRootId: rootId, replyCount: 1, lastReplyAt: testMessage.createdAt },
     });
     const row = await peer.expectAsync('threads.list', { limit: 1, archived: false, rootId: '100' });
-    const opening = component['goTo']({ type: ConversationTargetKind.Resume });
+    const opening = component['history'].goTo({ type: ConversationTargetKind.Resume });
     const read = await threadRead();
     row.flush({ threads: [{ ...thread, replyCount: 1, unreadCount: 1, lastReadMessageId: '101' }] });
     await fixture.whenStable();
@@ -1815,7 +1816,7 @@ describe('ConversationPage sync', () => {
       messages: [{ ...wireMessage, id: '100' }],
     });
     await opening;
-    expect(component['entryReadId']()).toBe(rootId);
+    expect(component['timeline'].entryReadId()).toBe(rootId);
     peer.expectNone('chats.getUnreadStates');
     release();
     await settleMetadata();
@@ -1836,7 +1837,7 @@ describe('ConversationPage sync', () => {
         type: ServerWsMessageType.threadUpdate,
         payload: { chatId: testChat.id, threadRootId: rootId, replyCount: 1, lastReplyAt: testMessage.createdAt },
       });
-      const opening = component['goTo']({ type: ConversationTargetKind.Resume });
+      const opening = component['history'].goTo({ type: ConversationTargetKind.Resume });
       const read = await threadRead();
       if (!active) release();
       component.ionViewDidLeave();
@@ -1866,7 +1867,7 @@ describe('ConversationPage sync', () => {
       type: ServerWsMessageType.threadUpdate,
       payload: { chatId: testChat.id, threadRootId: rootId, replyCount: 1, lastReplyAt: testMessage.createdAt },
     });
-    const opening = component['goTo']({ type: ConversationTargetKind.Resume });
+    const opening = component['history'].goTo({ type: ConversationTargetKind.Resume });
     release();
     vi.mocked(TestBed.inject(Router).isActive).mockReturnValue(false);
     component.ionViewWillLeave();
@@ -1894,8 +1895,8 @@ describe('ConversationPage sync', () => {
     });
     await settleMetadata();
     await fixture.whenStable();
-    expect(component['threadRoot']()?.message).toBe('话题标题');
-    expect(component['replyTo']()).toMatchObject({ id: rootId, message: '话题标题' });
+    expect(component['thread'].threadRoot()?.message).toBe('话题标题');
+    expect(component['editor'].replyTo()).toMatchObject({ id: rootId, message: '话题标题' });
     peer.expectNone('messages.get');
   });
 
@@ -1912,7 +1913,7 @@ describe('ConversationPage sync', () => {
       type: ServerWsMessageType.threadUpdate,
       payload: { chatId: testChat.id, threadRootId: rootId, replyCount: 1, lastReplyAt: testMessage.createdAt },
     });
-    const opening = component['goTo']({ type: ConversationTargetKind.Resume });
+    const opening = component['history'].goTo({ type: ConversationTargetKind.Resume });
     peer.expectNone('messages.list');
     flushRead(await threadRead(), '100', 1, '2');
     (await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, around: '100', threadId: '100' })).flush({
@@ -1921,7 +1922,7 @@ describe('ConversationPage sync', () => {
     });
     await opening;
     row.flush({ threads: [{ ...thread, replyCount: 1, unreadCount: 1, lastReadMessageId: '101' }] });
-    expect(component['entryReadId']()).toBe(rootId);
+    expect(component['timeline'].entryReadId()).toBe(rootId);
     peer.expectNone('chats.getUnreadStates');
     release();
     await settleMetadata();
@@ -1943,7 +1944,7 @@ describe('ConversationPage sync', () => {
     });
     await settleMetadata();
     await fixture.whenStable();
-    expect(component['entryReadId']()).toBe(encodeId('100'));
+    expect(component['timeline'].entryReadId()).toBe(encodeId('100'));
     component.ionViewDidLeave();
     readState.mockReturnValue(undefined);
     TestBed.inject(ChatStore).unreadSync.invalidate({ chatId: testChat.id, threadId: encodeId('100') });
@@ -1962,25 +1963,25 @@ describe('ConversationPage sync', () => {
     await settleMetadata();
     await fixture.whenStable();
     expect(readState).toHaveBeenLastCalledWith(testChat.id, encodeId('100'));
-    expect(component['entryReadId']()).toBe(encodeId('101'));
-    expect(component['firstUnreadId']()).toBe(encodeId('102'));
+    expect(component['timeline'].entryReadId()).toBe(encodeId('101'));
+    expect(component['timeline'].firstUnreadId()).toBe(encodeId('102'));
   });
 
   it('publishes accepted topic replies without turning the sender’s own message into an unread divider', async () => {
     await enterThread('100', { lastReadMessageId: '102' });
     await settleMetadata();
-    expect(component['firstUnreadId']()).toBeUndefined();
+    expect(component['timeline'].firstUnreadId()).toBeUndefined();
     expect(fixture.nativeElement.querySelector('.unread-separator')).toBeNull();
     const accept = vi.spyOn(TestBed.inject(Connection), 'accept');
-    component['draft'].set('话题消息');
-    const sending = component['sendMessage']();
+    component['editor'].draft.set('话题消息');
+    const sending = component['editor'].sendMessage();
     const request = peer.expect(
       'messages.sendInThread',
       (params) => params['chatId'] === wireChat.id && params['threadId'] === '100' && params['message'] === '话题消息',
     );
     expect(request.params!['message']).toBe('话题消息');
-    expect(component['draft']()).toBe('');
-    expect(component['rows']().at(-1)?.outgoing?.threadId).toBe(encodeId('100'));
+    expect(component['editor'].draft()).toBe('');
+    expect(component['timeline'].rows().at(-1)?.outgoing?.threadId).toBe(encodeId('100'));
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.unread-separator')).toBeNull();
     request.flush({
@@ -1993,9 +1994,9 @@ describe('ConversationPage sync', () => {
     await sending;
     await fixture.whenStable();
     expect(component['conversation'].items().at(-1)?.id).toBe(encodeId('103'));
-    expect(component['draft']()).toBe('');
+    expect(component['editor'].draft()).toBe('');
     expect(accept).toHaveBeenCalledWith(expect.objectContaining({ id: encodeId('103'), replyRootId: encodeId('100') }));
-    expect(component['firstUnreadId']()).toBeUndefined();
+    expect(component['timeline'].firstUnreadId()).toBeUndefined();
     expect(fixture.nativeElement.querySelector('.unread-separator')).toBeNull();
   });
 
@@ -2003,38 +2004,38 @@ describe('ConversationPage sync', () => {
     await enterThread();
     await settleMetadata();
     const inbox = TestBed.inject(ChatStore);
-    await component['updateThread']();
+    await component['thread'].updateThread();
     expect(inbox.subscribeThread).toHaveBeenCalledWith(testChat.id, encodeId('100'));
-    expect(component['subscription']()).toEqual({ subscribed: false, archived: false });
+    expect(component['thread']['subscription']()).toEqual({ subscribed: false, archived: false });
     subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: false }));
-    expect(component['subscription']()).toEqual({ subscribed: true, archived: false });
-    await component['updateThread']();
+    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: false });
+    await component['thread'].updateThread();
     expect(inbox.setThreadArchived).toHaveBeenLastCalledWith(testChat.id, encodeId('100'), true);
-    expect(component['subscription']()).toEqual({ subscribed: true, archived: false });
+    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: false });
     subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: true }));
-    expect(component['subscription']()).toEqual({ subscribed: true, archived: true });
-    await component['updateThread']();
+    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: true });
+    await component['thread'].updateThread();
     expect(inbox.setThreadArchived).toHaveBeenLastCalledWith(testChat.id, encodeId('100'), false);
     subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: false }));
-    expect(component['subscription']()).toEqual({ subscribed: true, archived: false });
+    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: false });
   });
 
   it('keeps a new topic draft when an earlier topic send finishes after navigation', async () => {
     await enterThread();
     await settleMetadata();
-    component['draft'].set('第一话题消息');
-    const sending = component['sendMessage']();
+    component['editor'].draft.set('第一话题消息');
+    const sending = component['editor'].sendMessage();
     const request = peer.expect(
       'messages.sendInThread',
       (params) => params['chatId'] === wireChat.id && params['threadId'] === '100',
     );
     const item = component['outbox'].items()[0];
-    expect(component['draft']()).toBe('');
+    expect(component['editor'].draft()).toBe('');
     await enterThread('99');
     await settleMetadata();
     expect(component['outbox'].items()).toContain(item);
-    expect(component['rows']().some((row) => row.outgoing === item)).toBe(false);
-    component['draft'].set('另一个话题草稿');
+    expect(component['timeline'].rows().some((row) => row.outgoing === item)).toBe(false);
+    component['editor'].draft.set('另一个话题草稿');
     request.flush({
       ...wireMessage,
       id: '103',
@@ -2043,7 +2044,7 @@ describe('ConversationPage sync', () => {
       message: request.params!['message'],
     });
     await sending;
-    expect(component['draft']()).toBe('另一个话题草稿');
+    expect(component['editor'].draft()).toBe('另一个话题草稿');
     expect(item.delivery()).toBe(MessageDelivery.Sent);
     expect(item.published()).toBe(true);
     expect(component['outbox'].items()).not.toContain(item);
@@ -2059,22 +2060,22 @@ describe('ConversationPage sync', () => {
     await enterThread();
     await settleMetadata();
     subscriptions.set(new Map());
-    expect(component['subscription']()).toBeUndefined();
-    expect(component['threadAction']()).toMatchObject({ label: 'conversation.actions.subscribeThread' });
+    expect(component['thread']['subscription']()).toBeUndefined();
+    expect(component['thread'].threadAction()).toMatchObject({ label: 'conversation.actions.subscribeThread' });
     const inbox = TestBed.inject(ChatStore);
     const loading = deferred<void>();
     vi.mocked(inbox.loadSubscription).mockImplementationOnce(() => {
       subscriptions.set(new Map([[encodeId('100'), { subscribed: true, archived: false }]]));
       return loading.promise;
     });
-    const updating = component['updateThread']();
-    expect(component['threadUpdating']()).toBe(true);
+    const updating = component['thread'].updateThread();
+    expect(component['thread'].threadUpdating()).toBe(true);
     loading.resolve();
     await updating;
     // The thread turned out to be subscribed, so the tap that read 订阅 does not archive it.
     expect(inbox.subscribeThread).not.toHaveBeenCalled();
     expect(inbox.setThreadArchived).not.toHaveBeenCalled();
-    expect(component['threadUpdating']()).toBe(false);
+    expect(component['thread'].threadUpdating()).toBe(false);
   });
 
   it('keeps live chat metadata independent of filtered chat and thread lists', async () => {
@@ -2085,7 +2086,7 @@ describe('ConversationPage sync', () => {
     await settleMetadata();
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('测试消息');
     subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: true }));
-    await component['updateThread']();
+    await component['thread'].updateThread();
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('测试消息');
     chatInfo.remember([{ ...testChat, name: '群名称更新' }]);
@@ -2102,16 +2103,16 @@ describe('ConversationPage sync', () => {
     await fixture.whenStable();
     expect(loadSubscription).toHaveBeenCalledOnce();
     expect(loadSubscription).toHaveBeenCalledWith(testChat.id, encodeId('100'));
-    expect(component['subscription']()).toBeUndefined();
+    expect(component['thread']['subscription']()).toBeUndefined();
   });
 
   it('keeps shared chat state when leaving while releasing the page message window', async () => {
-    const sharedPins = component['pins']();
+    const sharedPins = component['pinBar'].pins();
     component.ionViewDidLeave();
     expect(component['conversation'].items()).toEqual([]);
     expect(TestBed.inject(ChatStore).get(testChat.id)?.name).toBe(testChat.name);
     await reenter();
-    expect(component['pins']()).toBe(sharedPins);
+    expect(component['pinBar'].pins()).toBe(sharedPins);
   });
 
   it('does not report a subscription failure from an earlier visit to the same topic', async () => {
@@ -2119,13 +2120,13 @@ describe('ConversationPage sync', () => {
     await settleMetadata();
     const pending = deferred<void>();
     vi.mocked(TestBed.inject(ChatStore).loadSubscription).mockReturnValueOnce(pending.promise);
-    const loading = component['loadSubscription']();
+    const loading = component['thread'].loadSubscription();
     component.ionViewDidLeave();
     await reenter();
     await settleMetadata();
     pending.reject(new Error('Previous visit failed'));
     await loading;
-    expect(component['threadError']()).toBeUndefined();
+    expect(component['thread'].threadError()).toBeUndefined();
   });
 
   it('keeps a new topic action busy when a previous visit’s action finishes', async () => {
@@ -2136,20 +2137,20 @@ describe('ConversationPage sync', () => {
     vi.mocked(TestBed.inject(ChatStore).subscribeThread)
       .mockReturnValueOnce(oldAction.promise)
       .mockReturnValueOnce(newAction.promise);
-    const oldUpdating = component['updateThread']();
+    const oldUpdating = component['thread'].updateThread();
     component.ionViewDidLeave();
     await reenter();
     await settleMetadata();
-    expect(component['threadUpdating']()).toBe(false);
-    const newUpdating = component['updateThread']();
+    expect(component['thread'].threadUpdating()).toBe(false);
+    const newUpdating = component['thread'].updateThread();
     oldAction.reject(new Error('Previous action failed'));
     await oldUpdating;
-    expect(component['threadUpdating']()).toBe(true);
-    expect(component['threadError']()).toBeUndefined();
+    expect(component['thread'].threadUpdating()).toBe(true);
+    expect(component['thread'].threadError()).toBeUndefined();
     newAction.reject(new Error('Current action failed'));
     await newUpdating;
-    expect(component['threadUpdating']()).toBe(false);
-    expect(component['threadError']()).toBe(ThreadError.Update);
+    expect(component['thread'].threadUpdating()).toBe(false);
+    expect(component['thread'].threadError()).toBe(ThreadError.Update);
   });
 
   it('applies remote edits and recall to the current conversation through the change stream', () => {
@@ -2161,7 +2162,7 @@ describe('ConversationPage sync', () => {
     events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...testMessage, isDeleted: true } });
     expect(component['conversation'].items()[0].isDeleted).toBe(true);
     fixture.detectChanges();
-    expect(component['rows']()).toEqual([]);
+    expect(component['timeline'].rows()).toEqual([]);
     expect(fixture.nativeElement.querySelector('app-message, .message-date')).toBeNull();
     expect(fixture.nativeElement.querySelector('.message-list').textContent).not.toContain('消息已删除');
   });
@@ -2170,7 +2171,7 @@ describe('ConversationPage sync', () => {
     'refreshes the draft quote after its message sync checkpoint expires (%s)',
     async (result) => {
       if (result === 'retried') {
-        const paging = component['loadPage'](PageDirection.Older);
+        const paging = component['history'].loadPage(PageDirection.Older);
         (await peer.expectAsync('messages.list', { chatId: wireChat.id, max: 50, before: wireMessage.id })).flush({
           chatSettings: { showMembershipMessages: true },
           messages: [{ ...wireMessage, id: '100', clientGeneratedId: 'older' }],
@@ -2179,8 +2180,8 @@ describe('ConversationPage sync', () => {
         await paging;
         expect(component['conversation'].items()).toHaveLength(2);
       }
-      component['startReply'](testMessage);
-      component['updateDraft']('要保留的草稿');
+      component['editor'].startReply(testMessage);
+      component['editor'].updateDraft('要保留的草稿');
       const { reset, receivePage } = mockWindowSync();
       reset();
       let requestId = 1;
@@ -2188,8 +2189,8 @@ describe('ConversationPage sync', () => {
       if (result === 'retried') {
         replacement.error(RpcErrorCode.Unavailable);
         await vi.waitFor(() => expect(component['conversation'].error()).toBe(ConversationError.Open));
-        expect(component['replyTo']()?.message).toBe(testMessage.message);
-        component['retry']();
+        expect(component['editor'].replyTo()?.message).toBe(testMessage.message);
+        component['history'].retry();
         requestId++;
         replacement = await peer.expectAsync('messageSync.page', { chatId: wireChat.id, requestId, max: 50 });
       }
@@ -2210,8 +2211,8 @@ describe('ConversationPage sync', () => {
       await settleMetadata();
       await fixture.whenStable();
       fixture.detectChanges();
-      expect(component['draft']()).toBe('要保留的草稿');
-      expect(component['replyTo']()?.id).toBe(testMessage.id);
+      expect(component['editor'].draft()).toBe('要保留的草稿');
+      expect(component['editor'].replyTo()?.id).toBe(testMessage.id);
       expect(fixture.nativeElement.querySelector('.reply-context').textContent).toContain(
         result === 'updated' ? '更新后的原文' : '消息已删除',
       );
@@ -2222,8 +2223,8 @@ describe('ConversationPage sync', () => {
   it.each(['pending', 'completed', 'before reset'])(
     'reuses only a current draft quote lookup outside the replacement window (%s)',
     async (lookupState) => {
-      component['startReply'](testMessage);
-      component['updateDraft']('要保留的草稿');
+      component['editor'].startReply(testMessage);
+      component['editor'].updateDraft('要保留的草稿');
       component.ionViewDidLeave();
       const { reset, receivePage } = mockWindowSync();
       if (lookupState !== 'before reset') reset();
@@ -2247,21 +2248,21 @@ describe('ConversationPage sync', () => {
       peer.expectNone('messages.get');
       await fixture.whenStable();
       await settleMetadata();
-      expect(component['replyTo']()).toMatchObject({ id: testMessage.id, message: quote.message });
-      expect(component['draft']()).toBe('要保留的草稿');
+      expect(component['editor'].replyTo()).toMatchObject({ id: testMessage.id, message: quote.message });
+      expect(component['editor'].draft()).toBe('要保留的草稿');
     },
   );
 
   it('removes a recalled thread root from the selection and keeps the remaining batch actionable', () => {
-    component['beginSelection'](testMessage);
+    component['selection'].beginSelection(testMessage);
     const remaining = { ...testMessage, id: encodeId('9007199254741101'), clientGeneratedId: 'another' };
-    component['toggleSelection'](remaining);
+    component['selection'].toggleSelection(remaining);
     events.next({
       type: ServerWsMessageType.messageUpdated,
       payload: { ...testMessage, isDeleted: true, message: undefined, threadInfo: { replyCount: 1 } },
     });
-    expect([...component['selectedMessages']().values()]).toEqual([remaining]);
-    expect(component['canRecallSelection']()).toBe(true);
+    expect([...component['selection'].selectedMessages().values()]).toEqual([remaining]);
+    expect(component['selection'].canRecallSelection()).toBe(true);
   });
 
   it('omits deleted history and paging-time recalls before grouping dates and avatars', async () => {
@@ -2295,7 +2296,9 @@ describe('ConversationPage sync', () => {
     await loading;
     fixture.detectChanges();
     expect(
-      component['rows']().map(({ message, first, last, dateBreak }) => ({ id: message.id, first, last, dateBreak })),
+      component['timeline']
+        .rows()
+        .map(({ message, first, last, dateBreak }) => ({ id: message.id, first, last, dateBreak })),
     ).toEqual([
       { id: encodeId('9007199254741000'), first: true, last: false, dateBreak: true },
       { id: testMessage.id, first: false, last: true, dateBreak: false },
@@ -2306,8 +2309,8 @@ describe('ConversationPage sync', () => {
   });
 
   it('skips own messages when finding the unread divider, including after a recall', async () => {
-    component['entryBoundary'].set(encodeId('9007199254741000'));
-    expect(component['firstUnreadId']()).toBeUndefined();
+    component['timeline'].entryBoundary.set(encodeId('9007199254741000'));
+    expect(component['timeline'].firstUnreadId()).toBeUndefined();
     const first = {
       ...testMessage,
       id: encodeId('9007199254741004'),
@@ -2316,18 +2319,18 @@ describe('ConversationPage sync', () => {
     };
     incoming.next(first);
     incoming.next({ ...testMessage, id: encodeId('9007199254741005'), clientGeneratedId: 'own-reply' });
-    expect(component['firstUnreadId']()).toBe(first.id);
+    expect(component['timeline'].firstUnreadId()).toBe(first.id);
     events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...first, isDeleted: true } });
     await fixture.whenStable();
-    expect(component['firstUnreadId']()).toBeUndefined();
+    expect(component['timeline'].firstUnreadId()).toBeUndefined();
     expect(fixture.nativeElement.querySelector('.unread-separator')).toBeNull();
     const second = { ...first, id: encodeId('9007199254741006'), clientGeneratedId: 'second-unread' };
     const third = { ...first, id: encodeId('9007199254741007'), clientGeneratedId: 'third-unread' };
     incoming.next(second);
     incoming.next(third);
-    expect(component['firstUnreadId']()).toBe(second.id);
+    expect(component['timeline'].firstUnreadId()).toBe(second.id);
     events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...second, isDeleted: true } });
-    expect(component['firstUnreadId']()).toBe(third.id);
+    expect(component['timeline'].firstUnreadId()).toBe(third.id);
   });
 
   it('keeps a recalled thread root as a tombstone row with its topic entry', async () => {
@@ -2342,19 +2345,19 @@ describe('ConversationPage sync', () => {
     incoming.next(root);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('app-message')).toHaveLength(2);
-    component['entryBoundary'].set(encodeId('9007199254741003'));
-    expect(component['firstUnreadId']()).toBe(root.id);
+    component['timeline'].entryBoundary.set(encodeId('9007199254741003'));
+    expect(component['timeline'].firstUnreadId()).toBe(root.id);
     events.next({
       type: ServerWsMessageType.messageDeleted,
       payload: { ...root, isDeleted: true, message: undefined, mentions: [], attachments: [], reactions: [] },
     });
     fixture.detectChanges();
-    expect(component['rows']().map((row) => row.message.id)).toEqual([testMessage.id, root.id]);
+    expect(component['timeline'].rows().map((row) => row.message.id)).toEqual([testMessage.id, root.id]);
     expect(fixture.nativeElement.querySelectorAll('app-message')).toHaveLength(2);
     expect(fixture.nativeElement.querySelector('.message-list').textContent).toContain('消息已删除');
     expect(fixture.nativeElement.querySelectorAll('.thread-entry')).toHaveLength(1);
     // A tombstone is row content, not a read boundary.
-    expect(component['firstUnreadId']()).toBeUndefined();
+    expect(component['timeline'].firstUnreadId()).toBeUndefined();
   });
 
   it('keeps the topic entry when sync recalls a root with a pending local edit', async () => {
@@ -2414,7 +2417,7 @@ describe('ConversationPage sync', () => {
     });
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('.pinned-bar').textContent).toContain('消息已删除');
-    expect(component['selectedPin']()?.message.id).toBe(root.id);
+    expect(component['pinBar'].selectedPin()?.message.id).toBe(root.id);
   });
 
   it('removes a recalled message when the local delete request succeeds', async () => {
@@ -2422,7 +2425,7 @@ describe('ConversationPage sync', () => {
     peer.expect('messages.delete', { chatId: wireChat.id, messageId: wireMessage.id }).flush(null);
     await recalling;
     fixture.detectChanges();
-    expect(component['rows']()).toEqual([]);
+    expect(component['timeline'].rows()).toEqual([]);
     expect(fixture.nativeElement.querySelector('app-message, .message-date')).toBeNull();
   });
 
@@ -2446,7 +2449,7 @@ describe('ConversationPage sync', () => {
     fixture.detectChanges();
     peer.expect('chats.getReadReceipt', { chatId: wireChat.id }).flush({ lastReadMessageId: wireMessage.id });
     await fixture.whenStable();
-    expect(component['isReadByPeer'](testMessage)).toBe(true);
+    expect(component['receipts'].isReadByPeer(testMessage)).toBe(true);
     expect(chats.chat(testChat.id).peerLastReadMessageId).toBe(testMessage.id);
     chats.acceptChats([dm], oldListVersion);
     expect(chats.chat(testChat.id).peerLastReadMessageId).toBe(testMessage.id);
@@ -2459,22 +2462,22 @@ describe('ConversationPage sync', () => {
     initial.flush({ lastReadMessageId: wireMessage.id });
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(component['readReceiptId']()).toBe(testMessage.id);
+    expect(component['receipts']['readReceiptId']()).toBe(testMessage.id);
     expect(fixture.debugElement.query(By.directive(Message)).componentInstance.read()).toBe(true);
 
     events.next({ type: ServerWsMessageType.readReceiptChanged, payload: { chatId: testChat.id } });
-    expect(component['readReceiptId']()).toBe(testMessage.id);
+    expect(component['receipts']['readReceiptId']()).toBe(testMessage.id);
     const ordinary = peer.expect('chats.getReadReceipt', { chatId: wireChat.id });
     events.next({
       type: ServerWsMessageType.readReceiptChanged,
       payload: { chatId: testChat.id, privacyChanged: true },
     });
-    expect(component['readReceiptId']()).toBeUndefined();
+    expect(component['receipts']['readReceiptId']()).toBeUndefined();
     const privacy = peer.expect('chats.getReadReceipt', { chatId: wireChat.id });
     ordinary.flush({ lastReadMessageId: wireMessage.id });
     privacy.flush({});
     await fixture.whenStable();
-    expect(component['readReceiptId']()).toBeUndefined();
+    expect(component['receipts']['readReceiptId']()).toBeUndefined();
   });
 
   it('uses an ordered negotiated peer cursor without refetching and shares the privacy refetch with the list', async () => {
@@ -2490,19 +2493,19 @@ describe('ConversationPage sync', () => {
     };
 
     peerRead(testMessage.id, '9007199254740993');
-    expect(component['isReadByPeer'](testMessage)).toBe(true);
+    expect(component['receipts'].isReadByPeer(testMessage)).toBe(true);
     peerRead(encodeId('1'), '9007199254740992');
     initial.flush({});
     await fixture.whenStable();
-    expect(component['isReadByPeer'](testMessage)).toBe(true);
+    expect(component['receipts'].isReadByPeer(testMessage)).toBe(true);
     peer.expectNone('chats.getReadReceipt');
 
     chats.invalidateReadReceiptPrivacy();
-    expect(component['isReadByPeer'](testMessage)).toBe(false);
+    expect(component['receipts'].isReadByPeer(testMessage)).toBe(false);
     peerRead(testMessage.id, '9007199254740993');
     peer.expect('chats.getReadReceipt', { chatId: wireChat.id }).flush({});
     await fixture.whenStable();
-    expect(component['isReadByPeer'](testMessage)).toBe(false);
+    expect(component['receipts'].isReadByPeer(testMessage)).toBe(false);
     peer.expectNone('chats.getReadReceipt');
   });
 
@@ -2512,12 +2515,12 @@ describe('ConversationPage sync', () => {
     vi.spyOn(TestBed.inject(Router).routerState.snapshot.root, 'firstChild', 'get').mockReturnValue(destination);
     const node = fixture.nativeElement.querySelector('app-message');
     const page = component['conversation'].page();
-    component['draft'].set('unfinished draft');
+    component['editor'].draft.set('unfinished draft');
     const reset = vi.spyOn(component['composer']()!, 'reset');
     component.ionViewDidLeave();
     expect(component['conversation'].page()).toBe(page);
     expect(fixture.nativeElement.querySelector('app-message')).toBe(node);
-    expect(component['draft']()).toBe('unfinished draft');
+    expect(component['editor'].draft()).toBe('unfinished draft');
     expect(reset).not.toHaveBeenCalled();
   });
 
@@ -2526,23 +2529,23 @@ describe('ConversationPage sync', () => {
     fixture.detectChanges();
     peer.expect('chats.getReadReceipt', { chatId: wireChat.id }).flush({ lastReadMessageId: wireMessage.id });
     await fixture.whenStable();
-    component['active'].set(false);
+    component['scope'].active.set(false);
     fixture.detectChanges();
-    expect(component['isReadByPeer'](testMessage)).toBe(true);
+    expect(component['receipts'].isReadByPeer(testMessage)).toBe(true);
     TestBed.inject(ChatStore).invalidateReadReceiptPrivacy();
-    expect(component['isReadByPeer'](testMessage)).toBe(false);
+    expect(component['receipts'].isReadByPeer(testMessage)).toBe(false);
     peer.expectNone('chats.getReadReceipt');
-    component['active'].set(true);
+    component['scope'].active.set(true);
     fixture.detectChanges();
     peer.expect('chats.getReadReceipt', { chatId: wireChat.id }).flush({});
     await fixture.whenStable();
-    expect(component['isReadByPeer'](testMessage)).toBe(false);
+    expect(component['receipts'].isReadByPeer(testMessage)).toBe(false);
   });
 
   it('ignores own and unrelated receipt scopes and shares lifecycle requests', async () => {
     TestBed.inject(ChatStore).remember([{ ...testChat, kind: GroupKind.dm }]);
     fixture.detectChanges();
-    component['invalidateReadReceipt']();
+    component['receipts'].invalidateReadReceipt();
     peer.expect('chats.getReadReceipt', { chatId: wireChat.id }).flush({});
     await fixture.whenStable();
     events.next({
@@ -2585,9 +2588,13 @@ describe('ConversationPage sync', () => {
     peer.expect('chats.getReadReceipt', { chatId: wireChat.id }).flush({ lastReadMessageId: '99' });
     await entering;
     expect(chats.chat(testChat.id).peerLastReadMessageId).toBe(encodeId('99'));
-    expect(component['isReadByPeer']({ ...testMessage, id: encodeId('101'), replyRootId: encodeId('100') })).toBe(true);
-    expect(component['isReadByPeer']({ ...testMessage, id: encodeId('100') })).toBe(false);
-    expect(component['isReadByPeer']({ ...testMessage, id: encodeId('101'), replyRootId: encodeId('99') })).toBe(false);
+    expect(
+      component['receipts'].isReadByPeer({ ...testMessage, id: encodeId('101'), replyRootId: encodeId('100') }),
+    ).toBe(true);
+    expect(component['receipts'].isReadByPeer({ ...testMessage, id: encodeId('100') })).toBe(false);
+    expect(
+      component['receipts'].isReadByPeer({ ...testMessage, id: encodeId('101'), replyRootId: encodeId('99') }),
+    ).toBe(false);
     chats.acceptThreads(
       [
         {
@@ -2609,7 +2616,7 @@ describe('ConversationPage sync', () => {
     peer.expect('chats.getReadReceipt', { chatId: wireChat.id, threadId: '100' }).flush({ lastReadMessageId: '102' });
     peer.expect('chats.getReadReceipt', { chatId: wireChat.id }).flush({ lastReadMessageId: '100' });
     await fixture.whenStable();
-    expect(component['isReadByPeer']({ ...testMessage, id: encodeId('100') })).toBe(true);
+    expect(component['receipts'].isReadByPeer({ ...testMessage, id: encodeId('100') })).toBe(true);
     expect(chats.chat(testChat.id).peerLastReadMessageId).toBe(encodeId('100'));
     expect(chats.thread(encodeId('100'))?.peerLastReadMessageId).toBe(encodeId('102'));
   });

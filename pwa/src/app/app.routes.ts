@@ -6,7 +6,7 @@ import { ChatListPage } from './chats/chat-list-page/chat-list.page';
 import { DetailView } from './chats/chat-details/detail-view';
 import { isListTab, ListTab } from './chats/list-tabs';
 import { redirectLegacyMessage } from './conversations/conversation-navigation';
-import { ConversationPage } from './conversations/conversation/conversation.page';
+import { ConversationPage } from './conversations/page/conversation.page';
 import { PinnedMessagesPage } from './conversations/pinned-messages/pinned-messages.page';
 import { SavedMessagesPage } from './conversations/saved-messages/saved-messages.page';
 import { ForwardedRecords } from './messages/forwarded-records/forwarded-records';
