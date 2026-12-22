@@ -54,6 +54,9 @@ export class Preferences {
   readonly showThreadsInMessages = computed(() => this.storage.read(AccountStore.Preferences, THREADS_KEY, true));
   readonly showAllAvatars = computed(() => this.storage.read(AccountStore.Preferences, AVATARS_KEY, false));
   readonly showDmDetails = computed(() => this.storage.read(AccountStore.Preferences, DM_DETAILS_KEY, true));
+  readonly showChatNameInTitle = computed(() =>
+    this.storage.read(AccountStore.Preferences, 'showChatNameInTitle', false),
+  );
   readonly chatOpenPosition = computed(() =>
     this.storage.read(AccountStore.Preferences, 'chatOpenPosition', null) === ChatOpenPosition.Unread
       ? ChatOpenPosition.Unread
@@ -82,6 +85,10 @@ export class Preferences {
 
   setShowDmDetails(value: boolean) {
     this.storage.set(AccountStore.Preferences, DM_DETAILS_KEY, value);
+  }
+
+  setShowChatNameInTitle(value: boolean) {
+    this.storage.set(AccountStore.Preferences, 'showChatNameInTitle', value);
   }
 
   setChatOpenPosition(value: ChatOpenPosition) {

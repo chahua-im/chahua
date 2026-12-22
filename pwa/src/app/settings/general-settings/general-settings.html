@@ -75,7 +75,7 @@
         <ion-label class="ion-text-wrap" color="danger">{{ 'settings.general.saveFailed' | transloco }}</ion-label>
       </ion-item>
     }
-    <ion-item lines="none">
+    <ion-item>
       <ion-icon slot="start" [icon]="unreadIcon" color="primary" />
       <ion-toggle
         [checked]="preferences.showUnreadMessageCount()"
@@ -92,6 +92,14 @@
         <ion-label class="ion-text-wrap" color="danger">{{ 'settings.general.saveFailed' | transloco }}</ion-label>
       </ion-item>
     }
+    <ion-item lines="none">
+      <ion-icon slot="start" [icon]="browserTitleIcon" color="primary" />
+      <ion-toggle
+        [checked]="preferences.showChatNameInTitle()"
+        (ionChange)="preferences.setShowChatNameInTitle($event.detail.checked)">
+        <span class="ion-text-wrap">{{ 'settings.general.showChatNameInTitle' | transloco }}</span>
+      </ion-toggle>
+    </ion-item>
   </ion-list>
   <ion-list [inset]="true">
     <ion-item [button]="true" [detail]="true" routerLink="/settings/chat-open-position">

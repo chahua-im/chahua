@@ -1,9 +1,9 @@
-import { DestroyRef, effect, inject, Injector, Service, signal } from '@angular/core';
+import { computed, DestroyRef, effect, inject, Injector, Service, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { SwPush } from '@angular/service-worker';
 import { ModalController } from '@ionic/angular';
-import { TranslocoService } from '@jsverse/transloco';
+import { translateSignal, TranslocoService } from '@jsverse/transloco';
 import { filter, firstValueFrom, map, timeout } from 'rxjs';
 import { RpcApi } from '../../generated/rpc-api';
 import {
@@ -43,6 +43,7 @@ export enum PushNotificationError {
 export class PushNotifications {
   private readonly push = inject(SwPush);
   private readonly transloco = inject(TranslocoService);
+  private readonly threadLabel = translateSignal('conversation.thread');
   private readonly api = inject(RpcApi);
   private readonly permissionState = signal<NotificationPermission>(
     'Notification' in window ? Notification.permission : 'default',
@@ -113,6 +114,15 @@ export class PushNotifications {
       ),
       { injector: this.injector, initialValue: this.routeConversation() },
     );
+    const title = computed(() => {
+      const scope = conversation();
+      if (!scope || !this.session.user() || !this.preferences.showChatNameInTitle()) return baseTitle;
+      const chat = this.chats.conversationInfo(scope.chatId, scope.threadId);
+      const name = (chat?.kind === GroupKind.dm ? chat.peer?.username : chat?.name)?.trim();
+      if (!name) return baseTitle;
+      const chatTitle = `${name}·${baseTitle}`;
+      return scope.threadId ? `${this.threadLabel()}·${chatTitle}` : chatTitle;
+    });
     effect(
       (onCleanup) => {
         if ('setAppBadge' in navigator || inactive()) onCleanup(this.lists.unread.activate());
@@ -128,24 +138,23 @@ export class PushNotifications {
       },
       { injector: this.injector },
     );
+    const prefix = computed(() => {
+      if (!inactive() || !this.session.user()) return '';
+      const scope = conversation();
+      let count: number;
+      if (scope) {
+        if (this.chats.unreadMentions(scope.chatId, scope.threadId) > 0) return '(@) ';
+        count = this.chats.unreadCount(scope.chatId, scope.threadId);
+      } else {
+        const tabs = this.lists.tabBadges(this.preferences.showThreadsInMessages());
+        if (Object.values(tabs).some((badge) => badge.mention)) return '(@) ';
+        count = tabs[this.lists.selection().tab].count;
+      }
+      return count > 0 ? `(${count >= 1000 ? '999+' : count}) ` : '';
+    });
     effect(
       () => {
-        if (!inactive() || !this.session.user()) {
-          document.title = baseTitle;
-          return;
-        }
-        const tabs = this.lists.tabBadges(this.preferences.showThreadsInMessages());
-        const scope = conversation();
-        const mentioned = scope
-          ? this.chats.unreadMentions(scope.chatId, scope.threadId) > 0
-          : Object.values(tabs).some((badge) => badge.mention);
-        const count = scope
-          ? this.chats.unreadCount(scope.chatId, scope.threadId)
-          : tabs[this.lists.selection().tab].count;
-        const prefix = [mentioned ? '(@)' : '', !mentioned && count > 0 ? `(${count >= 1000 ? '999+' : count})` : '']
-          .filter(Boolean)
-          .join(' ');
-        document.title = prefix ? `${prefix} ${baseTitle}` : baseTitle;
+        document.title = prefix() + title();
       },
       { injector: this.injector },
     );

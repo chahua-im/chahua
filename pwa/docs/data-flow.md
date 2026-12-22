@@ -432,7 +432,7 @@ Worker 串行处理页面与 Push，在独立的 `chahua-notifications` IndexedD
 
 消息确认、本人其他设备的操作和服务器事件可能重复或乱序。消息进度、表态进度和对方回执按会话分别比较个人版本，不能仅凭账号最大版本丢弃另一会话的事件。快照翻页和定向校准期间都记录受影响的范围，防止迟到回包覆盖新状态。已知范围按新消息和已读位置更新；未读数封顶、可见性不明或无法判定剩余消息时，合并 `chats.getUnreadStates` 校准，每次最多 100 个不同范围。`caughtUp` 只覆盖本次确认的位置，不清除后来到达的消息。协议见[未读快照与已读事件](../../backend/docs/message-sync.md#unread-snapshots)。
 
-PWA 必须获得 `unreadSync: 1` 确认；未确认时记录诊断并显示未读同步错误，不发送旧版未读请求。部署时先升级后端。范围、封顶和平台差异见[角标策略](../../docs/badges.md)。ChatList 只在 active 时发布当前 selection，隐藏的缓存页不覆盖选择。标题在会话页读取当前会话的共享读状态；系统角标和通知不受 selection 影响。
+PWA 必须获得 `unreadSync: 1` 确认；未确认时记录诊断并显示未读同步错误，不发送旧版未读请求。部署时先升级后端。范围、封顶和平台差异见[角标策略](../../docs/badges.md)。ChatList 只在 active 时发布当前 selection，隐藏的缓存页不覆盖选择。PushNotifications 根据主路由确定当前会话，按 Preferences.showChatNameInTitle 从 ChatStore 的现有资料派生浏览器标题，不额外请求聊天详情。后台标题前缀在会话页读取当前会话的共享读状态；系统角标和通知不受 selection 影响。
 
 ChatStore 使用 SessionStore 当前账号的两个默认值，集中按「有效临时静音 > 会话 muteOverride > 群聊／私聊默认值」计算静音。列表图标、行内提醒和在线通知共用该规则；服务端 isMuted 是响应时刻的快照，不作为长期缓存。有限静音复用最近到期计时器，到期恢复例外或默认值，不修改已读状态。
 

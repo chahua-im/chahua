@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { SwPush } from '@angular/service-worker';
 import { ModalController } from '@ionic/angular';
+import { TranslocoService } from '@jsverse/transloco';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { vi } from 'vitest';
 import {
@@ -13,11 +14,11 @@ import {
   type ThreadSubscriptionStatusResponse,
 } from '../../generated/models';
 import { Connection } from '../api/connection';
-import { RpcTestPeer, type RpcTestRequest, provideRpcTesting } from '../api/rpc-testing';
+import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
 import { decodeId, encodeId, type SnowflakeID } from '../api/snowflake-id';
 import { testChat, testMessage, testUser } from '../api/testing';
 import { ChatListStore } from '../chats/chat-list-store';
-import { ChatStore } from '../chats/chat-store';
+import { ChatStore, type ChatInfo } from '../chats/chat-store';
 import { ListTab } from '../chats/list-tabs';
 import { ConversationNavigation } from '../conversations/conversation-navigation';
 import { MessageSync } from '../messages/message-sync';
@@ -32,6 +33,7 @@ const incoming = { ...testMessage, sender: { uid: 2, name: '朋友', gender: 0 }
 const chatPath = '/chats/chat/' + decodeId(testChat.id);
 
 describe('online notifications', () => {
+  let originalTitle: string;
   let service: PushNotifications;
   let router: Router;
   let events: Subject<ServerWsMessage>;
@@ -46,7 +48,7 @@ describe('online notifications', () => {
     payload?: { title: string; body: string; data: object };
     readThrough?: string;
   }[] = [];
-  const user = signal(testUser);
+  const user = signal<typeof testUser | undefined>(testUser);
   const total = signal<{ unreadCount: number; archivedUnreadCount: number } | undefined>(undefined);
   const tabBadges = signal({
     messages: { count: 0, mention: false },
@@ -65,18 +67,6 @@ describe('online notifications', () => {
   const modals = { getTop: vi.fn(), dismiss: vi.fn() };
   const canNotify = vi.fn((_chatId: SnowflakeID) => true);
   const settle = () => vi.advanceTimersByTimeAsync(200);
-
-  async function request(method: string, params?: Record<string, unknown>): Promise<RpcTestRequest> {
-    let captured!: RpcTestRequest;
-    await vi.waitFor(() => {
-      captured = peer.expect(method, params);
-    });
-    return captured;
-  }
-
-  async function unsubscribe() {
-    return request('push.unsubscribe', { provider: 'webPush', endpoint: 'mock-endpoint' });
-  }
 
   beforeEach(async () => {
     vi.useFakeTimers();
@@ -146,6 +136,7 @@ describe('online notifications', () => {
           provide: ChatStore,
           useValue: {
             get: () => testChat,
+            conversationInfo: () => testChat,
             chatState: () => state,
             changes$: reads,
             ensureDetails: async () => {},
@@ -185,9 +176,11 @@ describe('online notifications', () => {
     service = TestBed.inject(PushNotifications);
     router = TestBed.inject(Router);
     await router.navigateByUrl('/chats');
+    originalTitle = document.title;
+    document.title = '茶话';
     service.start();
     (
-      await request('push.subscribe', {
+      await peer.expectAsync('push.subscribe', {
         provider: 'webPush',
         endpoint: 'mock-endpoint',
         keys: { p256dh: 'key', auth: 'auth' },
@@ -201,6 +194,7 @@ describe('online notifications', () => {
   afterEach(() => {
     peer.verify();
     TestBed.resetTestingModule();
+    document.title = originalTitle;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -367,7 +361,7 @@ describe('online notifications', () => {
     async (permission) => {
       vi.stubGlobal('Notification', { permission });
       const refreshed = service.refresh();
-      (await unsubscribe()).flush(null);
+      (await peer.expectAsync('push.unsubscribe', { provider: 'webPush', endpoint: 'mock-endpoint' })).flush(null);
       await refreshed;
       events.next({ type: ServerWsMessageType.message, payload: incoming });
       await settle();
@@ -524,6 +518,80 @@ describe('online notifications', () => {
     expect(document.title).toBe(title);
   });
 
+  it('follows the active chat and its renames without exposing the previous name while loading', async () => {
+    const base = document.title;
+    const preferences = TestBed.inject(Preferences);
+    const dm = signal<ChatInfo | undefined>(undefined);
+    const info = vi
+      .spyOn(TestBed.inject(ChatStore), 'conversationInfo')
+      .mockImplementation((id) => (id === testChat.id ? testChat : dm()));
+    await router.navigateByUrl(chatPath);
+    TestBed.tick();
+    expect(document.title).toBe(base);
+    expect(info).not.toHaveBeenCalled();
+    preferences.setShowChatNameInTitle(true);
+    TestBed.tick();
+    expect(document.title).toBe('测试群·茶话');
+    await router.navigateByUrl(chatPath + '?settings=general');
+    TestBed.tick();
+    expect(document.title).toBe('测试群·茶话');
+    await router.navigateByUrl('/chats/chat/42');
+    TestBed.tick();
+    expect(document.title).toBe(base);
+    const peer = { uid: 42, gender: 0, username: '小明' };
+    dm.set({ kind: GroupKind.dm, name: '内部名称', peer });
+    TestBed.tick();
+    expect(document.title).toBe('小明·茶话');
+    dm.set({ kind: GroupKind.dm, peer: { ...peer, username: '小林' } });
+    TestBed.tick();
+    expect(document.title).toBe('小林·茶话');
+    await router.navigateByUrl('/chats');
+    TestBed.tick();
+    expect(document.title).toBe(base);
+    expect(watchReadStates).not.toHaveBeenCalled();
+  });
+
+  it('composes the thread label with unread prefixes and clears the title on logout', async () => {
+    const base = document.title;
+    const preferences = TestBed.inject(Preferences);
+    preferences.setShowChatNameInTitle(true);
+    const group = signal({ ...testChat, name: '产品交流群' });
+    const info = vi.spyOn(TestBed.inject(ChatStore), 'conversationInfo').mockImplementation(group);
+    const threadId = encodeId('123');
+    await router.navigateByUrl(chatPath + '/thread/123');
+    TestBed.tick();
+    expect(info).toHaveBeenCalledWith(testChat.id, threadId);
+    expect(document.title).toBe('话题·产品交流群·茶话');
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    window.dispatchEvent(new Event('blur'));
+    chatUnread.set(3);
+    TestBed.tick();
+    expect(unreadCount).toHaveBeenLastCalledWith(testChat.id, threadId);
+    expect(document.title).toBe('(3) 话题·产品交流群·茶话');
+    preferences.setShowChatNameInTitle(false);
+    TestBed.tick();
+    expect(document.title).toBe(`(3) ${base}`);
+    preferences.setShowChatNameInTitle(true);
+    group.update((chat) => ({ ...chat, name: '项目群' }));
+    chatMentions.set(1);
+    TestBed.tick();
+    expect(document.title).toBe('(@) 话题·项目群·茶话');
+    preferences.setShowChatNameInTitle(false);
+    TestBed.tick();
+    expect(document.title).toBe(`(@) ${base}`.trim());
+    preferences.setShowChatNameInTitle(true);
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    window.dispatchEvent(new Event('focus'));
+    TestBed.tick();
+    expect(document.title).toBe('话题·项目群·茶话');
+    TestBed.inject(TranslocoService).setActiveLang('en');
+    TestBed.tick();
+    expect(document.title).toBe('Thread·项目群·茶话');
+    user.set(undefined);
+    TestBed.tick();
+    expect(document.title).toBe(base);
+  });
+
   it('shows the open conversation unread count and prefers its mentions', async () => {
     const title = document.title;
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
@@ -542,18 +610,6 @@ describe('online notifications', () => {
     chatMentions.set(2);
     TestBed.tick();
     expect(document.title).toBe(`(@) ${title}`.trim());
-  });
-
-  it('reads the topic scope while a topic is open', async () => {
-    const title = document.title;
-    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    document.dispatchEvent(new Event('visibilitychange'));
-    const threadId = encodeId('9007199254741009');
-    await router.navigateByUrl(`${chatPath}/thread/${decodeId(threadId)}`);
-    chatUnread.set(2);
-    TestBed.tick();
-    expect(unreadCount).toHaveBeenLastCalledWith(testChat.id, threadId);
-    expect(document.title).toBe(`(2) ${title}`.trim());
   });
 
   it('keeps the unread title when a visible window loses focus until it regains focus', async () => {

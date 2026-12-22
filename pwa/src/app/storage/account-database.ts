@@ -32,6 +32,7 @@ export interface AccountData {
     showThreadsInMessages: boolean;
     showAllAvatars: boolean;
     showDmDetails: boolean;
+    showChatNameInTitle: boolean;
     pinnedReactions: readonly string[];
     autoSortStickerPacks: boolean;
     autoSortFavoriteStickers: boolean;
