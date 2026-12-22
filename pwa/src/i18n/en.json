@@ -652,6 +652,10 @@
   "messages": {
     "outboxRecallSaveFailed": "Could not save the recall. Sending is paused. Tap the exclamation mark to retry the recall.",
     "outboxSaveFailed": "Could not save the message on this device. Please try again.",
+    "code": {
+      "enableWrap": "Enable line wrapping",
+      "disableWrap": "Disable line wrapping"
+    },
     "linkDraft": {
       "title": "Link previews",
       "enable": "Enable",
