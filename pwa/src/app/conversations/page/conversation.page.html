@@ -2,26 +2,29 @@
   <ion-toolbar #toolbar>
     <ion-buttons slot="start" class="ion-hide-md-up">
       <ion-button (click)="back()">
-        <ion-icon slot="icon-only" [icon]="toolbarIcons.chevronBack" />
+        <ion-icon slot="icon-only" [icon]="header.toolbarIcons.chevronBack" />
       </ion-button>
     </ion-buttons>
-    <ion-title (click)="details()">
+    <ion-title (click)="header.details()">
       <div class="conversation-title">
-        <app-chat-avatar [entry]="chatTitle().avatar" [size]="32" />
+        <app-chat-avatar [entry]="header.chatTitle().avatar" [size]="32" />
         <div class="conversation-heading" #titleText>
           <div class="conversation-name">
             @if (threadId()) {
-              @if (waitingForBlocks()) {
+              @if (scope.waitingForBlocks()) {
                 {{ 'conversation.thread' | transloco }}
-              } @else if (blockedRoot()) {
+              } @else if (thread.blockedRoot()) {
                 {{ 'conversation.blockedMessage' | transloco }}
-              } @else if (threadRoot(); as root) {
+              } @else if (thread.threadRoot(); as root) {
                 <app-message-preview [message]="root" />
               } @else {
                 {{ 'conversation.thread' | transloco }}
               }
             } @else {
-              {{ chatTitle().name ?? ((chatTitle().isDm ? 'chats.content.dm' : 'conversation.chat') | transloco) }}
+              {{
+                header.chatTitle().name ??
+                  ((header.chatTitle().isDm ? 'chats.content.dm' : 'conversation.chat') | transloco)
+              }}
             }
           </div>
           @let status = connectionStatus();
@@ -29,23 +32,23 @@
             <span class="connection-status">{{ status | transloco }}</span>
           }
           @if (!threadId()) {
-            @if (chatTitle().isDm) {
-              <app-user-presence [class.status-hidden]="!!status" [uid]="peerUid()" [active]="active()" />
+            @if (header.chatTitle().isDm) {
+              <app-user-presence [class.status-hidden]="!!status" [uid]="scope.peerUid()" [active]="scope.active()" />
             } @else {
-              <app-group-presence [class.status-hidden]="!!status" [chatId]="id()" [active]="active()" />
+              <app-group-presence [class.status-hidden]="!!status" [chatId]="id()" [active]="scope.active()" />
             }
           }
         </div>
       </div>
     </ion-title>
-    @if (groupToolbar()) {
+    @if (header.groupToolbar()) {
       <ion-buttons #groupActions slot="end" class="group-actions">
         <ng-container [ngTemplateOutlet]="actions" [ngTemplateOutletContext]="{ group: true }" />
         <ion-button
           class="overflow-action"
-          [class.collapsed-action]="groupVisibleActions() === 3"
+          [class.collapsed-action]="header.groupVisibleActions() === 3"
           (click)="actionsMenu.present($event)">
-          <ion-icon slot="icon-only" [icon]="toolbarIcons.ellipsisVertical" />
+          <ion-icon slot="icon-only" [icon]="header.toolbarIcons.ellipsisVertical" />
         </ion-button>
       </ion-buttons>
     } @else {
@@ -53,14 +56,14 @@
         @if (showBackToChat()) {
           <ion-button
             class="parent-chat-button"
-            (click)="backToChat()"
+            (click)="history.backToChat()"
             [title]="'conversation.actions.parentChat' | transloco">
             <ng-container [ngTemplateOutlet]="parentChatIcon" />
           </ion-button>
         }
-        @if (compactToolbar()) {
+        @if (header.compactToolbar()) {
           <ion-button (click)="actionsMenu.present($event)">
-            <ion-icon slot="icon-only" [icon]="toolbarIcons.ellipsisVertical" />
+            <ion-icon slot="icon-only" [icon]="header.toolbarIcons.ellipsisVertical" />
           </ion-button>
         } @else {
           <ng-container [ngTemplateOutlet]="actions" />
@@ -70,7 +73,7 @@
         @if (showBackToChat()) {
           <ion-button
             class="parent-chat-button"
-            (click)="backToChat()"
+            (click)="history.backToChat()"
             [title]="'conversation.actions.parentChat' | transloco">
             <ng-container [ngTemplateOutlet]="parentChatIcon" />
           </ion-button>
@@ -79,16 +82,20 @@
       </ion-buttons>
     }
   </ion-toolbar>
-  @if (selectedPin(); as pin) {
+  @if (pinBar.selectedPin(); as pin) {
     <ion-toolbar class="pinned-bar">
-      <button type="button" class="pinned-preview" [disabled]="!!explicitNavigation()" (click)="locatePin()">
-        @if (pinnedJumpId() === pin.message.id) {
+      <button
+        type="button"
+        class="pinned-preview"
+        [disabled]="!!positioning.explicitNavigation()"
+        (click)="pinBar.locatePin()">
+        @if (pinBar.pinnedJumpId() === pin.message.id) {
           <ion-spinner class="pin-loading"></ion-spinner>
         }
         <span class="pinned-title">
           {{ 'conversation.pinned' | transloco }}
-          @if (visiblePins().length > 1) {
-            · {{ selectedPinIndex() + 1 }}/{{ visiblePins().length }}
+          @if (pinBar.visiblePins().length > 1) {
+            · {{ pinBar.selectedPinIndex() + 1 }}/{{ pinBar.visiblePins().length }}
           }
         </span>
         <app-message-preview [message]="pin.message"></app-message-preview>
@@ -98,22 +105,22 @@
           <ion-button
             class="pinned-thread"
             [title]="'conversation.actions.openThread' | transloco"
-            (click)="openThread(pin.message.id)">
-            <ion-icon slot="icon-only" [icon]="toolbarIcons.chatbubbles" />
+            (click)="thread.openThread(pin.message.id)">
+            <ion-icon slot="icon-only" [icon]="header.toolbarIcons.chatbubbles" />
           </ion-button>
         }
-        <ion-button [routerLink]="pinsHref()">
+        <ion-button [routerLink]="pinBar.pinsHref()">
           <ion-icon slot="icon-only" [icon]="listIcon"></ion-icon>
         </ion-button>
       </ion-buttons>
     </ion-toolbar>
-  } @else if (accessible() && pinsFailed()) {
+  } @else if (scope.accessible() && pinBar.pinsFailed()) {
     <ion-toolbar class="pinned-bar">
       <app-load-error
         compact
-        [busy]="pins().loading()"
+        [busy]="pinBar.pins().loading()"
         [message]="'conversation.pinnedLoadFailed' | transloco"
-        (retry)="loadPins()" />
+        (retry)="pinBar.loadPins()" />
     </ion-toolbar>
   }
   <app-voice-bar />
@@ -121,21 +128,21 @@
 <ion-content
   appScrollbars
   [scrollEvents]="true"
-  (ionScroll)="onScroll()"
-  (ionScrollStart)="onScrollStart()"
-  (ionScrollEnd)="onScrollEnd()"
-  (touchstart)="scrolling.touchStart()"
-  (touchend)="scrolling.touchEnd()"
-  (touchcancel)="scrolling.touchEnd()">
-  <div slot="fixed" class="sticky-avatar-container" [class.sent]="stickySender()?.uid === session.user()?.uid">
-    @if (stickySender(); as sender) {
+  (ionScroll)="history.onScroll()"
+  (ionScrollStart)="history.onScrollStart()"
+  (ionScrollEnd)="history.onScrollEnd()"
+  (touchstart)="positioning.scrolling.touchStart()"
+  (touchend)="positioning.scrolling.touchEnd()"
+  (touchcancel)="positioning.scrolling.touchEnd()">
+  <div slot="fixed" class="sticky-avatar-container" [class.sent]="scroll.stickySender()?.uid === session.user()?.uid">
+    @if (scroll.stickySender(); as sender) {
       <button
         class="sticky-avatar"
-        [hidden]="!stickyAvatarsEnabled() || stickyRow() == null"
-        [avatarMention]="!selecting() && !speakingRestriction() && !groupChatWriteDisabled()"
+        [hidden]="!scroll.stickyAvatarsEnabled() || scroll.stickyRow() == null"
+        [avatarMention]="!selection.selecting() && !editor.speakingRestriction() && !scope.groupChatWriteDisabled()"
         (mentionRequested)="composer()?.insertMention(sender)"
-        [style.transform]="'translateY(' + stickyOffset() + 'px)'"
-        [routerLink]="profileRoute(sender.uid, profileGroupId())">
+        [style.transform]="'translateY(' + scroll.stickyOffset() + 'px)'"
+        [routerLink]="profileRoute(sender.uid, scope.profileGroupId())">
         <app-chat-avatar
           class="outlined"
           [size]="34"
@@ -148,30 +155,37 @@
     slot="fixed"
     #floatingDate
     class="floating-date"
-    [class.scrolling]="scrolling.moving() && visibleDate()"
-    [class.colliding]="dateColliding() || !visibleDate()">
-    {{ visibleDate() | messageDate }}
+    [class.scrolling]="positioning.scrolling.moving() && scroll.visibleDate()"
+    [class.colliding]="scroll.dateColliding() || !scroll.visibleDate()">
+    {{ scroll.visibleDate() | messageDate }}
   </span>
-  <app-selection-range-button slot="fixed" [range]="selectionRange()" (extend)="selectToHere($event)" />
+  <app-selection-range-button
+    slot="fixed"
+    [range]="selection.selectionRange()"
+    (extend)="selection.selectToHere($event)" />
   <!-- Keep the default slot stable when pagination adds loading indicators or changes paging controls. -->
-  <div #messageContent [class.load-error-page]="!!conversation.error() && !conversation.page() && !rows().length">
-    @if (isGroup() && blocks.failed()) {
+  <div
+    #messageContent
+    [class.load-error-page]="!!conversation.error() && !conversation.page() && !timeline.rows().length">
+    @if (scope.isGroup() && blocks.failed()) {
       <app-load-error compact [message]="'settings.privacy.blocksLoadFailed' | transloco" (retry)="blocks.refresh()" />
     }
-    @if (threadError()) {
+    @if (thread.threadError()) {
       <app-load-error
         compact
         [message]="
-          (threadError() === ThreadError.Load ? 'conversation.threadLoadFailed' : 'conversation.threadUpdateFailed')
-            | transloco
+          (thread.threadError() === ThreadError.Load
+            ? 'conversation.threadLoadFailed'
+            : 'conversation.threadUpdateFailed'
+          ) | transloco
         "
-        (retry)="loadSubscription()" />
+        (retry)="thread.loadSubscription()" />
     }
     @if (conversation.errorDirection() === PageDirection.Older) {
       <app-load-error
         compact
         [message]="'conversation.olderLoadFailed' | transloco"
-        (retry)="loadPage(PageDirection.Older)">
+        (retry)="history.loadPage(PageDirection.Older)">
         @if (preferences.showDiagnosticsOnError()) {
           <app-diagnostics-actions />
         }
@@ -184,47 +198,52 @@
         class="pagination-control"
         [class.paging]="paging"
         [disabled]="!conversation.canLoad(PageDirection.Older)"
-        (click)="loadPage(PageDirection.Older)">
+        (click)="history.loadPage(PageDirection.Older)">
         <ion-icon class="pagination-icon" [icon]="upIcon" />
         <ion-spinner [paused]="!paging" />
       </button>
     }
-    @if ((!conversation.page() && conversation.loading()) || (conversation.page() && waitingForBlocks())) {
-      <app-message-list-skeleton [showDetails]="showMessageDetails()" [showAllAvatars]="preferences.showAllAvatars()" />
+    @if ((!conversation.page() && conversation.loading()) || (conversation.page() && scope.waitingForBlocks())) {
+      <app-message-list-skeleton
+        [showDetails]="timeline.showMessageDetails()"
+        [showAllAvatars]="preferences.showAllAvatars()" />
     }
     <div class="message-list">
-      @for (row of rows(); track row.key; let index = $index) {
+      @for (row of timeline.rows(); track row.key; let index = $index) {
         @if (row.dateBreak) {
           <p
             #dateSeparator
             class="message-date"
             [style.visibility]="
-              scrolling.moving() && !dateColliding() && hiddenDateKey() === row.key ? 'hidden' : 'visible'
+              positioning.scrolling.moving() && !scroll.dateColliding() && scroll.hiddenDateKey() === row.key
+                ? 'hidden'
+                : 'visible'
             ">
             <span>{{ row.message.createdAt | messageDate }}</span>
           </p>
         }
-        @if (firstUnreadId() && row.message.id === firstUnreadId()) {
+        @if (timeline.firstUnreadId() && row.message.id === timeline.firstUnreadId()) {
           <p #unreadSeparator class="unread-separator">{{ 'conversation.unreadBelow' | transloco }}</p>
         }
         <app-message
-          [groupId]="profileGroupId()"
-          [blockedReactors]="blockedGroupUsers()"
-          [stickyAvatar]="stickyAvatarsEnabled() && stickyRow() === index"
+          [groupId]="scope.profileGroupId()"
+          [blockedReactors]="scope.blockedGroupUsers()"
+          [stickyAvatar]="scroll.stickyAvatarsEnabled() && scroll.stickyRow() === index"
           [showAllAvatars]="preferences.showAllAvatars()"
-          [showDetails]="showMessageDetails()"
+          [showDetails]="timeline.showMessageDetails()"
           [message]="row.message"
           [blockedGroup]="row.blockedGroup"
-          (toggleBlocked)="toggleBlocked($event)"
-          [selecting]="selecting()"
-          [selected]="isSelected(row.message.id, row.key)"
+          (toggleBlocked)="history.toggleBlocked($event)"
+          [selecting]="selection.selecting()"
+          [selected]="selection.isSelected(row.message.id, row.key)"
           [selectable]="
             (!row.blockedGroup || row.blockedGroup.expanded) &&
-            !recalling() &&
-            canSelect(row.outgoing ?? row.confirmed!) &&
-            (selectedMessages().size < selectionLimit || isSelected(row.message.id, row.key))
+            !selection.recalling() &&
+            selection.canSelect(row.outgoing ?? row.confirmed!) &&
+            (selection.selectedMessages().size < selection.selectionLimit ||
+              selection.isSelected(row.message.id, row.key))
           "
-          (toggleSelected)="toggleSelection(row.outgoing ?? row.confirmed!)"
+          (toggleSelected)="selection.toggleSelection(row.outgoing ?? row.confirmed!)"
           [interactive]="!!row.confirmed && !row.outgoing"
           [outgoingId]="row.outgoing?.clientGeneratedId"
           [pendingCreate]="!!row.outgoing && !row.outgoing.confirmed()"
@@ -237,21 +256,21 @@
           (retryUpload)="row.outgoing && outbox.retryUpload(row.outgoing, $event)"
           (removeUpload)="row.outgoing && outbox.removeUpload(row.outgoing, $event)"
           [own]="row.message.sender.uid === session.user()?.uid"
-          [read]="row.message.sender.uid === session.user()?.uid && isReadByPeer(row.message)"
+          [read]="row.message.sender.uid === session.user()?.uid && receipts.isReadByPeer(row.message)"
           [first]="row.first"
           [last]="row.last"
-          [canReply]="!editing() && canSendMessage()"
-          [groupChatWriteDisabled]="groupChatWriteDisabled()"
-          [canMention]="!speakingRestriction() && !groupChatWriteDisabled()"
+          [canReply]="!editor.editing() && thread.canSendMessage()"
+          [groupChatWriteDisabled]="scope.groupChatWriteDisabled()"
+          [canMention]="!editor.speakingRestriction() && !scope.groupChatWriteDisabled()"
           (mention)="composer()?.insertMention($event)"
           [allowOriginalReplyJump]="(row.message.replyRootId ?? undefined) === threadId()"
-          [jumpDisabled]="!!explicitNavigation()"
+          [jumpDisabled]="!!positioning.explicitNavigation()"
           [canOpenThread]="!threadId()"
-          (reply)="row.confirmed && startReply(row.confirmed)"
+          (reply)="row.confirmed && editor.startReply(row.confirmed)"
           (menu)="menu()?.open($event)"
           (react)="row.confirmed && menu()?.reactTo(row.confirmed, $event)"
-          (jump)="navigateReply($event, row.message.id)"
-          (openThread)="openThread($event)"></app-message>
+          (jump)="history.navigateReply($event, row.message.id)"
+          (openThread)="thread.openThread($event)"></app-message>
         @if (row.outgoing?.saveFailed?.()) {
           <p class="message-error ion-padding-horizontal ion-text-right">
             {{ 'messages.outboxSaveFailed' | transloco }}
@@ -268,13 +287,13 @@
       } @empty {
         @if (
           conversation.page() &&
-          !waitingForBlocks() &&
+          !scope.waitingForBlocks() &&
           (conversation.provisional() || (!conversation.loading() && !conversation.error())) &&
           !conversation.page()?.olderCursor &&
           !conversation.page()?.newerCursor
         ) {
           <p class="ion-text-center">
-            {{ (hideMembershipMessages() ? 'conversation.emptyVisible' : 'conversation.empty') | transloco }}
+            {{ (timeline.hideMembershipMessages() ? 'conversation.emptyVisible' : 'conversation.empty') | transloco }}
           </p>
         }
       }
@@ -286,13 +305,13 @@
         class="pagination-control"
         [class.paging]="paging"
         [disabled]="!conversation.canLoad(PageDirection.Newer)"
-        (click)="loadPage(PageDirection.Newer)">
+        (click)="history.loadPage(PageDirection.Newer)">
         <ion-icon class="pagination-icon" [icon]="downIcon" />
         <ion-spinner [paused]="!paging" />
       </button>
     }
     @if (conversation.errorDirection() === PageDirection.Newer) {
-      <app-load-error compact [message]="'conversation.newerLoadFailed' | transloco" (retry)="retryNewer()">
+      <app-load-error compact [message]="'conversation.newerLoadFailed' | transloco" (retry)="history.retryNewer()">
         @if (preferences.showDiagnosticsOnError()) {
           <app-diagnostics-actions />
         }
@@ -306,7 +325,7 @@
             | transloco
         "
         [retryable]="conversation.error() !== ConversationError.Missing"
-        (retry)="retry()">
+        (retry)="history.retry()">
         @if (preferences.showDiagnosticsOnError()) {
           <app-diagnostics-actions />
         }
@@ -316,70 +335,83 @@
   @if (conversation.page(); as page) {
     <!-- Keep the fixed slot mounted: changing its nodes interrupts Safari's momentum scrolling. -->
     <ion-fab class="history-navigation" slot="fixed" vertical="bottom" horizontal="end">
-      <div class="reaction-navigation" [hidden]="!canJumpReaction()">
-        <ion-fab-button size="small" [disabled]="!!explicitNavigation()" (click)="jumpToNextReaction()">
-          @if (attentionSpinner() === NavigationOrigin.Reaction) {
+      <div class="reaction-navigation" [hidden]="!attention.canJumpReaction()">
+        <ion-fab-button
+          size="small"
+          [disabled]="!!positioning.explicitNavigation()"
+          (click)="attention.jumpToNextReaction()">
+          @if (positioning.attentionSpinner() === NavigationOrigin.Reaction) {
             <ion-spinner class="action-icon"></ion-spinner>
           } @else {
-            <ion-icon class="action-icon" [icon]="reactionIcon"></ion-icon>
+            <ion-icon class="action-icon" [icon]="attention.reactionIcon"></ion-icon>
           }
         </ion-fab-button>
-        <ion-badge>{{ reactionRemaining() >= 1000 ? '999+' : reactionRemaining() }}</ion-badge>
+        <ion-badge>{{ attention.reactionRemaining() >= 1000 ? '999+' : attention.reactionRemaining() }}</ion-badge>
       </div>
-      <div class="mention-navigation" [hidden]="!canJumpMention()">
-        <ion-fab-button size="small" [disabled]="!!explicitNavigation()" (click)="jumpToNextMention()">
-          @if (attentionSpinner() === NavigationOrigin.Mention) {
+      <div class="mention-navigation" [hidden]="!attention.canJumpMention()">
+        <ion-fab-button
+          size="small"
+          [disabled]="!!positioning.explicitNavigation()"
+          (click)="attention.jumpToNextMention()">
+          @if (positioning.attentionSpinner() === NavigationOrigin.Mention) {
             <ion-spinner class="action-icon"></ion-spinner>
           } @else {
-            <ion-icon class="action-icon" [icon]="mentionIcon"></ion-icon>
+            <ion-icon class="action-icon" [icon]="attention.mentionIcon"></ion-icon>
           }
         </ion-fab-button>
-        <ion-badge>{{ mentionRemaining() >= 1000 ? '999+' : mentionRemaining() }}</ion-badge>
+        <ion-badge>{{ attention.mentionRemaining() >= 1000 ? '999+' : attention.mentionRemaining() }}</ion-badge>
       </div>
-      <div class="down-navigation" [hidden]="!showDownButton()">
-        <ion-fab-button size="small" [disabled]="!!explicitNavigation()" (click)="navigateDown()">
-          @if (navigatingReply() || navigatingDown() || loadingNavigation()?.type === ConversationTargetKind.Latest) {
+      <div class="down-navigation" [hidden]="!history.showDownButton()">
+        <ion-fab-button size="small" [disabled]="!!positioning.explicitNavigation()" (click)="history.navigateDown()">
+          @if (
+            positioning.navigatingReply() ||
+            positioning.navigatingDown() ||
+            positioning.loadingNavigation()?.type === ConversationTargetKind.Latest
+          ) {
             <ion-spinner class="action-icon"></ion-spinner>
           } @else {
             <ion-icon class="action-icon" [icon]="downIcon"></ion-icon>
           }
         </ion-fab-button>
-        <ion-badge [style.opacity]="unreadCount() ? 1 : 0">
-          {{ unreadCount() >= 1000 ? '999+' : unreadCount() }}
+        <ion-badge [style.opacity]="reads.unreadCount() ? 1 : 0">
+          {{ reads.unreadCount() >= 1000 ? '999+' : reads.unreadCount() }}
         </ion-badge>
       </div>
     </ion-fab>
   }
 </ion-content>
-<ion-footer #composerFooter [class.ion-display-none]="!accessible()">
-  @if (selecting()) {
+<ion-footer #composerFooter [class.ion-display-none]="!scope.accessible()">
+  @if (selection.selecting()) {
     <ion-toolbar>
       <div class="selection-actions">
         <ion-buttons class="selection-start">
           <ion-button
             color="danger"
             [title]="'messages.menu.actions.recall' | transloco"
-            [disabled]="recalling() || !canRecallSelection()"
-            (click)="recallSelection()">
-            @if (recalling()) {
+            [disabled]="selection.recalling() || !selection.canRecallSelection()"
+            (click)="selection.recallSelection()">
+            @if (selection.recalling()) {
               <ion-spinner />
             } @else {
-              <ion-icon slot="icon-only" [icon]="selectionIcons.recall" />
+              <ion-icon slot="icon-only" [icon]="selection.selectionIcons.recall" />
             }
           </ion-button>
         </ion-buttons>
         <span class="selection-count">
-          {{ 'messages.forward.count' | transloco: { count: selectedMessages().size } }}
+          {{ 'messages.forward.count' | transloco: { count: selection.selectedMessages().size } }}
         </span>
         <ion-buttons class="selection-end">
-          <ion-button [title]="'common.cancel' | transloco" [disabled]="recalling()" (click)="cancelSelection()">
-            <ion-icon slot="icon-only" [icon]="selectionIcons.cancel" />
+          <ion-button
+            [title]="'common.cancel' | transloco"
+            [disabled]="selection.recalling()"
+            (click)="selection.cancelSelection()">
+            <ion-icon slot="icon-only" [icon]="selection.selectionIcons.cancel" />
           </ion-button>
           <ion-button
             [title]="'messages.forward.action' | transloco"
-            [disabled]="recalling() || !selectedMessages().size"
-            (click)="forwardSelection()">
-            <ion-icon slot="icon-only" [icon]="selectionIcons.forward" />
+            [disabled]="selection.recalling() || !selection.selectedMessages().size"
+            (click)="selection.forwardSelection()">
+            <ion-icon slot="icon-only" [icon]="selection.selectionIcons.forward" />
           </ion-button>
         </ion-buttons>
       </div>
@@ -387,41 +419,41 @@
   }
 
   <app-message-composer
-    [dockStickers]="largeScreen()"
-    (stickersOpened)="stickersOpened()"
-    [hidden]="selecting()"
-    [style.--context-light]="composerContextColors()?.light"
-    [style.--context-dark]="composerContextColors()?.dark"
-    [relationship]="relationship()"
-    [restriction]="speakingRestriction()"
-    [groupChatWriteRestricted]="groupChatWriteRestricted()"
-    [writePermissionPending]="groupChatWriteDisabled() && !groupChatWriteRestricted()"
+    [dockStickers]="header.largeScreen()"
+    (stickersOpened)="header.stickersOpened()"
+    [hidden]="selection.selecting()"
+    [style.--context-light]="editor.composerContextColors()?.light"
+    [style.--context-dark]="editor.composerContextColors()?.dark"
+    [relationship]="scope.relationship()"
+    [restriction]="editor.speakingRestriction()"
+    [groupChatWriteRestricted]="scope.groupChatWriteRestricted()"
+    [writePermissionPending]="scope.groupChatWriteDisabled() && !scope.groupChatWriteRestricted()"
     [chatId]="id()"
-    [mentionsEnabled]="mentionsEnabled()"
-    [allMentionEnabled]="allMentionEnabled()"
+    [mentionsEnabled]="scope.mentionsEnabled()"
+    [allMentionEnabled]="scope.allMentionEnabled()"
     [mentionMessages]="conversation.items()"
-    [(mentionInfos)]="draftMentions"
-    [replySenderUid]="editing() ? undefined : replyTo()?.sender?.uid"
-    [text]="editing() ? editText() : draft()"
-    (textChange)="updateDraft($event)"
-    [editing]="editing()"
-    [editingUploads]="editingUploads()"
-    [attachmentsLocked]="editingPendingCreate()"
-    (submitted)="sendMessage($event)"
-    (editLast)="editLastMessage()">
+    [(mentionInfos)]="editor.draftMentions"
+    [replySenderUid]="editor.editing() ? undefined : editor.replyTo()?.sender?.uid"
+    [text]="editor.editing() ? editor.editText() : editor.draft()"
+    (textChange)="editor.updateDraft($event)"
+    [editing]="editor.editing()"
+    [editingUploads]="editor.editingUploads()"
+    [attachmentsLocked]="editor.editingPendingCreate()"
+    (submitted)="editor.sendMessage($event)"
+    (editLast)="editor.editLastMessage()">
     <ng-template #linkContextIcon>
-      @if (draftUrls().length && !speakingRestriction() && !groupChatWriteDisabled()) {
+      @if (editor.draftUrls().length && !editor.speakingRestriction() && !scope.groupChatWriteDisabled()) {
         <button
           type="button"
           class="link-preview-button"
-          [class.selected]="linkPreviewOpen()"
+          [class.selected]="editor.linkPreviewOpen()"
           [title]="'messages.linkDraft.title' | transloco"
-          (click)="linkPreviewOpen.set(!linkPreviewOpen())">
-          <ion-icon class="link-main" [icon]="linkIcon" />
-          <ion-icon class="link-badge" [icon]="advancedIcon" />
+          (click)="editor.linkPreviewOpen.set(!editor.linkPreviewOpen())">
+          <ion-icon class="link-main" [icon]="editor.linkIcon" />
+          <ion-icon class="link-badge" [icon]="editor.advancedIcon" />
         </button>
       } @else {
-        <ion-icon class="context-icon" [icon]="editing() ? editContextIcon : replyContextIcon" />
+        <ion-icon class="context-icon" [icon]="editor.editing() ? editor.editContextIcon : editor.replyContextIcon" />
       }
     </ng-template>
     <ng-template #firstLinkPreview>
@@ -429,7 +461,7 @@
       @if (preview || (linkPreviewPanel()?.loading() && !linkPreviewPanel()?.fallbackUrl())) {
         <app-message-link-previews
           class="draft-preview"
-          [colors]="draftPreviewColors()"
+          [colors]="editor.draftPreviewColors()"
           [previews]="preview ? [preview] : []"
           [loading]="!preview"
           [interactive]="false" />
@@ -440,37 +472,39 @@
       }
     </ng-template>
     <app-draft-link-previews
-      [colors]="draftPreviewColors()"
+      [colors]="editor.draftPreviewColors()"
       [chatId]="id()"
-      [scope]="linkPreviewScope()"
-      [text]="linkPreviewText()"
-      [automatic]="!editing() && active() && !speakingRestriction() && !groupChatWriteDisabled()"
-      [initial]="editing()?.metadata?.linkPreviews ?? []"
-      [choices]="linkPreviewChoices()"
-      (choicesChange)="setLinkChoices($event)"
-      [(open)]="linkPreviewOpen" />
-    @if (!editing() && (replyTo() || savedReplyId())) {
+      [scope]="editor.linkPreviewScope()"
+      [text]="editor.linkPreviewText()"
+      [automatic]="
+        !editor.editing() && scope.active() && !editor.speakingRestriction() && !scope.groupChatWriteDisabled()
+      "
+      [initial]="editor.editing()?.metadata?.linkPreviews ?? []"
+      [choices]="editor.linkPreviewChoices()"
+      (choicesChange)="editor.setLinkChoices($event)"
+      [(open)]="editor.linkPreviewOpen" />
+    @if (!editor.editing() && (editor.replyTo() || editor.savedReplyId())) {
       <ng-container [ngTemplateOutlet]="firstLinkPreview" />
     }
-    @if (editing(); as edit) {
+    @if (editor.editing(); as edit) {
       <div class="reply-context">
         <ng-container [ngTemplateOutlet]="linkContextIcon" />
         <div class="reply-description">
           <strong>{{ 'conversation.editing' | transloco }}</strong>
           <span><app-message-preview [message]="edit" /></span>
         </div>
-        <button type="button" class="reply-close" (click)="cancelEdit()">
+        <button type="button" class="reply-close" (click)="editor.cancelEdit()">
           <ion-icon [icon]="closeIcon" />
         </button>
       </div>
-    } @else if (replyTo(); as message) {
+    } @else if (editor.replyTo(); as message) {
       <div class="reply-context">
         <ng-container [ngTemplateOutlet]="linkContextIcon" />
         <button
           type="button"
           class="reply-description"
-          [disabled]="message.isDeleted || !!explicitNavigation()"
-          (click)="navigateReply(message.id)">
+          [disabled]="message.isDeleted || !!positioning.explicitNavigation()"
+          (click)="history.navigateReply(message.id)">
           <strong>
             @if (message.forwardedFrom; as origin) {
               <app-forwarded-label [name]="origin.sender.name" />
@@ -480,24 +514,24 @@
           </strong>
           <span><app-message-preview [message]="message" /></span>
         </button>
-        <button type="button" class="reply-close" (click)="cancelReply()">
+        <button type="button" class="reply-close" (click)="editor.cancelReply()">
           <ion-icon [icon]="closeIcon" />
         </button>
       </div>
-    } @else if (savedReplyId()) {
+    } @else if (editor.savedReplyId()) {
       <div class="reply-context">
         <ng-container [ngTemplateOutlet]="linkContextIcon" />
         <div class="reply-description">
           <strong>{{ 'conversation.reply' | transloco }}</strong>
-          @if (savedReplyDeleted()) {
+          @if (editor.savedReplyDeleted()) {
             <span>{{ 'messages.preview.deleted' | transloco }}</span>
           }
         </div>
-        <button type="button" class="reply-close" (click)="cancelReply()">
+        <button type="button" class="reply-close" (click)="editor.cancelReply()">
           <ion-icon [icon]="closeIcon" />
         </button>
       </div>
-    } @else if (draftUrls().length) {
+    } @else if (editor.draftUrls().length) {
       <div class="reply-context">
         <ng-container [ngTemplateOutlet]="linkContextIcon" />
         <ng-container [ngTemplateOutlet]="firstLinkPreview" />
@@ -506,19 +540,22 @@
   </app-message-composer>
 </ion-footer>
 <ng-template #actions let-group="group">
-  @if (canForwardTopic()) {
-    <ion-button [title]="'messages.forward.action' | transloco" (click)="openTopicForward()">
-      <ion-icon slot="icon-only" [icon]="toolbarIcons.forwardOutline" />
+  @if (thread.canForwardTopic()) {
+    <ion-button [title]="'messages.forward.action' | transloco" (click)="thread.openTopicForward()">
+      <ion-icon slot="icon-only" [icon]="header.toolbarIcons.forwardOutline" />
     </ion-button>
   }
-  <ion-button class="search-action" [class.collapsed-action]="group && groupVisibleActions() < 1" (click)="search()">
-    <ion-icon slot="icon-only" [icon]="toolbarIcons.searchOutline" />
+  <ion-button
+    class="search-action"
+    [class.collapsed-action]="group && header.groupVisibleActions() < 1"
+    (click)="header.search()">
+    <ion-icon slot="icon-only" [icon]="header.toolbarIcons.searchOutline" />
   </ion-button>
-  @if (threadAction(); as action) {
-    <ion-button [disabled]="threadUpdating()" (click)="updateThread()">
-      <span class="action-content" [class.busy]="threadUpdating()">
+  @if (thread.threadAction(); as action) {
+    <ion-button [disabled]="thread.threadUpdating()" (click)="thread.updateThread()">
+      <span class="action-content" [class.busy]="thread.threadUpdating()">
         <ion-icon class="action-label action-icon" [icon]="action.icon" />
-        @if (threadUpdating()) {
+        @if (thread.threadUpdating()) {
           <ion-spinner class="action-icon"></ion-spinner>
         }
       </span>
@@ -526,27 +563,32 @@
   } @else {
     <ion-button
       class="mute-action"
-      [class.collapsed-action]="group && groupVisibleActions() < 2"
-      [disabled]="muteBusy()"
-      [title]="(muted() ? 'conversation.actions.unmute' : 'notificationPreferences.muteAction') | transloco"
-      (click)="toggleMute()">
+      [class.collapsed-action]="group && header.groupVisibleActions() < 2"
+      [disabled]="header.muteBusy()"
+      [title]="(header.muted() ? 'conversation.actions.unmute' : 'notificationPreferences.muteAction') | transloco"
+      (click)="header.toggleMute()">
       <ion-icon
         class="action-icon"
         slot="icon-only"
-        [icon]="muted() ? toolbarIcons.notificationsOffOutline : toolbarIcons.notificationsOutline" />
+        [icon]="
+          header.muted() ? header.toolbarIcons.notificationsOffOutline : header.toolbarIcons.notificationsOutline
+        " />
     </ion-button>
   }
-  <ion-button class="info-action" [class.collapsed-action]="group && groupVisibleActions() < 3" (click)="details()">
-    @if (largeScreen()) {
+  <ion-button
+    class="info-action"
+    [class.collapsed-action]="group && header.groupVisibleActions() < 3"
+    (click)="header.details()">
+    @if (header.largeScreen()) {
       <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
         <rect x="3" y="4" width="18" height="16" rx="2" />
         <path d="M15 4v16" />
-        @if (sidebarOpen()) {
+        @if (header.sidebarOpen()) {
           <path d="M17 7h2v10h-2z" fill="currentColor" stroke="none" />
         }
       </svg>
     } @else {
-      <ion-icon slot="icon-only" [icon]="infoIcon" />
+      <ion-icon slot="icon-only" [icon]="header.infoIcon" />
     }
   </ion-button>
 </ng-template>
@@ -554,43 +596,45 @@
 <ion-popover #actionsMenu side="bottom" alignment="end" [arrow]="false" [dismissOnSelect]="true">
   <ng-template>
     <ion-list class="actions-menu" lines="none">
-      @if (canForwardTopic()) {
-        <ion-item [button]="true" (click)="openTopicForward()">
-          <ion-icon slot="start" [icon]="toolbarIcons.forwardOutline" />
+      @if (thread.canForwardTopic()) {
+        <ion-item [button]="true" (click)="thread.openTopicForward()">
+          <ion-icon slot="start" [icon]="header.toolbarIcons.forwardOutline" />
           <ion-label>{{ 'messages.forward.action' | transloco }}</ion-label>
         </ion-item>
       }
       <ion-item
-        [class.ion-display-none]="groupToolbar() && groupVisibleActions() >= 1"
+        [class.ion-display-none]="header.groupToolbar() && header.groupVisibleActions() >= 1"
         [button]="true"
-        (click)="search()">
-        <ion-icon slot="start" [icon]="toolbarIcons.searchOutline" />
+        (click)="header.search()">
+        <ion-icon slot="start" [icon]="header.toolbarIcons.searchOutline" />
         <ion-label>{{ 'conversation.actions.search' | transloco }}</ion-label>
       </ion-item>
-      @if (threadAction(); as action) {
-        <ion-item [button]="true" [disabled]="threadUpdating()" (click)="updateThread()">
+      @if (thread.threadAction(); as action) {
+        <ion-item [button]="true" [disabled]="thread.threadUpdating()" (click)="thread.updateThread()">
           <ion-icon slot="start" [icon]="action.icon" />
           <ion-label>{{ action.label | transloco }}</ion-label>
         </ion-item>
       } @else if (!threadId()) {
         <ion-item
-          [class.ion-display-none]="groupToolbar() && groupVisibleActions() >= 2"
+          [class.ion-display-none]="header.groupToolbar() && header.groupVisibleActions() >= 2"
           [button]="true"
-          [disabled]="muteBusy()"
-          (click)="toggleMute()">
+          [disabled]="header.muteBusy()"
+          (click)="header.toggleMute()">
           <ion-icon
             slot="start"
-            [icon]="muted() ? toolbarIcons.notificationsOffOutline : toolbarIcons.notificationsOutline" />
+            [icon]="
+              header.muted() ? header.toolbarIcons.notificationsOffOutline : header.toolbarIcons.notificationsOutline
+            " />
           <ion-label>
-            {{ (muted() ? 'conversation.actions.unmute' : 'notificationPreferences.muteAction') | transloco }}
+            {{ (header.muted() ? 'conversation.actions.unmute' : 'notificationPreferences.muteAction') | transloco }}
           </ion-label>
         </ion-item>
       }
       <ion-item
-        [class.ion-display-none]="groupToolbar() && groupVisibleActions() >= 3"
+        [class.ion-display-none]="header.groupToolbar() && header.groupVisibleActions() >= 3"
         [button]="true"
-        (click)="details()">
-        <ion-icon slot="start" [icon]="infoIcon" />
+        (click)="header.details()">
+        <ion-icon slot="start" [icon]="header.infoIcon" />
         <ion-label>{{ 'conversation.actions.info' | transloco }}</ion-label>
       </ion-item>
     </ion-list>
@@ -599,58 +643,61 @@
 
 <app-message-menu
   [allowSelect]="true"
-  (select)="beginSelection($event)"
+  (select)="selection.beginSelection($event)"
   [messages]="conversation.items()"
   [chatId]="id()"
   [threadId]="threadId()"
-  [canReply]="!editing() && canSendMessage()"
-  (reply)="startReply($event)"
-  (edit)="startEdit($event)"
-  (editQueued)="startEdit($event)"
-  (openThread)="openThread($event)"></app-message-menu>
+  [canReply]="!editor.editing() && thread.canSendMessage()"
+  (reply)="editor.startReply($event)"
+  (edit)="editor.startEdit($event)"
+  (editQueued)="editor.startEdit($event)"
+  (openThread)="thread.openThread($event)"></app-message-menu>
 
 <app-chat-mute />
 <ion-toast #muteError [message]="'conversation.muteFailed' | transloco" [duration]="3000" />
 
-@if (forwardSources().length) {
-  <app-forward-picker [messages]="forwardSources()" (sent)="cancelSelection()" (closed)="forwardSources.set([])" />
+@if (selection.forwardSources().length) {
+  <app-forward-picker
+    [messages]="selection.forwardSources()"
+    (sent)="selection.cancelSelection()"
+    (closed)="selection.forwardSources.set([])" />
 }
 
-@if (topicForwardOpen()) {
+@if (thread.topicForwardOpen()) {
   <app-forward-picker
     [title]="'messages.forward.topicTo' | transloco"
     [topic]="{ chatId: id(), threadId: threadId()! }"
-    (closed)="topicForwardOpen.set(false)" />
+    (closed)="thread.topicForwardOpen.set(false)" />
 }
 
 <ion-alert
-  [isOpen]="!!pendingRecall() && !groupChatWriteDisabled()"
+  [isOpen]="!!selection.pendingRecall() && !scope.groupChatWriteDisabled()"
   cssClass="recall-confirmation"
   [header]="'messages.menu.confirm.recallTitle' | transloco"
   [message]="
-    (chatTitle().isDm ? 'messages.selection.recallConfirmDm' : 'messages.selection.recallConfirm')
-      | transloco: { count: pendingRecall()?.length ?? 0 }
+    (header.chatTitle().isDm ? 'messages.selection.recallConfirmDm' : 'messages.selection.recallConfirm')
+      | transloco: { count: selection.pendingRecall()?.length ?? 0 }
   "
   [buttons]="[
     { text: ('common.cancel' | transloco), role: 'cancel' },
     { text: ('common.confirm' | transloco), role: 'confirm', cssClass: 'confirm-action' },
   ]"
-  (didDismiss)="confirmRecallSelection($event)" />
+  (didDismiss)="selection.confirmRecallSelection($event)" />
 <ion-toast
-  [isOpen]="!!recallResult()"
+  [isOpen]="!!selection.recallResult()"
   [duration]="3000"
   [message]="
-    recallResult()?.failed
+    selection.recallResult()?.failed
       ? ('messages.selection.recallFailed'
-        | transloco: { succeeded: recallResult()?.succeeded, failed: recallResult()?.failed })
-      : ('messages.selection.recalled' | transloco: { count: recallResult()?.succeeded })
+        | transloco: { succeeded: selection.recallResult()?.succeeded, failed: selection.recallResult()?.failed })
+      : ('messages.selection.recalled' | transloco: { count: selection.recallResult()?.succeeded })
   "
-  (didDismiss)="recallResult.set(undefined)" />
+  (didDismiss)="selection.recallResult.set(undefined)" />
 <ion-toast
-  [isOpen]="!!forwardError()"
-  [message]="forwardError() ? (forwardError()! | transloco) : ''"
+  [isOpen]="!!selection.forwardError()"
+  [message]="selection.forwardError() ? (selection.forwardError()! | transloco) : ''"
   [duration]="3000"
-  (didDismiss)="forwardError.set(undefined)" />
+  (didDismiss)="selection.forwardError.set(undefined)" />
 
 <ng-template #parentChatIcon>
   <svg
