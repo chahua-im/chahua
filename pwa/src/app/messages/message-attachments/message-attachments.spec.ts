@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { vi } from 'vitest';
-import { AlertController, IonModal, type AlertButton, type AlertOptions } from '@ionic/angular';
+import { AlertController, IonModal } from '@ionic/angular';
 import type { AttachmentResponse, MessageResponse } from '../../../generated/models';
 import { AttachmentUploadPurpose, MessageType } from '../../../generated/models';
 import { Connection } from '../../api/connection';
@@ -13,6 +13,7 @@ import { testMessage } from '../../api/testing';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { type AttachmentUpload, UploadStatus } from '../upload';
 import { UploadErrorCode, UploadStage } from '../upload-error';
+import { stubWaveform } from '../voice-player/voice-player.testing';
 import { VoicePlayer } from '../voice-player/voice-player';
 import { VoicePlayback } from '../voice-player/voice-playback';
 import { VoiceBar } from '../voice-player/voice-bar';
@@ -29,43 +30,10 @@ const image: AttachmentResponse = {
   fileName: '照片.jpg',
 };
 
-interface FakeAlert {
-  header?: string;
-  subHeader?: string;
-  message?: string;
-  buttons?: (AlertButton | string)[];
-  present: () => Promise<void>;
-  dismiss: (data?: unknown, role?: string) => Promise<boolean>;
-  remove: () => void;
-  onDidDismiss: () => Promise<{ role?: string }>;
-}
-
-function fakeAlert(options: AlertOptions): FakeAlert {
-  let close!: (detail: { role?: string }) => void;
-  const dismissed = new Promise<{ role?: string }>((resolve) => (close = resolve));
-  return {
-    header: options.header,
-    subHeader: options.subHeader,
-    message: options.message as string | undefined,
-    buttons: options.buttons,
-    present: vi.fn(async () => {}),
-    dismiss: vi.fn(async (_data?: unknown, role?: string) => {
-      close({ role });
-      return true;
-    }),
-    remove: vi.fn(),
-    onDidDismiss: () => dismissed,
-  };
-}
-
-function mockAlerts() {
-  const created: FakeAlert[] = [];
-  vi.spyOn(TestBed.inject(AlertController), 'create').mockImplementation(async (options) => {
-    const alert = fakeAlert(options!);
-    created.push(alert);
-    return alert as unknown as HTMLIonAlertElement;
-  });
-  return created;
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
 }
 
 describe('MessageAttachments', () => {
@@ -73,6 +41,7 @@ describe('MessageAttachments', () => {
   let resizePill: (width: number) => void;
   const disconnect = vi.fn();
   beforeEach(() => {
+    stubWaveform();
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
     TestBed.configureTestingModule({ providers: [provideRouter([])] });
     disconnect.mockClear();
@@ -89,7 +58,6 @@ describe('MessageAttachments', () => {
       class {
         constructor(private callback: (entries: { target: Element; contentRect: { width: number } }[]) => void) {}
         observe(target: Element) {
-          if (target.classList.contains('chat-row')) return;
           const notify = (width: number) => this.callback([{ target, contentRect: { width } }]);
           if (target.tagName === 'ION-BADGE') resizePill = notify;
           else resize = notify;
@@ -178,7 +146,7 @@ describe('MessageAttachments', () => {
     fixture.destroy();
   });
 
-  it('recomputes album height on viewport resize without changing album width', async () => {
+  it('keeps album height stable on viewport resize and scales it with the media width', async () => {
     vi.stubGlobal('innerWidth', 360);
     vi.stubGlobal('innerHeight', 640);
     vi.stubGlobal('devicePixelRatio', 1);
@@ -192,8 +160,12 @@ describe('MessageAttachments', () => {
     vi.stubGlobal('innerHeight', 960);
     window.dispatchEvent(new Event('resize'));
     await fixture.whenStable();
-    expect(parseFloat(gallery.style.height)).toBeGreaterThan(height);
+    expect(parseFloat(gallery.style.height)).toBe(height);
     expect(gallery.style.width).toBe(width);
+    resize(280);
+    await fixture.whenStable();
+    expect(gallery.style.width).toBe('280px');
+    expect(parseFloat(gallery.style.height)).toBe(286);
     fixture.destroy();
   });
 
@@ -268,7 +240,7 @@ describe('MessageAttachments', () => {
     }
   });
 
-  it('fills every screenshot preview in a six-image album and opens the original dimensions', async () => {
+  it('fills six screenshots, rounds toward the outgoing edge and opens the original dimensions', async () => {
     const attachments = Array.from({ length: 6 }, (_, i) => ({
       ...image,
       id: encodeId(String(9000 + i)),
@@ -279,6 +251,13 @@ describe('MessageAttachments', () => {
     const fixture = await render({ attachments });
     const element: HTMLElement = fixture.nativeElement;
     expect(element.querySelectorAll('.media-frame.cover')).toHaveLength(6);
+    const frames = element.querySelectorAll<HTMLElement>('.media-frame');
+    const incomingWidths = [...frames].map((frame) => parseFloat(frame.style.width));
+    fixture.componentRef.setInput('outgoing', true);
+    await fixture.whenStable();
+    expect(parseFloat(frames[0].style.width)).toBeGreaterThan(incomingWidths[0]);
+    expect(parseFloat(frames[2].style.width)).toBeLessThan(incomingWidths[2]);
+
     const router = TestBed.inject(Router);
     const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
     element.querySelectorAll<HTMLAnchorElement>('.media-frame a')[2].click();
@@ -288,24 +267,6 @@ describe('MessageAttachments', () => {
     expect(state['media']).toHaveLength(6);
     expect(state['media'][2]).toMatchObject({ width: 1080, height: 2400, url: attachments[2].url });
     navigate.mockRestore();
-  });
-
-  it('assigns the upstream rounding remainder to the outgoing edge', async () => {
-    const fixture = await render({
-      attachments: Array.from({ length: 6 }, (_, i) => ({
-        ...image,
-        id: encodeId(String(9100 + i)),
-        width: 1080,
-        height: 2400,
-      })),
-    });
-    const element: HTMLElement = fixture.nativeElement;
-    const frames = element.querySelectorAll<HTMLElement>('.media-frame');
-    const incomingWidths = [...frames].map((frame) => parseFloat(frame.style.width));
-    fixture.componentRef.setInput('outgoing', true);
-    await fixture.whenStable();
-    expect(parseFloat(frames[0].style.width)).toBeGreaterThan(incomingWidths[0]);
-    expect(parseFloat(frames[2].style.width)).toBeLessThan(incomingWidths[2]);
   });
 
   it('preserves the frame on image failure and offers the original file', async () => {
@@ -319,6 +280,57 @@ describe('MessageAttachments', () => {
     expect(element.querySelector('.media-error')?.textContent).toContain('图片加载失败');
     expect(element.querySelector('.media-error a')?.getAttribute('href')).toBe(image.url);
   });
+
+  async function failedVideoPreview() {
+    const video = { ...image, id: encodeId('1101'), width: 1920, height: 1080, kind: 'video/mp4', url: 'blob:clip' };
+    const fixture = await render({
+      attachments: [{ ...image, url: 'blob:photo', width: 800, height: 800 }, video],
+      message: '',
+    });
+    fixture.componentRef.setInput('overlayTime', true);
+    resize(200);
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    const last = element.querySelector<HTMLElement>('.media-frame:last-child')!;
+    const time = last.querySelector('.media-time');
+    const before = last.getAttribute('style');
+    expect(last.querySelector('.video-open')).toBeTruthy();
+    last.querySelector('video')!.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    const link = last.querySelector<HTMLAnchorElement>('.media-error a')!;
+    return { fixture, element, last, time, before, link, video };
+  }
+
+  it('keeps the album tile, original link and timestamp when a video preview fails', async () => {
+    const { fixture, element, last, time, before, link, video } = await failedVideoPreview();
+    expect(time?.querySelector('time')?.getAttribute('datetime')).toBe(testMessage.createdAt);
+    expect(element.querySelectorAll('time')).toHaveLength(1);
+    expect(last.querySelector('.video-open')).toBeNull();
+    expect(last.getAttribute('style')).toBe(before);
+    expect(last.querySelector('.media-time')).toBe(time);
+    expect(link.getAttribute('href')).toBe(video.url);
+    expect(link.querySelector('span:first-child')?.textContent).toBe('打开原文件');
+    expect(link.querySelector('.short-label')?.textContent).toBe('打开');
+    resize(420);
+    fixture.detectChanges();
+    expect(element.querySelector('.media-frame:last-child .media-error a')).toBe(link);
+  });
+
+  it.runIf(document.documentElement.clientWidth > 0)(
+    'fits the video fallback link above the timestamp and expands its label in wide tiles',
+    async () => {
+      const { fixture, time, link } = await failedVideoPreview();
+      const fullLabel = link.querySelector<HTMLElement>('span:first-child')!;
+      const shortLabel = link.querySelector<HTMLElement>('.short-label')!;
+      expect(fullLabel.offsetWidth).toBe(0);
+      expect(shortLabel.offsetWidth).toBeGreaterThan(0);
+      expect(link.getBoundingClientRect().bottom).toBeLessThanOrEqual(time!.getBoundingClientRect().top);
+      resize(420);
+      fixture.detectChanges();
+      expect(shortLabel.offsetWidth).toBe(0);
+      expect(fullLabel.offsetWidth).toBeGreaterThan(0);
+    },
+  );
 
   it('backs a stretched image with its own aspect ratio and removes the blurred gutters on failure', async () => {
     const fixture = await render({ attachments: [{ ...image, width: 1080, height: 2400 }] });
@@ -478,20 +490,6 @@ describe('MessageAttachments', () => {
     expect(element.classList.contains('album')).toBe(false);
     expect(element.classList.contains('fill')).toBe(false);
     expect(element.querySelector('.media-frame.fill')).toBeNull();
-  });
-
-  it('anchors one overlay timestamp to the last media frame in an album', async () => {
-    const fixture = await render({
-      message: '',
-      attachments: [image, { ...image, id: encodeId('9007199254741103'), width: 600, height: 1200 }],
-    });
-    fixture.componentRef.setInput('overlayTime', true);
-    fixture.detectChanges();
-    const element: HTMLElement = fixture.nativeElement;
-    const frames = element.querySelectorAll('.media-frame');
-    expect(frames[0].querySelector('time')).toBeNull();
-    expect(frames[1].querySelector('time')?.getAttribute('datetime')).toBe(testMessage.createdAt);
-    expect(element.querySelectorAll('time')).toHaveLength(1);
   });
 
   it('limits album previews to nine items while the viewer retains all media and the selected index', async () => {
@@ -894,15 +892,29 @@ describe('MessageAttachments', () => {
     expect(download.download).toBe(attachment.fileName);
   });
 
+  function mockPdfStream() {
+    const halfway = deferred<ReadableStreamDefaultController<Uint8Array>>();
+    const body = new ReadableStream<Uint8Array>(
+      {
+        start: (controller) => controller.enqueue(new TextEncoder().encode('%PDF-1.4')),
+        pull: halfway.resolve,
+      },
+      // Request the second chunk only once the reader has consumed the first.
+      { highWaterMark: 0 },
+    );
+    return { body, halfway: halfway.promise };
+  }
+
   function mockPdfTab() {
+    const finished = deferred<void>();
     const tab = {
       closed: false,
       document: document.implementation.createHTMLDocument(),
-      location: { replace: vi.fn() },
-      close: vi.fn(),
+      location: { replace: vi.fn(() => finished.resolve()) },
+      close: vi.fn(finished.resolve),
     };
     const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
-    return { tab, open };
+    return { tab, open, finished: finished.promise };
   }
 
   it.each([
@@ -914,14 +926,12 @@ describe('MessageAttachments', () => {
   ])('shows PDF progress in the new tab and opens the same tab ($source)', async (test) => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
-      const { tab, open } = mockPdfTab();
-      const encoder = new TextEncoder();
-      let body!: ReadableStreamDefaultController<Uint8Array>;
-      const stream = new ReadableStream<Uint8Array>({ start: (controller) => (body = controller) });
+      const { tab, open, finished } = mockPdfTab();
+      const { body, halfway } = mockPdfStream();
       const headers = new Headers({ 'Content-Disposition': 'attachment' });
       if (test.length != null) headers.set('Content-Length', String(test.length));
       if (test.encoding) headers.set('Content-Encoding', test.encoding);
-      const fetch = vi.fn().mockResolvedValue(new Response(stream, { headers }));
+      const fetch = vi.fn().mockResolvedValue(new Response(body, { headers }));
       vi.stubGlobal('fetch', fetch);
       const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf');
       const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
@@ -941,13 +951,14 @@ describe('MessageAttachments', () => {
       const percentage = tab.document.querySelector('span')!;
       expect(progress).not.toBeNull();
       expect(progress.hasAttribute('value')).toBe(false);
-      body.enqueue(encoder.encode('%PDF-1.4'));
-      await vi.waitFor(() => expect(percentage.textContent).toBe(test.halfway));
+      const controller = await halfway;
+      expect(percentage.textContent).toBe(test.halfway);
       expect(progress.hasAttribute('value')).toBe(!!test.halfway);
       expect(tab.location.replace).not.toHaveBeenCalled();
-      body.enqueue(encoder.encode('\n%%EOF\n\n'));
-      body.close();
-      await vi.waitFor(() => expect(tab.location.replace).toHaveBeenCalledWith('blob:pdf'));
+      controller.enqueue(new TextEncoder().encode('\n%%EOF\n\n'));
+      controller.close();
+      await finished;
+      expect(tab.location.replace).toHaveBeenCalledWith('blob:pdf');
       expect(percentage.textContent).toBe(test.complete);
       expect(progress.hasAttribute('value')).toBe(!!test.complete);
       expect(fetch).toHaveBeenCalledWith(attachment.url, expect.objectContaining({ credentials: 'omit' }));
@@ -967,16 +978,9 @@ describe('MessageAttachments', () => {
   it('aborts a streamed PDF download when its tab closes', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
-      const { tab } = mockPdfTab();
-      const fetch = vi.fn(async (_url: string, { signal }: RequestInit) => {
-        const body = new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode('%PDF-1.4'));
-            signal!.addEventListener('abort', () => controller.error(signal!.reason), { once: true });
-          },
-        });
-        return new Response(body);
-      });
+      const { tab, finished } = mockPdfTab();
+      const { body, halfway } = mockPdfStream();
+      const fetch = vi.fn().mockResolvedValue(new Response(body));
       vi.stubGlobal('fetch', fetch);
       const attachment = {
         ...image,
@@ -987,11 +991,15 @@ describe('MessageAttachments', () => {
       };
       const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
       fixture.nativeElement.querySelector('.file-open').click();
-      await vi.waitFor(() => expect(tab.document.querySelector('progress')?.value).toBe(50));
+      const controller = await halfway;
+      expect(tab.document.querySelector('progress')?.value).toBe(50);
+      const signal: AbortSignal = fetch.mock.calls[0][1].signal;
+      signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
       tab.closed = true;
       vi.advanceTimersByTime(1000);
-      expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
-      await vi.waitFor(() => expect(tab.close).toHaveBeenCalled());
+      expect(signal.aborted).toBe(true);
+      await finished;
+      expect(tab.close).toHaveBeenCalledOnce();
       expect(tab.location.replace).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -1081,20 +1089,26 @@ describe('MessageAttachments', () => {
     });
     fixture.componentRef.setInput('uploads', [local]);
     fixture.detectChanges();
-    const remove = vi.fn();
+    const removed = deferred<AttachmentUpload>();
+    const remove = vi.fn(removed.resolve);
     fixture.componentInstance.removeUpload.subscribe(remove);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const click = vi.fn();
-    const created = mockAlerts();
+    const presented = deferred<void>();
+    const dismissed = deferred<{ role: string }>();
+    const create = vi.spyOn(TestBed.inject(AlertController), 'create').mockResolvedValue({
+      present: presented.resolve,
+      onDidDismiss: () => dismissed.promise,
+    } as unknown as HTMLIonAlertElement);
     fixture.nativeElement.addEventListener('click', click);
     fixture.nativeElement.querySelector('.upload-failure').click();
-    await vi.waitFor(() => expect(created).toHaveLength(1));
-    const dialog = created[0];
-    expect(dialog.message).toBe('文件过大。');
+    await presented.promise;
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: '文件过大。' }));
     expect(click).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
-    await dialog.dismiss(undefined, 'destructive');
-    await vi.waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith(local));
+    dismissed.resolve({ role: 'destructive' });
+    await removed.promise;
+    expect(remove).toHaveBeenCalledExactlyOnceWith(local);
     fixture.destroy();
   });
 
@@ -1142,7 +1156,7 @@ describe('MessageAttachments', () => {
 
   it('keeps a loading PDF and undocked audio alive across folds until their message is removed', async () => {
     const { play, pause } = mockFileAudio();
-    const { tab } = mockPdfTab();
+    const { tab, finished } = mockPdfTab();
     const fetch = vi.fn(
       (_url: string, { signal }: RequestInit) =>
         new Promise<Response>((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))),
@@ -1179,7 +1193,8 @@ describe('MessageAttachments', () => {
     fixture.destroy();
     expect(signal.aborted).toBe(true);
     expect(pause.mock.contexts).toContain(audio);
-    await vi.waitFor(() => expect(tab.close).toHaveBeenCalledOnce());
+    await finished;
+    expect(tab.close).toHaveBeenCalledOnce();
   });
 
   it('keeps files expanded when the server confirms the same local message', async () => {
@@ -1248,6 +1263,7 @@ describe('MessageAttachments', () => {
   });
 
   it('provides an attachment picker for failures beyond the nine visible album tiles', async () => {
+    const open = vi.spyOn(IonModal.prototype, 'isOpen', 'set').mockImplementation(() => {});
     const uploads = Array.from({ length: 12 }, (_, index) => upload(`blob:photo-${index}`));
     uploads[11].state.set({
       status: UploadStatus.Failed,
@@ -1269,7 +1285,7 @@ describe('MessageAttachments', () => {
     expect(more.querySelector('ion-icon')).not.toBeNull();
     more.click();
     fixture.detectChanges();
-    expect((fixture.debugElement.query(By.directive(IonModal)).componentInstance as IonModal).isOpen).toBe(true);
+    expect(open).toHaveBeenCalledWith(true);
     expect(fixture.componentInstance['items']()).toHaveLength(12);
     fixture.destroy();
   });

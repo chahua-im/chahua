@@ -287,21 +287,8 @@ export class MessageAttachments {
   protected readonly renderedItems = computed(() =>
     this.extraFiles() && this.filesExpanded() === false ? this.items() : this.visibleItems(),
   );
-  private readonly viewport = signal(
-    {
-      parentWidth: window.innerWidth,
-      displayHeight: window.innerHeight,
-      displayWidth: window.innerWidth,
-      scale: window.devicePixelRatio,
-    },
-    {
-      equal: (a, b) =>
-        a.parentWidth === b.parentWidth &&
-        a.displayHeight === b.displayHeight &&
-        a.displayWidth === b.displayWidth &&
-        a.scale === b.scale,
-    },
-  );
+  private readonly displayMin = signal(Math.min(window.innerWidth, window.innerHeight));
+  private readonly density = signal(window.devicePixelRatio);
   private readonly albumWidth = signal<number | undefined>(undefined);
   private readonly albumSizes = linkedSignal({
     source: this.items,
@@ -314,21 +301,14 @@ export class MessageAttachments {
           : { width: item.width, height: item.height };
       }),
   });
-  protected readonly layout = computed(() => {
-    const viewport = this.viewport();
-    return albumLayout(
-      this.albumSizes().slice(0, 9),
-      this.albumWidth(),
-      viewport.scale,
-      {
-        displayMin: Math.min(viewport.displayWidth, viewport.displayHeight) * viewport.scale,
-        density: viewport.scale,
-        outgoing: this.outgoing(),
-        needShare: false,
-      },
-      viewport,
-    );
-  });
+  protected readonly layout = computed(() =>
+    albumLayout(this.albumSizes().slice(0, 9), this.albumWidth(), this.density(), {
+      displayMin: this.displayMin() * this.density(),
+      density: this.density(),
+      outgoing: this.outgoing(),
+      needShare: false,
+    }),
+  );
 
   constructor() {
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -339,25 +319,18 @@ export class MessageAttachments {
     });
     afterRenderEffect((onCleanup) => {
       if (!this.album()) return;
-      const parent = host.closest('.chat-row');
-      const updateViewport = () =>
-        this.viewport.set({
-          parentWidth: parent?.getBoundingClientRect().width || window.innerWidth,
-          displayHeight: window.innerHeight,
-          displayWidth: window.innerWidth,
-          scale: window.devicePixelRatio,
-        });
+      const updateViewport = () => {
+        this.displayMin.set(Math.min(window.innerWidth, window.innerHeight));
+        this.density.set(window.devicePixelRatio);
+      };
       updateViewport();
       const width = host.getBoundingClientRect().width;
       if (width) this.albumWidth.set(width);
-      const observer = new ResizeObserver((entries) => {
-        updateViewport();
-        const entry = entries.find((entry) => entry.target === host);
+      const observer = new ResizeObserver(([entry]) => {
         // Ionic also caches hidden pages whose measured width is zero.
-        if (entry?.contentRect.width) this.albumWidth.set(entry.contentRect.width);
+        if (entry.contentRect.width) this.albumWidth.set(entry.contentRect.width);
       });
       observer.observe(host);
-      if (parent) observer.observe(parent);
       window.addEventListener('resize', updateViewport);
       onCleanup(() => {
         observer.disconnect();

@@ -22,10 +22,12 @@ import { MessageDelivery } from '../message-delivery';
 import { UploadStatus, type AttachmentUpload } from '../upload';
 import { UploadErrorCode, UploadStage } from '../upload-error';
 import { UploadFailure } from '../upload-failure';
+import { stubWaveform } from '../voice-player/voice-player.testing';
 import { Message, type MessageContent } from './message';
 
 describe('Message', () => {
   beforeEach(() => {
+    stubWaveform();
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
     vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
     vi.stubGlobal(

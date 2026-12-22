@@ -1,11 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
-import WaveSurfer from 'wavesurfer.js';
 import { encodeId } from '../../api/snowflake-id';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { VoicePlayback, type VoiceDock } from './voice-playback';
 import { VoiceBar } from './voice-bar';
 import { VoicePlayer } from './voice-player';
+import { stubWaveform } from './voice-player.testing';
 
 const dock: VoiceDock = {
   messageId: encodeId('9007199254741003'),
@@ -33,11 +33,7 @@ describe('VoiceBar', () => {
         removeAttribute = () => {};
       },
     );
-    vi.spyOn(WaveSurfer, 'create').mockReturnValue({
-      on: () => {},
-      load: () => Promise.resolve(),
-      destroy: () => {},
-    } as unknown as WaveSurfer);
+    stubWaveform();
     playback = TestBed.inject(VoicePlayback);
     playback.active.set(undefined);
     playback.rate.set(1);

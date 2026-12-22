@@ -45,7 +45,7 @@ export function telegramAlbumLayout(ratios: readonly number[], environment: Tele
   const positions: TelegramAlbumPosition[] = [];
   const put = (minX: number, maxX: number, minY: number, maxY: number, pw: number, ph: number) =>
     positions.push({ minX, maxX, minY, maxY, pw, ph: f(ph) });
-  if (count < 2) return { width, positions };
+  if (count < 2) return { width, height, positions };
   const proportions = r.map((ratio) => (ratio > f(1.2) ? 'w' : ratio < f(0.8) ? 'n' : 'q')).join('');
   // The upstream accumulator deliberately starts at 1, not 0.
   const average = div(r.reduce(add, 1), count);
@@ -162,7 +162,7 @@ export function telegramAlbumLayout(ratios: readonly number[], environment: Tele
         optimalDiff = diff;
       }
     }
-    if (!optimal) return { width, positions };
+    if (!optimal) return { width, height, positions };
     let index = 0;
     for (let row = 0; row < optimal.counts.length; row++) {
       const count = optimal.counts[row];
@@ -177,5 +177,5 @@ export function telegramAlbumLayout(ratios: readonly number[], environment: Tele
       positions[environment.outgoing ? rowStart : index - 1].pw += remaining;
     }
   }
-  return { width, positions };
+  return { width, height, positions };
 }
