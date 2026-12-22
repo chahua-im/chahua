@@ -31,11 +31,6 @@ import { LoadError } from '../../ui/load-error/load-error';
   selector: 'app-friend-verification-settings',
   templateUrl: './friend-verification-settings.html',
   styleUrl: '../settings/settings.scss',
-  styles: `
-    ion-toolbar ion-button {
-      min-height: 44px;
-    }
-  `,
   imports: [
     ModalButton,
     ContentScrollbars,

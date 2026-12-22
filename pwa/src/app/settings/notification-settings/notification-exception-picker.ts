@@ -1,3 +1,4 @@
+import { PanelModalMotion } from '../../navigation/panel-motion';
 import { ModalButton } from '../../ui/modal-button';
 import { LoadError } from '../../ui/load-error/load-error';
 import { Component, computed, DestroyRef, inject, input, output, signal } from '@angular/core';
@@ -29,6 +30,7 @@ import { ContentScrollbars } from '../../scrolling/content-scrollbars';
   selector: 'app-notification-exception-picker',
   templateUrl: './notification-exception-picker.html',
   imports: [
+    PanelModalMotion,
     ModalButton,
     LoadError,
     TranslocoPipe,

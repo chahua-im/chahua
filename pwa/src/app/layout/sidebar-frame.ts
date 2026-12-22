@@ -1,10 +1,11 @@
 import { Component, input, type AnimationCallbackEvent } from '@angular/core';
 import { createAnimation } from '@ionic/angular';
+import { reducedMotion } from '../navigation/panel-animation';
 
 function slide(element: HTMLElement, entering: boolean) {
   return createAnimation()
     .addElement(element)
-    .duration(200)
+    .duration(reducedMotion() ? 0 : 200)
     .easing('ease-out')
     .beforeStyles({ opacity: '1' })
     .fromTo(
@@ -12,6 +13,17 @@ function slide(element: HTMLElement, entering: boolean) {
       entering ? 'translateX(100%)' : 'translateX(0)',
       entering ? 'translateX(0)' : 'translateX(100%)',
     );
+}
+
+function expand(element: HTMLElement, entering: boolean) {
+  const height = `${element.offsetHeight}px`;
+  return createAnimation()
+    .addElement(element)
+    .duration(entering ? 200 : 160)
+    .easing('ease-out')
+    .beforeStyles({ overflow: 'clip', 'pointer-events': 'none' })
+    .afterClearStyles(['height', 'overflow', 'pointer-events'])
+    .fromTo('height', entering ? '0px' : height, entering ? height : '0px');
 }
 
 /** Shared right-column surface; Ionic owns the lifecycle when hosted in a modal. */
@@ -37,11 +49,12 @@ export class SidebarFrame {
 
   protected animate(event: AnimationCallbackEvent, entering: boolean) {
     this.finishAnimation?.();
-    if (!this.docked() || this.overlay()) {
+    if (this.overlay() || reducedMotion()) {
       event.animationComplete();
       return;
     }
-    const animation = slide(event.target as HTMLElement, entering);
+    const element = event.target as HTMLElement;
+    const animation = this.docked() ? slide(element, entering) : expand(element, entering);
     this.finishAnimation = () => {
       animation.destroy();
       this.finishAnimation = undefined;

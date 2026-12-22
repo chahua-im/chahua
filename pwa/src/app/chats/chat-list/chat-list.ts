@@ -37,7 +37,6 @@ import {
   bookmarkOutline,
   chatbubblesOutline,
   chevronBack,
-  closeOutline,
   downloadOutline,
   searchOutline,
   settingsOutline,
@@ -48,6 +47,8 @@ import { AppInstall } from '../../pwa/app-install';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
+import { switchPages } from '../../navigation/panel-animation';
+import { ModalButton } from '../../ui/modal-button';
 import { ChatAvatar } from '../chat-avatar/chat-avatar';
 import { ChatListContent } from '../chat-list-content/chat-list-content';
 import { ChatListStore } from '../chat-list-store';
@@ -62,6 +63,7 @@ import { EscapePriority, registerEscape } from '../../navigation/escape-navigati
   host: { class: 'ion-page' },
   imports: [
     RouterLink,
+    ModalButton,
     ChatAvatar,
     ChatListContent,
     ContentScrollbars,
@@ -113,8 +115,7 @@ export class ChatList {
   constructor() {
     registerEscape(() => {
       if (!this.active() || !this.searching()) return false;
-      this.searching.set(false);
-      this.search.set('');
+      this.closeSearch();
       return true;
     }, EscapePriority.Search);
     effect((onCleanup) => {
@@ -131,19 +132,9 @@ export class ChatList {
       this.previousTab = tab;
       const from = panels.find((panel) => panel.dataset['tab'] === previous);
       const to = panels.find((panel) => panel.dataset['tab'] === tab);
-      if (!from || !to || tab === previous || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      from.hidden = false;
-      const direction = this.tabs.indexOf(tab) > this.tabs.indexOf(previous!) ? 1 : -1;
-      const options = { duration: 200, easing: 'ease-out' };
-      const animations = [
-        from.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${-direction * 100}%)` }], options),
-        to.animate([{ transform: `translateX(${direction * 100}%)` }, { transform: 'translateX(0)' }], options),
-      ];
-      animations[0].onfinish = () => (from.hidden = true);
-      onCleanup(() => {
-        animations.forEach((animation) => animation.cancel());
-        from.hidden = from.dataset['tab'] !== this.list().tab;
-      });
+      if (!from || !to || tab === previous) return;
+      const cancel = switchPages(from, to, this.tabs.indexOf(tab) < this.tabs.indexOf(previous!));
+      if (cancel) onCleanup(cancel);
     });
   }
 
@@ -159,12 +150,16 @@ export class ChatList {
   private readonly nav = inject(NavController);
   protected readonly backIcon = chevronBack;
   protected readonly searchIcon = searchOutline;
-  protected readonly closeIcon = closeOutline;
   protected readonly createGroupIcon = chatbubblesOutline;
   protected readonly installer = inject(AppInstall);
   protected readonly savedIcon = bookmarkOutline;
   protected readonly settingsIcon = settingsOutline;
   protected readonly installIcon = downloadOutline;
+
+  protected closeSearch() {
+    this.searching.set(false);
+    this.search.set('');
+  }
 
   protected back() {
     // The sidebar has no router outlet; returning there only changes its local selection.

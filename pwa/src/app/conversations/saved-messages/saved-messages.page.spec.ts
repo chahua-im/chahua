@@ -2,7 +2,7 @@ import { MessageNavigation } from '../conversation-navigation';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
-import { provideIonicAngular } from '@ionic/angular';
+import { IonPopover, provideIonicAngular } from '@ionic/angular';
 import { vi } from 'vitest';
 import { Connection, ResyncReason } from '../../api/connection';
 import { RpcErrorCode } from '../../api/rpc-error';
@@ -40,6 +40,8 @@ describe('SavedMessagesPage', () => {
   let peer: RpcTestPeer;
 
   beforeEach(async () => {
+    // Keep menu state local. Ionic can otherwise attach a popover to document.body after teardown.
+    vi.spyOn(IonPopover.prototype, 'isOpen', 'set').mockImplementation(() => {});
     await TestBed.configureTestingModule({
       imports: [SavedMessagesPage],
       providers: [

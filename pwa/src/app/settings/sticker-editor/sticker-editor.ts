@@ -1,3 +1,4 @@
+import { PanelModalMotion } from '../../navigation/panel-motion';
 import { stickerNameWidth } from '../../messages/sticker-name';
 import type { StickerSummary } from '../../../generated/models';
 import { NgTemplateOutlet } from '@angular/common';
@@ -48,6 +49,7 @@ export interface StickerEditorValue {
 @Component({
   selector: 'app-sticker-editor',
   imports: [
+    PanelModalMotion,
     ContentScrollbars,
     EmojiPanel,
     StickerMedia,
@@ -71,25 +73,27 @@ export interface StickerEditorValue {
     IonToolbar,
   ],
   template: `
-    <ion-modal [isOpen]="true" [canDismiss]="canDismiss" (didDismiss)="closed.emit()" #modal>
+    <ion-modal appPanelMotion="task" [isOpen]="true" [canDismiss]="canDismiss" (didDismiss)="closed.emit()" #modal>
       <ng-template>
-        <ion-header
-          ><ion-toolbar>
+        <ion-header>
+          <ion-toolbar class="form-toolbar">
             <ion-buttons slot="start">
               <ion-button [disabled]="busy()" (click)="modal.dismiss()">{{ 'common.cancel' | transloco }}</ion-button>
             </ion-buttons>
             <ion-title>{{ title() }}</ion-title>
             <ion-buttons slot="end">
               <ion-button [disabled]="cannotSave()" (click)="submit()">
-                @if (busy() && !removing()) {
-                  <ion-spinner />
-                } @else {
-                  {{ 'common.save' | transloco }}
-                }
+                @let saving = busy() && !removing();
+                <span class="action-content" [class.busy]="saving">
+                  <span class="action-label">{{ 'common.save' | transloco }}</span>
+                  @if (saving) {
+                    <ion-spinner />
+                  }
+                </span>
               </ion-button>
             </ion-buttons>
-          </ion-toolbar></ion-header
-        >
+          </ion-toolbar>
+        </ion-header>
         <ion-content appScrollbars color="light">
           <ion-list [inset]="true" [class.sticker-group]="!!sticker()">
             @if (sticker(); as current) {

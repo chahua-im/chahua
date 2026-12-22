@@ -55,6 +55,8 @@ describe('Voice recording gesture', () => {
   function render() {
     const fixture = TestBed.createComponent(VoiceRecorder);
     fixture.detectChanges();
+    // Keep the bound value readable without presenting a document-level Ionic alert.
+    Object.defineProperty(fixture.nativeElement.querySelector('ion-alert'), 'isOpen', { value: false, writable: true });
     const button = fixture.nativeElement.querySelector('.microphone') as HTMLButtonElement;
     button.setPointerCapture = vi.fn();
     const selected = vi.fn();

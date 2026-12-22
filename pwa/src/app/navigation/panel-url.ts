@@ -130,7 +130,9 @@ function decodeParameter(key: string, value: string, base: string | undefined): 
   if (compact && (!compact.numeric || /^\d+$/.test(value)))
     return [decodePath(substitute(compact.path, value).replace(/\/$/, ''), base)];
   const path = decodePath(value, base);
-  if (value.startsWith('chats/') || panelDefinition(path)?.conversation) return [path];
+  // A detail name can also be a standalone route, e.g. ?info=invites versus ?invites.
+  const definition = panelDefinition(path);
+  if (value.startsWith('chats/') || (definition?.conversation && definition.kind === key)) return [path];
   return [decodePath(key + (value ? '/' + value : ''), base)];
 }
 

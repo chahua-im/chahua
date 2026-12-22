@@ -266,6 +266,6 @@ StickerEditor 接收标题、初始名称、可选的初始可见性、是否填
 
 StickerFromMessage 接收来源 message 和已读取的自有包列表 packs，持有目标包 ID、局部新建包与两个表单的提交状态，输出 saved 与 closed；通过 StickerEditor 的 content 模板展示来源图片和选包表单，独立 StickerEditor 创建新包并保留原贴纸表单实例。MessageMenu 在打开保存弹窗前读取自有包；读取失败只显示 Toast，成功后无论列表是否为空都保存来源与包列表并打开弹窗，reset 时清理并使迟到回包失效。StickerUpdates 传递本地新增结果，并在包读取期间暂存新增项以避免迟到回包覆盖；不持久缓存包内容。具体入口与字段规则见[需求](requirements.md#通知静音与设置)，请求时机见[数据流](data-flow.md)。
 
-ChatDetails 的 view 输入由面板路径派生（DetailView 与媒体类别），切换资料、隐私、群管理、邀请、成员及话题/图片/视频/文件；宽屏信息栏和 modal 复用同一组件实例。资料首页的 ion-content 隐藏时保留当前内容组件，返回恢复滚动；二级页切换重建各自的滚动容器；成员页按会话范围创建 ChatMembers 或 ThreadParticipants，话题列表页创建 ChatThreads，媒体页创建 ChatAttachments，退出时销毁并取消未完成读取。页面与返回位置随聊天/用户/话题范围重置；权限撤销关闭相应内部页。好友和管理员操作直接展示，破坏性操作沿用确认，并拒绝切换对象前遗留的确认。
+ChatDetails 的 view 输入由面板路径派生（DetailView 与媒体类别），切换资料、隐私、群管理、邀请、成员及话题/图片/视频/文件；宽屏信息栏和 modal 复用同一组件实例。资料首页的 ion-content 隐藏时保留当前内容组件，返回恢复滚动；二级页切换重建各自的滚动容器。邀请链接和待审核属于同一二级页，切换时保留两个列表及各自的滚动位置，仅激活选中列表；成员页按会话范围创建 ChatMembers 或 ThreadParticipants，话题列表页创建 ChatThreads，媒体页创建 ChatAttachments，退出时销毁并取消未完成读取。页面与返回位置随聊天/用户/话题范围重置；权限撤销关闭相应内部页。好友和管理员操作直接展示，破坏性操作沿用确认，并拒绝切换对象前遗留的确认。
 
 `npm run postinstall` 依次隔离表情库样式并应用 `scripts/virtualize-emoji-picker.mjs`；仅支持 @nicematic/emoji-picker 2.3.6，升级时必须复核模板与滚动逻辑。补丁校验替换次数，重复运行不重复修改。

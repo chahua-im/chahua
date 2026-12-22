@@ -1,3 +1,4 @@
+import { PanelModalMotion } from '../../navigation/panel-motion';
 import { ModalButton } from '../../ui/modal-button';
 import { LoadError } from '../../ui/load-error/load-error';
 import { Component, computed, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
@@ -41,6 +42,7 @@ import { ContentScrollbars } from '../../scrolling/content-scrollbars';
   selector: 'app-privacy-exceptions',
   templateUrl: './privacy-exceptions.html',
   imports: [
+    PanelModalMotion,
     ModalButton,
     LoadError,
     TranslocoPipe,

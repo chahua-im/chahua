@@ -2,9 +2,12 @@
   [class.with-selection-content]="selectionContent() != null"
   [style.--selection-panel-height.px]="!mobile() && showingSelection() ? selectionHeight() : null"
   [isOpen]="open()"
-  [initialBreakpoint]="mobile() && !selectionContent() ? 0.5 : 1"
-  [breakpoints]="mobile() ? [0, 0.5, 1] : [0, 1]"
-  [handle]="mobile()"
+  [enterAnimation]="sheet ? undefined : enterDialog"
+  [leaveAnimation]="sheet ? undefined : leaveDialog"
+  [animated]="animated"
+  [initialBreakpoint]="sheet && !selectionContent() ? 0.5 : 1"
+  [breakpoints]="sheet ? [0, 0.5, 1] : undefined"
+  [handle]="sheet && mobile()"
   [expandToScroll]="false"
   [canDismiss]="canDismiss"
   (ionDragStart)="keepSheetHeight($event)"
@@ -13,133 +16,136 @@
   (willDismiss)="dismissing()"
   (didDismiss)="open.set(false); closed.emit()">
   <ng-template>
-    @if (selectionContent() && mobile()) {
+    @if (selectionContent() && sheet && mobile()) {
       <div #sheetHandleSpace class="sheet-handle-space"></div>
     }
-    <ion-header [hidden]="showingSelection()">
-      <ion-toolbar>
-        @let showBack = returningToSelection() || backButton();
-        @if (showBack) {
-          <ion-buttons slot="start">
-            <app-modal-button
-              back
-              [disabled]="submitted()"
-              (pressed)="returningToSelection() ? backToSelection() : close()" />
-          </ion-buttons>
-        }
-        <ion-title>{{ returningToSelection() ? (reselectionTitle() ?? title()) : title() }}</ion-title>
-        @if (!showBack) {
-          <ion-buttons slot="end">
-            <app-modal-button [disabled]="submitted()" (pressed)="close()" />
-          </ion-buttons>
-        }
-      </ion-toolbar>
-      <ion-searchbar
-        [value]="query()"
-        (ionInput)="query.set($event.detail.value ?? '')"
-        (ionFocus)="expand()"
-        [debounce]="200"
-        [placeholder]="
-          (scope() === Scope.Users
-            ? 'chats.start.searchUsers'
-            : scope() === Scope.JoinedGroups
-              ? 'chats.picker.searchGroups'
-              : scope() === Scope.Chats
-                ? 'chats.picker.searchChats'
-                : 'chats.picker.search'
-          ) | transloco
-        " />
-    </ion-header>
-    <ion-content
-      [hidden]="showingSelection()"
-      appScrollbars
-      [scrollEvents]="true"
-      (ionScroll)="rememberPosition()"
-      (ionScrollStart)="scrolling.set(true)"
-      (ionScrollEnd)="scrolling.set(false); rememberPosition()">
-      @if (failure(); as failure) {
-        <p class="ion-padding">{{ failure }}</p>
-      }
-      @if (initialLoading()) {
-        <div class="page-loading"><ion-spinner /></div>
-      } @else {
-        <ion-list>
-          @for (target of targets(); track targetId(target)) {
-            <ion-item
-              [button]="true"
-              [disabled]="invalid() || submitted() || resolving() || targetDisabled(target)"
-              (pointerdown)="press(target)"
-              (click)="select(target)">
-              <app-chat-avatar class="outlined" slot="start" [entry]="target.avatar" [size]="40" />
-              <ion-label class="ion-text-nowrap">
-                <h3>{{ target.name ?? ('conversation.chat' | transloco) }}</h3>
-                @if (target.preview; as preview) {
-                  <p><app-message-preview [message]="preview" /></p>
+    <div class="panel-pages">
+      <div #pickerList [hidden]="showingSelection()">
+        <ion-header>
+          <ion-toolbar>
+            @let showBack = returningToSelection() || backButton();
+            @if (showBack) {
+              <ion-buttons slot="start">
+                <app-modal-button
+                  back
+                  [disabled]="submitted()"
+                  (pressed)="returningToSelection() ? backToSelection() : close()" />
+              </ion-buttons>
+            }
+            <ion-title>{{ returningToSelection() ? (reselectionTitle() ?? title()) : title() }}</ion-title>
+            @if (!showBack) {
+              <ion-buttons slot="end">
+                <app-modal-button [disabled]="submitted()" (pressed)="close()" />
+              </ion-buttons>
+            }
+          </ion-toolbar>
+          <ion-searchbar
+            [value]="query()"
+            (ionInput)="query.set($event.detail.value ?? '')"
+            (ionFocus)="expand()"
+            [debounce]="200"
+            [placeholder]="
+              (scope() === Scope.Users
+                ? 'chats.start.searchUsers'
+                : scope() === Scope.JoinedGroups
+                  ? 'chats.picker.searchGroups'
+                  : scope() === Scope.Chats
+                    ? 'chats.picker.searchChats'
+                    : 'chats.picker.search'
+              ) | transloco
+            " />
+        </ion-header>
+        <ion-content
+          appScrollbars
+          [scrollEvents]="true"
+          (ionScroll)="rememberPosition()"
+          (ionScrollStart)="scrolling.set(true)"
+          (ionScrollEnd)="scrolling.set(false); rememberPosition()">
+          @if (failure(); as failure) {
+            <p class="ion-padding">{{ failure }}</p>
+          }
+          @if (initialLoading()) {
+            <div class="page-loading"><ion-spinner /></div>
+          } @else {
+            <ion-list>
+              @for (target of targets(); track targetId(target)) {
+                <ion-item
+                  [button]="true"
+                  [disabled]="invalid() || submitted() || resolving() || targetDisabled(target)"
+                  (pointerdown)="press(target)"
+                  (click)="select(target)">
+                  <app-chat-avatar class="outlined" slot="start" [entry]="target.avatar" [size]="40" />
+                  <ion-label class="ion-text-nowrap">
+                    <h3>{{ target.name ?? ('conversation.chat' | transloco) }}</h3>
+                    @if (target.preview; as preview) {
+                      <p><app-message-preview [message]="preview" /></p>
+                    }
+                  </ion-label>
+                  <span slot="end" class="selection-status">
+                    @if (selected() === targetId(target)) {
+                      <ion-spinner />
+                    }
+                  </span>
+                </ion-item>
+              } @empty {
+                @if (!failed()) {
+                  <p class="ion-padding">
+                    {{
+                      (query().trim()
+                        ? incomplete() && scope() !== Scope.JoinedGroups
+                          ? 'chats.picker.partialEmpty'
+                          : 'chats.picker.empty'
+                        : scope() === Scope.Users
+                          ? 'chats.picker.noContacts'
+                          : 'chats.picker.noTargets'
+                      ) | transloco
+                    }}
+                  </p>
                 }
-              </ion-label>
-              <span slot="end" class="selection-status">
-                @if (selected() === targetId(target)) {
-                  <ion-spinner />
-                }
-              </span>
-            </ion-item>
-          } @empty {
-            @if (!failed()) {
-              <p class="ion-padding">
-                {{
-                  (query().trim()
-                    ? incomplete() && scope() !== Scope.JoinedGroups
-                      ? 'chats.picker.partialEmpty'
-                      : 'chats.picker.empty'
-                    : scope() === Scope.Users
-                      ? 'chats.picker.noContacts'
-                      : 'chats.picker.noTargets'
-                  ) | transloco
-                }}
-              </p>
+              }
+            </ion-list>
+          }
+          <div class="source-loading">
+            @if (pending() && !initialLoading()) {
+              <ion-spinner />
+            }
+          </div>
+          @for (source of visibleSources(); track source.query) {
+            @if (source.query.listError()) {
+              <app-load-error compact [message]="source.errorKey | transloco" (retry)="retry(source.query)" />
             }
           }
-        </ion-list>
-      }
-      <div class="source-loading">
-        @if (pending() && !initialLoading()) {
-          <ion-spinner />
-        }
+          @if (usersError()) {
+            <app-load-error compact [message]="'chats.picker.usersFailed' | transloco" (retry)="loadUsers()" />
+          }
+          @if (groupsError()) {
+            <app-load-error
+              compact
+              [message]="'chats.picker.groupsFailed' | transloco"
+              (retry)="loadGroups(groupsFailedMore)" />
+          }
+          @if (moreAvailable()) {
+            <div class="ion-text-center">
+              <ion-button fill="clear" [disabled]="paging()" (click)="more()">
+                <span class="action-content" [class.busy]="manualPaging()">
+                  <span class="action-label">{{ 'chats.picker.loadMore' | transloco }}</span>
+                  @if (manualPaging()) {
+                    <ion-spinner />
+                  }
+                </span>
+              </ion-button>
+            </div>
+            <ion-infinite-scroll [class.manual-paging]="manualPaging()" (ionInfinite)="more($event)">
+              <ion-infinite-scroll-content />
+            </ion-infinite-scroll>
+          }
+        </ion-content>
       </div>
-      @for (source of visibleSources(); track source.query) {
-        @if (source.query.listError()) {
-          <app-load-error compact [message]="source.errorKey | transloco" (retry)="retry(source.query)" />
-        }
-      }
-      @if (usersError()) {
-        <app-load-error compact [message]="'chats.picker.usersFailed' | transloco" (retry)="loadUsers()" />
-      }
-      @if (groupsError()) {
-        <app-load-error
-          compact
-          [message]="'chats.picker.groupsFailed' | transloco"
-          (retry)="loadGroups(groupsFailedMore)" />
-      }
-      @if (moreAvailable()) {
-        <div class="ion-text-center">
-          <ion-button fill="clear" [disabled]="paging()" (click)="more()">
-            <span class="action-content" [class.busy]="manualPaging()">
-              <span class="action-label">{{ 'chats.picker.loadMore' | transloco }}</span>
-              @if (manualPaging()) {
-                <ion-spinner />
-              }
-            </span>
-          </ion-button>
+      @if (hasSelection()) {
+        <div #pickerPreview class="picker-selection" [hidden]="!showingSelection()">
+          <ng-container [ngTemplateOutlet]="selectionContent() ?? null" />
         </div>
-        <ion-infinite-scroll [class.manual-paging]="manualPaging()" (ionInfinite)="more($event)">
-          <ion-infinite-scroll-content />
-        </ion-infinite-scroll>
       }
-    </ion-content>
-    @if (hasSelection()) {
-      <div class="picker-selection" [hidden]="!showingSelection()">
-        <ng-container [ngTemplateOutlet]="selectionContent() ?? null" />
-      </div>
-    }
+    </div>
   </ng-template>
 </ion-modal>

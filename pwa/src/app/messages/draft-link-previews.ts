@@ -1,3 +1,4 @@
+import { PanelModalMotion } from '../navigation/panel-motion';
 import { ModalButton } from '../ui/modal-button';
 import { Component, computed, DestroyRef, effect, inject, input, linkedSignal, model, untracked } from '@angular/core';
 import { IonIcon, IonModal } from '@ionic/angular';
@@ -18,9 +19,10 @@ import { draftLinkUrls } from './draft-link-urls';
 
 @Component({
   selector: 'app-draft-link-previews',
-  imports: [ModalButton, IonIcon, IonModal, TranslocoPipe, MessageLinkPreviews],
+  imports: [PanelModalMotion, ModalButton, IonIcon, IonModal, TranslocoPipe, MessageLinkPreviews],
   template: `
     <ion-modal
+      appPanelMotion="page"
       class="draft-link-preview-modal"
       [isOpen]="open()"
       [keepContentsMounted]="true"

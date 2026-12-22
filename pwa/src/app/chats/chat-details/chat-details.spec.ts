@@ -702,6 +702,55 @@ describe('ChatDetails', () => {
     expect(component['page']()).toBe(DetailView.Info);
   });
 
+  it('retains the invite lists and segment while changing tabs without pushing a detail page', async () => {
+    const fixture = await open({ ...wireChat, myRole: GroupRole.admin });
+    const path = '/chats/chat/100/info';
+    fixture.componentRef.setInput('panelPath', path);
+    fixture.componentRef.setInput('view', DetailView.Invites);
+    fixture.detectChanges();
+    peer.expect('invites.list').flush({ invites: [] });
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    const segment = root.querySelector('ion-segment')!;
+    const list = root.querySelector('app-chat-invites')!;
+    const reviews = root.querySelector('app-chat-invite-reviews')!;
+    const panels = TestBed.inject(PanelNavigation);
+    const replace = vi.spyOn(panels, 'replacePage').mockImplementation(async (_, view) => {
+      fixture.componentRef.setInput('view', view);
+      return true;
+    });
+    const animation = () => ({ cancel: vi.fn(), onfinish: null });
+    const entering = vi.fn(animation);
+    const leaving = vi.fn(animation);
+    Object.assign(list.parentElement!, { animate: leaving });
+    Object.assign(reviews.parentElement!, { animate: entering });
+    const select = (value: DetailView) => {
+      segment.dispatchEvent(new CustomEvent('ionChange', { detail: { value } }));
+      fixture.detectChanges();
+      expect(replace).toHaveBeenLastCalledWith(path, value);
+      expect(root.querySelector('ion-segment')).toBe(segment);
+      expect(root.querySelector('app-chat-invites')).toBe(list);
+      expect(root.querySelector('app-chat-invite-reviews')).toBe(reviews);
+    };
+    select(DetailView.Review);
+    const pending = peer.expect('invites.listJoinRequests');
+    expect(entering).toHaveBeenCalledWith(
+      [{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }],
+      expect.anything(),
+    );
+    select(DetailView.Invites);
+    expect(leaving).toHaveBeenLastCalledWith(
+      [{ transform: 'translateX(-100%)' }, { transform: 'translateX(0)' }],
+      expect.anything(),
+    );
+    expect(entering.mock.results[0].value.cancel).toHaveBeenCalled();
+    pending.flush({ requests: [] });
+    await fixture.whenStable();
+    expect(panels.updatePage).not.toHaveBeenCalled();
+    expect(list.parentElement!.hidden).toBe(false);
+    expect(reviews.parentElement!.hidden).toBe(true);
+  });
+
   it('ignores a pending panel entry after switching to a different chat', async () => {
     const fixture = await open({ ...wireChat, myRole: GroupRole.admin });
     const component = fixture.componentInstance;

@@ -1,10 +1,9 @@
 import { AccountStorage, AccountStore } from '../../storage/account-storage';
 import { AdvancedSettings } from '../advanced-settings/advanced-settings';
-import { ChangeDetectorRef, Component, getDebugNode, signal, type WritableSignal } from '@angular/core';
+import { signal, type Type, type WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { IonNav, ModalController, provideIonicAngular } from '@ionic/angular';
-import { firstValueFrom, fromEvent } from 'rxjs';
+import { provideIonicAngular } from '@ionic/angular';
 import { type Mock, vi } from 'vitest';
 import {
   FriendAddVerificationMode as Mode,
@@ -27,23 +26,17 @@ import { GeneralSettings } from '../general-settings/general-settings';
 import { NotificationSettings } from '../notification-settings/notification-settings';
 import { Preferences } from '../preferences';
 import { PresenceSettings } from '../presence-settings/presence-settings';
-import { PrivacySettings } from '../privacy-settings/privacy-settings';
 import { StickerPreferences } from '../sticker-preferences';
 import { StickerSettings } from '../sticker-settings/sticker-settings';
 import { testUser } from '../../api/testing';
 import { Settings } from './settings';
 
-@Component({ imports: [IonNav], template: '<ion-nav [root]="root"></ion-nav>' })
-class SettingsHost {
-  readonly root = Settings;
-}
-
 describe('Settings', () => {
-  let fixture: ComponentFixture<SettingsHost>;
-  let nav: HTMLIonNavElement;
+  let fixture: ComponentFixture<unknown>;
   let page: HTMLElement;
   let peer: RpcTestPeer;
-  let dismiss: Mock;
+  let goBack: Mock;
+  let close: Mock;
   let notifications: {
     supported: boolean;
     permission: WritableSignal<NotificationPermission>;
@@ -63,14 +56,15 @@ describe('Settings', () => {
   };
   let presence: { invalidateUsers: Mock };
 
-  beforeEach(async () => {
+  beforeEach(() => {
     const values = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value),
       removeItem: (key: string) => values.delete(key),
     });
-    dismiss = vi.fn().mockResolvedValue(true);
+    goBack = vi.fn().mockResolvedValue(true);
+    close = vi.fn().mockResolvedValue(true);
     notifications = {
       supported: true,
       permission: signal<NotificationPermission>('granted'),
@@ -89,18 +83,16 @@ describe('Settings', () => {
       reload: vi.fn(),
     };
     presence = { invalidateUsers: vi.fn() };
-    await TestBed.configureTestingModule({
-      imports: [SettingsHost],
+    TestBed.configureTestingModule({
       providers: [
         provideIonicAngular({ animated: false }),
         provideRouter([]),
         provideRpcTesting(),
         SessionStore,
         Preferences,
-        { provide: ModalController, useValue: { dismiss } },
         {
           provide: PanelNavigation,
-          useValue: { back: dismiss, close: dismiss, paths: () => [], registerLeaveCheck: () => () => {} },
+          useValue: { back: goBack, close, paths: () => [], registerLeaveCheck: () => () => {} },
         },
         { provide: PushNotifications, useValue: notifications },
         { provide: AppUpdates, useValue: updates },
@@ -116,24 +108,19 @@ describe('Settings', () => {
           },
         },
       ],
-    }).compileComponents();
+    });
     peer = TestBed.inject(RpcTestPeer);
     peer.authenticate();
     const session = TestBed.inject(SessionStore);
     session.user.set({ ...testUser, avatarUrl: '/avatar.jpg' });
     vi.spyOn(session, 'devUid').mockReturnValue(1);
     vi.spyOn(session, 'switchDevUid').mockImplementation(() => {});
-    fixture = TestBed.createComponent(SettingsHost);
-    fixture.detectChanges();
-    nav = fixture.nativeElement.querySelector('ion-nav');
-    await firstValueFrom(fromEvent(nav, 'ionNavDidChange'));
-    page = (await nav.getActive())!.element!;
-    await fixture.whenStable();
   });
 
   afterEach(() => {
-    peer.verify();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
+    peer.verify();
   });
 
   async function load(settings: FriendSettingsResponse = { mode: Mode.direct }) {
@@ -150,38 +137,17 @@ describe('Settings', () => {
     fixture.detectChanges();
   }
 
-  async function openPage(label: '聊天设置' | '好友验证' | '在线状态隐私') {
-    if (label !== '聊天设置') {
-      const privacy = page.querySelector('ion-item[href="/settings/privacy"]');
-      expect(privacy).not.toBeNull();
-      expect(page.querySelector('ion-item[href="/settings/read-receipts"]')).toBeNull();
-      await nav.push(PrivacySettings);
-      page = (await nav.getActive())!.element!;
-      TestBed.tick();
-      peer.expect('blocks.list').flush({ blocks: [] });
-      peer.expect('privacy.getReadReceiptSettings').flush({ visibility: 'friends' });
-      peer.expect('friends.getSettings').flush({ mode: Mode.direct });
-      peer.expect('privacy.getPresenceSettings').flush({ visibility: PresenceVisibility.everyone });
-      await fixture.whenStable();
-    }
-    const destination =
-      label === '聊天设置'
-        ? { component: GeneralSettings, route: '/settings/general' }
-        : label === '好友验证'
-          ? { component: FriendVerificationSettings, route: '/settings/friend-verification' }
-          : { component: PresenceSettings, route: '/settings/presence' };
-    expect(page.querySelector(`ion-item[href="${destination.route}"]`)).not.toBeNull();
-    await nav.push(destination.component);
-    page = (await nav.getActive())!.element!;
-    await fixture.whenStable();
-    if (label === '在线状态隐私') peer.expect('privacy.listExceptions', { kind: 'presence' }).flush({ exceptions: [] });
+  async function mount<T>(type: Type<T>) {
+    const next = TestBed.createComponent(type);
+    fixture = next;
+    page = next.nativeElement;
+    next.detectChanges();
+    await next.whenStable();
+    return next.componentInstance;
   }
 
   async function openNotifications() {
-    expect(page.querySelector('ion-item[href="/settings/notifications"]')).not.toBeNull();
-    await nav.push(NotificationSettings);
-    page = (await nav.getActive())!.element!;
-    TestBed.tick();
+    const settings = await mount(NotificationSettings);
     peer
       .expect('users.listNotificationExceptions', { kind: GroupKind.group, limit: 1 })
       .flush({ exceptions: [], totalCount: 0 });
@@ -189,22 +155,15 @@ describe('Settings', () => {
       .expect('users.listNotificationExceptions', { kind: GroupKind.dm, limit: 1 })
       .flush({ exceptions: [], totalCount: 0 });
     await fixture.whenStable();
+    return settings;
   }
 
-  async function back() {
-    page.querySelector<HTMLButtonElement>('ion-buttons[slot="start"] app-modal-button[back] button')!.click();
-    expect(dismiss).toHaveBeenCalledOnce();
-    dismiss.mockClear();
-    await nav.pop();
-    page = (await nav.getActive())!.element!;
-  }
-
-  function friendPage() {
-    return getDebugNode(page)!.componentInstance as FriendVerificationSettings;
-  }
-
-  function homePage() {
-    return getDebugNode(page)!.componentInstance as Settings;
+  function back(current = fixture) {
+    const element: HTMLElement = current.nativeElement;
+    element.querySelector<HTMLButtonElement>('ion-buttons[slot="start"] app-modal-button[back] button')!.click();
+    expect(goBack).toHaveBeenCalledOnce();
+    goBack.mockClear();
+    current.destroy();
   }
 
   async function choose(mode: Mode | PresenceVisibility) {
@@ -225,11 +184,7 @@ describe('Settings', () => {
   }
 
   it('moves diagnostics into Advanced and keeps manual copy available when error shortcuts are off', async () => {
-    expect(page.querySelector('app-diagnostics-copy')).toBeNull();
-    expect(page.querySelector('ion-item[href="/settings/advanced"]')).not.toBeNull();
-    await nav.push(AdvancedSettings);
-    page = (await nav.getActive())!.element!;
-    await fixture.whenStable();
+    await mount(AdvancedSettings);
     expect(page.querySelector('ion-title')!.textContent).toBe('高级');
     const toggle = page.querySelector('ion-toggle')!;
     expect(toggle.checked).toBe(true);
@@ -237,14 +192,28 @@ describe('Settings', () => {
     await fixture.whenStable();
     expect(TestBed.inject(Preferences).showDiagnosticsOnError()).toBe(false);
     expect(page.querySelector('app-diagnostics-copy ion-item')).not.toBeNull();
-    await nav.pop();
-    await nav.push(AdvancedSettings);
-    page = (await nav.getActive())!.element!;
-    await fixture.whenStable();
+    fixture.destroy();
+    await mount(AdvancedSettings);
     expect(page.querySelector('ion-toggle')!.checked).toBe(false);
   });
 
-  it('keeps general and verification controls on secondary pages instead of the settings home', () => {
+  it('orders the settings menu and keeps secondary controls off the home page', async () => {
+    await mount(Settings);
+    const menu = page.querySelector('ion-list')!;
+    expect(
+      Array.from(menu.querySelectorAll('ion-item'), (item) => [item.getAttribute('href'), item.textContent?.trim()]),
+    ).toEqual([
+      ['/settings/notifications', '消息通知'],
+      ['/settings/privacy', '隐私'],
+      ['/settings/general', '聊天设置'],
+      ['/settings/language', expect.stringMatching(/^语言/)],
+      ['/settings/advanced', '高级'],
+    ]);
+    expect(page.querySelector('app-diagnostics-copy')).toBeNull();
+    expect(page.querySelector('ion-item[href="/settings/stickers"]')).toBeNull();
+    expect(page.querySelector('ion-item[href="/settings/read-receipts"]')).toBeNull();
+    expect(page.querySelector('ion-item[href="/settings/experimental"]')).toBeNull();
+    expect(notifications.refresh).not.toHaveBeenCalled();
     expect(page.textContent).toContain(testUser.username);
     expect(page.querySelector('ion-avatar img')!.getAttribute('src')).toBe('/avatar.jpg');
     expect(page.querySelectorAll('ion-toggle')).toHaveLength(0);
@@ -256,7 +225,7 @@ describe('Settings', () => {
   });
 
   it('keeps chat preferences on the chat settings page and preserves saved choices', async () => {
-    await openPage('聊天设置');
+    await mount(GeneralSettings);
     expect(page.querySelector('ion-title')!.textContent).toBe('聊天设置');
     expect(page.textContent).not.toContain('语言');
     const range = page.querySelector('ion-range')!;
@@ -290,11 +259,9 @@ describe('Settings', () => {
     expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'showThreadsInMessages', null)).toBe(false);
     expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'showAllAvatars', null)).toBe(true);
     expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'showDmDetails', null)).toBe(false);
-    await back();
-    expect(page.tagName).toBe('APP-SETTINGS');
-    expect(await nav.canGoBack()).toBe(false);
-    expect(dismiss).not.toHaveBeenCalled();
-    await openPage('聊天设置');
+    back();
+    expect(close).not.toHaveBeenCalled();
+    await mount(GeneralSettings);
     const restored = Array.from(page.querySelectorAll('ion-toggle'));
     expect(restored[0].checked).toBe(false);
     expect(restored[1].checked).toBe(true);
@@ -302,11 +269,10 @@ describe('Settings', () => {
     expect(restored[5].checked).toBe(true);
     const done = page.querySelector<HTMLButtonElement>('ion-buttons[slot="end"] app-modal-button button')!;
     done.click();
-    expect(dismiss).toHaveBeenCalledOnce();
-    dismiss.mockClear();
-    await back();
+    expect(close).toHaveBeenCalledOnce();
+    back();
     TestBed.inject(SessionStore).user.update((user) => user && { ...user, showMembershipMessages: false });
-    await openPage('聊天设置');
+    await mount(GeneralSettings);
     expect(page.querySelector('ion-title')!.textContent).toBe('聊天设置');
     expect(page.querySelectorAll('ion-toggle')).toHaveLength(6);
     const membership = page.querySelectorAll('ion-toggle')[3];
@@ -323,13 +289,13 @@ describe('Settings', () => {
     await fixture.whenStable();
     expect(TestBed.inject(Preferences).showMembershipMessages()).toBe(true);
     expect(localStorage.getItem('chahua.preferences.showMembershipMessages')).toBeNull();
-    await back();
-    await openPage('聊天设置');
+    back();
+    await mount(GeneralSettings);
     expect(page.querySelectorAll('ion-toggle')[3].checked).toBe(true);
   });
 
   it('restores the saved membership choice on failure and allows retrying the toggle', async () => {
-    await openPage('聊天设置');
+    await mount(GeneralSettings);
     const toggle = page.querySelectorAll('ion-toggle')[3];
     toggle.checked = false;
     toggle.dispatchEvent(new CustomEvent('ionChange', { detail: { checked: false } }));
@@ -354,7 +320,7 @@ describe('Settings', () => {
   });
 
   it('saves the account badge unit, rolls back failures and follows remote settings', async () => {
-    await openPage('聊天设置');
+    await mount(GeneralSettings);
     const toggle = page.querySelectorAll('ion-toggle')[4];
     expect(toggle.checked).toBe(false);
     toggle.checked = true;
@@ -363,7 +329,7 @@ describe('Settings', () => {
     expect(toggle.disabled).toBe(true);
     expect(page.querySelector('ion-spinner')).not.toBeNull();
     peer.expect('users.updateChatSettings', { showUnreadMessageCount: true }).error(1503);
-    await vi.waitFor(() => expect(toggle.checked).toBe(false));
+    await vi.waitFor(() => expect(toggle.checked).toBe(false), { interval: 1 });
     await fixture.whenStable();
     expect(toggle.disabled).toBe(false);
     expect(page.textContent).toContain('保存失败，请重试。');
@@ -376,8 +342,8 @@ describe('Settings', () => {
     expect(toggle.checked).toBe(true);
     expect(page.textContent).not.toContain('保存失败，请重试。');
     expect(localStorage.getItem('chahua.preferences.showUnreadMessageCount')).toBeNull();
-    await back();
-    await openPage('聊天设置');
+    back();
+    await mount(GeneralSettings);
     expect(page.querySelectorAll('ion-toggle')[4].checked).toBe(true);
     peer.notify('events.chatSettingsChanged', { showMembershipMessages: false, showUnreadMessageCount: false });
     await fixture.whenStable();
@@ -386,7 +352,7 @@ describe('Settings', () => {
   });
 
   it('switches and persists the color mode from general settings', async () => {
-    await openPage('聊天设置');
+    await mount(GeneralSettings);
     const group: HTMLIonRadioGroupElement = page.querySelector('ion-radio-group')!;
     expect(Array.from(group.querySelectorAll('ion-radio')).map((radio) => radio.value)).toEqual([
       ColorMode.System,
@@ -402,16 +368,16 @@ describe('Settings', () => {
   });
 
   it('shows the chat opening position in general settings and changes it on its own page', async () => {
-    await openPage('聊天设置');
+    await mount(GeneralSettings);
     const row = 'ion-item[href="/settings/chat-open-position"]';
     expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('上次阅读位置');
     expect(page.querySelectorAll('ion-radio-group')).toHaveLength(1);
 
-    await nav.push(ChatOpenPositionSettings);
-    page = (await nav.getActive())!.element!;
-    await fixture.whenStable();
-    expect(page.querySelector('ion-title')!.textContent?.trim()).toBe('打开聊天时定位到');
-    const radios = page.querySelector('ion-radio-group')!;
+    const position = TestBed.createComponent(ChatOpenPositionSettings);
+    position.detectChanges();
+    const child: HTMLElement = position.nativeElement;
+    expect(child.querySelector('ion-title')!.textContent?.trim()).toBe('打开聊天时定位到');
+    const radios = child.querySelector('ion-radio-group')!;
     expect(radios.value).toBe(ChatOpenPosition.LastReading);
     expect(Array.from(radios.querySelectorAll('ion-radio'), (radio) => radio.textContent?.trim())).toEqual([
       '上次阅读位置',
@@ -423,13 +389,13 @@ describe('Settings', () => {
       ChatOpenPosition.Unread,
     );
 
-    await back();
+    back(position);
     await fixture.whenStable();
     expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('未读位置');
   });
 
   it('saves the question from the toolbar and closes only after success', async () => {
-    await openPage('好友验证');
+    await mount(FriendVerificationSettings);
     await load({ mode: Mode.need_message });
     expect(Array.from(page.querySelectorAll('ion-radio')).map((radio) => radio.value)).toEqual([
       Mode.direct,
@@ -460,13 +426,14 @@ describe('Settings', () => {
       .expect('friends.updateSettings', { mode: Mode.question, question: '我们在哪里认识的？' })
       .flush({ mode: Mode.question, question: '我们在哪里认识的？' });
     await fixture.whenStable();
-    await vi.waitFor(() => expect(dismiss).toHaveBeenCalledWith());
+    expect(goBack).toHaveBeenCalledWith();
     fixture.detectChanges();
     expect(page.textContent).not.toContain('已保存');
   });
 
   it('loads and saves presence privacy, invalidating all individual presence snapshots', async () => {
-    await openPage('在线状态隐私');
+    await mount(PresenceSettings);
+    peer.expect('privacy.listExceptions', { kind: 'presence' }).flush({ exceptions: [] });
     expect(page.querySelector('.list-note')).toBeNull();
     await loadPresence();
     expect(page.querySelector('ion-list + .list-note')?.textContent).toContain('双方都允许分享时显示在线状态');
@@ -492,7 +459,7 @@ describe('Settings', () => {
   });
 
   it('retries the initial load and clears the old question when changing mode', async () => {
-    await openPage('好友验证');
+    const friend = await mount(FriendVerificationSettings);
     peer.expect('friends.getSettings').error(1503);
     await fixture.whenStable();
     fixture.detectChanges();
@@ -503,7 +470,7 @@ describe('Settings', () => {
     )!;
     retry.click();
     await load({ mode: Mode.question, question: '旧问题' });
-    expect(friendPage()['verification']()).toEqual({ mode: Mode.question, question: '旧问题' });
+    expect(friend['verification']()).toEqual({ mode: Mode.question, question: '旧问题' });
     await choose(Mode.forbid);
     expect(page.querySelector('ion-textarea')).toBeNull();
     expect(
@@ -511,31 +478,32 @@ describe('Settings', () => {
     ).toBe(false);
     peer.expect('friends.updateSettings', { mode: Mode.forbid }).flush({ mode: Mode.forbid });
     await fixture.whenStable();
-    expect(friendPage()['verification']()).toEqual({ mode: Mode.forbid, question: '' });
+    expect(friend['verification']()).toEqual({ mode: Mode.forbid, question: '' });
   });
 
   it('keeps a failed edit available for retry and prevents overlapping saves', async () => {
-    await openPage('好友验证');
+    const friend = await mount(FriendVerificationSettings);
     await load();
     const toolbarAction = page.querySelector('ion-buttons[slot="end"] .action-content')!;
     expect(page.querySelector('.save-status')).toBeNull();
-    await choose(Mode.need_message);
+    vi.useFakeTimers();
+    const choosing = choose(Mode.need_message);
+    await vi.advanceTimersByTimeAsync(151);
+    vi.useRealTimers();
+    await choosing;
     expect(page.querySelector('ion-buttons[slot="end"] .action-content')).toBe(toolbarAction);
     expect(page.querySelector('ion-list')?.inert).toBe(true);
     expect(Array.from(page.querySelectorAll('ion-radio')).every((radio) => !radio.disabled)).toBe(true);
     expect(page.querySelector('.save-status')).toBeNull();
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      expect(toolbarAction.querySelector('ion-spinner')).not.toBeNull();
-    });
-    await friendPage()['saveVerification']();
+    expect(toolbarAction.querySelector('ion-spinner')).not.toBeNull();
+    await friend['saveVerification']();
     peer.expect('friends.updateSettings', { mode: Mode.need_message }).error(1503);
     await fixture.whenStable();
     await vi.waitFor(() => {
       fixture.detectChanges();
       expect(page.textContent).toContain('保存失败，请重试');
     });
-    expect(friendPage()['verification']().mode).toBe(Mode.need_message);
+    expect(friend['verification']().mode).toBe(Mode.need_message);
     const errorRow = page.querySelector('.save-status');
     Array.from(page.querySelectorAll('ion-button'))
       .find((button) => button.textContent?.includes('重试'))!
@@ -552,29 +520,20 @@ describe('Settings', () => {
   });
 
   it('links to sticker settings from chat settings and loads its pack list', async () => {
-    expect(page.querySelector('ion-item[href="/settings/stickers"]')).toBeNull();
-    await openPage('聊天设置');
+    await mount(GeneralSettings);
     const item = Array.from(page.querySelectorAll('ion-item')).find(
       (entry) => entry.textContent?.trim() === '表情和贴纸',
     )!;
     expect(item.getAttribute('href')).toBe('/settings/stickers');
-    await nav.push(StickerSettings);
-    page = (await nav.getActive())!.element!;
+    fixture.destroy();
+    await mount(StickerSettings);
     peer.expect('stickers.listOwnedPacks').flush({ packs: [] });
     peer.expect('stickers.listSubscribedPacks').flush({ packs: [] });
     await fixture.whenStable();
     expect(page.querySelector('ion-title')!.textContent).toBe('表情和贴纸');
   });
 
-  it('keeps the requested menu order and requests permission only from its button', async () => {
-    expect(
-      Array.from(page.querySelectorAll('ion-list')[0].querySelectorAll('ion-label')).map((item) =>
-        item.textContent?.trim(),
-      ),
-    ).toEqual(['消息通知', '隐私', '聊天设置', '语言', '高级']);
-    expect(page.querySelector('ion-item[href="/settings/experimental"]')).toBeNull();
-    expect(page.querySelector('ion-toggle')).toBeNull();
-    expect(notifications.refresh).not.toHaveBeenCalled();
+  it('requests notification permission only from its button', async () => {
     notifications.permission.set('default');
     await openNotifications();
     expect(page.querySelector('ion-toggle')!.disabled).toBe(true);
@@ -589,17 +548,14 @@ describe('Settings', () => {
     expect(page.textContent).not.toContain('申请通知权限');
     expect(page.querySelector('ion-toggle')!.disabled).toBe(false);
     expect(page.querySelector('ion-toggle')!.checked).toBe(true);
-    await back();
-    expect(page.tagName).toBe('APP-SETTINGS');
+    back();
   });
 
   it('refreshes notification status without requesting permission and rolls back a denied toggle', async () => {
-    await openNotifications();
+    const settings = await openNotifications();
     expect(notifications.refresh).toHaveBeenCalledOnce();
     expect(notifications.setEnabled).not.toHaveBeenCalled();
-    const toast = vi
-      .spyOn((getDebugNode(page)!.componentInstance as NotificationSettings)['permissionToast'](), 'present')
-      .mockResolvedValue();
+    const toast = vi.spyOn(settings['permissionToast'](), 'present').mockResolvedValue();
     notifications.setEnabled.mockImplementation(async () => {
       notifications.error.set(PushNotificationError.PermissionDenied);
       return false;
@@ -616,6 +572,7 @@ describe('Settings', () => {
 
   it('shows blocked permission guidance, refreshes on focus and retries worker failures', async () => {
     notifications.permission.set('denied');
+    fixture.destroy();
     await openNotifications();
     expect(page.querySelector('ion-list + .list-note')?.textContent).toContain('浏览器的网站设置');
     expect(page.textContent).not.toContain('申请通知权限');
@@ -638,12 +595,11 @@ describe('Settings', () => {
     notifications.supported = false;
     notifications.permission.set('default');
     updates.supported = false;
-    getDebugNode(page)!.injector.get(ChangeDetectorRef).markForCheck();
-    fixture.detectChanges();
-    await fixture.whenStable();
+    await mount(Settings);
     expect(page.querySelector('ion-toggle')).toBeNull();
     const items = Array.from(page.querySelectorAll('ion-item'));
     expect(items.find((item) => item.textContent?.includes('检查更新'))?.disabled).toBe(true);
+    fixture.destroy();
     await openNotifications();
     expect(page.querySelector('ion-list + .list-note')?.textContent).toContain('不支持消息通知');
     expect(page.querySelector('ion-toggle')!.disabled).toBe(true);
@@ -651,11 +607,12 @@ describe('Settings', () => {
   });
 
   it('shows the version and check result, then reloads only when the update button is chosen', async () => {
+    const home = await mount(Settings);
     const updateRow = Array.from(page.querySelectorAll('ion-item')).find((item) =>
       item.textContent?.includes('检查更新'),
     )!;
     expect(updateRow.querySelector('ion-note')?.textContent?.trim()).toBe('PWA2-1234');
-    await homePage()['checkUpdates']();
+    await home['checkUpdates']();
     await fixture.whenStable();
     expect(page.textContent).toContain('已是最新版本');
     updates.available.set(true);

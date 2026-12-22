@@ -14,10 +14,10 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { createAnimation, IonModal } from '@ionic/angular';
 import { fromEvent, map } from 'rxjs';
-import { PanelNavigation, panelIdentity } from '../../navigation/panel-navigation';
+import { isInfoSidebar, PanelNavigation, panelIdentity } from '../../navigation/panel-navigation';
 import { PanelPage } from '../../navigation/panel-page';
 import { panelDefinition, PanelKind } from '../../navigation/panel-definitions';
-import { panelModalSlide, panelSlide } from '../../navigation/panel-animation';
+import { panelModalAnimation, panelSlide, reducedMotion } from '../../navigation/panel-animation';
 import { SidebarFrame } from '../../layout/sidebar-frame';
 
 type PanelPresentation = { paths: string[]; sidebar: boolean };
@@ -104,7 +104,7 @@ export class ChatLink {
       ? entering
         ? SidebarFrame.enterModal(element)
         : SidebarFrame.leaveModal(element)
-      : panelModalSlide(element, entering, this.largeScreen() || this.sheet());
+      : panelModalAnimation(element, entering, this.sheet() ? 'task' : 'page');
     return this.panels.nativeTransition() ? animation.duration(0) : animation;
   }
   protected readonly mediaEnter = (element: HTMLElement) => this.mediaAnimation(element, true);
@@ -123,10 +123,7 @@ export class ChatLink {
   protected readonly displayed = linkedSignal<PanelPresentation, PanelPresentation>({
     source: () => ({
       paths: this.panelPaths(),
-      sidebar:
-        this.largeScreen() &&
-        this.panelPaths().length === 1 &&
-        panelDefinition(this.panelPaths()[0])?.kind === PanelKind.Info,
+      sidebar: this.largeScreen() && isInfoSidebar(this.panelPaths()),
     }),
     computation: (next, previous) => (next.paths.length ? next : (previous?.value ?? next)),
   });
@@ -162,7 +159,7 @@ export class ChatLink {
         (item) => item.nativeElement.dataset['panel'] === panelIdentity(state.target.at(-1) ?? ''),
       )?.nativeElement;
       const leaving = elements.find((item) => item.nativeElement.dataset['panel'] === state.leaving)?.nativeElement;
-      if (this.largeScreen() || this.panels.nativeTransition() || !entering || !leaving) {
+      if (reducedMotion() || this.panels.nativeTransition() || !entering || !leaving) {
         untracked(finish);
         return;
       }
@@ -200,7 +197,7 @@ export class ChatLink {
   private mediaAnimation(element: HTMLElement, entering: boolean) {
     return createAnimation()
       .addElement(element.shadowRoot!.querySelector('.modal-wrapper')!)
-      .duration(this.panels.nativeTransition() ? 0 : 180)
+      .duration(this.panels.nativeTransition() || reducedMotion() ? 0 : 180)
       .easing('ease-out')
       .beforeStyles({ transform: 'none' })
       .fromTo('opacity', entering ? '0' : '1', entering ? '1' : '0');

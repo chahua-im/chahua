@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
-import { getPlatforms, IonModal } from '@ionic/angular';
+import { getPlatforms, IonAlert, IonModal } from '@ionic/angular';
 import { timeOutline } from 'ionicons/icons';
 import { vi } from 'vitest';
 import { of, Subject, throwError } from 'rxjs';
@@ -166,6 +166,7 @@ describe('MessageMenu', () => {
       },
     );
     // Drive the Angular modal template directly; native presentation is covered in the browser.
+    vi.spyOn(IonAlert.prototype, 'isOpen', 'set').mockImplementation(() => {});
     vi.spyOn(IonModal.prototype, 'isOpen', 'set').mockImplementation(() => {});
     vi.spyOn(IonModal.prototype, 'dismiss').mockResolvedValue(true);
     await TestBed.configureTestingModule({

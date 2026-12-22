@@ -296,6 +296,42 @@ describe('Panel route history', () => {
     await expectHistoryNavigation(() => panels.close(), '/chats/chat/100');
   });
 
+  it('keeps a member profile in the information sidebar and covers messages only for media', async () => {
+    await RouterTestingHarness.create('/chats/chat/100');
+    panels.largeScreen.set(true);
+    await router.navigateByUrl('/chats/chat/100/info');
+    await panels.updatePage(DetailView.Members);
+    const members = router.url;
+    await router.navigateByUrl('/profile/2/group/100');
+    const member = router.url;
+    expect(panels.sidebar()).toBe(true);
+    expect(panels.covered()).toBe(false);
+    panels.largeScreen.set(false);
+    expect(panels.sidebar()).toBe(false);
+    expect(panels.covered()).toBe(true);
+    panels.largeScreen.set(true);
+    await router.navigateByUrl('/media');
+    expect(panels.sidebar()).toBe(true);
+    expect(panels.covered()).toBe(true);
+    await expectHistoryNavigation(() => panels.back(), member);
+    await expectHistoryNavigation(() => panels.back(), members);
+    expect(panels.sidebar()).toBe(true);
+  });
+
+  it('replaces invite tabs without consuming another Back or losing the chosen tab on Forward', async () => {
+    await RouterTestingHarness.create('/chats/chat/100');
+    const path = '/chats/chat/100/info';
+    await router.navigateByUrl(path);
+    await panels.updatePage(DetailView.Management);
+    const management = router.url;
+    await panels.updatePage(DetailView.Invites);
+    await panels.replacePage(path, DetailView.Review);
+    const review = router.url;
+    expect(review).toContain('info=review');
+    await expectHistoryNavigation(() => panels.back(), management);
+    await expectHistoryNavigation(() => TestBed.inject(Location).forward(), review);
+  });
+
   it('records detail sub-pages without adding another panel instance', async () => {
     await RouterTestingHarness.create('/chats/chat/100');
     await router.navigateByUrl('/chats/chat/100/info');
@@ -473,7 +509,9 @@ describe('Panel presentation', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   function setup(initialPaths: string[], wide = false) {
-    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: wide }));
+    vi.stubGlobal('matchMedia', (query: string) =>
+      Object.assign(new EventTarget(), { matches: wide && query === '(min-width: 1200px)' }),
+    );
     const paths = signal(initialPaths);
     const close = vi.fn();
     const back = vi.fn();
@@ -528,7 +566,7 @@ describe('Panel presentation', () => {
     ]);
   });
 
-  it('retains both pages through rapid forward/back transitions and restores the parent instance', async () => {
+  it.each([false, true])('retains both pages through rapid forward/back transitions (wide: %s)', async (wide) => {
     const original = Object.getOwnPropertyDescriptor(Element.prototype, 'animate');
     const running: { onfinish: (() => void) | null; cancel: ReturnType<typeof vi.fn> }[] = [];
     vi.stubGlobal('AnimationEffect', class {});
@@ -541,7 +579,7 @@ describe('Panel presentation', () => {
       },
     });
     try {
-      const { paths, fixture, settle } = setup(['/settings']);
+      const { paths, fixture, settle } = setup(['/settings'], wide);
       await settle();
       const parent = fixture.nativeElement.querySelector('app-panel-page');
       paths.set(['/settings', '/settings/privacy']);
