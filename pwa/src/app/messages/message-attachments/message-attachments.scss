@@ -114,6 +114,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   width: 100%;
+  // Returning from the viewer must not scroll the frame into the oversized backdrop.
+  overflow: clip;
 
   &::before {
     content: '';

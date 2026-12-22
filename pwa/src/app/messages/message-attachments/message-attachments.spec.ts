@@ -332,6 +332,27 @@ describe('MessageAttachments', () => {
     },
   );
 
+  it.runIf(document.documentElement.clientWidth > 0)(
+    'keeps the image and timestamp in place when the viewer returns to the image link',
+    async () => {
+      const url = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+      const fixture = await render({ attachments: [{ ...image, url, width: 1260, height: 330 }] });
+      fixture.componentRef.setInput('overlayTime', true);
+      fixture.detectChanges();
+      const element: HTMLElement = fixture.nativeElement;
+      const frame = element.querySelector<HTMLElement>('.media-frame')!;
+      const photo = frame.querySelector('img')!;
+      const time = frame.querySelector('.media-time')!;
+      const timeInset = () => frame.getBoundingClientRect().bottom - time.getBoundingClientRect().bottom;
+      const before = timeInset();
+      expect(frame.clientHeight).toBeGreaterThan(0);
+
+      frame.querySelector('a')!.scrollIntoView({ block: 'center', behavior: 'instant' });
+      expect(photo.getBoundingClientRect().top).toBe(frame.getBoundingClientRect().top);
+      expect(timeInset()).toBe(before);
+    },
+  );
+
   it('backs a stretched image with its own aspect ratio and removes the blurred gutters on failure', async () => {
     const fixture = await render({ attachments: [{ ...image, width: 1080, height: 2400 }] });
     const element: HTMLElement = fixture.nativeElement;
