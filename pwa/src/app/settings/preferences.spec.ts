@@ -49,6 +49,24 @@ describe('Preferences', () => {
     expect(preferences.showDmDetails()).toBe(true);
   });
 
+  it('keeps chat names out of browser titles until enabled for the local account', async () => {
+    const preferences = TestBed.inject(Preferences);
+    const storage = TestBed.inject(AccountStorage);
+    expect(preferences.showChatNameInTitle()).toBe(false);
+    preferences.setShowChatNameInTitle(true);
+    expect(preferences.showChatNameInTitle()).toBe(true);
+    await storage.settled();
+    await storage.activate(2);
+    expect(preferences.showChatNameInTitle()).toBe(false);
+    await storage.activate(1);
+    expect(preferences.showChatNameInTitle()).toBe(true);
+    preferences.setShowChatNameInTitle(false);
+    await storage.settled();
+    TestBed.resetTestingModule();
+    await TestBed.inject(AccountStorage).activate(1);
+    expect(TestBed.inject(Preferences).showChatNameInTitle()).toBe(false);
+  });
+
   it('defaults error diagnostics to visible and persists changes across service instances', async () => {
     const preferences = TestBed.inject(Preferences);
     expect(preferences.showDiagnosticsOnError()).toBe(true);

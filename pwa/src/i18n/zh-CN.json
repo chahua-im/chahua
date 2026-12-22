@@ -149,6 +149,7 @@
       "showThreads": "在“消息”标签页中显示话题",
       "showAllAvatars": "在所有消息旁显示头像",
       "showDmDetails": "在私聊中显示双方头像和用户名",
+      "showChatNameInTitle": "在浏览器标题栏显示聊天名称",
       "chatOpenPosition": "打开聊天时定位到",
       "chatOpenPositionLastReading": "上次阅读位置",
       "chatOpenPositionUnread": "未读位置",

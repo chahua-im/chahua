@@ -22,6 +22,7 @@ import {
 } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
+  browsersOutline,
   chatbubblesOutline,
   mailUnreadOutline,
   contrastOutline,
@@ -75,6 +76,7 @@ export class GeneralSettings {
   protected readonly saveError = signal(false);
   protected readonly membershipIcon = peopleOutline;
   protected readonly unreadIcon = mailUnreadOutline;
+  protected readonly browserTitleIcon = browsersOutline;
   protected readonly savingUnread = signal(false);
   protected readonly unreadSaveError = signal(false);
   protected readonly preferences = inject(Preferences);
