@@ -57,7 +57,14 @@ describe('Shared chat picker scopes', () => {
         { provide: ChatStore, useValue: { get: () => testChat } },
       ],
     });
-    TestBed.overrideComponent(ChatPicker, { set: { template: '' } });
+    TestBed.overrideComponent(ChatPicker, {
+      set: {
+        template: `
+          <div #pickerList [hidden]="showingSelection()"></div>
+          <div #pickerPreview [hidden]="!showingSelection()"></div>
+        `,
+      },
+    });
     peer = TestBed.inject(RpcTestPeer);
     peer.authenticate();
   });
@@ -78,6 +85,36 @@ describe('Shared chat picker scopes', () => {
     fixture.detectChanges();
     return { fixture, picker: fixture.componentInstance, choose };
   }
+  it('moves through list, preview and reselection in order and reverses each step without replacing the list', () => {
+    const { picker, fixture } = setup(ChatPickerScope.ChatsAndThreads);
+    const [list, preview] = fixture.nativeElement.children;
+    const moves: [HTMLElement, Keyframe[]][] = [];
+    for (const element of [list, preview]) {
+      element.animate = (frames: Keyframe[]) => {
+        moves.push([element, frames]);
+        return { cancel: vi.fn() };
+      };
+    }
+    const expectSlide = (element: HTMLElement, start: string) => {
+      fixture.detectChanges();
+      const [target, frames] = moves.at(-1)!;
+      expect(target).toBe(element);
+      expect(frames[0]['transform']).toBe(start);
+      expect(frames[1]['transform']).toBe('translateX(0)');
+    };
+    picker['query'].set('tea');
+    picker['showSelection']();
+    expectSlide(preview, 'translateX(100%)');
+    picker.showList(true);
+    expectSlide(list, 'translateX(100%)');
+    picker['backToSelection']();
+    expectSlide(preview, 'translateX(-30%)');
+    picker.showList();
+    expectSlide(list, 'translateX(-30%)');
+    expect(picker['query']()).toBe('tea');
+    expect(fixture.nativeElement.firstElementChild).toBe(list);
+  });
+
   it('offers private and group chats including archives, without loading threads', async () => {
     lists.active.items.set([{ ...testChat, kind: GroupKind.dm, name: 'Friend' }]);
     const { picker, fixture, choose } = setup(ChatPickerScope.Chats);

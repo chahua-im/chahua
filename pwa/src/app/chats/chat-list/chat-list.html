@@ -7,9 +7,7 @@
         showCancelButton="never"
         (ionInput)="search.set($event.detail.value || '')" />
       <ion-buttons slot="end">
-        <ion-button (click)="searching.set(false); search.set('')">
-          <ion-icon slot="icon-only" [icon]="closeIcon" />
-        </ion-button>
+        <app-modal-button (pressed)="closeSearch()" />
       </ion-buttons>
     </ion-toolbar>
   } @else {

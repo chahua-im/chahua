@@ -36,6 +36,7 @@ import { ConversationPage } from '../conversations/conversation/conversation.pag
 import { ChatLink } from '../chats/chat-link/chat-link';
 import { ChatList } from '../chats/chat-list/chat-list';
 import { listSelection, ListTab, type ListSelection } from '../chats/list-tabs';
+import { reducedMotion } from '../navigation/panel-animation';
 import { PanelNavigation } from '../navigation/panel-navigation';
 import { MessageOutbox } from '../messages/message-outbox';
 import { AppUpdates } from '../pwa/app-updates';
@@ -159,7 +160,7 @@ export class App {
   }
 
   protected prepareTransition(outlet: IonRouterOutlet) {
-    outlet.animated = !this.splitPaneVisible();
+    outlet.animated = !this.splitPaneVisible() && !reducedMotion();
     // Finish Ionic's page visibility cleanup even when Safari already played the transition.
     outlet.animation =
       this.browserTransition() && this.router.currentNavigation()?.trigger === 'popstate'

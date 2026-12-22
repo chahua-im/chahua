@@ -118,6 +118,60 @@ ion-segment-button {
   font-size: var(--app-font-caption);
 }
 
+button.panel-icon-button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--modal-button-color, var(--ion-text-color-step-250, var(--ion-color-medium)));
+  background: var(--modal-button-background, transparent);
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+  @media (hover: hover) {
+    &:enabled:hover {
+      color: var(--modal-button-highlight, var(--ion-text-color));
+      box-shadow: inset 0 0 0 22px color-mix(in srgb, currentColor 8%, transparent);
+    }
+  }
+  &:enabled:active {
+    color: var(--modal-button-highlight, var(--ion-text-color));
+    box-shadow: inset 0 0 0 22px color-mix(in srgb, currentColor 14%, transparent);
+  }
+  > :is(ion-icon, ion-spinner) {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+.form-toolbar ion-buttons[slot] > ion-button {
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  --border-radius: 10px;
+  --background-hover: currentColor;
+  --background-hover-opacity: 0.08;
+  --background-activated: currentColor;
+  --background-activated-opacity: 0.14;
+
+  // Keep the label visible while the Ionic background shows hover and press.
+  &:not(.button-disabled) {
+    opacity: 1;
+  }
+}
+
+.form-toolbar ion-buttons[slot='start'] > ion-button {
+  --color: var(--ion-text-color-step-250, var(--ion-color-medium));
+}
+
+.form-toolbar ion-buttons[slot='end'] > ion-button {
+  font-weight: 600;
+}
+
 ion-item {
   --min-height: var(--app-item-height);
 }
@@ -603,4 +657,26 @@ ion-alert.member-removal-confirmation .alert-radio-button.recall-option {
     --height: 100%;
     --border-radius: 0;
   }
+}
+
+// Both pages share the same viewport during a tab change or forward-picker step.
+.panel-pages {
+  position: relative;
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  > * {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--ion-background-color);
+  }
+  > [hidden] {
+    display: none;
+  }
+}
+:is(.panel-pages, .tab-pages) > .sliding-out[hidden] {
+  display: flex !important;
+  pointer-events: none;
 }

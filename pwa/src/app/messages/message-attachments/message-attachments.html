@@ -255,7 +255,7 @@
   }
 </div>
 @if (showUploads()) {
-  <ion-modal [isOpen]="true" (didDismiss)="showUploads.set(false)">
+  <ion-modal appPanelMotion="page" [isOpen]="true" (didDismiss)="showUploads.set(false)">
     <ng-template>
       <ion-header>
         <ion-toolbar>

@@ -1,3 +1,4 @@
+import { PanelModalMotion } from '../../navigation/panel-motion';
 import { NgTemplateOutlet } from '@angular/common';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import {
@@ -43,6 +44,7 @@ interface Frame {
 @Component({
   selector: 'app-forward-details',
   imports: [
+    PanelModalMotion,
     IonContent,
     IonModal,
     IonHeader,
@@ -59,6 +61,7 @@ interface Frame {
   ],
   template: `
     <ion-modal
+      appPanelMotion="child"
       class="forward-details-modal"
       [isOpen]="open()"
       [canDismiss]="canDismiss"

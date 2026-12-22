@@ -13,8 +13,10 @@ ion-modal {
     border-radius: var(--border-radius);
   }
 
-  ion-modal.with-selection-content::part(content) {
-    transition: height 240ms ease-out;
+  @media (prefers-reduced-motion: no-preference) {
+    ion-modal.with-selection-content::part(content) {
+      transition: height 240ms ease-out;
+    }
   }
 }
 
@@ -65,19 +67,6 @@ ion-modal {
 ion-content::part(scroll) {
   // The picker preserves its visible row when two independently paged streams merge.
   overflow-anchor: none;
-}
-
-.picker-selection {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
-ion-header[hidden],
-ion-content[hidden],
-.picker-selection[hidden] {
-  display: none;
 }
 
 .selection-status {

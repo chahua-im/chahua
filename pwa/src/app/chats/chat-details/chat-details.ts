@@ -9,6 +9,7 @@ import {
   Component,
   computed,
   DestroyRef,
+  ElementRef,
   effect,
   inject,
   Injector,
@@ -98,7 +99,7 @@ import { mediaDimensions } from '../../messages/media-processing/media-dimension
 import { MessagePreview } from '../../messages/message-preview/message-preview';
 import { uploadBlob } from '../../messages/upload';
 import { UploadProgress } from '../../messages/upload-progress/upload-progress';
-import { panelSlide } from '../../navigation/panel-animation';
+import { panelSlide, reducedMotion, switchPages } from '../../navigation/panel-animation';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { Presence } from '../../presence/presence';
 import { GroupPresenceDisplay, UserPresenceDisplay } from '../../presence/presence-display';
@@ -150,6 +151,10 @@ enum GroupField {
 export { DetailView } from './detail-view';
 export type DetailPage =
   DetailView | ChatAttachmentKindFilter.image | ChatAttachmentKindFilter.video | ChatAttachmentKindFilter.other;
+function detailSection(page: DetailPage) {
+  return page === DetailView.Review ? DetailView.Invites : page;
+}
+
 const managementPages = new Set<DetailPage>([
   DetailView.Management,
   DetailView.Invites,
@@ -385,20 +390,30 @@ export class ChatDetails {
   protected readonly busy = computed(() => this.pending() != null);
   protected readonly error = linkedSignal({ source: this.scope, computation: () => false });
   protected readonly View = DetailView;
+  private readonly detailAnimations = new Map<HTMLElement, { entering: boolean; finish: () => void }>();
+  private detailVisited = false;
   protected animateDetail(event: AnimationCallbackEvent, entering: boolean) {
-    if (this.panels.largeScreen() || this.panels.nativeTransition() || (entering && !this.overviewVisited())) {
+    const element = event.target as HTMLElement;
+    for (const [target, animation] of this.detailAnimations) {
+      if (target === element || animation.entering === entering) animation.finish();
+    }
+    // Direct links enter with the outer panel. Subsequent steps slide even if the overview was skipped.
+    const initial = !this.detailVisited && !this.overviewVisited();
+    this.detailVisited = true;
+    if (reducedMotion() || this.panels.nativeTransition() || initial) {
       event.animationComplete();
       return;
     }
-    const animation = panelSlide(event.target as HTMLElement, entering, this.panels.backwards());
+    const animation = panelSlide(element, entering, this.panels.backwards());
     const finish = () => {
-      animation.destroy();
-      for (const property of ['pointer-events', 'z-index', 'transform'])
-        (event.target as HTMLElement).style.removeProperty(property);
-      event.animationComplete();
+      this.detailAnimations.delete(element);
       unregister();
+      animation.destroy();
+      for (const property of ['pointer-events', 'z-index', 'transform']) element.style.removeProperty(property);
+      event.animationComplete();
     };
     const unregister = this.destroy.onDestroy(finish);
+    this.detailAnimations.set(element, { entering, finish });
     animation.onFinish(finish, { oneTimeCallback: true });
     void animation.play();
   }
@@ -407,6 +422,9 @@ export class ChatDetails {
     this.scope();
     return this.view();
   });
+  protected readonly currentSection = computed(() => detailSection(this.page()));
+  private readonly linksPage = viewChild('linksPage', { read: ElementRef<HTMLElement> });
+  private readonly reviewsPage = viewChild('reviewsPage', { read: ElementRef<HTMLElement> });
   private readonly overviewScroll = linkedSignal({ source: this.scope, computation: () => 0 });
   private readonly overview = viewChild.required<IonContent>('overview');
   protected readonly Kind = GroupKind;
@@ -444,6 +462,16 @@ export class ChatDetails {
     effect((onCleanup) => {
       const path = this.panelPath();
       if (path) onCleanup(this.panels.registerLeaveCheck(path, () => this.canLeave()));
+    });
+    let previousTab: HTMLElement | undefined;
+    afterRenderEffect((onCleanup) => {
+      const reviews = this.page() === DetailView.Review;
+      const next = (reviews ? this.reviewsPage() : this.linksPage())?.nativeElement;
+      const from = previousTab;
+      previousTab = next;
+      if (!from || !next || from === next || this.panels.nativeTransition()) return;
+      const cancel = switchPages(from, next, !reviews);
+      if (cancel) onCleanup(cancel);
     });
     registerEscape(() => {
       const edits = this.edits();
@@ -896,8 +924,14 @@ export class ChatDetails {
     if (this.busy()) return;
     if (page === DetailView.Privacy && !this.presenceSettingsUid()) return;
     if (managementPages.has(page) && !this.canManage()) return;
+    const current = this.page();
+    if (current === page) return;
+    if (this.currentSection() === DetailView.Invites && detailSection(page) === DetailView.Invites) {
+      await this.panels.replacePage(this.panelPath()!, page);
+      return;
+    }
     const scope = this.scope();
-    if (this.page() === DetailView.Info) {
+    if (current === DetailView.Info) {
       const scroll = await this.overview().getScrollElement();
       if (!this.isCurrent(scope)) return;
       this.overviewScroll.set(scroll.scrollTop);

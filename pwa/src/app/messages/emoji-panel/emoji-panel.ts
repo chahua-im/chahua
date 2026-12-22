@@ -1,3 +1,4 @@
+import { reducedMotion } from '../../navigation/panel-animation';
 import { LoadError } from '../../ui/load-error/load-error';
 import { ModalButton } from '../../ui/modal-button';
 import {
@@ -30,7 +31,7 @@ export function emojiPanelAnimation(element: HTMLElement, entering: boolean) {
   const from = entering ? '0' : '1';
   const to = entering ? '1' : '0';
   return createAnimation()
-    .duration(100)
+    .duration(reducedMotion() ? 0 : 100)
     .easing('cubic-bezier(0.16, 1, 0.3, 1)')
     .addAnimation([
       createAnimation().addElement(element.shadowRoot!.querySelector('ion-backdrop')!).fromTo('opacity', from, to),

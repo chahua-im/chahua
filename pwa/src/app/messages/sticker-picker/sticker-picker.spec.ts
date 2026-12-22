@@ -3,7 +3,7 @@ import { SessionStore } from '../../session/session-store';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
-import { AlertController, type IonPopover, ModalController } from '@ionic/angular';
+import { AlertController, IonModal, IonPopover, ModalController } from '@ionic/angular';
 import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { RpcApi } from '../../../generated/rpc-api';
@@ -69,6 +69,8 @@ describe('StickerPicker selection during requests', () => {
   };
 
   beforeEach(() => {
+    vi.spyOn(IonModal.prototype, 'isOpen', 'set').mockImplementation(() => {});
+    vi.spyOn(IonPopover.prototype, 'isOpen', 'set').mockImplementation(() => {});
     intersections.clear();
     vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
     vi.stubGlobal(

@@ -1,6 +1,6 @@
 @let editingQuestion = !loading() && !loadError() && verification().mode === Mode.question;
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar class="form-toolbar">
     <ion-buttons slot="start">
       @if (editingQuestion) {
         <ion-button (click)="panels.back()">{{ 'common.cancel' | transloco }}</ion-button>

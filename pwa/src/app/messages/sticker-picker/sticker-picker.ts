@@ -1,3 +1,4 @@
+import { reducedMotion } from '../../navigation/panel-animation';
 import { StickerPackVisibility } from '../../../generated/models';
 import { ModalButton } from '../../ui/modal-button';
 import { LoadError } from '../../ui/load-error/load-error';
@@ -1276,7 +1277,7 @@ export class StickerPicker {
     const track = this.packTrack()!.nativeElement;
     const animation = track.animate(
       [{ transform: `translateX(${this.swipeOffset}px)` }, { transform: `translateX(${destination}px)` }],
-      { duration: 200, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' },
+      { duration: reducedMotion() ? 0 : 200, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' },
     );
     this.swipeAnimation = animation;
     animation.onfinish = () => {

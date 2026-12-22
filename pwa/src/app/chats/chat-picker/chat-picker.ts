@@ -51,6 +51,7 @@ import { ChatStore } from '../chat-store';
 import { ChatAvatar, conversationAvatar, threadAvatar, type ChatAvatarData } from '../chat-avatar/chat-avatar';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { LoadError } from '../../ui/load-error/load-error';
+import { panelModalAnimation, reducedMotion, switchPages } from '../../navigation/panel-animation';
 import { ModalButton } from '../../ui/modal-button';
 import { MessagePreview } from '../../messages/message-preview/message-preview';
 
@@ -228,6 +229,13 @@ export class ChatPicker {
     fromEvent<MediaQueryListEvent>(this.desktop, 'change').pipe(map((event) => !event.matches)),
     { initialValue: !this.desktop.matches },
   );
+  // Ionic initializes drag handling once per presentation. Keep that mode through resizes.
+  protected readonly sheet = this.mobile();
+  protected readonly animated = !reducedMotion();
+  protected readonly enterDialog = (element: HTMLElement) => panelModalAnimation(element, true, 'task');
+  protected readonly leaveDialog = (element: HTMLElement) => panelModalAnimation(element, false, 'task');
+  private readonly pickerList = viewChild<ElementRef<HTMLElement>>('pickerList');
+  private readonly pickerPreview = viewChild<ElementRef<HTMLElement>>('pickerPreview');
   private readonly modal = viewChild(IonModal);
   private readonly modalElement = viewChild(IonModal, { read: ElementRef<HTMLElement> });
   private readonly sheetHandleSpace = viewChild<ElementRef<HTMLElement>>('sheetHandleSpace');
@@ -353,14 +361,27 @@ export class ChatPicker {
       untracked(() => void this.loadUsers());
     });
     effect(() => {
-      if (this.sheetPresented() && !this.mobile()) void this.modal()?.setCurrentBreakpoint(1);
+      if (this.sheet && this.sheetPresented() && !this.mobile()) void this.modal()?.setCurrentBreakpoint(1);
+    });
+    // Both list steps reuse the same DOM and scroll position, on opposite sides of the preview.
+    let previousStep = 0;
+    afterRenderEffect((onCleanup) => {
+      const preview = this.showingSelection();
+      const step = preview ? 1 : this.returningToSelection() ? 2 : 0;
+      const previous = previousStep;
+      previousStep = step;
+      const list = this.pickerList()?.nativeElement;
+      const panel = this.pickerPreview()?.nativeElement;
+      if (!list || !panel || step === previous) return;
+      const cancel = switchPages(preview ? list : panel, preview ? panel : list, step < previous, true);
+      if (cancel) onCleanup(cancel);
     });
     afterRenderEffect({
       earlyRead: () => {
         if (this.sheetHeightChosen || !this.sheetPresented() || !this.open() || !this.showingSelection()) return;
         const height = this.selectionHeight();
         if (height == null) return;
-        if (!this.mobile()) return false;
+        if (!this.sheet || !this.mobile()) return false;
         const handle = this.sheetHandleSpace()?.nativeElement;
         const sheet = this.modalElement()?.nativeElement.shadowRoot?.querySelector('[part="content"]');
         if (!handle || !sheet) return;
@@ -466,7 +487,7 @@ export class ChatPicker {
     this.pointerRelease = setTimeout(() => this.pressed.set(undefined), 0);
   }
   protected expand() {
-    if (this.mobile() && !this.selectionContent()) void this.modal()?.setCurrentBreakpoint(1);
+    if (this.sheet && this.mobile() && !this.selectionContent()) void this.modal()?.setCurrentBreakpoint(1);
   }
   protected keepSheetHeight(event: Event) {
     if (event.target === event.currentTarget && this.mobile() && this.selectionContent()) {

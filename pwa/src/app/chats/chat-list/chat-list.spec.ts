@@ -4,13 +4,13 @@ import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { NavController } from '@ionic/angular';
 import { afterAll, beforeAll, vi } from 'vitest';
-import WaveSurfer from 'wavesurfer.js';
 import { RpcConnectionFailure } from '../../api/rpc-transport';
 import { Connection } from '../../api/connection';
 import { encodeId } from '../../api/snowflake-id';
 import { mockRealtime, testChat, testUser } from '../../api/testing';
 import { VoicePlayback, type VoiceDock } from '../../messages/voice-player/voice-playback';
 import { VoicePlayer } from '../../messages/voice-player/voice-player';
+import { stubWaveform } from '../../messages/voice-player/voice-player.testing';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
 import { ChatListContent } from '../chat-list-content/chat-list-content';
@@ -153,6 +153,20 @@ describe('ChatList', () => {
     connection.connected.set(true);
     fixture.componentRef.setInput('conversationOpen', false);
     expect(status()).toBeUndefined();
+  });
+
+  it('clears the search and returns to the list when the toolbar close button is pressed', () => {
+    const list = fixture.componentInstance;
+    list['searching'].set(true);
+    fixture.detectChanges();
+    fixture.nativeElement
+      .querySelector('ion-searchbar')
+      .dispatchEvent(new CustomEvent('ionInput', { detail: { value: '茶' } }));
+    expect(list['search']()).toBe('茶');
+    fixture.nativeElement.querySelector('.search-toolbar app-modal-button button').click();
+    fixture.detectChanges();
+    expect(list['search']()).toBe('');
+    expect(fixture.nativeElement.querySelector('.tab-pages')).not.toBeNull();
   });
 
   it('keeps the banner and list mounted while reconnecting status closes and reopens', () => {
@@ -371,11 +385,7 @@ describe('ChatList', () => {
         removeAttribute = () => {};
       },
     );
-    vi.spyOn(WaveSurfer, 'create').mockReturnValue({
-      on: () => {},
-      load: () => Promise.resolve(),
-      destroy: () => {},
-    } as unknown as WaveSurfer);
+    stubWaveform();
     const dock: VoiceDock = {
       messageId: encodeId('9007199254741003'),
       chatId: testChat.id,
@@ -410,11 +420,7 @@ describe('ChatList', () => {
         removeAttribute = () => {};
       },
     );
-    vi.spyOn(WaveSurfer, 'create').mockReturnValue({
-      on: () => {},
-      load: () => Promise.resolve(),
-      destroy: () => {},
-    } as unknown as WaveSurfer);
+    stubWaveform();
     const player = TestBed.createComponent(VoicePlayer);
     player.componentRef.setInput('src', '/voice.ogg');
     player.componentRef.setInput('dock', {

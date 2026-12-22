@@ -1,3 +1,4 @@
+import { reducedMotion } from '../../navigation/panel-animation';
 import { Router } from '@angular/router';
 import { DOCUMENT } from '@angular/common';
 import {
@@ -550,7 +551,7 @@ export class MessageMenu {
 
   private animate(element: HTMLElement, entering: boolean) {
     const animation = emojiPanelAnimation(element, entering)
-      .duration(entering ? 180 : 120)
+      .duration(reducedMotion() ? 0 : entering ? 180 : 120)
       .addAnimation([
         createAnimation()
           .addElement(element.querySelectorAll('.panel, .preview'))

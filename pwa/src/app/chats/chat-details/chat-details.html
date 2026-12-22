@@ -279,7 +279,7 @@
     }
   }
 </ion-content>
-@for (section of [page()]; track section) {
+@for (section of [currentSection()]; track section) {
   @if (section !== View.Info) {
     <section
       class="ion-page detail-page"
@@ -328,9 +328,6 @@
               @case (View.Invites) {
                 {{ 'chats.invites.manage' | transloco }}
               }
-              @case (View.Review) {
-                {{ 'chats.invites.manage' | transloco }}
-              }
             }
           </ion-title>
           <ion-buttons slot="end">
@@ -338,409 +335,417 @@
           </ion-buttons>
         </ion-toolbar>
       </ion-header>
-      <ion-content appScrollbars color="light">
-        @if (canManage() && (section === View.Invites || section === View.Review)) {
-          <ion-segment
-            [value]="section"
-            (ionChange)="openPage($event.detail.value === View.Review ? View.Review : View.Invites)">
-            <ion-segment-button [value]="View.Invites">
-              <ion-label>{{ 'chats.invites.links' | transloco }}</ion-label>
-            </ion-segment-button>
-            <ion-segment-button [value]="View.Review">
-              <ion-label>
-                {{ 'chats.invites.pendingReview' | transloco }}
-                @if (joinRequests.countFor(chatId); as count) {
-                  <ion-badge>{{ count }}</ion-badge>
+      @if (section === View.Invites && canManage()) {
+        <ion-segment
+          [value]="page()"
+          (ionChange)="openPage($event.detail.value === View.Review ? View.Review : View.Invites)">
+          <ion-segment-button [value]="View.Invites">
+            <ion-label>{{ 'chats.invites.links' | transloco }}</ion-label>
+          </ion-segment-button>
+          <ion-segment-button [value]="View.Review">
+            <ion-label>
+              {{ 'chats.invites.pendingReview' | transloco }}
+              @if (joinRequests.countFor(chatId); as count) {
+                <ion-badge>{{ count }}</ion-badge>
+              }
+            </ion-label>
+          </ion-segment-button>
+        </ion-segment>
+        <div class="panel-pages">
+          <ion-content #linksPage appScrollbars color="light" [hidden]="page() !== View.Invites">
+            <app-chat-invites [chatId]="chatId" [active]="page() === View.Invites" />
+          </ion-content>
+          <ion-content #reviewsPage appScrollbars color="light" [hidden]="page() !== View.Review">
+            <app-chat-invite-reviews [chatId]="chatId" [active]="page() === View.Review" />
+          </ion-content>
+        </div>
+      } @else {
+        <ion-content appScrollbars color="light">
+          @switch (section) {
+            @case (View.MemberManagement) {
+              @if (membership.member(); as member) {
+                <div class="profile ion-text-center ion-padding">
+                  <div class="profile-avatar"><app-chat-avatar [entry]="avatarEntry()" [size]="88" /></div>
+                  <h2>{{ member.username || member.uid }}</h2>
+                  <p>{{ 'chats.members.group' | transloco: { name: membership.group()?.name } }}</p>
+                </div>
+                <ion-list class="group-policies" [inset]="true">
+                  <ion-item [lines]="member.role === Role.admin ? 'none' : 'inset'">
+                    <ion-icon slot="start" color="primary" [icon]="icons.personOutline" />
+                    <ion-label>{{ 'chats.members.role' | transloco }}</ion-label>
+                    <ion-note slot="end">
+                      {{ (member.role === Role.admin ? 'chats.members.admin' : 'chats.members.regular') | transloco }}
+                    </ion-note>
+                  </ion-item>
+                  @if (member.role !== Role.admin) {
+                    <ion-item
+                      [button]="true"
+                      [detail]="true"
+                      lines="none"
+                      [disabled]="busy()"
+                      (click)="openPage(View.MemberSpeaking)">
+                      <ion-icon slot="start" color="primary" [icon]="icons.chatbubbleOutline" />
+                      <ion-label class="ion-text-wrap">{{ 'speaking.memberTitle' | transloco }}</ion-label>
+                      <ion-note slot="end" class="ion-text-wrap ion-text-end">
+                        {{ 'speaking.modes.' + member.speakingMode | transloco }}
+                      </ion-note>
+                    </ion-item>
+                  }
+                </ion-list>
+                <ion-list [inset]="true">
+                  <ion-item
+                    [button]="true"
+                    [detail]="false"
+                    lines="none"
+                    [disabled]="busy()"
+                    (click)="manageMember(MemberAction.Role)">
+                    <ion-icon slot="start" color="primary" [icon]="icons.shieldCheckmarkOutline" />
+                    <ion-label>
+                      {{ (member.role === Role.admin ? 'chats.members.demote' : 'chats.members.promote') | transloco }}
+                    </ion-label>
+                  </ion-item>
+                </ion-list>
+                <ion-list [inset]="true">
+                  <ion-item
+                    [button]="true"
+                    [detail]="false"
+                    lines="none"
+                    [disabled]="busy()"
+                    (click)="manageMember(MemberAction.Remove)">
+                    <ion-icon slot="start" color="danger" [icon]="icons.personRemoveOutline" />
+                    <ion-label color="danger">{{ 'chats.members.remove' | transloco }}</ion-label>
+                  </ion-item>
+                </ion-list>
+                @if (pending() === Action.Member) {
+                  <div class="ion-text-center"><ion-spinner /></div>
                 }
-              </ion-label>
-            </ion-segment-button>
-          </ion-segment>
-          <div [hidden]="section !== View.Invites">
-            <app-chat-invites [chatId]="chatId" [active]="section === View.Invites" />
-          </div>
-          <div [hidden]="section !== View.Review">
-            <app-chat-invite-reviews [chatId]="chatId" [active]="section === View.Review" />
-          </div>
-        }
-        @switch (section) {
-          @case (View.MemberManagement) {
-            @if (membership.member(); as member) {
-              <div class="profile ion-text-center ion-padding">
-                <div class="profile-avatar"><app-chat-avatar [entry]="avatarEntry()" [size]="88" /></div>
-                <h2>{{ member.username || member.uid }}</h2>
-                <p>{{ 'chats.members.group' | transloco: { name: membership.group()?.name } }}</p>
-              </div>
-              <ion-list class="group-policies" [inset]="true">
-                <ion-item [lines]="member.role === Role.admin ? 'none' : 'inset'">
-                  <ion-icon slot="start" color="primary" [icon]="icons.personOutline" />
-                  <ion-label>{{ 'chats.members.role' | transloco }}</ion-label>
-                  <ion-note slot="end">
-                    {{ (member.role === Role.admin ? 'chats.members.admin' : 'chats.members.regular') | transloco }}
-                  </ion-note>
-                </ion-item>
-                @if (member.role !== Role.admin) {
+              } @else if (membership.member() === undefined) {
+                <div class="page-loading"><ion-spinner /></div>
+              }
+            }
+            @case (View.MemberSpeaking) {
+              @if (membership.member(); as member) {
+                <ion-list [inset]="true">
+                  <ion-radio-group
+                    #memberModes
+                    [value]="member.speakingMode"
+                    (ionChange)="changeMemberMode(memberModes, $event.detail.value)">
+                    @for (option of speakingOptions; track option) {
+                      <ion-item [lines]="$last ? 'none' : 'inset'">
+                        <ion-radio [value]="option" [disabled]="busy()">
+                          {{ 'speaking.modes.' + option | transloco }}
+                        </ion-radio>
+                      </ion-item>
+                    }
+                  </ion-radio-group>
+                </ion-list>
+                <ion-note class="list-note policy-note">
+                  @if (memberPermissions(); as modes) {
+                    <span>
+                      {{
+                        'speaking.memberNote'
+                          | transloco
+                            : {
+                                group: ('speaking.modes.' + modes.group | transloco),
+                                effective: ('speaking.modes.' + modes.effective | transloco),
+                              }
+                      }}
+                    </span>
+                  }
+                  @if (pending() === Action.Member) {
+                    <ion-spinner />
+                  }
+                </ion-note>
+              }
+            }
+            @case (View.Members) {
+              @if (threadId(); as rootId) {
+                <app-thread-participants
+                  [groupId]="chat()?.kind === Kind.group ? chatId : undefined"
+                  [chatId]="chatId"
+                  [rootId]="rootId" />
+              } @else if (chat()?.kind === Kind.group) {
+                <app-chat-members [chatId]="chatId" />
+              } @else if (loading()) {
+                <div class="page-loading"><ion-spinner /></div>
+              }
+            }
+            @case (View.Threads) {
+              @if (id() && !threadId()) {
+                <app-chat-threads [chatId]="chatId" />
+              }
+            }
+            @case (AttachmentKind.image) {
+              <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.image" />
+            }
+            @case (AttachmentKind.video) {
+              <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.video" />
+            }
+            @case (AttachmentKind.other) {
+              <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.other" />
+            }
+            @case (View.Privacy) {
+              @if (otherUser() && relationship()?.isFriend) {
+                <ion-list [inset]="true">
+                  <ion-item class="presence-settings" lines="none">
+                    <ion-select
+                      [label]="'settings.presence.friendTitle' | transloco"
+                      labelPlacement="stacked"
+                      interface="popover"
+                      [value]="presenceOverride()"
+                      [disabled]="busy() || presenceOverrideLoading() || presenceOverrideError()"
+                      (ionChange)="saveFriendPresenceOverride($event.detail.value)">
+                      <ion-select-option [value]="PresenceOverride.inherit">
+                        {{ 'settings.presence.friendInherit' | transloco }}
+                      </ion-select-option>
+                      <ion-select-option [value]="PresenceOverride.share">
+                        {{ 'settings.presence.friendShare' | transloco }}
+                      </ion-select-option>
+                      <ion-select-option [value]="PresenceOverride.hide">
+                        {{ 'settings.presence.friendHide' | transloco }}
+                      </ion-select-option>
+                    </ion-select>
+                    @if (pending() === Action.Presence || presenceOverrideLoading()) {
+                      <ion-spinner slot="end"></ion-spinner>
+                    }
+                  </ion-item>
+                  @if (presenceOverrideError()) {
+                    <app-load-error
+                      compact
+                      [message]="'settings.presence.friendLoadFailed' | transloco"
+                      (retry)="loadFriendPresenceSettings()" />
+                  }
+                </ion-list>
+                <ion-note class="list-note">{{ 'settings.presence.reciprocalNote' | transloco }}</ion-note>
+                <ion-list [inset]="true">
+                  <ion-item class="presence-settings" lines="none">
+                    <ion-select
+                      [label]="'settings.readReceipt.friendTitle' | transloco"
+                      labelPlacement="stacked"
+                      interface="popover"
+                      [value]="receiptOverride()"
+                      [disabled]="busy() || receiptOverrideLoading() || receiptOverrideError()"
+                      (ionChange)="saveFriendReadReceiptOverride($event.detail.value)">
+                      <ion-select-option [value]="ReceiptOverride.inherit">
+                        {{ 'settings.readReceipt.friendInherit' | transloco }}
+                      </ion-select-option>
+                      <ion-select-option [value]="ReceiptOverride.share">
+                        {{ 'settings.readReceipt.friendShare' | transloco }}
+                      </ion-select-option>
+                      <ion-select-option [value]="ReceiptOverride.hide">
+                        {{ 'settings.readReceipt.friendHide' | transloco }}
+                      </ion-select-option>
+                    </ion-select>
+                    @if (pending() === Action.ReadReceipt || receiptOverrideLoading()) {
+                      <ion-spinner slot="end"></ion-spinner>
+                    }
+                  </ion-item>
+                  @if (receiptOverrideError()) {
+                    <app-load-error
+                      compact
+                      [message]="'settings.readReceipt.friendLoadFailed' | transloco"
+                      (retry)="loadFriendReadReceiptSettings()" />
+                  }
+                </ion-list>
+                <ion-note class="list-note">{{ 'settings.readReceipt.reciprocalNote' | transloco }}</ion-note>
+              } @else {
+                <ion-list [inset]="true">
+                  @if (relationshipQuery()?.error()) {
+                    <app-load-error
+                      compact
+                      [message]="'chats.details.loadFailed' | transloco"
+                      (retry)="relationshipQuery()?.refresh()" />
+                  } @else {
+                    <ion-item lines="none"><ion-spinner /></ion-item>
+                  }
+                </ion-list>
+              }
+            }
+            @case (View.Management) {
+              @if (canManage()) {
+                <div class="profile group-editor ion-text-center ion-padding">
+                  <div class="profile-avatar">
+                    <app-chat-avatar [entry]="avatarEntry()" [size]="88" />
+                    @if (canManage()) {
+                      <input #avatarInput type="file" accept="image/*" hidden (change)="avatar($event)" />
+                      <button type="button" class="avatar-edit" [disabled]="busy()" (click)="avatarInput.click()">
+                        @if (pending() === Action.Avatar) {
+                          <span class="avatar-upload"><app-upload-progress [value]="avatarProgress()" /></span>
+                        } @else {
+                          <ion-icon [icon]="icons.cameraOutline" />
+                        }
+                      </button>
+                    }
+                  </div>
+                  <h2 [class.editable]="canManage()">
+                    <span class="profile-name">
+                      <span class="profile-title" [class.editing]="canManage() && edits().name != null">
+                        {{ chat()?.name }}
+                      </span>
+                      @if (canManage() && edits().name != null) {
+                        <input
+                          class="profile-input"
+                          [formField]="fields.name!.value"
+                          (focus)="editingField = Field.Name"
+                          [readOnly]="pending() === Action.Name"
+                          (keydown)="editKeydown($event, Field.Name)" />
+                      }
+                    </span>
+                    @if (canManage()) {
+                      <button
+                        type="button"
+                        class="panel-icon-button field-edit"
+                        [disabled]="busy() || (edits().name != null && !edits().name?.value?.trim())"
+                        (click)="edits().name == null ? edit(Field.Name) : save(Field.Name)">
+                        @if (pending() === Action.Name) {
+                          <ion-spinner />
+                        } @else {
+                          <ion-icon [icon]="edits().name == null ? icons.createOutline : icons.checkmarkOutline" />
+                        }
+                      </button>
+                      @if (edits().name != null) {
+                        <button
+                          type="button"
+                          class="panel-icon-button field-edit cancel"
+                          [disabled]="busy()"
+                          (click)="discardEdits([Field.Name])">
+                          <ion-icon [icon]="icons.closeOutline" />
+                        </button>
+                      }
+                    }
+                  </h2>
+                  <p [class.editable]="canManage()">
+                    @if (canManage() && edits().description != null) {
+                      <textarea
+                        class="profile-input"
+                        rows="3"
+                        [formField]="fields.description!.value"
+                        (focus)="editingField = Field.Description"
+                        [readOnly]="pending() === Action.Description"
+                        (keydown)="editKeydown($event, Field.Description)"></textarea>
+                    } @else {
+                      <span>{{ chat()?.description || ('chats.details.addDescription' | transloco) }}</span>
+                    }
+                    @if (canManage()) {
+                      <button
+                        type="button"
+                        class="panel-icon-button field-edit"
+                        [disabled]="busy()"
+                        (click)="edits().description == null ? edit(Field.Description) : save(Field.Description)">
+                        @if (pending() === Action.Description) {
+                          <ion-spinner />
+                        } @else {
+                          <ion-icon
+                            [icon]="edits().description == null ? icons.createOutline : icons.checkmarkOutline" />
+                        }
+                      </button>
+                      @if (edits().description != null) {
+                        <button
+                          type="button"
+                          class="panel-icon-button field-edit cancel"
+                          [disabled]="busy()"
+                          (click)="discardEdits([Field.Description])">
+                          <ion-icon [icon]="icons.closeOutline" />
+                        </button>
+                      }
+                    }
+                  </p>
+                </div>
+                <ion-list [inset]="true">
                   <ion-item
                     [button]="true"
                     [detail]="true"
                     lines="none"
                     [disabled]="busy()"
-                    (click)="openPage(View.MemberSpeaking)">
-                    <ion-icon slot="start" color="primary" [icon]="icons.chatbubbleOutline" />
-                    <ion-label class="ion-text-wrap">{{ 'speaking.memberTitle' | transloco }}</ion-label>
-                    <ion-note slot="end" class="ion-text-wrap ion-text-end">
-                      {{ 'speaking.modes.' + member.speakingMode | transloco }}
-                    </ion-note>
+                    (click)="openPage(View.Invites)">
+                    <ion-icon slot="start" color="primary" [icon]="icons.linkOutline" />
+                    <ion-label>{{ 'chats.invites.manage' | transloco }}</ion-label>
+                    @if (joinRequests.countFor(chatId); as count) {
+                      <ion-badge slot="end">{{ count }}</ion-badge>
+                    }
                   </ion-item>
-                }
-              </ion-list>
-              <ion-list [inset]="true">
-                <ion-item
-                  [button]="true"
-                  [detail]="false"
-                  lines="none"
-                  [disabled]="busy()"
-                  (click)="manageMember(MemberAction.Role)">
-                  <ion-icon slot="start" color="primary" [icon]="icons.shieldCheckmarkOutline" />
-                  <ion-label>
-                    {{ (member.role === Role.admin ? 'chats.members.demote' : 'chats.members.promote') | transloco }}
-                  </ion-label>
-                </ion-item>
-              </ion-list>
-              <ion-list [inset]="true">
-                <ion-item
-                  [button]="true"
-                  [detail]="false"
-                  lines="none"
-                  [disabled]="busy()"
-                  (click)="manageMember(MemberAction.Remove)">
-                  <ion-icon slot="start" color="danger" [icon]="icons.personRemoveOutline" />
-                  <ion-label color="danger">{{ 'chats.members.remove' | transloco }}</ion-label>
-                </ion-item>
-              </ion-list>
-              @if (pending() === Action.Member) {
-                <div class="ion-text-center"><ion-spinner /></div>
+                </ion-list>
+                <ion-list class="group-policies" [inset]="true">
+                  <ion-item
+                    [button]="true"
+                    [detail]="true"
+                    [disabled]="busy() || !membershipVisibility()"
+                    (click)="openPage(View.MembershipVisibility)">
+                    <ion-icon slot="start" color="primary" [icon]="icons.notificationsOutline" />
+                    <ion-label class="ion-text-wrap">{{ 'chats.details.membershipMessages' | transloco }}</ion-label>
+                    @if (membershipVisibility(); as value) {
+                      <ion-note slot="end" class="ion-text-wrap ion-text-end">
+                        {{ 'chats.details.membershipVisibility.' + value | transloco }}
+                      </ion-note>
+                    }
+                  </ion-item>
+                  <ion-item
+                    [button]="true"
+                    [detail]="true"
+                    [disabled]="busy() || !speakingMode()"
+                    (click)="openPage(View.Speaking)">
+                    <ion-icon slot="start" color="primary" [icon]="icons.chatbubbleOutline" />
+                    <ion-label class="ion-text-wrap">{{ 'speaking.groupTitle' | transloco }}</ion-label>
+                    @if (speakingMode(); as value) {
+                      <ion-note slot="end" class="ion-text-wrap ion-text-end">
+                        {{ 'speaking.modes.' + value | transloco }}
+                      </ion-note>
+                    }
+                  </ion-item>
+                </ion-list>
               }
-            } @else if (membership.member() === undefined) {
-              <div class="page-loading"><ion-spinner /></div>
             }
-          }
-          @case (View.MemberSpeaking) {
-            @if (membership.member(); as member) {
-              <ion-list [inset]="true">
-                <ion-radio-group
-                  #memberModes
-                  [value]="member.speakingMode"
-                  (ionChange)="changeMemberMode(memberModes, $event.detail.value)">
-                  @for (option of speakingOptions; track option) {
-                    <ion-item [lines]="$last ? 'none' : 'inset'">
-                      <ion-radio [value]="option" [disabled]="busy()">
-                        {{ 'speaking.modes.' + option | transloco }}
-                      </ion-radio>
-                    </ion-item>
-                  }
-                </ion-radio-group>
-              </ion-list>
-              <ion-note class="list-note policy-note">
-                @if (memberPermissions(); as modes) {
-                  <span>
-                    {{
-                      'speaking.memberNote'
-                        | transloco
-                          : {
-                              group: ('speaking.modes.' + modes.group | transloco),
-                              effective: ('speaking.modes.' + modes.effective | transloco),
-                            }
-                    }}
-                  </span>
-                }
-                @if (pending() === Action.Member) {
-                  <ion-spinner />
-                }
-              </ion-note>
-            }
-          }
-          @case (View.Members) {
-            @if (threadId(); as rootId) {
-              <app-thread-participants
-                [groupId]="chat()?.kind === Kind.group ? chatId : undefined"
-                [chatId]="chatId"
-                [rootId]="rootId" />
-            } @else if (chat()?.kind === Kind.group) {
-              <app-chat-members [chatId]="chatId" />
-            } @else if (loading()) {
-              <div class="page-loading"><ion-spinner /></div>
-            }
-          }
-          @case (View.Threads) {
-            @if (id() && !threadId()) {
-              <app-chat-threads [chatId]="chatId" />
-            }
-          }
-          @case (AttachmentKind.image) {
-            <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.image" />
-          }
-          @case (AttachmentKind.video) {
-            <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.video" />
-          }
-          @case (AttachmentKind.other) {
-            <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.other" />
-          }
-          @case (View.Privacy) {
-            @if (otherUser() && relationship()?.isFriend) {
-              <ion-list [inset]="true">
-                <ion-item class="presence-settings" lines="none">
-                  <ion-select
-                    [label]="'settings.presence.friendTitle' | transloco"
-                    labelPlacement="stacked"
-                    interface="popover"
-                    [value]="presenceOverride()"
-                    [disabled]="busy() || presenceOverrideLoading() || presenceOverrideError()"
-                    (ionChange)="saveFriendPresenceOverride($event.detail.value)">
-                    <ion-select-option [value]="PresenceOverride.inherit">
-                      {{ 'settings.presence.friendInherit' | transloco }}
-                    </ion-select-option>
-                    <ion-select-option [value]="PresenceOverride.share">
-                      {{ 'settings.presence.friendShare' | transloco }}
-                    </ion-select-option>
-                    <ion-select-option [value]="PresenceOverride.hide">
-                      {{ 'settings.presence.friendHide' | transloco }}
-                    </ion-select-option>
-                  </ion-select>
-                  @if (pending() === Action.Presence || presenceOverrideLoading()) {
-                    <ion-spinner slot="end"></ion-spinner>
-                  }
-                </ion-item>
-                @if (presenceOverrideError()) {
-                  <app-load-error
-                    compact
-                    [message]="'settings.presence.friendLoadFailed' | transloco"
-                    (retry)="loadFriendPresenceSettings()" />
-                }
-              </ion-list>
-              <ion-note class="list-note">{{ 'settings.presence.reciprocalNote' | transloco }}</ion-note>
-              <ion-list [inset]="true">
-                <ion-item class="presence-settings" lines="none">
-                  <ion-select
-                    [label]="'settings.readReceipt.friendTitle' | transloco"
-                    labelPlacement="stacked"
-                    interface="popover"
-                    [value]="receiptOverride()"
-                    [disabled]="busy() || receiptOverrideLoading() || receiptOverrideError()"
-                    (ionChange)="saveFriendReadReceiptOverride($event.detail.value)">
-                    <ion-select-option [value]="ReceiptOverride.inherit">
-                      {{ 'settings.readReceipt.friendInherit' | transloco }}
-                    </ion-select-option>
-                    <ion-select-option [value]="ReceiptOverride.share">
-                      {{ 'settings.readReceipt.friendShare' | transloco }}
-                    </ion-select-option>
-                    <ion-select-option [value]="ReceiptOverride.hide">
-                      {{ 'settings.readReceipt.friendHide' | transloco }}
-                    </ion-select-option>
-                  </ion-select>
-                  @if (pending() === Action.ReadReceipt || receiptOverrideLoading()) {
-                    <ion-spinner slot="end"></ion-spinner>
-                  }
-                </ion-item>
-                @if (receiptOverrideError()) {
-                  <app-load-error
-                    compact
-                    [message]="'settings.readReceipt.friendLoadFailed' | transloco"
-                    (retry)="loadFriendReadReceiptSettings()" />
-                }
-              </ion-list>
-              <ion-note class="list-note">{{ 'settings.readReceipt.reciprocalNote' | transloco }}</ion-note>
-            } @else {
-              <ion-list [inset]="true">
-                @if (relationshipQuery()?.error()) {
-                  <app-load-error
-                    compact
-                    [message]="'chats.details.loadFailed' | transloco"
-                    (retry)="relationshipQuery()?.refresh()" />
-                } @else {
-                  <ion-item lines="none"><ion-spinner /></ion-item>
-                }
-              </ion-list>
-            }
-          }
-          @case (View.Management) {
-            @if (canManage()) {
-              <div class="profile group-editor ion-text-center ion-padding">
-                <div class="profile-avatar">
-                  <app-chat-avatar [entry]="avatarEntry()" [size]="88" />
-                  @if (canManage()) {
-                    <input #avatarInput type="file" accept="image/*" hidden (change)="avatar($event)" />
-                    <button type="button" class="avatar-edit" [disabled]="busy()" (click)="avatarInput.click()">
-                      @if (pending() === Action.Avatar) {
-                        <span class="avatar-upload"><app-upload-progress [value]="avatarProgress()" /></span>
-                      } @else {
-                        <ion-icon [icon]="icons.cameraOutline" />
-                      }
-                    </button>
-                  }
-                </div>
-                <h2 [class.editable]="canManage()">
-                  <span class="profile-name">
-                    <span class="profile-title" [class.editing]="canManage() && edits().name != null">
-                      {{ chat()?.name }}
-                    </span>
-                    @if (canManage() && edits().name != null) {
-                      <input
-                        class="profile-input"
-                        [formField]="fields.name!.value"
-                        (focus)="editingField = Field.Name"
-                        [readOnly]="pending() === Action.Name"
-                        (keydown)="editKeydown($event, Field.Name)" />
+            @case (View.MembershipVisibility) {
+              @if (canManage()) {
+                <ion-list [inset]="true">
+                  <ion-radio-group
+                    [value]="membershipVisibility()"
+                    (ionChange)="saveMembershipVisibility($event.detail.value)">
+                    @for (option of visibilityOptions; track option) {
+                      <ion-item [lines]="$last ? 'none' : 'inset'">
+                        <ion-radio [value]="option" [disabled]="busy()">
+                          {{ 'chats.details.membershipVisibility.' + option | transloco }}
+                        </ion-radio>
+                      </ion-item>
                     }
-                  </span>
-                  @if (canManage()) {
-                    <button
-                      type="button"
-                      class="field-edit"
-                      [disabled]="busy() || (edits().name != null && !edits().name?.value?.trim())"
-                      (click)="edits().name == null ? edit(Field.Name) : save(Field.Name)">
-                      @if (pending() === Action.Name) {
-                        <ion-spinner />
-                      } @else {
-                        <ion-icon [icon]="edits().name == null ? icons.createOutline : icons.checkmarkOutline" />
-                      }
-                    </button>
-                    @if (edits().name != null) {
-                      <button type="button" class="field-edit" [disabled]="busy()" (click)="discardEdits([Field.Name])">
-                        <ion-icon [icon]="icons.closeOutline" />
-                      </button>
+                  </ion-radio-group>
+                </ion-list>
+              }
+            }
+            @case (View.Speaking) {
+              @if (canManage()) {
+                <ion-list [inset]="true">
+                  <ion-radio-group [value]="speakingMode()" (ionChange)="saveSpeakingMode($event.detail.value)">
+                    @for (option of speakingOptions; track option) {
+                      <ion-item [lines]="$last ? 'none' : 'inset'">
+                        <ion-radio [value]="option" [disabled]="busy()">
+                          {{ 'speaking.modes.' + option | transloco }}
+                        </ion-radio>
+                      </ion-item>
                     }
-                  }
-                </h2>
-                <p [class.editable]="canManage()">
-                  @if (canManage() && edits().description != null) {
-                    <textarea
-                      class="profile-input"
-                      rows="3"
-                      [formField]="fields.description!.value"
-                      (focus)="editingField = Field.Description"
-                      [readOnly]="pending() === Action.Description"
-                      (keydown)="editKeydown($event, Field.Description)"></textarea>
-                  } @else {
-                    <span>{{ chat()?.description || ('chats.details.addDescription' | transloco) }}</span>
-                  }
-                  @if (canManage()) {
-                    <button
-                      type="button"
-                      class="field-edit"
-                      [disabled]="busy()"
-                      (click)="edits().description == null ? edit(Field.Description) : save(Field.Description)">
-                      @if (pending() === Action.Description) {
-                        <ion-spinner />
-                      } @else {
-                        <ion-icon [icon]="edits().description == null ? icons.createOutline : icons.checkmarkOutline" />
-                      }
-                    </button>
-                    @if (edits().description != null) {
-                      <button
-                        type="button"
-                        class="field-edit"
-                        [disabled]="busy()"
-                        (click)="discardEdits([Field.Description])">
-                        <ion-icon [icon]="icons.closeOutline" />
-                      </button>
-                    }
-                  }
-                </p>
-              </div>
-              <ion-list [inset]="true">
-                <ion-item
-                  [button]="true"
-                  [detail]="true"
-                  lines="none"
-                  [disabled]="busy()"
-                  (click)="openPage(View.Invites)">
-                  <ion-icon slot="start" color="primary" [icon]="icons.linkOutline" />
-                  <ion-label>{{ 'chats.invites.manage' | transloco }}</ion-label>
-                  @if (joinRequests.countFor(chatId); as count) {
-                    <ion-badge slot="end">{{ count }}</ion-badge>
-                  }
-                </ion-item>
-              </ion-list>
-              <ion-list class="group-policies" [inset]="true">
-                <ion-item
-                  [button]="true"
-                  [detail]="true"
-                  [disabled]="busy() || !membershipVisibility()"
-                  (click)="openPage(View.MembershipVisibility)">
-                  <ion-icon slot="start" color="primary" [icon]="icons.notificationsOutline" />
-                  <ion-label class="ion-text-wrap">{{ 'chats.details.membershipMessages' | transloco }}</ion-label>
-                  @if (membershipVisibility(); as value) {
-                    <ion-note slot="end" class="ion-text-wrap ion-text-end">
-                      {{ 'chats.details.membershipVisibility.' + value | transloco }}
-                    </ion-note>
-                  }
-                </ion-item>
-                <ion-item
-                  [button]="true"
-                  [detail]="true"
-                  [disabled]="busy() || !speakingMode()"
-                  (click)="openPage(View.Speaking)">
-                  <ion-icon slot="start" color="primary" [icon]="icons.chatbubbleOutline" />
-                  <ion-label class="ion-text-wrap">{{ 'speaking.groupTitle' | transloco }}</ion-label>
-                  @if (speakingMode(); as value) {
-                    <ion-note slot="end" class="ion-text-wrap ion-text-end">
-                      {{ 'speaking.modes.' + value | transloco }}
-                    </ion-note>
-                  }
-                </ion-item>
-              </ion-list>
+                  </ion-radio-group>
+                </ion-list>
+              }
             }
           }
-          @case (View.MembershipVisibility) {
-            @if (canManage()) {
-              <ion-list [inset]="true">
-                <ion-radio-group
-                  [value]="membershipVisibility()"
-                  (ionChange)="saveMembershipVisibility($event.detail.value)">
-                  @for (option of visibilityOptions; track option) {
-                    <ion-item [lines]="$last ? 'none' : 'inset'">
-                      <ion-radio [value]="option" [disabled]="busy()">
-                        {{ 'chats.details.membershipVisibility.' + option | transloco }}
-                      </ion-radio>
-                    </ion-item>
-                  }
-                </ion-radio-group>
-              </ion-list>
-            }
+          @if (canManage() && (section === View.MembershipVisibility || section === View.Speaking)) {
+            <ion-note class="list-note policy-note">
+              <span>
+                {{
+                  (section === View.MembershipVisibility ? 'chats.details.membershipNote' : 'speaking.adminNote')
+                    | transloco
+                }}
+              </span>
+              @if (pending() === Action.MembershipVisibility || pending() === Action.Speaking) {
+                <ion-spinner />
+              }
+            </ion-note>
           }
-          @case (View.Speaking) {
-            @if (canManage()) {
-              <ion-list [inset]="true">
-                <ion-radio-group [value]="speakingMode()" (ionChange)="saveSpeakingMode($event.detail.value)">
-                  @for (option of speakingOptions; track option) {
-                    <ion-item [lines]="$last ? 'none' : 'inset'">
-                      <ion-radio [value]="option" [disabled]="busy()">
-                        {{ 'speaking.modes.' + option | transloco }}
-                      </ion-radio>
-                    </ion-item>
-                  }
-                </ion-radio-group>
-              </ion-list>
-            }
+          @if (error()) {
+            <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="load()" />
           }
-        }
-        @if (canManage() && (section === View.MembershipVisibility || section === View.Speaking)) {
-          <ion-note class="list-note policy-note">
-            <span>
-              {{
-                (section === View.MembershipVisibility ? 'chats.details.membershipNote' : 'speaking.adminNote')
-                  | transloco
-              }}
-            </span>
-            @if (pending() === Action.MembershipVisibility || pending() === Action.Speaking) {
-              <ion-spinner />
-            }
-          </ion-note>
-        }
-        @if (error()) {
-          <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="load()" />
-        }
-      </ion-content>
+        </ion-content>
+      }
     </section>
   }
 }

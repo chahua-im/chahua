@@ -1,3 +1,4 @@
+import { PanelModalMotion } from '../../navigation/panel-motion';
 import { ModalButton } from '../../ui/modal-button';
 import { Router } from '@angular/router';
 import {
@@ -77,6 +78,7 @@ export type MessageAttachmentSource = Pick<
   templateUrl: './message-attachments.html',
   styleUrl: './message-attachments.scss',
   imports: [
+    PanelModalMotion,
     ModalButton,
     ContentScrollbars,
     MediaLoaded,

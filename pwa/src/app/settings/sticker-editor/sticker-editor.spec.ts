@@ -52,6 +52,30 @@ describe('StickerEditor dismissal', () => {
     expect(fixture.nativeElement.querySelector('ion-select')).toBeNull();
     vi.restoreAllMocks();
   });
+  it('keeps the save label mounted and blocks both actions while saving', () => {
+    using modal = vi.spyOn(IonModal.prototype, 'isOpen', 'set').mockImplementation(() => {});
+    const fixture = TestBed.createComponent(StickerEditor);
+    fixture.componentRef.setInput('title', '创建贴纸包');
+    fixture.componentInstance['value'].set({ name: '茶', emoji: '' });
+    fixture.detectChanges();
+    fixture.debugElement.query(By.directive(IonModal)).nativeElement.dispatchEvent(new CustomEvent('ionMount'));
+    fixture.detectChanges();
+    const [cancel, save] = fixture.nativeElement.querySelectorAll('ion-header ion-button');
+    const label = save.querySelector('.action-label');
+    expect(label.textContent.trim()).toBe('保存');
+    expect(save.disabled).toBe(false);
+    fixture.componentRef.setInput('busy', true);
+    fixture.detectChanges();
+    expect(cancel.disabled).toBe(true);
+    expect(save.disabled).toBe(true);
+    expect(save.querySelector('.busy .action-label')).toBe(label);
+    expect(save.querySelector('ion-spinner')).not.toBeNull();
+    fixture.componentRef.setInput('busy', false);
+    fixture.detectChanges();
+    expect(save.querySelector('.action-label')).toBe(label);
+    expect(save.querySelector('ion-spinner')).toBeNull();
+    expect(save.disabled).toBe(false);
+  });
   it('validates whole emoji sequences rather than code points', () => {
     const fixture = TestBed.createComponent(StickerEditor);
     fixture.componentRef.setInput('title', '贴纸');

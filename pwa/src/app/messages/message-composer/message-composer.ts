@@ -22,7 +22,6 @@ import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import {
   IonAlert,
   IonBadge,
-  IonButton,
   IonButtons,
   IonIcon,
   IonItem,
@@ -80,6 +79,7 @@ import { displayText, editText, wireText, type EditableText } from './mention-te
 import { MENTION_LIMIT, recentMentionSenders } from './mention-candidates';
 import { shortcutFormatKind, wrapInlineFormat, type InlineFormatKind } from './text-format';
 import { findCodeRegions } from '../../markdown/code-regions';
+import { ModalButton } from '../../ui/modal-button';
 import { SidebarFrame } from '../../layout/sidebar-frame';
 import { EscapePriority, registerEscape } from '../../navigation/escape-navigation';
 export interface Composition {
@@ -124,7 +124,7 @@ function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
     ChatAvatar,
     IonAlert,
     IonBadge,
-    IonButton,
+    ModalButton,
     IonButtons,
     IonTitle,
     IonToast,

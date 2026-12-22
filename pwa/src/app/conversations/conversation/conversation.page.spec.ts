@@ -17,7 +17,6 @@ import {
 } from '@ionic/angular';
 import { Subject } from 'rxjs';
 import { onTestFinished, vi } from 'vitest';
-import WaveSurfer from 'wavesurfer.js';
 import { timeOutline } from 'ionicons/icons';
 import { RpcTestPeer } from '../../api/rpc-testing';
 import { RpcConnectionFailure } from '../../api/rpc-transport';
@@ -56,6 +55,7 @@ import { Message, type MessageContent } from '../../messages/message/message';
 import { UploadStatus, type AttachmentUpload } from '../../messages/upload';
 import { VoicePlayback, type VoiceDock } from '../../messages/voice-player/voice-playback';
 import { VoicePlayer } from '../../messages/voice-player/voice-player';
+import { stubWaveform } from '../../messages/voice-player/voice-player.testing';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
 import { OutboxStorage, type OutboxRecord } from '../../storage/outbox-storage';
@@ -276,7 +276,7 @@ describe('ConversationPage', () => {
       expect(component['draft']()).toBe('保留草稿');
     }
     peer.expectNone('stickers.listFavorites');
-    fixture.nativeElement.querySelector('.sticker-panel ion-button').click();
+    fixture.nativeElement.querySelector('.sticker-panel ion-toolbar app-modal-button button').click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-sticker-picker')).toBeNull();
     expect(fixture.nativeElement.classList.contains('details-open')).toBe(false);
@@ -1286,11 +1286,12 @@ describe('ConversationPage', () => {
   it('shares mute updates with the list and reflects websocket changes without another detail request', async () => {
     const muting = component['toggleMute']();
     await component['toggleMute'](); // A second tap while busy must not submit a duplicate.
-    await vi.waitFor(() => {
-      const request = peer.expect('groups.updateNotificationSetting', (params) => params['chatId'] === wireChat.id);
-      expect(request.params).toEqual({ chatId: wireChat.id, mode: 'temporarilyMuted', durationSeconds: 3600 });
-      request.flush({ mutedUntil: '9999-12-31T23:59:59Z', archived: false });
-    });
+    const request = await peer.expectAsync(
+      'groups.updateNotificationSetting',
+      (params) => params['chatId'] === wireChat.id,
+    );
+    expect(request.params).toEqual({ chatId: wireChat.id, mode: 'temporarilyMuted', durationSeconds: 3600 });
+    request.flush({ mutedUntil: '9999-12-31T23:59:59Z', archived: false });
     await muting;
     expect(component['muted']()).toBe(true);
     expect(TestBed.inject(ChatStore).chatState(testChat.id)?.mutedUntil).toBe('9999-12-31T23:59:59Z');
@@ -1317,11 +1318,10 @@ describe('ConversationPage', () => {
       data: { mode: 'alwaysUnmuted' },
     });
     const unmuting = fixture.componentInstance['toggleMute']();
-    await vi.waitFor(() =>
-      peer
-        .expect('groups.updateNotificationSetting', (params) => params['chatId'] === wireChat.id)
-        .flush({ mutedUntil: null, muteOverride: false }),
-    );
+    (await peer.expectAsync('groups.updateNotificationSetting', (params) => params['chatId'] === wireChat.id)).flush({
+      mutedUntil: null,
+      muteOverride: false,
+    });
     await unmuting;
     expect(fixture.componentInstance['muted']()).toBe(false);
   });
@@ -1585,11 +1585,7 @@ describe('ConversationPage', () => {
         load = vi.fn();
       },
     );
-    vi.spyOn(WaveSurfer, 'create').mockReturnValue({
-      on: () => {},
-      load: () => Promise.resolve(),
-      destroy: () => {},
-    } as unknown as WaveSurfer);
+    stubWaveform();
   }
 
   it('opens a pinned topic directly without locating or cycling the pinned preview', () => {
@@ -2945,7 +2941,7 @@ describe('ConversationPage', () => {
     expect(button).not.toBeNull();
     expect(button.querySelector('.link-badge')).not.toBeNull();
     await vi.waitFor(() => expect(component['linkPreviewPanel']()).toBeDefined());
-    const request = await vi.waitFor(() => peer.expect('messages.previewLinks', { chatId: wireChat.id, urls: [url] }));
+    const request = await peer.expectAsync('messages.previewLinks', { chatId: wireChat.id, urls: [url] });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.draft-preview .skeleton')).not.toBeNull();
     request.flush([{ url, status: 'ready', title: 'Draft title' }]);
@@ -2975,7 +2971,7 @@ describe('ConversationPage', () => {
     const url = 'https://example.com/';
     component['updateDraft'](url);
     fixture.detectChanges();
-    const request = await vi.waitFor(() => peer.expect('messages.previewLinks', { chatId: wireChat.id, urls: [url] }));
+    const request = await peer.expectAsync('messages.previewLinks', { chatId: wireChat.id, urls: [url] });
     request.flush([{ url, status: 'unavailable' }]);
     await fixture.whenStable();
     fixture.detectChanges();
@@ -3507,9 +3503,7 @@ describe('ConversationPage', () => {
       message: '第一条本地消息',
     });
     await firstSending;
-    const secondRequest = await vi.waitFor(() =>
-      peer.expect('messages.send', (params) => params['chatId'] === wireChat.id),
-    );
+    const secondRequest = await peer.expectAsync('messages.send', (params) => params['chatId'] === wireChat.id);
     secondRequest.error(RpcErrorCode.Unavailable);
     await vi.waitFor(() => expect(second.delivery()).toBe(MessageDelivery.Failed));
     await fixture.whenStable();
@@ -3602,9 +3596,7 @@ describe('ConversationPage', () => {
     const attachmentItem = component['outbox'].items()[0];
     typeText('先发的文字');
     (fixture.nativeElement.querySelector('.send-button') as HTMLButtonElement).click();
-    const firstText = await vi.waitFor(() =>
-      peer.expect('messages.send', (params) => params['chatId'] === wireChat.id),
-    );
+    const firstText = await peer.expectAsync('messages.send', (params) => params['chatId'] === wireChat.id);
     expect(firstText.params?.['message']).toBe('先发的文字');
     expect(firstText.params?.['attachmentIds']).toEqual([]);
     typeText('后发的文字');
@@ -3622,9 +3614,7 @@ describe('ConversationPage', () => {
       clientGeneratedId: firstTextItem.clientGeneratedId,
       message: '先发的文字',
     });
-    const secondText = await vi.waitFor(() =>
-      peer.expect('messages.send', (params) => params['chatId'] === wireChat.id),
-    );
+    const secondText = await peer.expectAsync('messages.send', (params) => params['chatId'] === wireChat.id);
     expect(secondText.params?.['message']).toBe('后发的文字');
     expect(secondText.params?.['clientGeneratedId']).toBe(secondTextItem.clientGeneratedId);
     secondText.flush({
@@ -3644,9 +3634,7 @@ describe('ConversationPage', () => {
       '附件消息',
     ]);
     media.finish(encodeId('100'));
-    const attachment = await vi.waitFor(() =>
-      peer.expect('messages.send', (params) => params['chatId'] === wireChat.id),
-    );
+    const attachment = await peer.expectAsync('messages.send', (params) => params['chatId'] === wireChat.id);
     expect(attachment.params?.['message']).toBe('附件消息');
     expect(attachment.params?.['attachmentIds']).toEqual(['100']);
     attachment.flush({
@@ -7122,7 +7110,7 @@ describe('ConversationPage', () => {
       chatSettings: { showMembershipMessages: true },
       messages: [
         { ...wireMessage, id: '100' },
-        { ...wireMessage, id: '101', replyRootId: '100', sender: otherSender },
+        { ...wireMessage, id: '101', clientGeneratedId: 'reply-101', replyRootId: '100', sender: otherSender },
       ],
     });
     await settleMetadata();
@@ -7139,8 +7127,8 @@ describe('ConversationPage', () => {
     peer.expect('messages.list', { chatId: wireChat.id, max: 50, around: '101', threadId: '100' }).flush({
       chatSettings: { showMembershipMessages: true },
       messages: [
-        { ...wireMessage, id: '101', replyRootId: '100', sender: otherSender },
-        { ...wireMessage, id: '102', replyRootId: '100', sender: otherSender },
+        { ...wireMessage, id: '101', clientGeneratedId: 'reply-101', replyRootId: '100', sender: otherSender },
+        { ...wireMessage, id: '102', clientGeneratedId: 'reply-102', replyRootId: '100', sender: otherSender },
       ],
     });
     await settleMetadata();
@@ -7335,9 +7323,7 @@ describe('ConversationPage', () => {
       else oldRequest.error(RpcErrorCode.Unavailable, 'Unavailable');
       await oldSending;
       expect(oldItem.delivery()).toBe(result === 'success' ? MessageDelivery.Sent : MessageDelivery.Failed);
-      const newRequest = await vi.waitFor(() =>
-        peer.expect('messages.send', (params) => params['chatId'] === wireChat.id),
-      );
+      const newRequest = await peer.expectAsync('messages.send', (params) => params['chatId'] === wireChat.id);
       expect(newRequest.params!['clientGeneratedId']).toBe(newItem.clientGeneratedId);
       expect(newRequest.params!['message']).toBe('再次进入的消息');
       expect(newRequest.params!['replyToId']).toBe(wireMessage.id);
@@ -7429,9 +7415,7 @@ describe('ConversationPage', () => {
       message: firstRequest.params!['message'],
     });
     await firstSending;
-    const secondRequest = await vi.waitFor(() =>
-      peer.expect('messages.send', (params) => params['chatId'] === wireChat.id),
-    );
+    const secondRequest = await peer.expectAsync('messages.send', (params) => params['chatId'] === wireChat.id);
     expect(secondRequest.params!['clientGeneratedId']).toBe(second.clientGeneratedId);
     secondRequest.flush({
       ...wireMessage,
@@ -8301,7 +8285,7 @@ describe('ConversationPage', () => {
     typeText('编辑退出后继续写草稿');
 
     media.finish(encodeId('100'));
-    const request = await vi.waitFor(() => peer.expect('messages.send', (params) => params['chatId'] === wireChat.id));
+    const request = await peer.expectAsync('messages.send', (params) => params['chatId'] === wireChat.id);
     expect(request.params!['message']).toBe('修改后的待发消息');
     expect(request.params!['attachmentIds']).toEqual(['100']);
     request.flush({
@@ -8370,7 +8354,7 @@ describe('ConversationPage', () => {
 
     retained.finish(encodeId('100'));
     removed.finish(encodeId('101'));
-    const create = await vi.waitFor(() => peer.expect('messages.send', (params) => params['chatId'] === wireChat.id));
+    const create = await peer.expectAsync('messages.send', (params) => params['chatId'] === wireChat.id);
     expect(create.params!['message']).toBe('创建时的正文');
     expect(create.params!['attachmentIds']).toEqual(['100', '101']);
     fixture.detectChanges();
@@ -8432,7 +8416,7 @@ describe('ConversationPage', () => {
 
     peer.expectNone('messages.send');
 
-    const patch = await vi.waitFor(() => peer.expect('messages.edit'));
+    const patch = await peer.expectAsync('messages.edit');
     expect(patch.params).toMatchObject({
       chatId: wireChat.id,
       messageId: created.id,
@@ -8526,14 +8510,12 @@ describe('ConversationPage', () => {
     expect((fixture.nativeElement.querySelector('.send-button') as HTMLButtonElement).disabled).toBe(false);
 
     media.finish(encodeId('100'));
-    const request = await vi.waitFor(() =>
-      peer.expect('messages.edit', {
-        chatId: wireChat.id,
-        messageId: wireMessage.id,
-        message: '带附件的编辑',
-        attachmentIds: ['100'],
-      }),
-    );
+    const request = await peer.expectAsync('messages.edit', {
+      chatId: wireChat.id,
+      messageId: wireMessage.id,
+      message: '带附件的编辑',
+      attachmentIds: ['100'],
+    });
     request.flush({
       ...wireMessage,
       message: '带附件的编辑',

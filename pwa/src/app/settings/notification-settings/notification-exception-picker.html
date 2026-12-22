@@ -1,4 +1,8 @@
-<ion-modal [isOpen]="open()" [canDismiss]="canDismiss" (didDismiss)="open.set(false); closed.emit()">
+<ion-modal
+  appPanelMotion="task"
+  [isOpen]="open()"
+  [canDismiss]="canDismiss"
+  (didDismiss)="open.set(false); closed.emit()">
   <ng-template>
     <ion-header>
       <ion-toolbar>

@@ -229,9 +229,7 @@
       <ion-toolbar>
         <ion-title>{{ 'stickers.title' | transloco }}</ion-title>
         <ion-buttons slot="end">
-          <ion-button (click)="closeStickers()">
-            <ion-icon slot="icon-only" [icon]="icons.closeOutline" />
-          </ion-button>
+          <app-modal-button (pressed)="closeStickers()" />
         </ion-buttons>
       </ion-toolbar>
     }

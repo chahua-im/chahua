@@ -15,6 +15,16 @@ const overlayEvents = ['Modal', 'Popover', 'Alert', 'ActionSheet', 'Loading'].fl
 const coveringOverlays =
   ':is(ion-modal:not(.panel-sidebar), ion-popover, ion-alert, ion-action-sheet, ion-loading):not(.overlay-hidden)';
 
+export function isInfoSidebar(paths: readonly string[]) {
+  return (
+    paths.length > 0 &&
+    paths.every((path, index) => {
+      const kind = panelDefinition(path)?.kind;
+      return index === 0 ? kind === PanelKind.Info : kind === PanelKind.Profile || kind === PanelKind.Media;
+    })
+  );
+}
+
 @Service()
 export class PanelNavigation {
   private readonly router = inject(Router);
@@ -29,10 +39,8 @@ export class PanelNavigation {
   );
   readonly paths = computed(() => panelPaths(this.router.parseUrl(this.currentUrl())));
   readonly largeScreen = signal(false);
-  readonly sidebar = computed(
-    () => this.largeScreen() && this.paths().length === 1 && panelDefinition(this.paths()[0])?.kind === PanelKind.Info,
-  );
-  readonly covered = computed(() => this.paths().length > 0 && !this.sidebar());
+  readonly sidebar = computed(() => this.largeScreen() && isInfoSidebar(this.paths()));
+  readonly covered = computed(() => this.media() || (this.paths().length > 0 && !this.sidebar()));
   readonly media = computed(() => panelDefinition(this.paths().at(-1) ?? '')?.kind === PanelKind.Media);
   readonly state = signal<Record<string, unknown>>(this.location.getState() as Record<string, unknown>);
   private readonly leaveChecks = new Map<string, () => boolean | Promise<boolean>>();

@@ -160,6 +160,7 @@
 }
 
 <ion-modal
+  appPanelMotion="task"
   #createModal
   [isOpen]="creating()"
   [canDismiss]="canDismiss"
@@ -168,7 +169,7 @@
   (didDismiss)="resetCreate()">
   <ng-template>
     <ion-header>
-      <ion-toolbar>
+      <ion-toolbar class="form-toolbar">
         <ion-buttons slot="start">
           <ion-button [disabled]="busy()" (click)="createModal.dismiss()">{{ 'common.cancel' | transloco }}</ion-button>
         </ion-buttons>
@@ -342,12 +343,13 @@
   </ng-template>
 </ion-modal>
 <ion-modal
+  appPanelMotion="child"
   [isOpen]="editingConditions() && editorReady()"
   (willDismiss)="medalPickerOpen.set(false); picker.set(undefined)"
   (didDismiss)="editingConditions.set(false)">
   <ng-template>
     <ion-header>
-      <ion-toolbar>
+      <ion-toolbar class="form-toolbar">
         <ion-buttons slot="start">
           <ion-button (click)="editingConditions.set(false)">{{ 'common.cancel' | transloco }}</ion-button>
         </ion-buttons>
@@ -489,11 +491,12 @@
   </ng-template>
 </ion-modal>
 <ion-modal
+  appPanelMotion="child"
   [isOpen]="medalPickerOpen() && editingConditions() && editorReady()"
   (didDismiss)="medalPickerOpen.set(false)">
   <ng-template>
     <ion-header>
-      <ion-toolbar>
+      <ion-toolbar class="form-toolbar">
         <ion-buttons slot="start">
           <ion-button (click)="medalPickerOpen.set(false)">{{ 'common.cancel' | transloco }}</ion-button>
         </ion-buttons>

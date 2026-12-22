@@ -1,3 +1,4 @@
+import { PanelModalMotion } from '../../navigation/panel-motion';
 import {
   Component,
   DestroyRef,
@@ -117,6 +118,7 @@ type MedalCatalog = { status: 'loading' | 'error' } | { status: 'ready'; medals:
   templateUrl: './chat-invites.html',
   styleUrl: './chat-invites.scss',
   imports: [
+    PanelModalMotion,
     ContentScrollbars,
     LocalDatePipe,
     FormField,
