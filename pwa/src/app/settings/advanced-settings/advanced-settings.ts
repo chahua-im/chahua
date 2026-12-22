@@ -3,7 +3,7 @@ import { Component, inject } from '@angular/core';
 import { IonButtons, IonContent, IonHeader, IonItem, IonList, IonTitle, IonToggle, IonToolbar } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PanelNavigation } from '../../navigation/panel-navigation';
-import { DiagnosticsCopy } from '../../pwa/diagnostics-copy';
+import { DiagnosticsActions } from '../../pwa/diagnostics-actions';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { LoadError } from '../../ui/load-error/load-error';
@@ -15,7 +15,7 @@ import { Preferences } from '../preferences';
   imports: [
     ModalButton,
     ContentScrollbars,
-    DiagnosticsCopy,
+    DiagnosticsActions,
     LoadError,
     TranslocoPipe,
     IonButtons,

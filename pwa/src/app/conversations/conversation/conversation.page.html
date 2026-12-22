@@ -173,7 +173,7 @@
         [message]="'conversation.olderLoadFailed' | transloco"
         (retry)="loadPage(PageDirection.Older)">
         @if (preferences.showDiagnosticsOnError()) {
-          <app-diagnostics-copy />
+          <app-diagnostics-actions />
         }
       </app-load-error>
     }
@@ -294,7 +294,7 @@
     @if (conversation.errorDirection() === PageDirection.Newer) {
       <app-load-error compact [message]="'conversation.newerLoadFailed' | transloco" (retry)="retryNewer()">
         @if (preferences.showDiagnosticsOnError()) {
-          <app-diagnostics-copy />
+          <app-diagnostics-actions />
         }
       </app-load-error>
     }
@@ -308,7 +308,7 @@
         [retryable]="conversation.error() !== ConversationError.Missing"
         (retry)="retry()">
         @if (preferences.showDiagnosticsOnError()) {
-          <app-diagnostics-copy />
+          <app-diagnostics-actions />
         }
       </app-load-error>
     }

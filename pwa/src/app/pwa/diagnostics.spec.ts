@@ -226,6 +226,42 @@ it('bounds worker inspection so a stuck worker cannot block report export', asyn
   expect(JSON.parse(await report).appVersion).toBeDefined();
 });
 
+it('downloads the redacted JSON report with a local timestamp and releases its URL', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 0, 2, 3, 4, 5));
+  const diagnostics = TestBed.inject(Diagnostics);
+  diagnostics.record('rpc.sent', { method: 'messages.list', url: '/chats?token=secret' });
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:diagnostics');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+  await diagnostics.download();
+  expect(click).toHaveBeenCalledOnce();
+  expect(click.mock.contexts[0]).toMatchObject({
+    download: 'chahua-diagnostics-20260102-030405.json',
+    href: 'blob:diagnostics',
+  });
+  const file = create.mock.calls[0][0] as Blob;
+  expect(file.type).toBe('application/json');
+  const text = await file.text();
+  expect(text).toBe(await diagnostics.export());
+  expect(text).toContain('messages.list');
+  expect(text).not.toContain('secret');
+  expect(revoke).not.toHaveBeenCalled();
+  vi.runAllTimers();
+  expect(revoke).toHaveBeenCalledWith('blob:diagnostics');
+});
+
+it('cancels a download when accounts change during collection', async () => {
+  const diagnostics = TestBed.inject(Diagnostics);
+  diagnostics.setAccount(1);
+  const create = vi.spyOn(URL, 'createObjectURL');
+  const download = diagnostics.download();
+  diagnostics.setAccount(2);
+  await expect(download).rejects.toThrow();
+  expect(create).not.toHaveBeenCalled();
+});
+
 it('starts asynchronous clipboard writing during the click rather than after worker inspection', async () => {
   let release!: (value: undefined) => void;
   const registration = new Promise<undefined>((resolve) => {

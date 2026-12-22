@@ -3,7 +3,7 @@ import { AdvancedSettings } from '../advanced-settings/advanced-settings';
 import { signal, type Type, type WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { provideIonicAngular } from '@ionic/angular';
+import { provideIonicAngular, ToastController } from '@ionic/angular';
 import { type Mock, vi } from 'vitest';
 import {
   FriendAddVerificationMode as Mode,
@@ -16,6 +16,7 @@ import { RpcTestPeer, provideRpcTesting } from '../../api/rpc-testing';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { Presence } from '../../presence/presence';
 import { AppUpdates, UpdateCheckResult } from '../../pwa/app-updates';
+import { Diagnostics } from '../../pwa/diagnostics';
 import { PushNotificationError, PushNotifications } from '../../pwa/push-notifications';
 import { SessionStore } from '../../session/session-store';
 import { ChatOpenPosition } from '../chat-open-position';
@@ -183,7 +184,7 @@ describe('Settings', () => {
     fixture.detectChanges();
   }
 
-  it('moves diagnostics into Labs and keeps manual copy available when error shortcuts are off', async () => {
+  it('keeps manual copy and download together in Labs when error shortcuts are off', async () => {
     await mount(AdvancedSettings);
     expect(page.querySelector('ion-title')!.textContent).toBe('实验室');
     const [hideBlocked, toggle] = page.querySelectorAll('ion-toggle');
@@ -192,7 +193,27 @@ describe('Settings', () => {
     toggle.dispatchEvent(new CustomEvent('ionChange', { detail: { checked: false } }));
     await fixture.whenStable();
     expect(TestBed.inject(Preferences).showDiagnosticsOnError()).toBe(false);
-    expect(page.querySelector('app-diagnostics-copy ion-item')).not.toBeNull();
+    const list = toggle.closest('ion-list')!;
+    const [, copy, download] = list.querySelectorAll('ion-item');
+    expect(copy.textContent).toContain('复制诊断信息');
+    expect(download.textContent).toContain('下载诊断信息');
+    const save = vi.spyOn(TestBed.inject(Diagnostics), 'download').mockResolvedValue(undefined);
+    const toast = vi
+      .spyOn(TestBed.inject(ToastController), 'create')
+      .mockResolvedValue(
+        Object.assign(document.createElement('ion-toast'), { present: vi.fn().mockResolvedValue(undefined) }),
+      );
+    download.click();
+    await fixture.whenStable();
+    expect(save).toHaveBeenCalledOnce();
+    expect(toast).not.toHaveBeenCalled();
+    save.mockRejectedValueOnce(new Error('Download failed'));
+    download.click();
+    await fixture.whenStable();
+    expect(toast).toHaveBeenCalledOnce();
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: '无法下载诊断信息' }));
+    expect(download.disabled).toBe(false);
+    toast.mockRestore();
     fixture.destroy();
     await mount(AdvancedSettings);
     expect(page.querySelectorAll('ion-toggle')[1].checked).toBe(false);
@@ -210,7 +231,7 @@ describe('Settings', () => {
       ['/settings/language', expect.stringMatching(/^语言/)],
       ['/settings/advanced', '实验室'],
     ]);
-    expect(page.querySelector('app-diagnostics-copy')).toBeNull();
+    expect(page.querySelector('app-diagnostics-actions')).toBeNull();
     expect(page.querySelector('ion-item[href="/settings/stickers"]')).toBeNull();
     expect(page.querySelector('ion-item[href="/settings/read-receipts"]')).toBeNull();
     expect(page.querySelector('ion-item[href="/settings/experimental"]')).toBeNull();
