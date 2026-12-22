@@ -652,6 +652,10 @@
   "messages": {
     "outboxRecallSaveFailed": "未能保存撤回操作。发送已暂停，点击感叹号可重试撤回。",
     "outboxSaveFailed": "未能将消息保存到本机，请重试。",
+    "code": {
+      "enableWrap": "开启自动换行",
+      "disableWrap": "关闭自动换行"
+    },
     "linkDraft": {
       "title": "链接预览",
       "enable": "开启",

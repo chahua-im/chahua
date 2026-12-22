@@ -69,8 +69,6 @@ code {
 .code-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   min-height: 20px;
   padding-inline: 6px 2px;
   background: color-mix(in srgb, var(--ion-color-primary) 20%, var(--ion-color-light));
@@ -80,14 +78,16 @@ code {
   white-space: normal;
 
   > span {
+    flex: 1;
     min-width: 0;
+    margin-inline-end: 6px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 }
 
-.code-copy {
+.code-header button {
   display: grid;
   place-items: center;
   flex: none;
@@ -124,9 +124,34 @@ pre {
   max-width: 100%;
   padding: 6px;
   overflow-x: auto;
-  white-space: pre;
-  overflow-wrap: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: none;
+
+  &.no-wrap {
+    white-space: pre;
+
+    wbr {
+      display: none;
+    }
+  }
+
+  &:not(.no-wrap) {
+    .code-line {
+      display: block;
+      padding-inline-start: calc(min(var(--indent, 0ch), 35%) + 2ch);
+      text-indent: -2ch;
+    }
+
+    // Padding handles the indentation. Keep the original tabs and spaces
+    // selectable without letting them wrap onto a line of their own.
+    .code-indent {
+      font-size: 0;
+      line-height: 0;
+      tab-size: 0;
+      white-space: pre;
+    }
+  }
 
   code {
     display: block;

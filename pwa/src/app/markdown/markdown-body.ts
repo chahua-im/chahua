@@ -3,6 +3,7 @@ import { translateSignal } from '@jsverse/transloco';
 import { copyText } from '../api/clipboard';
 import { attachScrollbars } from '../scrolling/overlay-scrollbars';
 import { highlightCodeBlock } from './code-highlight';
+import { wrapCodeLines } from './code-wrap';
 import type { MarkdownNode } from './nodes';
 import { SpoilerParticles } from './spoiler-particles';
 
@@ -25,7 +26,7 @@ export class MarkdownBody {
   readonly nodes = input.required<readonly MarkdownNode[]>();
   readonly blocks = input(false);
   readonly summary = input(false);
-  readonly copyEnabled = input(true);
+  readonly codeActionsEnabled = input(true);
   readonly mention = output<number>();
   /** An anchor with an `internal` target was activated; the value is the in-app path. */
   readonly follow = output<string>();
@@ -34,6 +35,8 @@ export class MarkdownBody {
   private readonly renderer = inject(Renderer2);
   private readonly destroy = inject(DestroyRef);
 
+  private readonly enableWrapLabel = translateSignal('messages.code.enableWrap');
+  private readonly disableWrapLabel = translateSignal('messages.code.disableWrap');
   private readonly copyLabel = translateSignal('messages.menu.actions.copy');
   private readonly copiedLabel = translateSignal('messages.menu.notice.copied');
   private readonly failedLabel = translateSignal('messages.menu.notice.failed');
@@ -101,8 +104,10 @@ export class MarkdownBody {
         if (node.tag === 'pre') {
           const code = element.querySelector('code')!;
           const language = code.className.replace(/^language-/, '');
+          const source = code.textContent ?? '';
           highlightCodeBlock(code);
-          return this.buildCodeBlock(element, code.textContent ?? '', language);
+          wrapCodeLines(code, this.renderer);
+          return this.buildCodeBlock(element, source, language);
         }
         if (node.attrs?.['class'] === 'spoiler') {
           const content: HTMLElement = this.renderer.createElement('span');
@@ -134,6 +139,23 @@ export class MarkdownBody {
     }
   }
 
+  private codeButton(className: string, title: string, icon: string) {
+    const button: HTMLButtonElement = this.renderer.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.disabled = !this.codeActionsEnabled() || this.summary();
+    button.title = title;
+    const svg = this.renderer.createElement('svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    const path: SVGPathElement = this.renderer.createElement('path', 'svg');
+    path.setAttribute('d', icon);
+    svg.append(path);
+    button.append(svg);
+    button.addEventListener('pointerdown', (event) => event.stopPropagation());
+    button.addEventListener('contextmenu', (event) => event.stopPropagation());
+    return { button, path };
+  }
+
   private buildCodeBlock(pre: HTMLElement, text: string, language: string): HTMLElement {
     const block: HTMLElement = this.renderer.createElement('div');
     block.className = 'code-block';
@@ -141,23 +163,23 @@ export class MarkdownBody {
     header.className = 'code-header';
     const label: HTMLElement = this.renderer.createElement('span');
     label.textContent = language;
-    const button: HTMLButtonElement = this.renderer.createElement('button');
-    button.type = 'button';
-    button.className = 'code-copy';
-    button.disabled = !this.copyEnabled() || this.summary();
+
+    const enableWrap = this.enableWrapLabel();
+    const disableWrap = this.disableWrapLabel();
+    const wrapPath = 'M3 5h18M3 11h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 19h4';
+    const wrap = this.codeButton('code-wrap', disableWrap, wrapPath);
+    wrap.button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const nowrap = pre.classList.toggle('no-wrap');
+      wrap.button.title = nowrap ? enableWrap : disableWrap;
+      wrap.path.setAttribute('d', nowrap ? 'M3 5h18M3 12h18m-4-4 4 4-4 4M3 19h12' : wrapPath);
+    });
+
     const copyLabel = this.copyLabel();
     const copiedLabel = this.copiedLabel();
     const failedLabel = this.failedLabel();
-    button.title = copyLabel;
-    const svg = this.renderer.createElement('svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    const path = this.renderer.createElement('path', 'svg');
     const copyPath = 'M9 5H5v14h10v-4M9 3h10v12H9z';
-    path.setAttribute('d', copyPath);
-    svg.append(path);
-    button.append(svg);
-    button.addEventListener('pointerdown', (event) => event.stopPropagation());
-    button.addEventListener('contextmenu', (event) => event.stopPropagation());
+    const { button, path } = this.codeButton('code-copy', copyLabel, copyPath);
     button.addEventListener('click', async (event) => {
       event.stopPropagation();
       window.clearTimeout(this.copyResets.get(button));
@@ -180,10 +202,10 @@ export class MarkdownBody {
         path.setAttribute('d', 'M12 8v5m0 3v.01M12 3 2 21h20z');
         button.title = failedLabel;
       } finally {
-        button.disabled = !this.copyEnabled() || this.summary();
+        button.disabled = !this.codeActionsEnabled() || this.summary();
       }
     });
-    header.append(label, button);
+    header.append(label, wrap.button, button);
     block.append(header, pre);
     return block;
   }
