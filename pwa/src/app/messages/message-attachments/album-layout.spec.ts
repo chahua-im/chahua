@@ -16,23 +16,31 @@ describe('albumLayout', () => {
     expect(mixed[0].height).toBe(mixed[2].y + mixed[2].height);
   });
 
-  it('uses screen height or wider chat width independently of album width', () => {
-    for (const width of [240, 420]) {
-      expect(albumLayout(sizes([0.2, 0.2]), width, 2, undefined, { parentWidth: 360, displayHeight: 800 }).height).toBe(
-        400,
-      );
-      expect(
-        albumLayout(sizes([0.2, 0.2]), width, 2, undefined, { parentWidth: 1000, displayHeight: 800 }).height,
-      ).toBe(500);
-    }
+  it.each([296, 420])('scales six comic panels to the album width of %s without clipping dialogue', (width) => {
+    const portrait = { width: 412, height: 512 };
+    const panels = [
+      portrait,
+      portrait,
+      portrait,
+      { width: 1179, height: 1155 },
+      portrait,
+      { width: 927, height: 1152 },
+    ];
+    const { frames } = albumLayout(panels, width, 3);
+    expect(new Set(frames.map((frame) => frame.y)).size).toBe(3);
+    expect(frames[0].width).toBe((width - 2) / 2);
+    frames.forEach((frame, i) => {
+      const ratio = frame.width / frame.height / (panels[i].width / panels[i].height);
+      expect(Math.min(ratio, 1 / ratio)).toBeGreaterThan(0.97);
+    });
   });
 
-  it('rounds sibling heights separately and includes the 2px gap in spanning frames', () => {
-    const layout = albumLayout(sizes([0.45, 0.45, 0.45]), 300, 1, undefined, { parentWidth: 360, displayHeight: 801 });
-    // Upstream uses 414/814 and 400/814, not equal halves, at normalized width 800.
-    expect(layout.frames.map((frame) => frame.height)).toEqual([403, 204, 197]);
-    expect(layout.frames[2].y).toBe(206);
-    expect(layout.height).toBe(403);
+  it('scales a narrow spanning album by its occupied width and includes the row gap', () => {
+    const layout = albumLayout(sizes([0.45, 0.45, 0.45]), 300);
+    // The two columns occupy 454 + 266 units. Scale the 414 and 400 unit rows into 298px of media width.
+    expect(layout.frames.map((frame) => frame.height)).toEqual([339, 171, 166]);
+    expect(layout.frames[2].y).toBe(173);
+    expect(layout.height).toBe(339);
   });
 
   it('allows the upstream optimizer to give a panorama its own row', () => {
@@ -41,22 +49,11 @@ describe('albumLayout', () => {
     expect(frames[4].width).toBe(360);
   });
 
-  it.each([240, 360, 420])('packs eight phone screenshots into three compact rows at width %s', (width) => {
-    const { frames, height } = albumLayout(
-      Array.from({ length: 8 }, () => ({ width: 1080, height: 2400 })),
-      width,
-    );
-    expect(frames).toHaveLength(8);
-    expect(new Set(frames.map((frame) => frame.y)).size).toBe(3);
-    expect(height).toBeGreaterThan(320);
-    for (const frame of frames) expect(frame.width).toBeLessThan(width);
-  });
-
   it('bounds pairs of long screenshots while retaining single-image sizing', () => {
     const { frames, height } = albumLayout(sizes([0.2, 0.2]), 360);
     expect(frames[1].y).toBe(0);
     expect(frames[1].x).toBe(frames[0].width + 2);
-    expect(height).toBe(320);
+    expect(height).toBe(364);
     expect(albumLayout(sizes([0.2]), 360).frames[0]).toMatchObject({ width: 360, height: 360 });
   });
 
@@ -80,8 +77,12 @@ describe('albumLayout', () => {
     [8, [2, 3, 3]],
     [9, [3, 3, 3]],
   ] as const)('groups %s phone screenshots with fuller rows below', (count, expected) => {
+    let previousHeight = 0;
     for (const width of [240, 282.5, 360, 420]) {
-      const { frames } = albumLayout(sizes(Array(count).fill(0.45)), width);
+      const { frames, height } = albumLayout(sizes(Array(count).fill(0.45)), width);
+      expect(frames.every((frame) => frame.width < width)).toBe(true);
+      expect(height).toBeGreaterThan(previousHeight);
+      previousHeight = height;
       const rows = [...new Set(frames.map((frame) => frame.y))];
       expect(rows.map((y) => frames.filter((frame) => frame.y === y).length)).toEqual(expected);
     }

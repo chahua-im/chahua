@@ -18,7 +18,6 @@ export function albumLayout(
     outgoing: false,
     needShare: false,
   },
-  viewport = { parentWidth: 360, displayHeight: 640 },
 ) {
   const snap = (value: number) => Math.round(value * scale) / scale;
   const width = availableWidth ?? 420;
@@ -32,43 +31,30 @@ export function albumLayout(
     sizes.map((size) => size.width / size.height),
     environment,
   );
-  // ChatMessageCell: physical pixels, float multiplication, then ceil per row.
-  const maxHeight = Math.fround(Math.max(viewport.parentWidth, viewport.displayHeight) * scale * 0.5);
-  const rowGap = snap(2);
+  // A spanning tile occupies width in each row, but its siblings determine the row heights.
   const rowCount = Math.max(...plan.positions.map((position) => position.maxY)) + 1;
-  const rowHeights = Array.from({ length: rowCount }, (_, row) =>
-    Math.max(
-      ...plan.positions
-        .filter((position) => position.minY === row && position.maxY === row)
-        .map((position) => Math.ceil(Math.fround(maxHeight * position.ph)) / scale),
-    ),
+  const rows = Array.from({ length: rowCount }, (_, row) =>
+    plan.positions.filter((position) => position.minY <= row && position.maxY >= row),
   );
-  const rowTops = [0];
-  for (const height of rowHeights) rowTops.push(rowTops.at(-1)! + height + rowGap);
-  const boxes = plan.positions.map((position, index) => {
-    const left = plan.positions
-      .slice(0, index)
-      .filter((other) => other.minY <= position.minY && other.maxY >= position.minY)
-      .reduce((sum, other) => sum + other.pw, 0);
-    return {
-      left,
-      right: left + position.pw,
-      top: rowTops[position.minY],
-      bottom: rowTops[position.maxY + 1] - rowGap,
-    };
-  });
-  const extent = Math.max(...boxes.map((box) => box.right));
+  const extent = Math.max(...rows.map((row) => row.reduce((sum, position) => sum + position.pw, 0)));
   const intrinsicWidth = snap((extent * 420) / plan.width);
-  const contentWidth = availableWidth == null ? intrinsicWidth : width;
-  const factor = contentWidth / extent;
-  const height = rowTops.at(-1)! - rowGap;
-  // Use matching 2px gutters; spanning frames include the gaps between their rows.
-  const frames = boxes.map((box) => {
-    const x = snap(box.left * factor + (box.left > 0 ? 1 : 0));
-    const y = snap(box.top);
-    const right = box.right === extent ? contentWidth : snap(box.right * factor - 1);
-    const bottom = snap(box.bottom);
-    return { x, y, width: right - x, height: bottom - y };
+  const contentWidth = availableWidth ?? intrinsicWidth;
+  const gap = snap(2);
+  // Restore ph to the same units as pw and scale both axes by the width left after gutters.
+  const factors = rows.map((row) => (contentWidth - (row.length - 1) * gap) / extent);
+  const tops = [0];
+  rows.forEach((row, index) => {
+    const ph = Math.max(...row.filter((position) => position.minY === position.maxY).map((position) => position.ph));
+    tops.push(tops[index] + snap(ph * plan.height * factors[index]) + gap);
   });
-  return { width: contentWidth, intrinsicWidth, height: snap(height), frames };
+  const frames = plan.positions.map((position) => {
+    const { minY, maxY, pw } = position;
+    const row = rows[minY];
+    const column = row.indexOf(position);
+    const left = row.slice(0, column).reduce((sum, other) => sum + other.pw, 0);
+    const x = snap(left * factors[minY]) + column * gap;
+    const right = column === row.length - 1 ? contentWidth : snap((left + pw) * factors[minY]) + column * gap;
+    return { x, y: snap(tops[minY]), width: right - x, height: snap(tops[maxY + 1] - gap - tops[minY]) };
+  });
+  return { width: contentWidth, intrinsicWidth, height: snap(tops.at(-1)! - gap), frames };
 }

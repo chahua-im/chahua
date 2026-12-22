@@ -53,17 +53,24 @@
 }
 
 .album-more {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  background: rgba(var(--ion-color-dark-rgb), 0.6);
+  grid-area: 1 / 1;
+  z-index: 1;
+  background: transparent;
   color: var(--ion-color-dark-contrast);
-  font-size: 28px;
+  font-size: min(28px, 40cqmin);
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: rgba(var(--ion-color-dark-rgb), 0.6);
+  }
 
   &.with-failures {
+    position: absolute;
     inset: 0 0 auto auto;
     z-index: 3;
-    width: auto;
     padding: 6px;
     display: flex;
     align-items: center;
@@ -345,7 +352,109 @@ app-file-audio {
   background: transparent;
   color: white;
   font-size: 48px;
-  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 45%));
+
+  ion-icon {
+    filter: drop-shadow(0 1px 3px rgb(0 0 0 / 45%));
+  }
+}
+
+// Let the badge size its own row in small tiles, or share a row in a very short strip.
+.album .media-frame:has(.video-open, .media-error a, .album-more) {
+  container-type: size;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto;
+
+  &:has(.album-more:not(.with-failures)) :is(.video-open, .media-error) {
+    display: none;
+  }
+
+  .media-time {
+    z-index: 2;
+  }
+
+  .video-open,
+  .media-error {
+    position: static;
+    grid-area: 1 / 1;
+  }
+
+  .video-open {
+    font-size: min(48px, 45cqmin);
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+
+    ion-icon {
+      max-width: 100%;
+      max-height: 100%;
+    }
+  }
+
+  // Keep the entire video clickable, including the area behind the badge.
+  .video-open::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  @container (height < 7rem) {
+    .media-time {
+      position: static;
+      grid-area: 2 / 1;
+      justify-self: end;
+      margin: 0 var(--time-inset) var(--time-inset) 0;
+    }
+  }
+
+  @container (height < 3rem) {
+    .media-time {
+      grid-area: 1 / 2;
+      align-self: center;
+      margin-bottom: 0;
+    }
+  }
+
+  .media-error {
+    container-type: size;
+    padding: 0;
+
+    ion-icon,
+    .short-label {
+      display: none;
+    }
+
+    @container (width < 9rem) or (height < 4rem) {
+      > span,
+      a > span:first-child {
+        display: none;
+      }
+
+      a {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+
+        &::after {
+          content: '';
+          position: absolute;
+          inset: 0;
+        }
+      }
+
+      ion-icon,
+      .short-label {
+        display: block;
+      }
+
+      ion-icon {
+        font-size: min(20px, 80cqmin);
+      }
+    }
+
+    @container (width < 4rem) {
+      .short-label {
+        display: none;
+      }
+    }
+  }
 }
 
 .voice-preview {

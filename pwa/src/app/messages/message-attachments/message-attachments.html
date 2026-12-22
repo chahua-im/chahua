@@ -41,7 +41,13 @@
                   | transloco
               }}
             </span>
-            <a [href]="item.url" target="_blank" rel="noopener">{{ 'messages.media.openOriginal' | transloco }}</a>
+            <a [href]="item.url" target="_blank" rel="noopener" [title]="'messages.media.openOriginal' | transloco">
+              <span>{{ 'messages.media.openOriginal' | transloco }}</span>
+              @if (frame) {
+                <ion-icon [icon]="failureIcon" />
+                <span class="short-label">{{ 'messages.media.open' | transloco }}</span>
+              }
+            </a>
           </div>
         } @else if (item.kind === MediaKind.Image) {
           <a [href]="item.url" target="_blank" rel="noopener" (click)="view(item.id ?? item.url, $event)">

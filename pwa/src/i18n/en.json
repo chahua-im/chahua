@@ -771,6 +771,7 @@
       "collapseFiles": "Show fewer files",
       "unavailable": "Attachment unavailable",
       "openOriginal": "Open original file",
+      "open": "Open",
       "imageLoadFailed": "Could not load image",
       "audioLoadFailed": "Could not play audio",
       "textLoadFailed": "Could not read the text file",

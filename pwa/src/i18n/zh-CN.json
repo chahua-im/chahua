@@ -771,6 +771,7 @@
       "collapseFiles": "收起文件",
       "unavailable": "附件已不可用",
       "openOriginal": "打开原文件",
+      "open": "打开",
       "imageLoadFailed": "图片加载失败",
       "audioLoadFailed": "音频播放失败",
       "textLoadFailed": "无法读取文本文件",
