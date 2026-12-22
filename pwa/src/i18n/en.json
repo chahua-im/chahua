@@ -63,7 +63,9 @@
   "diagnostics": {
     "copy": "Copy diagnostics",
     "copied": "Diagnostics copied",
-    "copyFailed": "Could not copy diagnostics"
+    "copyFailed": "Could not copy diagnostics",
+    "download": "Download diagnostics",
+    "downloadFailed": "Could not download diagnostics"
   },
   "common": {
     "discard": {

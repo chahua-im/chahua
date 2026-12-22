@@ -137,7 +137,7 @@ Diagnostics 在应用初始化时启用，记录构建版本、时间、脱敏�
 
 页面事件最多 120 条、48 KiB，保存到当前标签页的 sessionStorage，刷新后保留；切换账号或退出时清除。生产 Worker 仅观察 Angular 自身的 fetch 调用，记录网络拒绝及 HTTP 错误的 URL、方法、mode、cache、destination、Accept 分类和耗时，不接管 fetch 事件、不改变响应或异常。Worker 失败环形记录最多 60 条、24 KiB，保存到独立 IndexedDB；账号变化时清除，迟到的旧账号请求不能恢复记录，快照只返回给身份匹配的页面。
 
-导出时通过 MessageChannel 读取 Worker 失败记录，并收集 controller／active／waiting／installing 状态、缓存 index 是否存在，以及 `/ngsw/state` 中的驱动状态和 manifest hash；不导出原始 debug 文本或客户端列表。收集有截止时间，Worker 不可用时仍可复制页面诊断。存储不可用时仅保留内存记录，不影响正常使用。复制直接在用户操作中调用剪贴板，兼容需要同步用户激活的浏览器。
+导出时通过 MessageChannel 读取 Worker 失败记录，并收集 controller／active／waiting／installing 状态、缓存 index 是否存在，以及 `/ngsw/state` 中的驱动状态和 manifest hash；不导出原始 debug 文本或客户端列表。收集有截止时间，Worker 不可用时仍可导出页面诊断。存储不可用时仅保留内存记录，不影响正常使用。复制直接在用户操作中调用剪贴板，兼容需要同步用户激活的浏览器。下载复用同一报告生成流程，创建本机 JSON Blob 并通过临时对象 URL 触发浏览器下载，延迟释放 URL。异步采集期间账号变化时中止该次导出。
 
 报告不包含 token、Cookie、请求参数／结果、消息正文、任意后端错误文案、URL 查询／fragment 值或邀请凭据；未知路径段与文件名脱敏，保留可识别的应用路径、数字 ID 和构建资源 hash。诊断只在本机保存，不主动上传；入口与反馈见[设置约定](requirements.md#通知静音与设置)，组件职责见[外围组件](components.md#设置与应用外围)。
 

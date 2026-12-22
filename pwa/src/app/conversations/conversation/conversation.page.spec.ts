@@ -6948,14 +6948,14 @@ describe('ConversationPage', () => {
     expect(component['conversation'].error()).toBe(ConversationError.Page);
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('更早的消息加载失败');
-    expect(fixture.nativeElement.querySelector('app-load-error app-diagnostics-copy')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('app-load-error app-diagnostics-actions')).not.toBeNull();
     showDiagnosticsOnError.set(false);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('app-load-error app-diagnostics-copy')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-load-error app-diagnostics-actions')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('更早的消息加载失败');
     showDiagnosticsOnError.set(true);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('app-load-error app-diagnostics-copy')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('app-load-error app-diagnostics-actions')).not.toBeNull();
     const error = fixture.nativeElement.querySelector('app-load-error');
     const message = fixture.nativeElement.querySelector('app-message');
     expect(error.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -1,3 +1,4 @@
+import { formatDate } from '@angular/common';
 import { DestroyRef, inject, Service } from '@angular/core';
 import { appVersion } from '../app-version';
 import { copyText } from '../api/clipboard';
@@ -421,8 +422,24 @@ export class Diagnostics {
   }
 
   async export(): Promise<string> {
+    const generation = this.accountGeneration;
     await this.captureWorker();
+    if (generation !== this.accountGeneration) throw new Error('Account changed during diagnostics export');
     return this.report();
+  }
+
+  async download(): Promise<void> {
+    const report = await this.export();
+    const link = document.createElement('a');
+    link.download = `chahua-diagnostics-${formatDate(new Date(), 'yyyyMMdd-HHmmss', 'en-US')}.json`;
+    const url = URL.createObjectURL(new Blob([report], { type: 'application/json' }));
+    try {
+      link.href = url;
+      link.click();
+    } finally {
+      // The browser may start reading the URL after the click handler returns.
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
   }
 
   copy(): Promise<void> {

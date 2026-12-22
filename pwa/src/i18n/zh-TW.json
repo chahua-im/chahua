@@ -63,7 +63,9 @@
   "diagnostics": {
     "copy": "複製診斷資訊",
     "copied": "診斷資訊已複製",
-    "copyFailed": "無法複製診斷資訊"
+    "copyFailed": "無法複製診斷資訊",
+    "download": "下載診斷資訊",
+    "downloadFailed": "無法下載診斷資訊"
   },
   "common": {
     "discard": {
