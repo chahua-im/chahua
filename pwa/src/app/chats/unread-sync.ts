@@ -19,6 +19,7 @@ import { MessageSync } from '../messages/message-sync';
 import { Diagnostics } from '../pwa/diagnostics';
 import type { SessionStore } from '../session/session-store';
 import { notificationMuted } from './notification-setting';
+import { BlockedGroupMessages } from './blocked-group-messages';
 import { createUnreadEvents } from './unread-events';
 
 const BATCH_SIZE = 100;
@@ -192,8 +193,10 @@ export function createUnreadSync(
   session: SessionStore,
   rpc: RpcApi,
   destroy: DestroyRef,
+  isGroup: (scope: ConversationRef) => boolean,
 ): UnreadSync {
   const messageSync = inject(MessageSync);
+  const blocks = inject(BlockedGroupMessages);
   const diagnostics = inject(Diagnostics);
   const account = computed(() => session.user()?.uid);
   const summary = signal<{ uid: number; collections: readonly UnreadCollection[] } | undefined>(undefined);
@@ -519,6 +522,8 @@ export function createUnreadSync(
     restore,
     uid: () => uid,
     showMembershipMessages: () => session.user()?.showMembershipMessages ?? true,
+    isGroup,
+    isBlocked: (uid) => blocks.activeIds()?.has(uid) === true,
     isLive: (chatId) => messageSync.canNotify(chatId),
     refresh,
   });

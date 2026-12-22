@@ -1,3 +1,21 @@
+@let group = blockedGroup();
+@if (group) {
+  <div class="blocked-group" [class.with-thread]="!group.expanded && threadInfo()">
+    <button type="button" class="blocked-toggle" [disabled]="selecting()" (click)="toggleBlocked.emit(group)">
+      @if (group.expanded) {
+        {{ 'conversation.collapseBlocked' | transloco }}
+      } @else if (group.messages.length === 1) {
+        {{ 'conversation.blockedMessage' | transloco }}
+      } @else {
+        {{ 'conversation.blockedMessages' | transloco: { count: group.messages.length } }}
+      }
+      <ion-icon [icon]="group.expanded ? up : down" />
+    </button>
+    @if (!group.expanded && threadInfo(); as info) {
+      <app-message-thread [info]="info" [preview]="selecting()" (open)="showThread()" />
+    }
+  </div>
+}
 @if (message().messageType === system) {
   <p
     #systemMessage
@@ -11,7 +29,7 @@
       [message]="message()"
       [interactive]="canInteract()"></app-message-preview>
   </p>
-} @else {
+} @else if (!group || group.expanded) {
   @if (selecting()) {
     <app-message-selection-mark [selected]="selected()" />
   }
@@ -224,9 +242,9 @@
         <ion-icon [icon]="retryIcon" />
       </button>
     }
-    @if (hasReactions()) {
+    @if (reactions().length) {
       <app-message-reactions
-        [reactions]="message().reactions ?? []"
+        [reactions]="reactions()"
         [disabled]="groupChatWriteDisabled()"
         [own]="own()"
         [preview]="!canInteract() || record()"

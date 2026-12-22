@@ -142,7 +142,7 @@ describe('negotiated unread sync', () => {
       ],
     });
     sync = TestBed.runInInjectionContext(() =>
-      createUnreadSync(inject(Connection), inject(SessionStore), inject(RpcApi), inject(DestroyRef)),
+      createUnreadSync(inject(Connection), inject(SessionStore), inject(RpcApi), inject(DestroyRef), () => false),
     );
   });
 

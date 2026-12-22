@@ -1,5 +1,5 @@
 import { ModalButton } from '../../ui/modal-button';
-import { Component, computed, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, linkedSignal, signal } from '@angular/core';
 import {
   IonButtons,
   IonContent,
@@ -16,7 +16,9 @@ import {
 import { TranslocoPipe } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
-import type { ReactionDetailGroup, ReactionReactor, SnowflakeID } from '../../../generated/models';
+import { GroupKind, type ReactionDetailGroup, type ReactionReactor, type SnowflakeID } from '../../../generated/models';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
+import { ChatStore } from '../../chats/chat-store';
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
@@ -50,8 +52,22 @@ export class ReactionDetails {
   readonly messageId = input.required<SnowflakeID>();
   protected readonly panels = inject(PanelNavigation);
   private readonly api = inject(RpcApi);
-  protected readonly groups = signal<ReactionDetailGroup[]>([]);
-  protected readonly emoji = signal('');
+  private readonly blocks = inject(BlockedGroupMessages);
+  private readonly chats = inject(ChatStore);
+  private readonly allGroups = signal<ReactionDetailGroup[]>([]);
+  protected readonly groups = computed(() => {
+    const groups = this.allGroups();
+    const blocked = this.blocks.activeIds();
+    if (!blocked?.size || this.chats.get(this.chatId())?.kind !== GroupKind.group) return groups;
+    return groups.flatMap(({ emoji, reactors }) => {
+      const visible = reactors.filter(({ uid }) => !blocked.has(uid));
+      return visible.length ? [{ emoji, reactors: visible }] : [];
+    });
+  });
+  protected readonly emoji = linkedSignal({
+    source: this.groups,
+    computation: (groups, previous): string => groups.find((group) => group.emoji === previous?.value)?.emoji ?? '',
+  });
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
   protected readonly count = computed(() => this.groups().reduce((sum, group) => sum + group.reactors.length, 0));
@@ -83,7 +99,7 @@ export class ReactionDetails {
     this.loading.set(true);
     this.error.set(false);
     try {
-      this.groups.set(
+      this.allGroups.set(
         (await firstValueFrom(this.api.reactions.list({ chatId: this.chatId(), messageId: this.messageId() })))
           .reactions,
       );

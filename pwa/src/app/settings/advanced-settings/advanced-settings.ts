@@ -5,6 +5,8 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { DiagnosticsCopy } from '../../pwa/diagnostics-copy';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
+import { LoadError } from '../../ui/load-error/load-error';
 import { Preferences } from '../preferences';
 
 @Component({
@@ -14,6 +16,7 @@ import { Preferences } from '../preferences';
     ModalButton,
     ContentScrollbars,
     DiagnosticsCopy,
+    LoadError,
     TranslocoPipe,
     IonButtons,
     IonContent,
@@ -27,6 +30,7 @@ import { Preferences } from '../preferences';
   host: { class: 'ion-page' },
 })
 export class AdvancedSettings {
+  protected readonly blocks = inject(BlockedGroupMessages);
   protected readonly panels = inject(PanelNavigation);
   protected readonly preferences = inject(Preferences);
 }

@@ -38,6 +38,7 @@
       }
       <app-message
         [groupId]="profileGroupId()"
+        [blockedReactors]="profileGroupId() ? blocks.activeIds() : undefined"
         [showAllAvatars]="preferences.showAllAvatars()"
         [message]="row.message"
         [own]="row.message.sender.uid === session.user()?.uid"

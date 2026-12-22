@@ -110,6 +110,8 @@ ChatDetails 的可选 friendRequest 输入承载请求快照，在资料首页�
 
 ConversationPage.rows 合并已确认区间与队尾，按 clientGeneratedId 保持行身份，在原位置覆盖待保存的编辑，过滤撤回意图不可见的消息（撤回的普通消息整行移除，话题根保留为墓碑行）。日期与连续作者分组从最终可见行派生；未读分界线断开连续作者分组，分界线两侧各自显示组尾头像并独立处理悬浮头像。
 
+ConversationPage 持有展开的消息 ID 集合。groupBlockedRows 从消息行派生折叠段，沿用段首消息的行身份。Message 渲染折叠提示和可独立打开的 MessageThread，通过 toggleBlocked 交给页面切换展示并保留提示位置。
+
 MessageListSkeleton 复用消息行的布局样式，根据 showDetails 和 showAllAvatars 渲染首次加载的占位行。ConversationPage 决定占位何时显示。
 
 DraftLinkPreviews 接收 chatId、scope、text、initial、automatic、colors 及双向 choices/open；派生去重 URL 与前三个未关闭链接，持有当前草稿的抓取结果和请求身份，通过 firstReady 提供首个可显示预览，fallbackUrl 在没有就绪预览时提供首个未关闭的失败链接；automatic 在管理区关闭时按顺序获取首个可显示结果，管理列表置于保留内容的独立 IonModal，复用 MessageLinkPreviews 展示内嵌预览。ConversationPage 持有发送／编辑的开关选择，仅将普通发送草稿交给 DraftStore；编辑选择随页面离开清理。Composition 携带请求 metadata 与乐观展示 previewMetadata，MessageOutbox 将 metadata 保留到发送、编辑和重试，不把客户端展示结果作为可信抓取结果提交。
@@ -132,7 +134,7 @@ scrollActivity.moving 控制浮动日期，idle 同时要求没有触摸与惯�
 
 | 组件               | 输入、输出与局部状态                                                                                                                                                                                                                                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Message            | message、own、分组标志、preview/interactive、待发状态/附件、菜单操作等待、跳转状态 → reply、jump、openThread、menu、react、retry、retryUpload、removeUpload；只持有手势和点击抑制状态                                                                                                                                      |
+| Message            | message、own、分组标志、blockedGroup、blockedReactors、preview/interactive、待发状态/附件、菜单操作等待、跳转状态 → toggleBlocked、reply、jump、openThread、menu、react、retry、retryUpload、removeUpload；只持有手势和点击抑制状态                                                                                                         |
 | MessageAuthor      | sender；派生用户名、用户组和性别，配色继承消息容器                                                                                                                                                                                                                                                                         |
 | MessageText        | text、mentions、interactive、profilesEnabled；派生文本片段，点击提及才打开资料                                                                                                                                                                                                                                             |
 | MessagePreview     | 消息摘要字段、interactive（默认 false）；按附件类型汇总数量，单文件可展示文件名，按服务端 systemKind 选择系统译文；系统消息按完整译文插入用户名或消息链接，交互模式下允许跳转                                                                                                                                              |
@@ -142,7 +144,7 @@ scrollActivity.moving 控制浮动日期，idle 同时要求没有触摸与惯�
 | MessageThread      | info、preview → open                                                                                                                                                                                                                                                                                                       |
 | InviteCard         | code、可选 result；preview、loading、failed、issue；卡片维护固定几何，无 result 时自行请求预览，目录搜索传入已解析结果                                                                                                                                                                                                     |
 | MessageMenu        | messages、chatId、threadId、canReply → reply、edit、editQueued、openThread；公开 open、reset、reactTo、busy、busyMessageId                                                                                                                                                                                                 |
-| ReactionDetails    | chatId、messageId；完整表态名单、选中表情、loading/error                                                                                                                                                                                                                                                                   |
+| ReactionDetails    | chatId、messageId；完整表态名单、按屏蔽名单派生的可见分组、选中表情、loading/error                                                                                                                                                                                                                                                                   |
 | EmojiPanel         | title、anchor、active → chosen、back、dismissed；消息表态与置顶设置共用标题栏、面板样式、安全区定位与延迟加载反馈；无 anchor 时居中，有 anchor 时桌面锚定点击位置、移动端居中；置顶设置不传 anchor，通过 keepContentsMounted 保留实例；active 控制首次网格渲染与定位，消息菜单内返回时隐藏并保留实例，调用方处理选中与关闭 |
 | EmojiPicker        | chosen 输出 Unicode 字符串；封装 @nicematic/emoji-picker 的尺寸与中英文语言映射，局部提供 PickerData、PickerSearch、PickerFlags，使用组件自带最近记录服务；安装时通过固定版本补丁将分类与搜索网格改为按行渲染视口及前后各 2 行，保留分类标题与等高占位                                                                     |
 
@@ -225,13 +227,13 @@ ChatDetails 和 ConversationPage 激活同一个好友关系查询。用户资�
 
 | 组件                        | 状态与职责                                                                                                                                                                                     |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Settings                    | 当前用户和更新状态；持有局部更新结果，打开通知、隐私、聊天与语言子页                                                                                                                           |
-| DiagnosticsCopy             | row 输入决定列表行或按钮呈现；共享待复制状态与成功／失败 Toast；创建时采集 Worker 状态，点击直接复制 Diagnostics 报告；用于高级设置及会话失败页                                                |
+| Settings                    | 当前用户和更新状态；持有局部更新结果，打开通知、隐私、聊天、语言与实验室子页                                                                                                                   |
+| DiagnosticsCopy             | row 输入决定列表行或按钮呈现；共享待复制状态与成功／失败 Toast；创建时采集 Worker 状态，点击直接复制 Diagnostics 报告；用于实验室及会话失败页                                                  |
 | NotificationSettings        | 本机通知开关、权限申请及重试；私聊／群组 NotificationCategory 摘要行；进入时检查本机订阅，权限拒绝使用 toast                                                                                   |
 | NotificationCategoryPage    | 分类通知独立路由页面；标题、返回和 NotificationCategory 详情                                                                                                                                   |
 | NotificationExceptionPicker | 激活普通／归档聊天查询，搜索已加载聊天，添加与默认相反的永久例外                                                                                                                               |
 | NotificationCategory        | 紧凑摘要或分类详情；正向通知开关、完整总数、例外分页、添加／移除／确认批量清除；刷新保留内容                                                                                                   |
-| AdvancedSettings            | 手动复制诊断信息；编辑 Preferences 的 showDiagnosticsOnError 本机开关，默认开启，仅控制失败提示旁的复制入口                                                                                    |
+| AdvancedSettings            | 实验室页，提供 BlockedGroupMessages 开关、手动复制诊断信息和 Preferences.showDiagnosticsOnError 开关                                                                                           |
 | GeneralSettings             | 提供表情和贴纸子页入口，编辑 Preferences 的颜色模式、消息字号及按账号保存的聊天显示开关；群成员进出群消息开关从账号资料派生，通过 Preferences 调用 SessionStore 保存，持有局部保存中与错误状态 |
 | LanguageSettings            | 自动/三种语言的单选；写入 Preferences 并调用 Localization 切换 catalog                                                                                                                         |
 | FriendVerificationSettings  | Signal Form、读取/保存状态与结果；FriendsService                                                                                                                                               |

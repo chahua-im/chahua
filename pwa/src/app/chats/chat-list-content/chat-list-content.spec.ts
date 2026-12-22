@@ -26,6 +26,7 @@ import { ConversationNavigation, ConversationTargetKind } from '../../conversati
 import { DraftStore } from '../../conversations/draft-store';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
+import { BlockedGroupMessages } from '../blocked-group-messages';
 import { ChatListItem } from '../chat-list-item/chat-list-item';
 import { ChatListStore, FriendRequestAction, ChatListError } from '../chat-list-store';
 import { ChatStore, type ChatInfo } from '../chat-store';
@@ -315,6 +316,29 @@ describe('ChatListContent', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('redacts group and topic previews independently while leaving direct messages visible', () => {
+    const blocks = TestBed.inject(BlockedGroupMessages);
+    const blocked = signal(7);
+    vi.spyOn(blocks, 'hides').mockImplementation((message) => message.sender.uid === blocked());
+    preferences.showThreadsInMessages.set(true);
+    chats.items.set([{ ...testChat, lastMessage: thread.threadRootMessage }]);
+    threads.items.set([thread]);
+    fixture.detectChanges();
+    const text = () => fixture.nativeElement.textContent as string;
+    expect(text()).not.toContain('话题开头');
+    expect(text()).not.toContain('发起人');
+    expect(text()).toContain('最新回复');
+    expect(text().match(/已屏蔽的消息/g)).toHaveLength(2);
+    blocked.set(2);
+    fixture.detectChanges();
+    expect(text()).toContain('话题开头');
+    expect(text()).not.toContain('最新回复');
+    expect(text()).not.toContain('小花');
+    chats.items.set([{ ...testChat, kind: GroupKind.dm, lastMessage: thread.lastReply }]);
+    fixture.detectChanges();
+    expect(text()).toContain('最新回复');
   });
 
   it('uses the server visible preview time and retains the row while the preference refresh is pending', async () => {

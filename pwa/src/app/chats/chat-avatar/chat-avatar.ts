@@ -68,7 +68,7 @@ export function conversationAvatar(
   };
 }
 
-export function threadAvatar(thread: ThreadListItem, chat?: ChatInfo): ChatAvatarData {
+export function threadAvatar(thread: ThreadListItem, chat?: ChatInfo, hideSender = false): ChatAvatarData {
   const isDm = thread.chatKind === GroupKind.dm;
   const { sender } = thread.threadRootMessage;
   return {
@@ -76,8 +76,8 @@ export function threadAvatar(thread: ThreadListItem, chat?: ChatInfo): ChatAvata
       ? (chat?.peer?.username ?? thread.peer?.username ?? thread.chatName)
       : (chat?.name ?? thread.chatName),
     avatar: isDm ? (chat?.peer?.avatarUrl ?? thread.peer?.avatarUrl) : (chat?.avatar ?? thread.chatAvatar),
-    badgeName: !isDm ? (sender.name ?? String(sender.uid)) : undefined,
-    badgeAvatar: !isDm ? sender.avatarUrl : undefined,
-    badgeIcon: isDm ? chatbubbles : undefined,
+    badgeName: !isDm && !hideSender ? (sender.name ?? String(sender.uid)) : undefined,
+    badgeAvatar: !isDm && !hideSender ? sender.avatarUrl : undefined,
+    badgeIcon: isDm || hideSender ? chatbubbles : undefined,
   };
 }

@@ -633,6 +633,7 @@ app-panel-page[hidden] {
 }
 
 // Destructive confirmations keep cancellation and explanatory text neutral.
+ion-alert.block-user-confirmation,
 ion-alert.recall-confirmation,
 ion-alert.invite-revoke-confirmation {
   .alert-title,

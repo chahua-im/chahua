@@ -42,6 +42,7 @@ import {
 import { Connection, ResyncReason } from '../../api/connection';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage } from '../../api/testing';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { ChatListStore } from '../../chats/chat-list-store';
 import { ChatChangeKind, ChatStore } from '../../chats/chat-store';
 import { ForwardPicker } from '../../messages/forward-picker/forward-picker';
@@ -106,6 +107,112 @@ describe('ConversationPage', () => {
   beforeEach(() => {
     ({ component, fixture, peer, incoming, events, realtime, resync, subscriptions, scroll, resizes, intersections } =
       current());
+  });
+
+  it('folds blocked runs, keeps thread links and anchors, and leaves arrivals folded after expansion', async () => {
+    const blocks = TestBed.inject(BlockedGroupMessages);
+    blocks.setEnabled(true);
+    fixture.detectChanges();
+    peer.expect('blocks.list').flush({ blocks: [2, 3].map((uid) => ({ user: { uid, gender: 0 }, since: '' })) });
+    const send = (index: number, uid: number, root = false) => {
+      const id = encodeId(String(9007199254741003n + BigInt(index)));
+      incoming.next({
+        ...testMessage,
+        id,
+        clientGeneratedId: 'blocked-' + index,
+        sender: { ...otherSender, uid },
+        message: '隐藏正文' + index,
+        reactions: [{ emoji: '👍', count: 1, reactors: [{ uid: 2 }] }],
+        threadInfo: root ? { replyCount: 12 } : undefined,
+      });
+      return id;
+    };
+    const first = send(1, 2);
+    const second = send(2, 3);
+    const root = send(3, 2, true);
+    send(4, 2);
+    const buttons = () => Array.from(fixture.nativeElement.querySelectorAll('.blocked-toggle')) as HTMLButtonElement[];
+    await renderHistory();
+    expect(buttons()).toHaveLength(3);
+    expect(buttons()[0].textContent).toContain('2 条被屏蔽用户的消息');
+    expect(fixture.nativeElement.textContent).not.toContain('隐藏正文');
+    expect(component['messageElement'](first)).toBe(component['messageElement'](second));
+    expect(component['selectionCandidates']().indices.has(second)).toBe(false);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    component['messageElement'](root)!.querySelector('button.thread-entry')!.dispatchEvent(new MouseEvent('click'));
+    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'thread', decodeId(root)]);
+    buttons()[0].click();
+    buttons()[2].click();
+    await renderHistory();
+    expect(fixture.nativeElement.textContent).toContain('隐藏正文2');
+    expect(fixture.nativeElement.textContent).not.toContain('隐藏正文3');
+    expect(component['selectionCandidates']().indices.has(second)).toBe(true);
+    expect(fixture.nativeElement.querySelector('app-message-reactions')).toBeNull();
+    send(5, 3);
+    await renderHistory();
+    expect(fixture.nativeElement.textContent).toContain('隐藏正文4');
+    expect(fixture.nativeElement.textContent).not.toContain('隐藏正文5');
+    buttons()[0].click();
+    await renderHistory();
+    expect(fixture.nativeElement.textContent).not.toContain('隐藏正文2');
+    blocks.setBlocked(2, false);
+    await renderHistory();
+    expect(fixture.nativeElement.textContent).toContain('隐藏正文3');
+    expect(fixture.nativeElement.textContent).not.toContain('隐藏正文2');
+    blocks.setEnabled(false);
+    await renderHistory();
+    expect(buttons()).toHaveLength(0);
+    expect(fixture.nativeElement.textContent).toContain('隐藏正文5');
+  });
+
+  it('filters blocked reactors and known jump targets locally without losing mixed or unsampled reactions', async () => {
+    const blocks = TestBed.inject(BlockedGroupMessages);
+    blocks.setEnabled(true);
+    fixture.detectChanges();
+    const reactors = [2, 3, 4, 5, 6].map((uid) => ({ uid }));
+    peer.expect('blocks.list').flush({ blocks: reactors.map(({ uid }) => ({ user: { uid, gender: 0 }, since: '' })) });
+    const hidden = encodeId('9007199254741004');
+    const mixed = encodeId('9007199254741005');
+    const onlyBlocked = { emoji: '❤️', count: 5, reactors };
+    incoming.next({
+      ...testMessage,
+      id: hidden,
+      clientGeneratedId: 'hidden',
+      sender: { ...otherSender, uid: 2 },
+      reactions: [onlyBlocked],
+    });
+    incoming.next({
+      ...testMessage,
+      id: mixed,
+      clientGeneratedId: 'mixed',
+      sender: { ...otherSender, uid: 7 },
+      reactions: [
+        onlyBlocked,
+        { emoji: '👍', count: 2, reactors: [{ uid: 2 }, { uid: 1 }], reactedByMe: true },
+        { emoji: '🎉', count: 7, reactors },
+      ],
+    });
+    await renderHistory();
+    const reactions = () => component['messageElement'](mixed)!.querySelectorAll('.reaction');
+    expect(reactions()).toHaveLength(2);
+    expect(reactions()[0].classList.contains('reacted')).toBe(true);
+    expect(reactions()[0].querySelectorAll('.reactor')).toHaveLength(1);
+    expect(reactions()[1].querySelector('.overflow')?.textContent).toBe('+2');
+    for (const notificationType of [NotificationType.mention, NotificationType.reply, NotificationType.reaction])
+      events.next({
+        type: ServerWsMessageType.notification,
+        payload: { notificationType, chatId: testChat.id, actorUid: 2, messageId: hidden },
+      });
+    component['mentionJumpIds'].set([mixed, hidden]);
+    component['reactionJumpIds'].set([mixed, hidden]);
+    expect(component['mentionRemaining']()).toBe(1);
+    expect(component['reactionRemaining']()).toBe(1);
+    blocks.setEnabled(false);
+    expect(component['mentionRemaining']()).toBe(2);
+    expect(component['reactionRemaining']()).toBe(2);
+    await renderHistory();
+    expect(reactions()).toHaveLength(3);
+    peer.expectNone('reactions.list');
   });
 
   it('preserves explicit link-preview choices when editing a recovered message', async () => {
@@ -2424,15 +2531,18 @@ describe('ConversationPage', () => {
   });
 
   it.each([GroupKind.group, GroupKind.dm])(
-    'keeps writing disabled until an uncached %s is identified',
+    'keeps writes disabled and messages visible until an uncached %s is identified',
     async (kind) => {
       TestBed.inject(SessionStore).user.set({ ...testUser, groupChatWriteRestricted: true });
-      const id = '9007199254741555';
+      TestBed.inject(BlockedGroupMessages).setEnabled(true);
+      fixture.detectChanges();
+      peer.expect('blocks.list').flush({ blocks: [{ user: otherSender, since: '' }] });
+      const id = otherConversationId;
       fixture.componentRef.setInput('id', id);
       fixture.detectChanges();
       const details = peer.expect('groups.get', { chatId: id });
       peer.expect('messages.list', { chatId: id, max: 50 }).flush({
-        messages: [{ ...wireMessage, chatId: id }],
+        messages: [{ ...otherConversationMessage, sender: otherSender }],
         chatSettings: { showMembershipMessages: true },
       });
       component['draft'].set('保留草稿');
@@ -2443,6 +2553,7 @@ describe('ConversationPage', () => {
       expect(textarea.disabled).toBe(true);
       expect(textarea.value).toBe('保留草稿');
       expect(composer.querySelector('.restriction-placeholder')).toBeNull();
+      expect(component['rows']()[0].blockedGroup).toBeUndefined();
       expect(component['canSendMessage']()).toBe(false);
       await component['menu']()!.reactTo({ ...testMessage, chatId: encodeId(id) }, '👍');
       await component['sendMessage']();
@@ -2457,6 +2568,8 @@ describe('ConversationPage', () => {
       expect(fixture.debugElement.query(By.directive(IonTextarea)).componentInstance).toBe(textarea);
       expect(textarea.value).toBe(kind === GroupKind.group ? '' : '保留草稿');
       expect(component['draft']()).toBe('保留草稿');
+      expect(!!component['rows']()[0].blockedGroup).toBe(kind === GroupKind.group);
+      expect(fixture.nativeElement.textContent.includes(otherConversationMessage.message)).toBe(kind === GroupKind.dm);
       expect(textarea.disabled).toBe(kind === GroupKind.group);
       expect(component['canSendMessage']()).toBe(kind === GroupKind.dm);
       expect(composer.querySelector('.input-row .restriction-placeholder')?.textContent?.trim()).toBe(

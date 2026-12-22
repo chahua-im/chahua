@@ -23,7 +23,7 @@ import {
   eyeOutline,
   languageOutline,
   notificationsOutline,
-  optionsOutline,
+  flaskOutline,
   refreshOutline,
 } from 'ionicons/icons';
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
@@ -79,7 +79,7 @@ export class Settings {
   protected readonly presenceIcon = eyeOutline;
   protected readonly notificationIcon = notificationsOutline;
   protected readonly updateIcon = refreshOutline;
-  protected readonly advancedIcon = optionsOutline;
+  protected readonly advancedIcon = flaskOutline;
   protected readonly devIcon = constructOutline;
   protected readonly devMode = isDevMode() && devBackendEnabled();
   protected readonly devUidInput = signal('');

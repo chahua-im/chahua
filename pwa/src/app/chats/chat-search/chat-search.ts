@@ -18,7 +18,9 @@ import {
 import { TranslocoPipe } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
-import { MessageSearchSort, type MessageResponse, type SnowflakeID } from '../../../generated/models';
+import { GroupKind, MessageSearchSort, type MessageResponse, type SnowflakeID } from '../../../generated/models';
+import { ChatStore } from '../chat-store';
+import { BlockedGroupMessages } from '../blocked-group-messages';
 import { Connection } from '../../api/connection';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { messageChangePatch, recalledMessageIds } from '../../messages/message-change';
@@ -57,6 +59,11 @@ const SEARCH_PAGE_SIZE = 40;
 })
 export class ChatSearch {
   readonly chatId = input.required<SnowflakeID>();
+  private readonly chats = inject(ChatStore);
+  private readonly blocks = inject(BlockedGroupMessages);
+  protected readonly blockedReactors = computed(() =>
+    this.chats.get(this.chatId())?.kind === GroupKind.group ? this.blocks.activeIds() : undefined,
+  );
   protected readonly panels = inject(PanelNavigation);
   protected readonly query = signal('');
   protected readonly sort = signal(MessageSearchSort.relevance);

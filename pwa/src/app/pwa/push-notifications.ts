@@ -17,6 +17,7 @@ import {
 import { Connection } from '../api/connection';
 import { decodeId, encodeId, type SnowflakeID } from '../api/snowflake-id';
 import { ChatListStore } from '../chats/chat-list-store';
+import { BlockedGroupMessages } from '../chats/blocked-group-messages';
 import { ChatStore } from '../chats/chat-store';
 import { ConversationNavigation } from '../conversations/conversation-navigation';
 import { MessageSync } from '../messages/message-sync';
@@ -65,6 +66,7 @@ export class PushNotifications {
   private readonly connection = inject(Connection);
   private readonly messageSync = inject(MessageSync);
   private readonly chats = inject(ChatStore);
+  private readonly blocks = inject(BlockedGroupMessages);
   private readonly lists = inject(ChatListStore);
   private readonly preferences = inject(Preferences);
   private readonly injector = inject(Injector);
@@ -254,6 +256,7 @@ export class PushNotifications {
       return;
     await this.chats.ensureDetails(message.chatId).catch(() => {});
     const knownChat = this.chats.get(message.chatId);
+    if (knownChat?.kind === GroupKind.group && this.blocks.hides(message)) return;
     const knownState = { ...knownChat, ...this.chats.chatState(message.chatId) };
     if (
       message.replyRootId &&

@@ -36,6 +36,8 @@ interface Callbacks {
   applyNotificationDefaults(defaults: NotificationSettingsResponse): void;
   showMembershipMessages(): boolean;
   isLive(chatId: SnowflakeID): boolean;
+  isBlocked(uid: number): boolean;
+  isGroup(scope: ConversationRef): boolean;
   uid(): number | undefined;
   refresh(): void;
 }
@@ -91,6 +93,13 @@ export function createUnreadEvents(callbacks: Callbacks) {
   const muteTimers = new Map<SnowflakeID, ReturnType<typeof setTimeout>>();
   let showMembership = callbacks.showMembershipMessages();
 
+  function blocked(scope: ConversationRef, uid: number, category?: UnreadCategory) {
+    // A watched thread can have a read state without its parent in the unread snapshot.
+    return (
+      callbacks.isBlocked(uid) && (category == null ? callbacks.isGroup(scope) : category === UnreadCategory.group)
+    );
+  }
+
   function track(scope: ConversationRef) {
     const key = scopeKey(scope);
     let entry = activity.get(key);
@@ -144,6 +153,7 @@ export function createUnreadEvents(callbacks: Callbacks) {
       (scope.threadId == null
         ? state.category === UnreadCategory.group
         : callbacks.get({ chatId: scope.chatId })?.category === UnreadCategory.group) &&
+      !callbacks.isBlocked(message.sender.uid) &&
       mentionsUser(message, uid);
     storeArrival(entry, message.id, {
       appeared: true,
@@ -169,7 +179,7 @@ export function createUnreadEvents(callbacks: Callbacks) {
     if (state && !after(message.id, state.lastReadMessageId)) return;
     if (!state && scope.threadId != null && !callbacks.tracks(scope)) return;
     const category = scope.threadId == null ? state?.category : callbacks.get({ chatId: scope.chatId })?.category;
-    if (category === UnreadCategory.dm) return;
+    if (category === UnreadCategory.dm || blocked(scope, message.sender.uid, category)) return;
     const known = activity.get(scopeKey(scope))?.messages.get(message.id);
     if (known === null) return;
     const mentioned = mentionsUser(message, callbacks.uid());
@@ -211,9 +221,10 @@ export function createUnreadEvents(callbacks: Callbacks) {
     const scope = { chatId, threadId };
     const state = callbacks.get(scope);
     if (!state && threadId != null && !callbacks.tracks(scope)) return;
+    const category = threadId == null ? state?.category : callbacks.get({ chatId })?.category;
+    if (blocked(scope, actorUid, category)) return;
     if (notificationType !== NotificationType.reaction) {
       if (state && !after(messageId, state.lastReadMessageId)) return;
-      const category = threadId == null ? state?.category : callbacks.get({ chatId })?.category;
       if (category === UnreadCategory.dm) return;
       const entry = track(scope);
       const arrival = entry.messages.get(messageId);

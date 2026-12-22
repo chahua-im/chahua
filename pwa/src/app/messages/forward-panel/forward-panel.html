@@ -53,6 +53,8 @@
         <strong>{{ target().name }}</strong>
         @if (target().preview; as preview) {
           <app-message-preview [message]="preview" />
+        } @else if (target().threadId) {
+          <span>{{ 'conversation.blockedPreview' | transloco }}</span>
         }
       </div>
       <div class="target-actions">

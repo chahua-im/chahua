@@ -5,6 +5,7 @@ import { vi } from 'vitest';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { encodeId } from '../../api/snowflake-id';
 import { testChat, wireChat, wireMessage } from '../../api/testing';
+import { BlockedGroupMessages } from '../blocked-group-messages';
 import { ChatThreads } from './chat-threads';
 
 const threadParams = (chatId = wireChat.id, cursor?: string) => ({
@@ -30,6 +31,7 @@ describe('ChatThreads', () => {
   function open() {
     const fixture = TestBed.createComponent(ChatThreads);
     fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.componentRef.setInput('group', true);
     fixture.detectChanges();
     return fixture;
   }
@@ -51,6 +53,21 @@ describe('ChatThreads', () => {
     expect(rows[1].textContent).toContain('话题');
     expect(rows[1].textContent).not.toContain('消息已删除');
     peer.expectNone('messages.list');
+  });
+
+  it('keeps the reply count and topic row when a group root is blocked', async () => {
+    const fixture = open();
+    vi.spyOn(TestBed.inject(BlockedGroupMessages), 'hides').mockReturnValue(true);
+    peer.expect('threads.listForChat', threadParams()).flush({ threads: [topic] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const row = fixture.nativeElement.querySelector('app-chat-list-item');
+    expect(row.textContent).toContain('[已屏蔽的消息]');
+    expect(row.textContent).toContain('4 条回复');
+    expect(row.textContent).not.toContain(topic.sender.name);
+    fixture.componentRef.setInput('group', false);
+    fixture.detectChanges();
+    expect(row.textContent).toContain(topic.message);
   });
 
   it('uses the returned cursor for continuation and removes infinite scroll at null', async () => {

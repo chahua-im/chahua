@@ -14,6 +14,7 @@ import { RpcApi } from '../../../generated/rpc-api';
 import { ThreadOrder, type MessageResponse, type SnowflakeID } from '../../../generated/models';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { MessagePreview } from '../../messages/message-preview/message-preview';
+import { BlockedGroupMessages } from '../blocked-group-messages';
 import { ChatListItem } from '../chat-list-item/chat-list-item';
 import { LoadError } from '../../ui/load-error/load-error';
 
@@ -32,6 +33,8 @@ import { LoadError } from '../../ui/load-error/load-error';
   ],
 })
 export class ChatThreads {
+  protected readonly blocks = inject(BlockedGroupMessages);
+  readonly group = input.required<boolean>();
   readonly chatId = input.required<SnowflakeID>();
   protected readonly items = signal<MessageResponse[]>([]);
   protected readonly cursor = signal<SnowflakeID | undefined>(undefined);

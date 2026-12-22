@@ -49,6 +49,7 @@ import {
 } from '../../../generated/models';
 import { copyText } from '../../api/clipboard';
 import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { ChatStore } from '../../chats/chat-store';
 import { SpeakingAction } from '../../chats/speaking';
 import { SessionStore } from '../../session/session-store';
@@ -62,7 +63,7 @@ import { MessageNotice } from '../message-notice';
 import { MessageOutbox, type OutgoingMessage } from '../message-outbox';
 import { messageParts } from '../message-text/message-text';
 import { Message, type MessageContent, type MessageMenuSelection } from '../message/message';
-import { exceedsReactionLimit } from '../reaction-state';
+import { exceedsReactionLimit, visibleReactions } from '../reaction-state';
 import { SavedMessageStore } from '../saved-message-store';
 import { StickerFavorites } from '../sticker-favorites';
 import { StickerFromMessage } from '../sticker-from-message/sticker-from-message';
@@ -181,6 +182,10 @@ export class MessageMenu {
     this.chatInfo.groupChatWriteDisabled(this.chatId(), this.chat()?.kind),
   );
   protected readonly admin = computed(() => this.chat()?.myRole === GroupRole.admin);
+  private readonly blocks = inject(BlockedGroupMessages);
+  protected readonly blockedReactors = computed(() =>
+    this.chat()?.kind === GroupKind.group ? this.blocks.activeIds() : undefined,
+  );
   protected readonly dm = computed(() => this.chat()?.kind === GroupKind.dm);
   /** A DM whose friendship ended keeps its history readable but accepts no writes. */
   private readonly readOnly = computed(() => {
@@ -345,7 +350,12 @@ export class MessageMenu {
     const stickerSource = this.serverMessage();
     if (!this.queued() && stickerSource && canCreateSticker(stickerSource)) add(MessageAction.CreateSticker);
     if (this.allowSelect() && source && canSelect(source)) add(MessageAction.Select);
-    if (this.canReact() && message?.reactions?.length) add(MessageAction.Reactions);
+    if (
+      this.canReact() &&
+      message?.reactions?.length &&
+      visibleReactions(message.reactions, this.blockedReactors()).length
+    )
+      add(MessageAction.Reactions);
     if (message && !this.queued() && !this.dm() && message.messageType !== MessageType.invite) add(MessageAction.Link);
     // DMs let both participants manage shared pins; groups stay admin-only.
     if (

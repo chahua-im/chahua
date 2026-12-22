@@ -29,6 +29,7 @@ export interface AccountData {
   [AccountStore.Preferences]: {
     chatOpenPosition: ChatOpenPosition;
     pauseFollowingOnBlur: boolean;
+    hideBlockedGroupMessages: boolean;
     showThreadsInMessages: boolean;
     showAllAvatars: boolean;
     showDmDetails: boolean;

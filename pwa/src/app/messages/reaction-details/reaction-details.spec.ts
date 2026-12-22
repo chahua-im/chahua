@@ -1,3 +1,6 @@
+import { signal } from '@angular/core';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
+import { ChatStore } from '../../chats/chat-store';
 import { TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { provideChahuaBaseUrl } from '../../../generated/endpoints/chahua.base-url';
@@ -7,7 +10,15 @@ import { ReactionDetails } from './reaction-details';
 describe('ReactionDetails', () => {
   it('shows all reactors and filters locally without issuing another request', async () => {
     HTMLElement.prototype.scrollTo = vi.fn();
-    TestBed.configureTestingModule({ providers: [provideChahuaBaseUrl('/_api'), provideRpcTesting()] });
+    const activeIds = signal<ReadonlySet<number> | undefined>(undefined);
+    TestBed.configureTestingModule({
+      providers: [
+        provideChahuaBaseUrl('/_api'),
+        provideRpcTesting(),
+        { provide: BlockedGroupMessages, useValue: { activeIds } },
+        { provide: ChatStore, useValue: { get: () => testChat } },
+      ],
+    });
     const peer = TestBed.inject(RpcTestPeer);
     peer.authenticate();
     const fixture = TestBed.createComponent(ReactionDetails);
@@ -27,6 +38,16 @@ describe('ReactionDetails', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('ion-item')).toHaveLength(1);
     expect(fixture.nativeElement.textContent).toContain('朋友');
+    activeIds.set(new Set([2, 9]));
+    fixture.detectChanges();
+    expect(fixture.componentInstance['emoji']()).toBe('');
+    expect(fixture.componentInstance['count']()).toBe(7);
+    expect(fixture.nativeElement.querySelectorAll('ion-item')).toHaveLength(7);
+    expect(fixture.nativeElement.textContent).not.toContain('用户2');
+    expect(fixture.nativeElement.textContent).not.toContain('❤️');
+    activeIds.set(undefined);
+    fixture.detectChanges();
+    expect(fixture.componentInstance['count']()).toBe(9);
     peer.verify();
     fixture.destroy();
   });

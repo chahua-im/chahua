@@ -1,16 +1,17 @@
 @for (reaction of reactions(); track reaction.emoji) {
   <ng-template #content>
     <span class="emoji">{{ reaction.emoji }}</span>
-    @if (reaction.reactors?.length) {
+    @if (reaction.reactors; as reactors) {
+      @let avatars = reactors.slice(0, 5);
       <span class="reactors">
-        @for (reactor of reaction.reactors!.slice(0, 5); track reactor.uid; let i = $index) {
+        @for (reactor of avatars; track reactor.uid; let i = $index) {
           <span class="reactor" [style.z-index]="5 - i">
             <app-chat-avatar
               [entry]="{ avatar: reactor.avatarUrl, avatarName: reactor.name ?? reactor.uid.toString() }" />
           </span>
         }
-        @if (reaction.count > 5) {
-          <span class="overflow">+{{ reaction.count - 5 }}</span>
+        @if (reaction.count > avatars.length) {
+          <span class="overflow">+{{ reaction.count - avatars.length }}</span>
         }
       </span>
     } @else if (reaction.count > 1) {

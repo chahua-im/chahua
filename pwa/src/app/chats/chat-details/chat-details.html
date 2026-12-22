@@ -35,7 +35,9 @@
         <h2>
           <span class="profile-title">
             @if (threadId()) {
-              @if (threadRoot(); as root) {
+              @if (blockedRoot()) {
+                {{ 'conversation.blockedMessage' | transloco }}
+              } @else if (threadRoot(); as root) {
                 <app-message-preview [message]="root" />
               } @else {
                 {{ 'chats.details.topic' | transloco }}
@@ -472,7 +474,7 @@
             }
             @case (View.Threads) {
               @if (id() && !threadId()) {
-                <app-chat-threads [chatId]="chatId" />
+                <app-chat-threads [chatId]="chatId" [group]="chat()?.kind === Kind.group" />
               }
             }
             @case (AttachmentKind.image) {

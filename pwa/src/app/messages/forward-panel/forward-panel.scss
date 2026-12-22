@@ -96,7 +96,7 @@ ion-header {
   white-space: nowrap;
 }
 
-.target-name app-message-preview {
+.target-name > :is(app-message-preview, span) {
   color: var(--ion-color-medium);
 }
 

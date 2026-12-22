@@ -151,13 +151,23 @@
                 (selected)="
                   navigation.goTo(row.thread.chatId, { type: latestTarget }, row.thread.threadRootMessage.id)
                 ">
-                <app-message-preview slot="title" [message]="row.thread.threadRootMessage"></app-message-preview>
+                @if (row.waiting) {
+                  <ion-skeleton-text slot="title" />
+                } @else if (row.blockedRoot) {
+                  <span slot="title">{{ 'conversation.blockedPreview' | transloco }}</span>
+                } @else {
+                  <app-message-preview slot="title" [message]="row.thread.threadRootMessage" />
+                }
                 <span slot="preview">
                   @if (row.draft) {
                     <ion-text color="danger">{{ 'chats.content.draft' | transloco }}</ion-text>
                     @if (row.draft.text.trim()) {
                       <app-markdown-summary [text]="row.draft.text" [mentions]="row.draft.mentions ?? []" />
                     }
+                  } @else if (row.waiting && row.preview) {
+                    <ion-skeleton-text />
+                  } @else if (row.blocked) {
+                    {{ 'conversation.blockedPreview' | transloco }}
                   } @else if (row.preview; as last) {
                     <app-message-preview [message]="last"></app-message-preview>
                   } @else {
@@ -220,6 +230,10 @@
                         [mentions]="row.draft.mentions ?? []"
                         [mentionsEveryone]="row.draftMentionsEveryone" />
                     }
+                  } @else if (row.waiting && row.preview) {
+                    <ion-skeleton-text />
+                  } @else if (row.blocked) {
+                    {{ 'conversation.blockedPreview' | transloco }}
                   } @else if (row.preview; as last) {
                     <app-message-preview [message]="last"></app-message-preview>
                   } @else {

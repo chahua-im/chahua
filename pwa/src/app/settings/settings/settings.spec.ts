@@ -183,10 +183,11 @@ describe('Settings', () => {
     fixture.detectChanges();
   }
 
-  it('moves diagnostics into Advanced and keeps manual copy available when error shortcuts are off', async () => {
+  it('moves diagnostics into Labs and keeps manual copy available when error shortcuts are off', async () => {
     await mount(AdvancedSettings);
-    expect(page.querySelector('ion-title')!.textContent).toBe('高级');
-    const toggle = page.querySelector('ion-toggle')!;
+    expect(page.querySelector('ion-title')!.textContent).toBe('实验室');
+    const [hideBlocked, toggle] = page.querySelectorAll('ion-toggle');
+    expect(hideBlocked.checked).toBe(false);
     expect(toggle.checked).toBe(true);
     toggle.dispatchEvent(new CustomEvent('ionChange', { detail: { checked: false } }));
     await fixture.whenStable();
@@ -194,7 +195,7 @@ describe('Settings', () => {
     expect(page.querySelector('app-diagnostics-copy ion-item')).not.toBeNull();
     fixture.destroy();
     await mount(AdvancedSettings);
-    expect(page.querySelector('ion-toggle')!.checked).toBe(false);
+    expect(page.querySelectorAll('ion-toggle')[1].checked).toBe(false);
   });
 
   it('orders the settings menu and keeps secondary controls off the home page', async () => {
@@ -207,7 +208,7 @@ describe('Settings', () => {
       ['/settings/privacy', '隐私'],
       ['/settings/general', '聊天设置'],
       ['/settings/language', expect.stringMatching(/^语言/)],
-      ['/settings/advanced', '高级'],
+      ['/settings/advanced', '实验室'],
     ]);
     expect(page.querySelector('app-diagnostics-copy')).toBeNull();
     expect(page.querySelector('ion-item[href="/settings/stickers"]')).toBeNull();
