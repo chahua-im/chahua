@@ -645,6 +645,7 @@
     "emptyVisible": "尚無可顯示的訊息",
     "missing": "這則訊息已刪除或無法查看。",
     "loadFailed": "訊息載入失敗",
+    "editRecalled": "訊息已收回，無法儲存編輯",
     "editing": "編輯訊息",
     "replyingTo": "正在回覆 {{ name }}",
     "reply": "回覆訊息",

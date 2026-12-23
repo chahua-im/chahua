@@ -645,6 +645,7 @@
     "emptyVisible": "No visible messages",
     "missing": "This message was deleted or is unavailable.",
     "loadFailed": "Could not load messages",
+    "editRecalled": "Message deleted. Changes can’t be saved.",
     "editing": "Editing message",
     "replyingTo": "Replying to {{ name }}",
     "reply": "Replying to a message",

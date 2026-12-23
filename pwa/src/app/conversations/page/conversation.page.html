@@ -437,6 +437,7 @@
     [text]="editor.editing() ? editor.editText() : editor.draft()"
     (textChange)="editor.updateDraft($event)"
     [editing]="editor.editing()"
+    [editRecalled]="editor.editRecalled()"
     [editingUploads]="editor.editingUploads()"
     [attachmentsLocked]="editor.editingPendingCreate()"
     (submitted)="editor.sendMessage($event)"
@@ -490,8 +491,12 @@
       <div class="reply-context">
         <ng-container [ngTemplateOutlet]="linkContextIcon" />
         <div class="reply-description">
-          <strong>{{ 'conversation.editing' | transloco }}</strong>
-          <span><app-message-preview [message]="edit" /></span>
+          @if (editor.editRecalled()) {
+            <strong>{{ 'conversation.editRecalled' | transloco }}</strong>
+          } @else {
+            <strong>{{ 'conversation.editing' | transloco }}</strong>
+            <span><app-message-preview [message]="edit" /></span>
+          }
         </div>
         <button type="button" class="reply-close" (click)="editor.cancelEdit()">
           <ion-icon [icon]="closeIcon" />

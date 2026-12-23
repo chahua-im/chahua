@@ -2360,6 +2360,63 @@ describe('ConversationPage sync', () => {
     expect(component['timeline'].firstUnreadId()).toBeUndefined();
   });
 
+  it.each(['before acknowledgement', 'live', 'recovery'])(
+    'protects an edit opened before the recalled message got its ID (%s)',
+    async (source) => {
+      const editor = component['editor'];
+      editor.updateDraft('待发消息');
+      const sending = editor.sendMessage();
+      const item = TestBed.inject(MessageOutbox).items()[0];
+      const create = peer.expect('messages.send');
+      await editor.startEdit(item);
+      fixture.detectChanges();
+      editor.updateDraft('保留我的修改');
+      if (source === 'before acknowledgement') {
+        const deleted = {
+          ...testMessage,
+          id: encodeId('9007199254741005'),
+          clientGeneratedId: item.clientGeneratedId,
+          isDeleted: true,
+          message: undefined,
+        };
+        vi.spyOn(TestBed.inject(Connection), 'redactKnownRecalls').mockImplementation((message) =>
+          message.id === deleted.id ? deleted : message,
+        );
+        events.next({ type: ServerWsMessageType.messageDeleted, payload: deleted });
+      }
+      create.flush({
+        ...wireMessage,
+        id: '9007199254741005',
+        clientGeneratedId: item.clientGeneratedId,
+        message: '待发消息',
+      });
+      await sending;
+      await fixture.whenStable();
+      if (source === 'before acknowledgement') {
+        expect(item.confirmed()?.isDeleted).toBe(true);
+      } else {
+        expect(item.disposed).toBe(true);
+        expect(editor.editRecalled()).toBe(false);
+      }
+
+      if (source === 'live') {
+        events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...item.confirmed()!, isDeleted: true } });
+      } else if (source === 'recovery') {
+        const { reset, receivePage } = mockWindowSync();
+        reset();
+        const request = await peer.expectAsync('messageSync.page', { chatId: wireChat.id, requestId: 1, max: 50 });
+        receivePage(1, [testMessage]);
+        request.flush({});
+        await renderHistory();
+      }
+      fixture.detectChanges();
+      expect(editor.editRecalled()).toBe(true);
+      expect(component['composer']()!.text()).toBe('保留我的修改');
+      await editor.sendMessage();
+      peer.expectNone('messages.edit');
+    },
+  );
+
   it('keeps the topic entry when sync recalls a root with a pending local edit', async () => {
     const root = {
       ...testMessage,
@@ -2378,6 +2435,8 @@ describe('ConversationPage sync', () => {
     const entry = list.querySelector('.thread-entry');
     expect(entry).not.toBeNull();
     expect(list.textContent).toContain('尚未确认的编辑');
+    await component['editor'].startEdit(edit);
+    component['editor'].updateDraft('继续修改');
 
     events.next({
       type: ServerWsMessageType.messageUpdated,
@@ -2388,6 +2447,8 @@ describe('ConversationPage sync', () => {
     fixture.detectChanges();
 
     expect(edit.cancelled()).toBe(true);
+    expect(component['editor'].editRecalled()).toBe(true);
+    expect(component['composer']()!.text()).toBe('继续修改');
     expect(list.querySelector('.thread-entry')).toBe(entry);
     expect(list.textContent).toContain('消息已删除');
     expect(list.textContent).not.toContain('尚未确认的编辑');
