@@ -192,6 +192,7 @@ impl MessagesApi {
             AuthzAction::OnBehalfOfMessageSend,
         )?;
         validate_client_message_type(&body.message_type)?;
+        super::core::validate_text_size(body.message.as_deref())?;
         let attachment_ids = parse_attachment_ids(&body.attachment_ids)?;
         let publish_immediately = !matches!(body.message_type, MessageType::Audio);
         let mut previews = crate::features::media::link_previews::prepare(
@@ -530,6 +531,7 @@ impl MessagesApi {
     ) -> Result<MessageResponse, AppError> {
         let uid = actor.uid();
         validate_client_message_type(&body.message_type)?;
+        super::core::validate_text_size(body.message.as_deref())?;
         let attachment_ids = parse_attachment_ids(&body.attachment_ids)?;
         let publish_immediately = !matches!(body.message_type, MessageType::Audio);
         let mut previews = crate::features::media::link_previews::prepare(

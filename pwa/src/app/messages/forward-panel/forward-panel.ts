@@ -87,6 +87,14 @@ function forwardFailure(error: unknown): string {
     return 'messages.forward.serviceUnavailable';
   }
   if (error instanceof RpcError) {
+    if (
+      error.code === RpcErrorCode.BadRequest &&
+      typeof error.data === 'object' &&
+      error.data != null &&
+      'reason' in error.data &&
+      error.data.reason === 'messageTooLarge'
+    )
+      return 'messages.forward.tooLong';
     if (error.code === RpcErrorCode.Overloaded) return 'messages.forward.busy';
     if ([RpcErrorCode.Internal, RpcErrorCode.DispatcherInternal, RpcErrorCode.Unavailable].includes(error.code))
       return 'messages.forward.serviceUnavailable';
@@ -335,7 +343,13 @@ export class ForwardPanel {
       return false;
     }
   };
-  protected async send(mentions: MentionInfo[] = this.composer()?.mentionSnapshot() ?? []) {
+  protected retry() {
+    // Only an ambiguous result keeps a frozen, already validated submission.
+    if (this.submission()) return this.send();
+    return this.composer()?.submit();
+  }
+
+  protected async send(mentions: MentionInfo[] = []) {
     if (
       this.sending() ||
       (!this.submission() && (!this.forwardPreview() || this.unavailable() || this.restricted())) ||

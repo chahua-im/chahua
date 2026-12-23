@@ -37,6 +37,11 @@ impl IntoResponse for AppError {
                 (StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response()
             }
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+            AppError::MessageTooLarge => (
+                StatusCode::BAD_REQUEST,
+                axum::Json(crate::transport::message_too_large_detail()),
+            )
+                .into_response(),
             AppError::ForwardPlaceholderRequired(reason) => (
                 StatusCode::BAD_REQUEST,
                 reason.confirmation_required_message(),

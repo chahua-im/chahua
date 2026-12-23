@@ -84,9 +84,9 @@
       <app-load-error
         compact
         [message]="sendFailed()! | transloco"
-        [retryable]="!unavailable() || !!submission()"
+        [retryable]="sendFailed() !== 'messages.forward.tooLong' && (!unavailable() || !!submission())"
         [disabled]="sending() || (restricted() && !submission())"
-        (retry)="send()" />
+        (retry)="retry()" />
     }
     @if (sending()) {
       <div class="sending">

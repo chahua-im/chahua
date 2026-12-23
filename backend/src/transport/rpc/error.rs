@@ -195,6 +195,12 @@ impl From<AppError> for RpcError {
     fn from(error: AppError) -> Self {
         match error {
             AppError::BadRequest(message) => Self::with_message(RpcErrorCode::BadRequest, message),
+            AppError::MessageTooLarge => Self {
+                code: RpcErrorCode::BadRequest,
+                message: "Message too large",
+                data: Some(crate::transport::message_too_large_detail()),
+                lifecycle: None,
+            },
             AppError::ForwardPlaceholderRequired(consent) => Self {
                 code: RpcErrorCode::BadRequest,
                 message: consent.confirmation_required_message(),

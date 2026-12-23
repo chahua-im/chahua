@@ -151,6 +151,7 @@ async fn get_message(
     ),
     request_body = CreateMessageBody,
     responses(
+        (status = 400, description = "Invalid request. Text over 65,536 UTF-8 bytes returns JSON with reason=messageTooLarge and maxBytes=65536 (RPC 1000, same fields in error.data)."),
         (status = 201, description = "Message created", body = MessageResponse),
         (status = 409, description = "Client ID conflict; a server copy is returned only when visible", body = MessageIdConflictResponse),
     ),
@@ -183,6 +184,7 @@ async fn post_message(
     ),
     request_body = ForwardMessagesBody,
     responses(
+        (status = 400, description = "Invalid request. Text over 65,536 UTF-8 bytes returns JSON with reason=messageTooLarge and maxBytes=65536 (RPC 1000, same fields in error.data)."),
         (status = CREATED, body = MessageResponse),
         (status = 409, description = "Client ID conflict; a server copy is returned only when visible", body = MessageIdConflictResponse),
     ),
@@ -218,6 +220,7 @@ async fn forward_messages(
     ),
     request_body = ForwardMessageBody,
     responses(
+        (status = 400, description = "Invalid request. Text over 65,536 UTF-8 bytes returns JSON with reason=messageTooLarge and maxBytes=65536 (RPC 1000, same fields in error.data)."),
         (status = CREATED, body = MessageResponse),
         (status = 409, description = "Client ID conflict; a server copy is returned only when visible", body = MessageIdConflictResponse),
     ),
@@ -318,6 +321,7 @@ async fn get_forwarded_bundle_messages(
     ),
     request_body = CreateMessageBody,
     responses(
+        (status = 400, description = "Invalid request. Text over 65,536 UTF-8 bytes returns JSON with reason=messageTooLarge and maxBytes=65536 (RPC 1000, same fields in error.data)."),
         (status = 201, description = "Thread message created", body = MessageResponse),
         (status = 409, description = "Client ID conflict; a server copy is returned only when visible", body = MessageIdConflictResponse),
     ),
@@ -351,6 +355,7 @@ pub(super) async fn post_thread_message(
     ),
     request_body = UpdateMessageBody,
     responses(
+        (status = 400, description = "Invalid request. Text over 65,536 UTF-8 bytes returns JSON with reason=messageTooLarge and maxBytes=65536 (RPC 1000, same fields in error.data)."),
         (status = 200, description = "Updated message", body = MessageResponse),
     ),
     security(("bearer_jwt" = [])),

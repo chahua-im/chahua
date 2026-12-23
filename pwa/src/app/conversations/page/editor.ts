@@ -494,7 +494,7 @@ export class ConversationEditor {
       this.replyTo()?.id ?? this.savedReplyId(),
       this.savedReplyDeleted(),
     );
-    if (composition.messageType === MessageType.text) {
+    if (composition.messageType === MessageType.text || composition.convertedText) {
       this.draft.set('');
       this.draftMentions.set(new Map());
       this.draftLinks.set([]);

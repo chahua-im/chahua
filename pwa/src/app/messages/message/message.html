@@ -153,8 +153,37 @@
               <app-message-status [delivery]="status()" [read]="read()" />
             </time>
           </ng-template>
-          <div class="message-body">
-            @if (!hasMedia()) {
+          <div #messageBody class="message-body">
+            @let showText =
+              message().message &&
+              !showForwardedCard &&
+              message().messageType !== Type.placeholder &&
+              message().messageType !== Type.invite;
+            @if (showText) {
+              @let hasToggle = foldable() && longText();
+              <span
+                class="message-text"
+                [class.measured]="hasToggle"
+                [style.max-height]="hasToggle && !textExpanded() ? textRows + 'lh' : null">
+                <app-message-text
+                  [groupId]="groupId()"
+                  [text]="message().message!"
+                  [mentionsEveryone]="!!message().metadata?.mentionsEveryone"
+                  [mentions]="message().mentions ?? []"
+                  [interactive]="canInteract()"
+                  [profilesEnabled]="!record()" />
+              </span>
+              @if (hasToggle) {
+                <button
+                  type="button"
+                  class="text-toggle"
+                  (pointerdown)="$event.stopPropagation()"
+                  (click)="$event.stopPropagation(); toggleText.emit()">
+                  {{ (textExpanded() ? 'messages.message.collapseText' : 'messages.message.expandText') | transloco }}
+                  <ion-icon [icon]="textExpanded() ? up : down" />
+                </button>
+              }
+            } @else if (!hasMedia()) {
               <span class="message-text">
                 @if (message().messageType === Type.placeholder) {
                   <app-message-preview [message]="message()" />
@@ -174,27 +203,9 @@
                       <app-message-status [delivery]="status()" [read]="read()" />
                     </ion-badge>
                   </button>
-                } @else if (message().message) {
-                  <app-message-text
-                    [groupId]="groupId()"
-                    [text]="message().message!"
-                    [mentionsEveryone]="!!message().metadata?.mentionsEveryone"
-                    [mentions]="message().mentions ?? []"
-                    [interactive]="canInteract()"
-                    [profilesEnabled]="!record()" />
                 } @else {
                   <app-message-preview [message]="message()" />
                 }
-              </span>
-            } @else if (message().message) {
-              <span class="message-text">
-                <app-message-text
-                  [groupId]="groupId()"
-                  [text]="message().message!"
-                  [mentionsEveryone]="!!message().metadata?.mentionsEveryone"
-                  [mentions]="message().mentions ?? []"
-                  [interactive]="canInteract()"
-                  [profilesEnabled]="!record()" />
               </span>
             }
             @if (

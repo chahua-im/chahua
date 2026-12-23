@@ -7,6 +7,10 @@ pub mod rpc;
 mod snowflake;
 pub mod ws;
 
+fn message_too_large_detail() -> serde_json::Value {
+    serde_json::json!({"reason": "messageTooLarge", "maxBytes": crate::constants::MAX_MESSAGE_TEXT_BYTES})
+}
+
 /// Export the same contracts used by the server without initializing runtime services.
 pub fn export_api_schemas(directory: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(directory)?;

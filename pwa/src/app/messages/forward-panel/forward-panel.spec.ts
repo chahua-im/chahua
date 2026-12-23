@@ -56,6 +56,22 @@ function setup() {
 describe('ForwardPanel', () => {
   afterEach(() => TestBed.resetTestingModule());
 
+  it('explains the server limit for a forwarded historical message and keeps the comment', async () => {
+    const { fixture, panel, messages, enqueue } = setup();
+    await fixture.whenStable();
+    panel['comment'].set('note');
+    messages.sendForward.mockReturnValueOnce(
+      throwError(
+        () =>
+          new RpcError(RpcErrorCode.BadRequest, 'Message too large', { reason: 'messageTooLarge', maxBytes: 65536 }),
+      ),
+    );
+    await panel['send']();
+    expect(panel['sendFailed']()).toBe('messages.forward.tooLong');
+    expect(panel['comment']()).toBe('note');
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
   it('renders a local preview and cancels without a forward RPC', async () => {
     const { fixture, panel, messages, user } = setup();
     await fixture.whenStable();
@@ -166,6 +182,20 @@ describe('ForwardPanel', () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
+  it('routes an editable retry back through composer validation before forwarding', async () => {
+    const { fixture, panel, messages, enqueue } = setup();
+    await fixture.whenStable();
+    messages.sendForward.mockReturnValueOnce(throwError(() => new RpcError(RpcErrorCode.Overloaded, 'busy')));
+    await panel['send']();
+    panel['comment'].set('x'.repeat(65537));
+    const submit = vi.fn();
+    Object.defineProperty(panel, 'composer', { value: () => ({ submit }) });
+    await panel['retry']();
+    expect(submit).toHaveBeenCalledOnce();
+    expect(messages.sendForward).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
   it('retries an uncertain forward with the original operation and comment', async () => {
     const { fixture, panel, messages, enqueue } = setup();
     await fixture.whenStable();
@@ -177,7 +207,7 @@ describe('ForwardPanel', () => {
     expect(await panel.choose({ ...target, chatId: encodeId('555') }, () => true)).toBe(false);
     panel['comment'].set('changed');
     messages.sendForward.mockReturnValueOnce(of({ messageId: testMessage.id }));
-    await panel['send']();
+    await panel['retry']();
     expect(messages.sendForward.mock.calls).toEqual([[original], [original]]);
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(target.chatId, undefined, 'first', {
       messageType: MessageType.text,

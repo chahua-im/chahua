@@ -24,6 +24,7 @@ export const enum PositionKind {
   Message,
   Reaction,
   Anchor,
+  Row,
   Follow,
 }
 
@@ -118,6 +119,7 @@ export interface ReadingViewport {
 
 export type ScrollPosition =
   | (ViewportPosition & { lastRequestedCursor?: SnowflakeID })
+  | { type: PositionKind.Row; key: string; topInset: number }
   | { type: PositionKind.Latest }
   | { type: PositionKind.Follow }
   | { type: PositionKind.Unread; boundary: SnowflakeID; divider: boolean; lastRequestedCursor?: SnowflakeID }

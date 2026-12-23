@@ -77,12 +77,22 @@ import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { VoiceRecorder } from '../voice-recorder/voice-recorder';
 import { displayText, editText, wireText, type EditableText } from './mention-text';
 import { MENTION_LIMIT, recentMentionSenders } from './mention-candidates';
+import { textFileName } from './text-file-name';
 import { shortcutFormatKind, wrapInlineFormat, type InlineFormatKind } from './text-format';
 import { findCodeRegions } from '../../markdown/code-regions';
 import { ModalButton } from '../../ui/modal-button';
 import { SidebarFrame } from '../../layout/sidebar-frame';
 import { EscapePriority, registerEscape } from '../../navigation/escape-navigation';
+const LONG_TEXT_BYTES = 12 * 1024;
+const MAX_TEXT_BYTES = 64 * 1024;
+
+enum LengthAction {
+  Send = 'send',
+  File = 'file',
+}
+
 export interface Composition {
+  convertedText?: boolean;
   metadata?: MessageMetadataInput;
   previewMetadata?: MessageMetadataResponse;
   messageType: MessageType;
@@ -823,9 +833,51 @@ export class MessageComposer {
     }
     return [...snapshot.values()];
   }
-  private handoff(messageType: MessageType, uploads: AttachmentUpload[]) {
+  protected readonly lengthPrompt = linkedSignal((): { oversized: boolean; fileName?: string } | undefined => {
+    // A dismissal can arrive after the draft or conversation has been replaced.
+    this.text();
+    this.editing();
+    this.chatId();
+    this.selectedUploads();
+    return undefined;
+  });
+  private readonly textFileBase = translateSignal('messages.composer.textFileBase');
+  private readonly backLabel = translateSignal('messages.composer.backToEdit');
+  private readonly sendLabel = translateSignal('messages.composer.sendAnyway');
+  private readonly saveLabel = translateSignal('messages.composer.saveAnyway');
+  private readonly fileLabel = translateSignal('messages.composer.sendTextFile');
+  protected readonly lengthButtons = computed(() => {
+    const prompt = this.lengthPrompt();
+    if (!prompt) return [];
+    const buttons = [{ text: this.backLabel(), role: 'cancel' }];
+    if (!prompt.oversized)
+      buttons.push({ text: this.editing() ? this.saveLabel() : this.sendLabel(), role: LengthAction.Send });
+    if (prompt.fileName) buttons.push({ text: this.fileLabel(), role: LengthAction.File });
+    return buttons;
+  });
+
+  protected resolveLengthPrompt(role?: string) {
+    const prompt = this.lengthPrompt();
+    this.lengthPrompt.set(undefined);
+    if (!prompt || (role !== LengthAction.Send && role !== LengthAction.File) || !this.canSend() || !this.canWrite())
+      return;
+    if (role === LengthAction.File && prompt.fileName) {
+      const file = new File([this.display().text], prompt.fileName, { type: 'text/plain' });
+      const upload = this.attachmentUploads.create(file, AttachmentUploadPurpose.file);
+      this.handoff(MessageType.file, [upload], true);
+    } else if (role === LengthAction.Send && !prompt.oversized) {
+      this.submitText();
+    }
+  }
+
+  private submitText() {
+    if (this.forwarding()) this.forwardSubmitted.emit(this.mentionSnapshot());
+    else this.handoff(MessageType.text, this.selectedUploads());
+  }
+
+  private handoff(messageType: MessageType, uploads: AttachmentUpload[], convertedText = false) {
     if (!this.canWrite()) return false;
-    if (messageType === MessageType.text) this.closeMentionSuggestions();
+    if (messageType === MessageType.text || convertedText) this.closeMentionSuggestions();
     // Detach before emitting: the receiver may synchronously reset or destroy the composer.
     this.uploads.update((items) => items.filter((item) => !uploads.includes(item)));
     this.borrowedUploads.update((items) => items.filter((item) => !uploads.includes(item)));
@@ -833,26 +885,31 @@ export class MessageComposer {
       messageType,
       attachmentIds: this.existing().map((attachment) => attachment.id),
       uploads,
+      ...(convertedText ? { convertedText } : {}),
       ...(messageType === MessageType.text ? { mentions: this.mentionSnapshot() } : {}),
     });
     return true;
   }
-  protected submit() {
-    if (!this.canSend()) return;
-    if (this.forwarding()) {
-      if (this.canWrite()) this.forwardSubmitted.emit(this.mentionSnapshot());
-      return;
-    }
+  submit() {
+    if (this.lengthPrompt() || !this.canSend() || !this.canWrite()) return;
     const uploads = this.selectedUploads();
-    if (this.editing()) {
-      this.handoff(MessageType.text, uploads);
+    if (!this.editing() && !this.forwarding()) {
+      const files = uploads.filter((u) => u.purpose === AttachmentUploadPurpose.file);
+      const voice = uploads.find((u) => u.purpose === AttachmentUploadPurpose.voice);
+      if (files.length) return void this.handoff(MessageType.file, files);
+      if (voice) return void this.handoff(MessageType.audio, [voice]);
+    }
+    // The editor trims the serialized Markdown (including mention tokens) before enqueueing.
+    const bytes = new TextEncoder().encode(this.text().trim()).length;
+    if (bytes > LONG_TEXT_BYTES) {
+      const convertible = !this.editing() && !this.forwarding() && !uploads.length && !this.existing().length;
+      this.lengthPrompt.set({
+        oversized: bytes > MAX_TEXT_BYTES,
+        fileName: convertible ? textFileName(this.display().text, this.textFileBase()) : undefined,
+      });
       return;
     }
-    const files = uploads.filter((u) => u.purpose === AttachmentUploadPurpose.file);
-    const voice = uploads.find((u) => u.purpose === AttachmentUploadPurpose.voice);
-    if (files.length) this.handoff(MessageType.file, files);
-    else if (voice) this.handoff(MessageType.audio, [voice]);
-    else this.handoff(MessageType.text, uploads);
+    this.submitText();
   }
   sticker(sticker: StickerSummary) {
     if (!this.canWrite() || !this.canSendSticker()) return false;
