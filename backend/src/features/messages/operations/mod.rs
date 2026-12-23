@@ -239,7 +239,6 @@ pub(super) fn record_forward_send(
             &sent.member_uids,
             root,
             super::threads::ThreadSendOptions {
-                publish_immediately: true,
                 subscribe_mentioned_users: false,
                 read_policy,
             },

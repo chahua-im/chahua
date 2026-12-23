@@ -162,6 +162,7 @@ export class MessageMenu {
   readonly busy = this.pending.asReadonly();
   readonly busyMessageId = this.actingOn.asReadonly();
   protected readonly selection = signal<MessageMenuSelection | undefined>(undefined);
+  readonly showing = computed(() => !!this.selection());
   protected readonly queued = computed(() => {
     const id = this.selection()?.clientGeneratedId;
     return this.outbox.items().find((item) => item.clientGeneratedId === id && !item.cancelled());

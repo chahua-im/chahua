@@ -600,7 +600,6 @@ impl MessagesApi {
                     &created.member_uids,
                     root_msg,
                     super::threads::ThreadSendOptions {
-                        publish_immediately,
                         subscribe_mentioned_users: true,
                         read_policy,
                     },
@@ -671,6 +670,7 @@ impl MessagesApi {
         let chat_id = member.chat_id();
         social::require_chat_writable(conn, chat_id, uid, &self.restricted_user_group_ids)?;
         let deleted_message: Message = conn.transaction::<_, AppError, _>(|conn| {
+            super::message_deletion::lock_recall_roots(conn, chat_id, &[message_id])?;
             let message: Message = messages::table
                 .filter(dsl::id.eq(message_id).and(dsl::chat_id.eq(chat_id)))
                 .for_update()

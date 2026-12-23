@@ -3,11 +3,12 @@ import { isPlatform } from '@ionic/angular';
 
 /** Keep the conversation header visible when the browser pans to the composer. */
 @Directive({
+  exportAs: 'viewportHeader',
   selector: 'ion-header[appConversationViewportHeader]',
   host: { '[style.translate]': "offset() ? '0 ' + offset() + 'px' : null" },
 })
 export class ConversationViewportHeader {
-  protected readonly offset = signal(0);
+  readonly offset = signal(0);
   private readonly destroyRef = inject(DestroyRef);
 
   constructor() {

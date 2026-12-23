@@ -16,6 +16,7 @@ import { RpcTransportError } from '../api/rpc-error';
 import { RpcTransport } from '../api/rpc-transport';
 import type { SnowflakeID } from '../api/snowflake-id';
 import type { MessageChange } from './message-change';
+import { ThreadDiscovery } from './thread-discovery';
 import { isVisibleMessage } from './message-visibility';
 
 const CHUNK_SIZE = 128;
@@ -45,6 +46,7 @@ interface PendingPage {
 export class MessageSync {
   private readonly api = inject(RpcApi);
   private readonly transport = inject(RpcTransport);
+  readonly discovery = new ThreadDiscovery();
   readonly active = this.transport.messageSyncActive;
   private readonly cursors = new Map<SnowflakeID, string>();
   private readonly covered = new Set<SnowflakeID>();
@@ -98,6 +100,7 @@ export class MessageSync {
   }
 
   disconnect() {
+    this.discovery.disconnect();
     this.generation++;
     this.pendingPriority.set(undefined);
     this.covered.clear();
@@ -113,6 +116,7 @@ export class MessageSync {
     this.cursors.clear();
     this.priority = undefined;
     this.requestId = 0;
+    this.discovery.reset();
     this.accountResets.next();
   }
 
@@ -195,6 +199,7 @@ export class MessageSync {
           this.covered.delete(chatId);
           this.caughtUp.add(chatId);
           if (this.priority?.chatId === chatId) this.updatePendingPriority();
+          this.discovery.invalidate(chatId, false, requiresMessagePurge(event.payload.reason));
           this.resets.next(event.payload);
         }
         return true;
@@ -205,11 +210,15 @@ export class MessageSync {
           this.covered.delete(chatId);
           this.caughtUp.delete(chatId);
           if (this.priority?.chatId === chatId) this.pendingPriority.set(undefined);
+          this.discovery.invalidate(chatId, true, true);
           this.revocations.next(event.payload);
           for (const page of this.pending.values()) {
             if (page.chatId === chatId) page.fail(new Error('Message sync chat is inaccessible'));
           }
         }
+        return true;
+      case ServerWsMessageType.threadDiscoverySnapshot:
+        if (this.active()) this.discovery.receive(event.payload, this.cursors.get(event.payload.chatId));
         return true;
       case ServerWsMessageType.messageSyncPageResult:
         if (this.active()) this.receivePage(event.payload);
@@ -224,16 +233,19 @@ export class MessageSync {
     const priorityChatId = this.priority?.chatId;
     for (let i = 0; ; i += CHUNK_SIZE) {
       const last = i + CHUNK_SIZE >= manifest.length;
+      const threadDiscoveryChatId = last ? this.discovery.resumeChatId : undefined;
       await firstValueFrom(
         this.api.messageSync.resume({
           chats: manifest.slice(i, i + CHUNK_SIZE),
           last,
+          threadDiscoveryChatId,
           priorityChatId: last ? priorityChatId : undefined,
         }),
       );
       if (generation !== this.generation) throw this.disconnected();
       if (last) {
         this.barrier = undefined;
+        this.discovery.resumed(threadDiscoveryChatId);
         this.pendingPriority.set(undefined);
         return;
       }
@@ -272,6 +284,7 @@ export class MessageSync {
         payload: { chatId, messageIds, threadRootIds: [...threadRootIds] },
       });
     this.cursors.set(chatId, to);
+    this.discovery.apply(batch);
   }
 
   private receivePage(payload: MessageSyncPageResult) {

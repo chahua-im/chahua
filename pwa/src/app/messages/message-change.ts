@@ -6,6 +6,7 @@ import {
   type ServerWsMessage,
 } from '../../generated/models';
 import type { SnowflakeID } from '../api/snowflake-id';
+import { isThreadNotice } from './system-message';
 import { preserveReactionOwnership } from './reaction-state';
 
 export type MessageChange =
@@ -57,6 +58,7 @@ export function redactDeletedMessage(message: MessageResponse): MessageResponse 
   return {
     ...message,
     isDeleted: true,
+    threadTargetPreview: undefined,
     pinTargetPreview: undefined,
     forwardedFrom: undefined,
     canJumpToOriginalReply: undefined,
@@ -122,7 +124,9 @@ export function redactRecalledPreview<T extends ReplyPreview>(quote: T | undefin
 
 export function redactRecalledCitations(message: MessageResponse, recalledIds: MessageIdLookup): MessageResponse {
   if (!recalledIds.size) return message;
-  const updated = redactRecalledReply(redactPinTarget(message, recalledIds), recalledIds);
+  const threadTargetPreview = redactRecalledPreview(message.threadTargetPreview, recalledIds);
+  const current = threadTargetPreview === message.threadTargetPreview ? message : { ...message, threadTargetPreview };
+  const updated = redactRecalledReply(redactPinTarget(current, recalledIds), recalledIds);
   const originalReply = updated.forwardedFrom?.originalReplyTo;
   // A forwarded quote is a snapshot. The recall only invalidates its live jump target.
   return updated.canJumpToOriginalReply && originalReply && recalledIds.has(originalReply.id)
@@ -177,10 +181,50 @@ export function toMessagePreview(message: MessageResponse): MessagePreview {
   };
 }
 
+export function replaceThreadTarget(message: MessageResponse, root: SnowflakeID, preview?: MessagePreview) {
+  if (!isThreadNotice(message) || message.systemLinks?.messageId !== root || message.threadTargetPreview === preview)
+    return message;
+  return { ...message, threadTargetPreview: preview };
+}
+
 /** Applies an event to snapshots already held by a chat, including their embedded references. */
 export function messageChangePatch(
   event: MessageChange,
   redactBulkDeleted = redactDeletedMessage,
+): (message: MessageResponse) => MessageResponse {
+  const patch = patchContent(event, redactBulkDeleted);
+  if (
+    event.type === ServerWsMessageType.messageUpdated ||
+    (event.type === ServerWsMessageType.messageDeleted && !event.fromRecallRpc)
+  ) {
+    const root = event.payload;
+    if (!root.replyRootId) {
+      let preview: MessagePreview | undefined;
+      return (message) => {
+        const updated = patch(message);
+        if (!isThreadNotice(updated) || updated.systemLinks?.messageId !== root.id) return updated;
+        if (root.threadInfo)
+          preview ??= toMessagePreview(
+            root.isDeleted || event.type === ServerWsMessageType.messageDeleted ? redactDeletedMessage(root) : root,
+          );
+        return replaceThreadTarget(updated, root.id, preview);
+      };
+    }
+  }
+  if (event.type === ServerWsMessageType.messagesBulkDeleted && event.removeFromTimeline) {
+    const removed = new Set(event.payload.messageIds);
+    return (message) => {
+      const next = patch(message);
+      const target = next.threadTargetPreview;
+      return target && removed.has(target.id) ? replaceThreadTarget(next, target.id) : next;
+    };
+  }
+  return patch;
+}
+
+function patchContent(
+  event: MessageChange,
+  redactBulkDeleted: typeof redactDeletedMessage,
 ): (message: MessageResponse) => MessageResponse {
   switch (event.type) {
     case ServerWsMessageType.messageUpdated:

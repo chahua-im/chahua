@@ -181,6 +181,7 @@ impl MessageSendMembership {
                             ),
                     )
                     .select(Message::as_select())
+                    .for_no_key_update()
                     .first::<Message>(conn)
                     .optional()?
                     .ok_or(MessageSendAuthorizationError::ThreadRootNotFound)?;

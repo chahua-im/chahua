@@ -477,7 +477,7 @@ async fn database_all_mention_keeps_one_recipient_snapshot_on_retry_and_edit() {
     };
     let forwarded = forward(&mut conn, 8).await;
     let SendMessageOutcome::Created(copy) =
-        write_prepared_message(&mut conn, &generator, &media, &avatars, forwarded)
+        write_prepared_message(&mut conn, &generator, &media, &avatars, forwarded, None)
             .await
             .unwrap()
     else {
@@ -685,7 +685,8 @@ async fn database_message_text_limit_preserves_history_but_requires_shorter_edit
             &crate::utils::ids::new_generator(0),
             &media,
             &avatars,
-            copy
+            copy,
+            None
         )
         .await,
         Err(AppError::MessageTooLarge)

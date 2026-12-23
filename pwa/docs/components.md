@@ -115,7 +115,7 @@ ConversationPage 为每个页面实例创建以下对象。它们随页面销毁
 - ConversationScope 用聊天 ID、话题 ID 和进入版本标识一次访问。路由变化时，页面先保存旧会话的草稿和阅读进度，再激活新会话。显式跳转、话题订阅、读状态观察和发件箱交接使用新会话。
 - ConversationTimeline 生成消息行和可读消息索引。ConversationHistory 负责打开、分页、重试及跳转，在渲染后执行定位。ConversationPosition 保存定位任务、跟随模式和阅读锚点。ConversationScroll 测量视口，区分用户滚动与布局变化。
 - ConversationReads 根据视口推进本地阅读进度并提交已读。PeerReadReceipts 管理私聊及其话题的对方已读回执。ConversationAttention 管理提及和表态提醒，委托 ConversationHistory 定位目标。
-- ConversationHeader 管理标题、工具栏布局与静音操作。ConversationThread 管理话题根消息、订阅和发言权限。ConversationPins 管理置顶栏。ConversationEditor 管理草稿、回复、编辑和发送。MessageSelection 管理多选、转发及批量撤回。
+- ConversationHeader 管理标题、工具栏布局与静音操作。ConversationThread 管理话题根消息、订阅和发言权限。ConversationPins 管理置顶选择与定位。GroupStatus 管理群聊状态区、独立收起偏好和轮播。ActiveThreadsPage 与群聊主页共享 [ThreadDiscovery](data-flow.md#群级活跃话题)，路由保留来源会话。ConversationEditor 管理草稿、回复、编辑和发送。MessageSelection 管理多选、转发及批量撤回。
 
 ConversationTimeline.rows 合并已确认区间与队尾，按 clientGeneratedId 保持行身份，在原位置覆盖待保存的编辑，过滤撤回意图不可见的消息（撤回的普通消息整行移除，话题根保留为墓碑行）。日期与连续作者分组从最终可见行派生；未读分界线断开连续作者分组，分界线两侧各自显示组尾头像并独立处理悬浮头像。
 

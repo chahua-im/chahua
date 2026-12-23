@@ -384,6 +384,16 @@ impl ConnectionRegistry {
     /// Broadcast a JSON string to all connections for the given user ids. Each uid may have multiple connections.
     /// A full buffer signals the socket to disconnect; its owner removes the connection.
     pub fn broadcast_to_uids(&self, uids: &[i32], message: Arc<ServerWsMessage>) {
+        self.broadcast_with_notice(uids, message, None);
+    }
+
+    /// Both rows are already in the sync log. Only legacy sockets need a second frame.
+    pub(crate) fn broadcast_with_notice(
+        &self,
+        uids: &[i32],
+        message: Arc<ServerWsMessage>,
+        notice: Option<Arc<ServerWsMessage>>,
+    ) {
         if matches!(
             &*message,
             ServerWsMessage::Message(_)
@@ -442,6 +452,9 @@ impl ConnectionRegistry {
                         }
                     }
                     self.push_event(entry, &message, msg_type);
+                    if let Some(notice) = &notice {
+                        self.push_event(entry, notice, notice.message_type());
+                    }
                 }
             }
         }

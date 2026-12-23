@@ -82,6 +82,10 @@ export class BlockedGroupMessages {
     this.blocked.set(ids);
   }
 
+  hidesThreadPreview(message: Preview) {
+    return (this.enabled() && !this.activeIds()) || this.hides(message);
+  }
+
   hides(message: Preview) {
     return (
       !message.isDeleted &&

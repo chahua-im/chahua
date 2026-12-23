@@ -31,6 +31,7 @@ import {
   NotificationType,
   ServerWsMessageType,
   SpeakingMode,
+  SystemMessageKind,
   type MessageResponse,
   type ServerWsMessage,
 } from '../../../generated/models';
@@ -78,6 +79,51 @@ describe('ConversationPage', () => {
   } = setupConversationPage({ renderComposer: true });
   beforeEach(() => {
     ({ component, fixture, peer, incoming, events, realtime, scroll } = current());
+  });
+
+  it('folds adjacent notices after two, keeps the group open on arrival and routes each item separately', async () => {
+    const send = (index: number) => {
+      const id = encodeId(String(BigInt(wireMessage.id) + BigInt(index)));
+      const root = encodeId(String(100 + index));
+      incoming.next({
+        ...testMessage,
+        id,
+        clientGeneratedId: 'notice-' + index,
+        messageType: MessageType.system,
+        systemKind: SystemMessageKind.thread_revived,
+        systemLinks: { messageId: root },
+        threadTargetPreview: { ...testMessage, id: root, mentions: [], message: '话题' + index },
+      });
+      return id;
+    };
+    const notices = () => fixture.nativeElement.querySelectorAll('app-thread-notice') as NodeListOf<HTMLElement>;
+    const toggle = () => fixture.nativeElement.querySelector('app-thread-notice .toggle') as HTMLButtonElement;
+    send(1);
+    const second = send(2);
+    await renderHistory();
+    expect(notices()).toHaveLength(2);
+    expect(toggle()).toBeNull();
+    const third = send(3);
+    send(4);
+    await renderHistory();
+    expect(notices()).toHaveLength(2);
+    expect(notices()[1].textContent).toContain('话题2');
+    expect(toggle().textContent).toContain('展开更多');
+    expect(component['timeline'].messageElement(third)).toBe(component['timeline'].messageElement(second));
+    toggle().click();
+    await renderHistory();
+    expect(notices()).toHaveLength(4);
+    send(5);
+    await renderHistory();
+    expect(notices()).toHaveLength(5);
+    expect(toggle().textContent).toContain('收起');
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    notices()[2].querySelector('button')!.click();
+    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'thread', '103']);
+    toggle().click();
+    await renderHistory();
+    expect(notices()).toHaveLength(2);
+    expect(notices()[1].classList.contains('last')).toBe(true);
   });
 
   it('keeps the local row visible when collapsing a pending long message at its end', async () => {

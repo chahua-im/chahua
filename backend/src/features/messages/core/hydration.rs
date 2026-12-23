@@ -192,8 +192,25 @@ pub async fn hydrate_messages(
         i64,
         std::collections::HashSet<(i64, Option<i64>)>,
     > = std::collections::HashMap::new();
+    let mut notice_roots = HashMap::new();
     for message in &messages_to_process {
-        if let Some(reply_to_id) = message.reply_to_id {
+        if message
+            .system_kind
+            .is_some_and(|kind| kind.is_thread_notice())
+            && message.deleted_at.is_none()
+        {
+            if let Some(root) =
+                system_messages::decode(&message.message_type, message.message.clone())
+                    .1
+                    .and_then(|links| links.message_id)
+            {
+                notice_roots.insert(message.id, root);
+            }
+        }
+        if let Some(reply_to_id) = message
+            .reply_to_id
+            .or_else(|| notice_roots.get(&message.id).copied())
+        {
             reply_target_contexts
                 .entry(reply_to_id)
                 .or_default()
@@ -201,7 +218,7 @@ pub async fn hydrate_messages(
         }
     }
     let mut reply_messages_map = HashMap::new();
-    if matches!(mode, HydrationMode::ForwardSources) {
+    if matches!(mode, HydrationMode::ForwardSources) || !notice_roots.is_empty() {
         for row in &messages_to_process {
             if row.is_published && reply_target_contexts.contains_key(&row.id) {
                 reply_messages_map.insert(row.id, row.clone());
@@ -459,11 +476,13 @@ pub async fn hydrate_messages(
         .collect();
     let mut responses = Vec::with_capacity(messages_to_process.len());
     for (idx, m) in messages_to_process.into_iter().enumerate() {
-        let reply_to_message = m
-            .reply_to_id
+        let notice_root = notice_roots.get(&m.id).copied();
+        let preview = m
+            .reply_to_id.or(notice_root)
             .and_then(|reply_id| reply_messages_map.get(&reply_id))
             .filter(|reply_msg| {
                 reply_msg.chat_id == m.chat_id
+                    && (notice_root.is_none() || (reply_msg.has_thread && reply_msg.message_type.can_start_thread()))
                     && reply_in_scope(reply_msg.id, reply_msg.reply_root_id, m.reply_root_id)
             })
             .map(|reply_msg| {
@@ -506,6 +525,11 @@ pub async fn hydrate_messages(
                 Box::new(preview)
             });
 
+        let (thread_target_preview, reply_to_message) = if notice_root.is_some() {
+            (preview, None)
+        } else {
+            (None, preview)
+        };
         let mut attachments = Vec::new();
         if m.deleted_at.is_none() {
             if let Some(atts) = message_attachments_map.get(&m.id) {
@@ -601,6 +625,7 @@ pub async fn hydrate_messages(
             has_attachments: !is_deleted && m.has_attachments,
             thread_info: threads.get(&m.id).cloned(),
             forwarded_thread_reply_count,
+            thread_target_preview,
             reply_to_message,
             attachments,
             reactions: reaction_summaries_map.remove(&m.id).unwrap_or_default(),

@@ -60,6 +60,9 @@ pub fn recalculate_group_last_message(
         .filter(dsl::deleted_at.is_null())
         .filter(dsl::is_published.eq(true))
         .filter(dsl::reply_root_id.is_null())
+        .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+            crate::features::messages::system_messages::NOT_THREAD_NOTICE,
+        ))
         .order(dsl::id.desc())
         .select((dsl::id, dsl::created_at))
         .first(conn)
@@ -115,13 +118,13 @@ pub fn shift_chat_read_pointers_on_delete(
     if deleted_message_ids.is_empty() {
         return Ok(0);
     }
-    diesel::sql_query(
+    diesel::sql_query(format!(
         "UPDATE group_membership
          SET last_read_message_id = (
              SELECT id FROM messages
              WHERE chat_id = $1
                AND id < group_membership.last_read_message_id
-               AND reply_root_id IS NULL
+               AND reply_root_id IS NULL AND {}
                AND (deleted_at IS NULL OR has_thread)
                AND is_published
              ORDER BY id DESC
@@ -129,7 +132,8 @@ pub fn shift_chat_read_pointers_on_delete(
          )
          WHERE chat_id = $1
            AND last_read_message_id = ANY($2)",
-    )
+        crate::features::messages::system_messages::NOT_THREAD_NOTICE
+    ))
     .bind::<diesel::sql_types::BigInt, _>(chat_id)
     .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(deleted_message_ids)
     .execute(conn)

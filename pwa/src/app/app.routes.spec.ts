@@ -66,6 +66,9 @@ describe('App routes', () => {
   it('matches saved and scoped pin collections before the generic list routes', async () => {
     await router.navigateByUrl('/chats/saved');
     expect(router.routerState.snapshot.root.firstChild?.component?.name).toContain('SavedMessagesPage');
+    await router.navigateByUrl('/chats/chat/9007199254740993/active-threads');
+    expect(router.routerState.snapshot.root.firstChild?.component?.name).toContain('ActiveThreadsPage');
+    expect(router.routerState.snapshot.root.firstChild?.data['preserveConversation']).toBe(true);
     await router.navigateByUrl('/chats/chat/9007199254740993/pins');
     expect(router.routerState.snapshot.root.firstChild?.component?.name).toContain('PinnedMessagesPage');
     expect(router.routerState.snapshot.root.firstChild?.params['id']).toBe('9007199254740993');

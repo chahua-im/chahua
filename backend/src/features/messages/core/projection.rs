@@ -237,6 +237,7 @@ pub fn redact_deleted_message_response(response: &mut MessageResponse) {
     response.message = None;
     response.metadata = None;
     response.system_links = None;
+    response.thread_target_preview = None;
     response.pin_target_preview = None;
     response.sticker = None;
     response.has_attachments = false;

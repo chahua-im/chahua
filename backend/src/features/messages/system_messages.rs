@@ -6,6 +6,10 @@ use crate::{
     models::{GroupKind, MessageType},
 };
 
+/// Main chat counters and last-message pointers exclude discovery events.
+pub const NOT_THREAD_NOTICE: &str =
+    "(system_kind IS NULL OR system_kind NOT IN ('thread_started', 'thread_revived'))";
+
 /// Keep this literal identical to the partial-index predicate.
 pub const NON_MEMBERSHIP_PREDICATE: &str = "(system_kind IS NULL OR system_kind NOT IN ('member_joined', 'member_left', 'member_added', 'member_removed'))";
 
@@ -52,6 +56,14 @@ pub fn with_user(text: String, uid: i32) -> String {
 pub fn with_message(text: &str, message_id: i64) -> String {
     serde_json::json!({ "text": text, "links": { "messageId": message_id.to_string() } })
         .to_string()
+}
+
+pub fn with_thread(text: &str, root: i64, days: i64) -> String {
+    serde_json::json!({
+        "text": text,
+        "links": { "messageId": root.to_string(), "threadIntervalDays": days }
+    })
+    .to_string()
 }
 
 /// Legacy system strings and ordinary user text pass through unchanged.

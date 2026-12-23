@@ -10,9 +10,10 @@ use tracing::{info, warn};
 
 use super::dto::BulkDeletedPayload;
 use super::message_deletion::{
-    reconcile_deletions, soft_delete_batch, DeletionImpact, DeletionTarget,
+    reconcile_member_cleanup, soft_delete_batch, DeletionImpact, DeletionTarget,
 };
 use super::message_search::MessageSearchService;
+use crate::features::chats::speaking;
 use crate::schema::{group_membership, messages};
 use crate::services::{events::ServerWsMessage, ws_registry::ConnectionRegistry};
 
@@ -30,6 +31,56 @@ pub(crate) struct BulkDeleteJob {
     pub(in crate::features) scope: DeleteScope,
 }
 
+fn delete_member_batch(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    target_uid: i32,
+    scope: &DeleteScope,
+) -> Result<DeletionImpact, crate::errors::AppError> {
+    use crate::schema::messages::dsl;
+
+    conn.transaction(|conn| {
+        // A forward takes the exclusive chat lock, then its destination root
+        // before its sources. Wait here before locking any of those rows, even
+        // when an older source sorts before the destination in this batch.
+        speaking::lock_chat(conn, chat_id, false)?;
+        // Bound the candidate scan by ID, then lock main rows before
+        // replies so a batch cannot hold a reply while waiting for a root.
+        let candidate = diesel::alias!(crate::schema::messages as candidate);
+        let query = candidate
+            .filter(candidate.field(dsl::chat_id).eq(chat_id))
+            .filter(candidate.field(dsl::sender_uid).eq(target_uid))
+            .filter(
+                candidate
+                    .field(dsl::message_type)
+                    .ne(crate::models::MessageType::System),
+            )
+            .filter(candidate.field(dsl::deleted_at).is_null())
+            .select(candidate.field(dsl::id))
+            .order(candidate.field(dsl::id).asc())
+            .limit(BATCH_SIZE)
+            .into_boxed();
+
+        let candidates = match scope {
+            DeleteScope::All => query,
+            DeleteScope::Last24Hours => {
+                let cutoff = Utc::now() - chrono::Duration::hours(24);
+                query.filter(candidate.field(dsl::created_at).ge(cutoff))
+            }
+        };
+        let targets = messages::table
+            .filter(dsl::id.eq_any(diesel::dsl::array(candidates)))
+            .order((dsl::reply_root_id.is_not_null(), dsl::id.asc()))
+            .for_update()
+            .select(DeletionTarget::as_select())
+            .load::<DeletionTarget>(conn)?;
+        if targets.is_empty() {
+            return Ok(DeletionImpact::default());
+        }
+        soft_delete_batch(conn, &targets)
+    })
+}
+
 /// Soft-delete messages from a user in a chat, in batches of BATCH_SIZE.
 pub(crate) fn process_bulk_delete(
     BulkDeleteJob {
@@ -42,7 +93,6 @@ pub(crate) fn process_bulk_delete(
     message_search: &Option<Arc<MessageSearchService>>,
 ) -> Result<(), String> {
     use crate::schema::group_membership::dsl as gm_dsl;
-    use crate::schema::messages::dsl;
 
     let conn = &mut db.get().map_err(|e| format!("pool error: {e}"))?;
     let map_db = |e: diesel::result::Error| format!("db error: {e}");
@@ -55,33 +105,7 @@ pub(crate) fn process_bulk_delete(
 
     let mut impact = DeletionImpact::default();
     loop {
-        // Match recall's ascending lock order when the two paths overlap.
-        // Selection and mutation share a transaction so reconciliation uses
-        // metadata from the locked messages we actually delete.
-        let batch = conn
-            .transaction::<_, crate::errors::AppError, _>(|conn| {
-                let query = messages::table
-                    .filter(dsl::chat_id.eq(chat_id))
-                    .filter(dsl::sender_uid.eq(target_uid))
-                    .filter(dsl::message_type.ne(crate::models::MessageType::System))
-                    .filter(dsl::deleted_at.is_null())
-                    .select(DeletionTarget::as_select())
-                    .order(dsl::id.asc())
-                    .limit(BATCH_SIZE)
-                    .for_update();
-
-                let targets: Vec<DeletionTarget> = match scope {
-                    DeleteScope::All => query.load(conn)?,
-                    DeleteScope::Last24Hours => {
-                        let cutoff = Utc::now() - chrono::Duration::hours(24);
-                        query.filter(dsl::created_at.ge(cutoff)).load(conn)?
-                    }
-                };
-                if targets.is_empty() {
-                    return Ok(DeletionImpact::default());
-                }
-                soft_delete_batch(conn, &targets)
-            })
+        let batch = delete_member_batch(conn, chat_id, target_uid, &scope)
             .map_err(|e| format!("message deletion error: {e:?}"))?;
         let batch_len = batch.message_ids.len();
         if batch_len == 0 {
@@ -108,7 +132,7 @@ pub(crate) fn process_bulk_delete(
     }
 
     if !impact.message_ids.is_empty() {
-        conn.transaction(|conn| reconcile_deletions(conn, chat_id, &impact))
+        conn.transaction(|conn| reconcile_member_cleanup(conn, chat_id, &impact))
             .map_err(|e| format!("reconcile bulk deletion: {e:?}"))?;
 
         for &thread_root_id in &impact.thread_root_ids {

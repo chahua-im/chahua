@@ -1,3 +1,4 @@
+import { ActiveThreadsPage } from './conversations/active-threads/active-threads.page';
 import { inject } from '@angular/core';
 import { RedirectCommand, Router, type CanMatchFn, type Routes } from '@angular/router';
 import { isPlatform } from '@ionic/angular';
@@ -50,6 +51,11 @@ const primaryRoutes: Routes = [
   {
     path: 'chats/chat/:id/thread/:threadId/pins',
     component: PinnedMessagesPage,
+    data: { preserveConversation: true },
+  },
+  {
+    path: 'chats/chat/:id/active-threads',
+    component: ActiveThreadsPage,
     data: { preserveConversation: true },
   },
   {

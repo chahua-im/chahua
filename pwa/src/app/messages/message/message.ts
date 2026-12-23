@@ -1,4 +1,4 @@
-import type { BlockedGroup } from '../../conversations/message-rows';
+import type { BlockedGroup, NoticeGroup } from '../../conversations/message-rows';
 import { profileRoute } from '../../navigation/profile-route';
 import { NgTemplateOutlet } from '@angular/common';
 import { Router } from '@angular/router';
@@ -37,7 +37,8 @@ import { MessageReactions } from '../message-reactions/message-reactions';
 import { MessageStatus } from '../message-status/message-status';
 import { MessageText } from '../message-text/message-text';
 import { MessageThread } from '../message-thread/message-thread';
-import { isPinNotice } from '../system-message';
+import { ThreadNotice } from './thread-notice';
+import { isPinNotice, isThreadNotice } from '../system-message';
 import { UploadStatus, type AttachmentUpload } from '../upload';
 import { userColors } from '../user-colors';
 import { AvatarMention } from '../avatar-mention';
@@ -65,6 +66,7 @@ export type MessageContent = MessageAttachmentSource &
       | 'isDeleted'
       | 'reactions'
       | 'threadInfo'
+      | 'threadTargetPreview'
     >
   > & { replyToMessage?: Omit<Quote, 'clientGeneratedId'>; recalledReply?: true };
 
@@ -101,6 +103,7 @@ export interface MessageMenuSelection {
     MessageLinkPreviews,
     MessageReactions,
     MessageThread,
+    ThreadNotice,
     MessageStatus,
     MessageReplyPreview,
     MessageSelectionMark,
@@ -144,9 +147,12 @@ export class Message<T extends MessageContent = MessageResponse> {
   readonly blockedGroup = input<BlockedGroup>();
   readonly blockedReactors = input<ReadonlySet<number>>();
   readonly toggleBlocked = output<BlockedGroup>();
+  readonly noticeGroup = input<NoticeGroup>();
+  readonly toggleNotices = output<void>();
   protected readonly down = chevronDown;
   protected readonly up = chevronUp;
   readonly groupId = input<SnowflakeID>();
+  protected readonly isThreadNotice = isThreadNotice;
   protected readonly system = MessageType.system;
   protected readonly isPinNotice = isPinNotice;
   protected readonly Type = MessageType;

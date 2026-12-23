@@ -27,6 +27,7 @@ use crate::{
 
 #[must_use = "side effects must be fired via .fire()"]
 pub struct PendingSideEffects {
+    pub thread_notice: Option<Arc<ServerWsMessage>>,
     pub ws_msg: std::sync::Arc<ServerWsMessage>,
     pub broadcast_uids: Vec<i32>,
     pub push_job: Option<PushJob>,
@@ -36,7 +37,7 @@ pub struct PendingSideEffects {
 impl PendingSideEffects {
     /// Fire WS broadcast and push notification. Call after transaction commit.
     pub fn fire(self, ws_registry: &Arc<ConnectionRegistry>, push_service: &Arc<PushService>) {
-        ws_registry.broadcast_to_uids(&self.broadcast_uids, self.ws_msg);
+        ws_registry.broadcast_with_notice(&self.broadcast_uids, self.ws_msg, self.thread_notice);
         if let Some(job) = self.push_job {
             push_service.enqueue(job);
         }
@@ -238,6 +239,7 @@ pub fn build_message_side_effects(
             .select(group_membership::uid)
             .load(conn)?;
         return Ok(PendingSideEffects {
+            thread_notice: None,
             ws_msg,
             broadcast_uids,
             push_job: None,
@@ -394,6 +396,7 @@ pub fn build_message_side_effects(
     }
 
     Ok(PendingSideEffects {
+        thread_notice: None,
         ws_msg,
         broadcast_uids: member_uids,
         push_job,

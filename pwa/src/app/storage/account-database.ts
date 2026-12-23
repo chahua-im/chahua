@@ -27,6 +27,7 @@ export interface RecentEmoji extends Readonly<Omit<Emoji, 'keywords'>> {
 
 export interface AccountData {
   [AccountStore.Preferences]: {
+    [key: `groupStatus:${string}`]: { pins: boolean; threads: boolean };
     chatOpenPosition: ChatOpenPosition;
     pauseFollowingOnBlur: boolean;
     hideBlockedGroupMessages: boolean;

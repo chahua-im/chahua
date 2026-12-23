@@ -26,17 +26,54 @@ fn window(count: i64) -> Duration {
     }
 }
 
+/// Snapshot taken while holding the root lock until the publication commits.
+#[derive(Queryable)]
+pub(in crate::features::messages) struct LockedRoot {
+    pub id: i64,
+    pub created_at: DateTime<Utc>,
+    pub has_thread: bool,
+    pub chat_kind: GroupKind,
+}
+
+impl LockedRoot {
+    pub(in crate::features::messages) fn from_message(
+        root: &Message,
+        chat_kind: GroupKind,
+    ) -> Self {
+        Self {
+            id: root.id,
+            created_at: root.created_at,
+            has_thread: root.has_thread,
+            chat_kind,
+        }
+    }
+}
+
 // The root survives a zero-reply transition. Lock before taking the aggregate
 // snapshot, including when two first replies race to insert the metadata row.
 // NO KEY UPDATE is compatible with the FK locks already held by other sends.
-pub(super) fn lock_root(conn: &mut PgConnection, chat: i64, root: i64) -> QueryResult<()> {
+pub(in crate::features::messages) fn lock_root(
+    conn: &mut PgConnection,
+    chat: i64,
+    root: i64,
+) -> QueryResult<LockedRoot> {
     m::table
         .find(root)
         .filter(m::chat_id.eq(chat))
-        .select(m::id)
+        // Audio publication has no send authorization in this transaction.
+        // Read the kind with the root without row-locking the group.
+        .select((
+            m::id,
+            m::created_at,
+            m::has_thread,
+            groups::table
+                .find(chat)
+                .select(groups::kind)
+                .single_value()
+                .assume_not_null(),
+        ))
         .for_no_key_update()
-        .first::<i64>(conn)?;
-    Ok(())
+        .first(conn)
 }
 
 #[derive(Default, Insertable, AsChangeset)]
@@ -53,13 +90,11 @@ pub(super) struct Deadlines {
 pub(super) fn deadlines(conn: &mut PgConnection, chat: i64, root: i64) -> QueryResult<Deadlines> {
     use diesel::dsl::max;
     let authors = m::table
-        .inner_join(groups::table.on(groups::id.eq(m::chat_id)))
         .left_join(
             t::table.on(t::chat_id
                 .eq(m::chat_id)
                 .and(t::thread_root_id.nullable().eq(m::reply_root_id))),
         )
-        .filter(groups::kind.eq(GroupKind::Group))
         .filter(m::chat_id.eq(chat))
         .filter(m::reply_root_id.eq(root))
         .filter(m::created_at.gt(Utc::now() - Duration::minutes(30)))
@@ -238,7 +273,13 @@ mod tests {
         };
         // The tenth publication sees the previous count.
         diesel::sql_query("INSERT INTO thread_meta(chat_id,thread_root_id,reply_count) VALUES (9876110000,9876110001,9)").execute(conn)?;
-        increment_thread_meta(conn, chat, root, now - Duration::seconds(1))?;
+        increment_thread_meta(
+            conn,
+            chat,
+            GroupKind::Group,
+            root,
+            now - Duration::seconds(1),
+        )?;
         let (end, warm, hot) = times(conn)?;
         assert_eq!(end, Some(now + Duration::seconds(299)));
         assert_eq!(warm, Some(now + Duration::seconds(297)));
@@ -253,7 +294,7 @@ mod tests {
         assert_eq!(hidden[0].thread_root_id, root);
         assert!(hidden[0].root_preview.is_none());
         conn.batch_execute("UPDATE messages SET is_published=true WHERE id=9876110200")?;
-        increment_thread_meta(conn, chat, root, now - Duration::hours(1))?;
+        increment_thread_meta(conn, chat, GroupKind::Group, root, now - Duration::hours(1))?;
         assert_eq!(
             times(conn)?.0,
             Some(now - Duration::seconds(1) + window(11))
@@ -278,7 +319,7 @@ mod tests {
         // The next reply is on a much shorter thread. Keep the longer deadline
         // and the recently recalled speakers while advancing the display time.
         conn.batch_execute("UPDATE messages SET is_published=true WHERE id=9876110202")?;
-        increment_thread_meta(conn, chat, root, now)?;
+        increment_thread_meta(conn, chat, GroupKind::Group, root, now)?;
         let renewed = snapshot(conn, chat, now, &avatars)?;
         assert_eq!(renewed[0].activity.last_reply_at, now);
         assert_eq!(Some(renewed[0].activity.active_until), extended);

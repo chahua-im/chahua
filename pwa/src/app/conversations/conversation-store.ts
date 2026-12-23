@@ -1,4 +1,4 @@
-import { isMembershipMessage } from '../messages/system-message';
+import { isMembershipMessage, isThreadNotice } from '../messages/system-message';
 import { ChatSettingsChanged, SessionStore } from '../session/session-store';
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -25,6 +25,7 @@ import {
   replaceEditedMessage,
   replaceMessageCitation,
   replacePinTarget,
+  replaceThreadTarget,
   toMessagePreview,
   type MessageChange,
 } from '../messages/message-change';
@@ -110,6 +111,8 @@ export class ConversationStore {
   private readonly pendingUpdates = new Map<SnowflakeID, MessageUpdate>();
   /** Ids recalled in this context; their snapshots inside quoting messages must be redacted too. */
   private readonly deletedIds = new Set<SnowflakeID>();
+  /** A present key with no preview means the last live reply disappeared during a page request. */
+  private readonly changedRoots = new Map<SnowflakeID, MessagePreview | undefined>();
   /** Latest previews of messages updated in this context; quoting messages' snapshots refresh from here. */
   private readonly editedPreviews = new Map<SnowflakeID, MessagePreview>();
   private readonly currentPage = signal<MessageRange | undefined>(undefined);
@@ -788,7 +791,12 @@ export class ConversationStore {
     )
       return;
     const previous = page.messages
-      .filter((message) => !message.isDeleted && (threadId ? message.replyRootId === threadId : !message.replyRootId))
+      .filter(
+        (message) =>
+          !message.isDeleted &&
+          !isThreadNotice(message) &&
+          (threadId ? message.replyRootId === threadId : !message.replyRootId),
+      )
       .at(-1);
     // An empty partial range says nothing about messages beyond its older edge.
     if (!previous && page.olderCursor) return;
@@ -807,6 +815,8 @@ export class ConversationStore {
     }
     const preview = message.isDeleted ? undefined : toMessagePreview(message);
     if (preview) this.editedPreviews.set(message.id, preview);
+    if (!message.replyRootId && !isThreadNotice(message))
+      this.changedRoots.set(message.id, message.threadInfo ? (preview ?? toMessagePreview(message)) : undefined);
     const known = this.items().find((item) => item.id === message.id);
     this.patch(message.id, (current) => replaceEditedMessage(known ?? current, message), preview);
     if (restoreToTimeline && (!known || this.loading())) this.receive(message);
@@ -821,6 +831,7 @@ export class ConversationStore {
     const pending = this.loading() || this.paging();
     for (const id of ids) {
       this.deletedIds.add(id);
+      if (removeFromTimeline) this.changedRoots.set(id, undefined);
       if (pending) this.queuePatch(id, redact);
     }
     this.patchPage((message) => this.refreshCitation(ids.has(message.id) ? redact(message) : message));
@@ -861,6 +872,7 @@ export class ConversationStore {
     this.pendingCreates.clear();
     this.deletedIds.clear();
     this.editedPreviews.clear();
+    this.changedRoots.clear();
   }
 
   private applyPendingUpdates(page: MessageRange, includeTail = false, includeStart = false): MessageRange {
@@ -875,6 +887,9 @@ export class ConversationStore {
 
   /** Quoting messages embed a server snapshot of the cited message; edits and recalls reach them through here. */
   private refreshCitation(message: MessageResponse): MessageResponse {
+    const root = message.systemLinks?.messageId;
+    if (root != null && this.changedRoots.has(root))
+      message = replaceThreadTarget(message, root, this.changedRoots.get(root));
     const updated = redactRecalledCitations(message, this.deletedIds);
     const quote = updated.replyToMessage;
     const fresh = quote && !quote.isDeleted ? this.editedPreviews.get(quote.id) : undefined;
@@ -887,6 +902,7 @@ export class ConversationStore {
 
   updateThread(update: ThreadUpdatePayload) {
     if (update.chatId !== this.context?.chatId) return;
+    if (!update.replyCount) this.changedRoots.set(update.threadRootId, undefined);
     this.patch(update.threadRootId, (message) => ({
       ...message,
       threadInfo: update.replyCount > 0 ? { replyCount: update.replyCount } : undefined,

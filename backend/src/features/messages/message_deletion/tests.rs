@@ -271,3 +271,96 @@ fn database_selection_is_atomic_and_reconciles_metadata() {
         Ok(())
     });
 }
+
+#[test]
+fn recall_waits_for_the_root_without_blocking_the_senders_quote() {
+    use crate::services::sync_test_support::{backend_pid, wait_for_blocked_writer, SyncFixture};
+    use diesel::connection::SimpleConnection;
+
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let mut sender = fixture.connect();
+    // LIKE in SyncFixture does not copy the FK that takes the quote's KEY SHARE.
+    sender.batch_execute("ALTER TABLE messages ADD FOREIGN KEY (reply_to_id) REFERENCES messages(id);
+        INSERT INTO groups(id,name) VALUES (10,'quotes');
+        INSERT INTO messages(id,chat_id,sender_uid,message_type,client_generated_id,created_at,reply_root_id,has_thread)
+        VALUES (100,10,1,'text','root',now(),NULL,true),
+               (101,10,2,'text','quote',now(),100,false),
+               (102,10,2,'text','main',now(),NULL,false);").unwrap();
+    sender
+        .batch_execute("BEGIN; SELECT id FROM messages WHERE id=100 FOR NO KEY UPDATE;")
+        .unwrap();
+    let mut other = fixture.connect();
+    let pid = backend_pid(&mut other);
+    let recall = std::thread::spawn(move || {
+        delete_selection(&mut other, 10, 2, false, &[101, 102]).map(|_| ())
+    });
+    wait_for_blocked_writer(&mut sender, pid);
+    sender.batch_execute("INSERT INTO messages(id,chat_id,sender_uid,message_type,client_generated_id,created_at,reply_root_id,reply_to_id)
+        VALUES (103,10,1,'text','response',now(),100,101);
+        COMMIT;").unwrap();
+    recall.join().unwrap().unwrap();
+    assert_eq!(
+        messages::table
+            .find(103_i64)
+            .select(messages::reply_to_id)
+            .first::<Option<i64>>(&mut sender)
+            .unwrap(),
+        Some(101)
+    );
+}
+
+#[test]
+fn cleanup_publishes_final_count_without_revoking_activity() {
+    use crate::{
+        schema::{message_sync_change as change, message_sync_head as head, thread_meta as t},
+        services::sync_test_support::SyncFixture,
+    };
+    use diesel::connection::SimpleConnection;
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let mut conn = fixture.connect();
+    conn.batch_execute("INSERT INTO groups(id,name) VALUES (10,'cleanup');
+        INSERT INTO messages(id,chat_id,sender_uid,message_type,client_generated_id,created_at,reply_root_id,has_thread)
+        VALUES (100,10,1,'text','root',now()-interval '1 week',NULL,true),
+               (101,10,1,'text','old',now()-interval '3 days',100,false),
+               (102,10,2,'text','new',now(),100,false);
+        INSERT INTO thread_meta(chat_id,thread_root_id,reply_count,last_reply_at,active_window)
+        VALUES (10,100,2,now(),tstzrange(now(),now()+interval '5 minutes'));").unwrap();
+    let state = |c: &mut PgConnection| {
+        t::table
+            .find((10_i64, 100_i64))
+            .select((t::reply_count, diesel::dsl::upper(t::active_window)))
+            .first::<(i64, Option<chrono::DateTime<Utc>>)>(c)
+            .unwrap()
+    };
+    let impact = conn
+        .transaction::<_, AppError, _>(|conn| {
+            let target = messages::table
+                .find(102_i64)
+                .for_update()
+                .select(DeletionTarget::as_select())
+                .first(conn)?;
+            soft_delete_batch(conn, &[target])
+        })
+        .unwrap();
+    let before = head::table
+        .find(10_i64)
+        .select(head::head)
+        .first::<i64>(&mut conn)
+        .unwrap();
+    let (count, end) = state(&mut conn);
+    assert_eq!(count, 2);
+    conn.transaction(|conn| reconcile_member_cleanup(conn, 10, &impact))
+        .unwrap();
+    assert_eq!(state(&mut conn), (1, end));
+    let touched = change::table
+        .filter(change::chat_id.eq(10))
+        .filter(change::seq.gt(before))
+        .select((change::message_id, change::created))
+        .load::<(i64, bool)>(&mut conn)
+        .unwrap();
+    assert_eq!(touched, [(100, false)]);
+}

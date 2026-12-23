@@ -1,4 +1,5 @@
-import { MessageType } from '../../generated/models';
+import { isUnreadMessage } from './conversation-window';
+import { MessageType, SystemMessageKind } from '../../generated/models';
 import { encodeId } from '../api/snowflake-id';
 import { testMessage } from '../api/testing';
 import { groupBlockedRows, messageRows } from './message-rows';
@@ -44,6 +45,34 @@ describe('messageRows', () => {
       [false, true],
       [true, true],
     ]);
+  });
+
+  it('groups adjacent thread notices across authors but splits at dividers, dates and other events', () => {
+    const started = {
+      ...testMessage,
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.thread_started,
+      createdAt: new Date(2026, 8, 5, 8).toISOString(),
+    };
+    const resumed = {
+      ...started,
+      sender: { ...started.sender, uid: 77 },
+      systemKind: SystemMessageKind.thread_revived,
+      createdAt: new Date(2026, 8, 5, 11).toISOString(),
+    };
+    const pinned = { ...resumed, systemKind: SystemMessageKind.message_pinned };
+    const tomorrow = { ...resumed, createdAt: new Date(2026, 8, 6, 8).toISOString() };
+    expect(messageRows([started, resumed, pinned, resumed, tomorrow]).map((row) => [row.first, row.last])).toEqual([
+      [true, false],
+      [false, true],
+      [true, true],
+      [true, true],
+      [true, true],
+    ]);
+    expect(messageRows([started, resumed], 1).every((row) => row.first && row.last)).toBe(true);
+    expect(isUnreadMessage(started, encodeId('1'))).toBe(false);
+    expect(isUnreadMessage(resumed, encodeId('1'))).toBe(false);
+    expect(isUnreadMessage(pinned, encodeId('1'))).toBe(true);
   });
 
   it('keeps system messages separate and recomputes edges as the range grows', () => {

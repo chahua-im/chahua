@@ -8,9 +8,11 @@
 import type { SnowflakeID } from './snowflakeID';
 
 /**
- * Stable destinations for the target named in a system message.
+ * Stable destinations and context for the target named in a system message.
  */
 export interface SystemMessageLinks {
   messageId?: SnowflakeID;
+  /** Whole days from the root (started) or previous published reply (revived) to the triggering reply. */
+  threadIntervalDays?: number;
   uid?: number;
 }

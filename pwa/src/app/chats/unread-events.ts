@@ -15,7 +15,7 @@ import {
 import type { SnowflakeID } from '../api/snowflake-id';
 import { mentionsUser } from '../markdown/mentions';
 import type { MessageChange } from '../messages/message-change';
-import { isMembershipMessage } from '../messages/system-message';
+import { isMembershipMessage, isThreadNotice } from '../messages/system-message';
 import { notificationPermanentlyMuted } from './notification-setting';
 
 interface Callbacks {
@@ -119,7 +119,7 @@ export function createUnreadEvents(callbacks: Callbacks) {
   }
 
   function arrived(message: MessageResponse) {
-    if (message.isDeleted || message.audioPending) return;
+    if (message.isDeleted || message.audioPending || isThreadNotice(message)) return;
     const scope = messageScope(message);
     const state = callbacks.get(scope);
     if (!state) {
@@ -172,6 +172,7 @@ export function createUnreadEvents(callbacks: Callbacks) {
   }
 
   function edited(message: MessageResponse) {
+    if (isThreadNotice(message)) return;
     if (message.isDeleted) return recalled(message);
     if (!message.isEdited) return;
     const scope = messageScope(message);
@@ -191,6 +192,7 @@ export function createUnreadEvents(callbacks: Callbacks) {
   }
 
   function recalled(message: MessageResponse) {
+    if (isThreadNotice(message)) return;
     const scope = messageScope(message);
     const state = callbacks.get(scope);
     if (!state) {

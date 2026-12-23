@@ -64,6 +64,7 @@ fn deleted_message_response_redaction_preserves_metadata_only() {
         system_links: Some(crate::features::messages::dto::SystemMessageLinks {
             uid: Some(42),
             message_id: Some(99),
+            thread_interval_days: Some(7),
         }),
         forwarded_from: None,
         can_jump_to_original_reply: None,
@@ -101,6 +102,7 @@ fn deleted_message_response_redaction_preserves_metadata_only() {
         }),
         forwarded_thread_reply_count: Some(12),
         reply_to_message: None,
+        thread_target_preview: None,
         attachments: vec![attachment_response()],
         reactions: vec![ReactionSummary {
             emoji: "👍".to_string(),

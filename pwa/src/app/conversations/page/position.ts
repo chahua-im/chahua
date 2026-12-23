@@ -103,6 +103,7 @@ export type ViewportAnchor = MessageAnchor & {
   type: PositionKind.Anchor;
   alignFallbackToTop?: boolean;
   topInset?: number;
+  throughId?: SnowflakeID;
   skipDeleted?: boolean;
 };
 export type ViewportPosition = { type: PositionKind.Bottom; pausedAnchor?: ViewportAnchor } | ViewportAnchor;

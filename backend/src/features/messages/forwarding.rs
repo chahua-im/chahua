@@ -167,7 +167,7 @@ pub(super) fn load_locked_forward_sources(
     let query = messages::table
         .filter(dsl::chat_id.eq(chat_id))
         .filter(dsl::deleted_at.is_null())
-        .order(dsl::id.asc())
+        .order((dsl::reply_root_id.is_not_null(), dsl::id.asc()))
         .select(Message::as_select());
     let own_pending_audio = dsl::sender_uid
         .eq(uid)
@@ -184,7 +184,7 @@ pub(super) fn load_locked_forward_sources(
     }
 
     // Reply links are fixed at insert. Discover their IDs without locking, then lock
-    // sources and quotes together in the same ID order as bulk recall.
+    // sources and quotes together in the same root-first order as bulk recall.
     let source = diesel::alias!(crate::schema::messages as source);
     let reply_ids = source
         .filter(source.field(dsl::chat_id).eq(chat_id))
@@ -194,10 +194,11 @@ pub(super) fn load_locked_forward_sources(
     let quoted = dsl::id
         .eq_any(diesel::dsl::array(reply_ids))
         .and(dsl::is_published.eq(true));
-    let rows = query
+    let mut rows = query
         .filter(selected.or(quoted))
         .for_key_share()
         .load::<Message>(conn)?;
+    rows.sort_unstable_by_key(|message| message.id);
     let (selected, external_replies) = rows
         .into_iter()
         .partition(|row| ids.binary_search(&row.id).is_ok());

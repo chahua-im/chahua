@@ -7,12 +7,18 @@ import { MessageDelivery } from '../../messages/message-delivery';
 import { MessageOutbox, type OutgoingMessage } from '../../messages/message-outbox';
 import { isVisibleMessage } from '../../messages/message-visibility';
 import { type MessageContent } from '../../messages/message/message';
-import { isMembershipMessage } from '../../messages/system-message';
+import { isMembershipMessage, isThreadNotice } from '../../messages/system-message';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
 import { ConversationStore } from '../conversation-store';
 import { isUnreadMessage } from '../conversation-window';
-import { type BlockedGroup, groupBlockedRows, messageRows, showMessageDetails } from '../message-rows';
+import {
+  type BlockedGroup,
+  foldThreadNotices,
+  groupBlockedRows,
+  messageRows,
+  showMessageDetails,
+} from '../message-rows';
 import { type ConversationEntry, type ConversationScope } from './scope';
 import { type ConversationView } from './view';
 
@@ -115,6 +121,10 @@ export class ConversationTimeline {
     this.blocks.activeIds();
     return new Set<SnowflakeID>();
   });
+  readonly expandedNotices = linkedSignal(() => {
+    this.scope.entryKey();
+    return new Set<SnowflakeID>();
+  });
 
   constructor(
     private readonly view: Pick<ConversationView, 'messageElements' | 'messages'>,
@@ -144,13 +154,14 @@ export class ConversationTimeline {
       ...entries[index],
     }));
     const filter = this.scope.isGroup() && !!this.blocks.activeIds()?.size;
-    return groupBlockedRows(
+    const grouped = groupBlockedRows(
       rows,
       filter ? (message) => this.blocks.hides(message) : undefined,
       this.expandedMessages(),
       unreadIndex,
       this.scope.threadId(),
     );
+    return foldThreadNotices(grouped, this.expandedNotices());
   });
   // Compare the actual bindings once per change, not on every scroll event.
   readonly rowsRendered = computed(() => {
@@ -161,7 +172,9 @@ export class ConversationTimeline {
       rows.length === messages.length &&
       rows.every(
         (row, index) =>
-          messages[index].message() === row.message && messages[index].blockedGroup() === row.blockedGroup,
+          messages[index].message() === row.message &&
+          messages[index].blockedGroup() === row.blockedGroup &&
+          messages[index].noticeGroup() === row.noticeGroup,
       )
     );
   });
@@ -175,6 +188,8 @@ export class ConversationTimeline {
   messageElement(messageId: SnowflakeID): HTMLElement | undefined {
     const index = this.view.messages().findIndex((message) => {
       if (message.message().id === messageId) return true;
+      const notices = message.noticeGroup();
+      if (notices && !notices.expanded && notices.ids.includes(messageId)) return true;
       const group = message.blockedGroup();
       return group && !group.expanded && group.messages.some((item) => item.id === messageId);
     });
@@ -215,7 +230,13 @@ export class ConversationTimeline {
   });
 
   readableMessage(entry: ConversationEntry, message?: MessageResponse): message is MessageResponse {
-    return !!message && !message.isDeleted && !message.audioPending && message.id !== entry.threadId;
+    return (
+      !!message &&
+      !isThreadNotice(message) &&
+      !message.isDeleted &&
+      !message.audioPending &&
+      message.id !== entry.threadId
+    );
   }
 
   readThrough(row: ReturnType<ConversationTimeline['rows']>[number]) {

@@ -25,7 +25,9 @@ use crate::services::events::ServerWsMessage;
 use crate::services::ws_registry::ConnectionRegistry;
 use crate::state::DbPool;
 
+use crate::utils::ids::IdGen;
 pub struct AudioMessages {
+    id_gen: Arc<IdGen>,
     db: DbPool,
     media: MediaStore,
     avatars: Arc<AvatarService>,
@@ -36,7 +38,9 @@ pub struct AudioMessages {
 }
 
 impl AudioMessages {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
+        id_gen: Arc<IdGen>,
         db: DbPool,
         media: MediaStore,
         avatars: Arc<AvatarService>,
@@ -46,6 +50,7 @@ impl AudioMessages {
         metrics: Arc<AudioTranscodeMetrics>,
     ) -> Self {
         Self {
+            id_gen,
             db,
             media,
             avatars,
@@ -114,9 +119,20 @@ impl AudioMessages {
             }
         };
 
-        let updated_message = {
+        let publication = {
             let conn = &mut self.db.get()?;
-            db::publish(conn, &message, &outcome)?
+            db::publish(&self.id_gen, conn, &message, &outcome).await?
+        };
+        let Some((updated_message, notice)) = publication else {
+            // The transcoder uploaded under a unique key, unused after losing this race.
+            if let AudioPublishOutcome::Done {
+                swap_attachment: Some(unused),
+            } = &outcome
+            {
+                self.media.delete_object(&unused.external_reference).await;
+            }
+            metric_guard.finish(None);
+            return Ok(());
         };
         if let Some(search) = &self.message_search {
             search.index_messages(vec![updated_message.id]);
@@ -135,20 +151,21 @@ impl AudioMessages {
             );
         }
 
-        let response = {
+        let mut responses = {
             let conn = &mut self.db.get()?;
             attach_metadata(
                 conn,
-                vec![updated_message],
+                std::iter::once(updated_message).chain(notice).collect(),
                 &self.media,
                 &self.avatars,
                 message.sender_uid,
             )
             .await?
             .into_iter()
-            .next()
-            .ok_or(AppError::Internal("Failed to build message response"))?
         };
+        let response = responses
+            .next()
+            .ok_or(AppError::Internal("Failed to build message response"))?;
 
         if was_published {
             if matches!(
@@ -160,7 +177,7 @@ impl AudioMessages {
                 self.broadcast_message_update(response);
             }
         } else {
-            self.broadcast_first_publication(&message, &response)
+            self.broadcast_first_publication(&message, &response, responses.next())
                 .await?;
         }
         metric_guard.finish(outcome.metrics_label());
@@ -179,9 +196,10 @@ impl AudioMessages {
         &self,
         message: &Message,
         response: &MessageResponse,
+        notice: Option<MessageResponse>,
     ) -> Result<(), AppError> {
         let conn = &mut self.db.get()?;
-        let side_effects = build_message_side_effects(
+        let mut side_effects = build_message_side_effects(
             conn,
             response,
             message.sender_uid,
@@ -189,6 +207,7 @@ impl AudioMessages {
             true,
             message.forwarded_from_message_id.is_none(),
         )?;
+        side_effects.thread_notice = notice.map(|msg| Arc::new(ServerWsMessage::Message(msg)));
         let thread = response
             .reply_root_id
             .map(|id| (id, side_effects.broadcast_uids.clone()));

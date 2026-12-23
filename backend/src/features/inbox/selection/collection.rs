@@ -44,9 +44,10 @@ struct Subscription {
 // before transferring rows or looking up group settings. These are candidates,
 // not counts: visibility and live reaction targets are checked by activity.
 // Scalar LIMITs keep PostgreSQL on the scope indexes instead of hashing history.
-const MAIN_SIGNAL: &str = "(
+static MAIN_SIGNAL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!("(
     (SELECT 1 FROM messages m WHERE m.chat_id = group_membership.chat_id
-        AND m.reply_root_id IS NULL AND m.is_published AND m.deleted_at IS NULL
+        AND m.reply_root_id IS NULL AND m.is_published AND m.deleted_at IS NULL AND {}
         AND m.id > COALESCE(group_membership.last_read_message_id, 0) LIMIT 1) IS NOT NULL OR
     (SELECT 1 FROM message_mentions m WHERE m.mentioned_uid = group_membership.uid
         AND m.chat_id = group_membership.chat_id AND m.thread_root_id IS NULL
@@ -54,7 +55,8 @@ const MAIN_SIGNAL: &str = "(
     (SELECT 1 FROM message_reactions r WHERE r.message_author_uid = group_membership.uid
         AND r.chat_id = group_membership.chat_id AND r.thread_id IS NULL
         AND r.created_at > group_membership.last_reactions_read_at LIMIT 1) IS NOT NULL
-)";
+)",crate::features::messages::system_messages::NOT_THREAD_NOTICE)
+});
 
 const THREAD_SIGNAL: &str = "(
     (SELECT 1 FROM messages m WHERE m.reply_root_id = thread_user_states.thread_root_id
@@ -94,7 +96,7 @@ fn memberships(
         query = query.filter(gm::chat_id.ge(key.chat_id));
     }
     if let Some(parents) = parents {
-        let signal = sql::<Bool>(MAIN_SIGNAL);
+        let signal = sql::<Bool>(&MAIN_SIGNAL);
         query = if badges {
             query.filter(
                 gm::chat_id

@@ -76,6 +76,7 @@ import { ConversationError, ConversationStore, PageDirection } from '../conversa
 import { ConversationViewportHeader } from '../conversation-viewport-header';
 import { ConversationAttention } from './attention';
 import { ConversationEditor } from './editor';
+import { GroupStatus } from './group-status';
 import { ConversationHeader } from './header';
 import { ConversationHistory } from './history';
 import { ConversationPins } from './pins';
@@ -94,7 +95,7 @@ import { SelectionRangeButton } from './selection-range-button';
 @Component({
   selector: 'app-conversation',
   templateUrl: './conversation.page.html',
-  styleUrls: ['../conversation-header.scss', './conversation.page.scss'],
+  styleUrls: ['../conversation-header.scss', './conversation.page.scss', './group-status.scss'],
   providers: [ConversationStore, MessageActions],
   host: {
     '[class.details-open]': 'header.sidebarOpen() || header.stickerSidebarOpen()',
@@ -281,6 +282,15 @@ export class ConversationPage implements OnDestroy {
   );
   protected readonly pinBar = new ConversationPins(this.scope, this.positioning, this.history);
 
+  protected readonly groupStatus = new GroupStatus(
+    this.scope,
+    this.positioning.scrolling.idle,
+    () =>
+      this.readingCovered() ||
+      !!this.menu()?.showing() ||
+      this.selection.selecting() ||
+      !!this.positioning.explicitNavigation(),
+  );
   protected readonly profileRoute = profileRoute;
   readonly detailsContext = computed(() => ({
     chatId: this.id(),

@@ -9,7 +9,7 @@ import { isMembershipMessage } from '../../messages/system-message';
 import { SessionStore } from '../../session/session-store';
 import { ConversationNavigation, ConversationTargetKind, MessageNavigation } from '../conversation-navigation';
 import { ConversationError, ConversationStore, LoadResult, PageDirection } from '../conversation-store';
-import { type BlockedGroup } from '../message-rows';
+import type { BlockedGroup, NoticeGroup } from '../message-rows';
 import { ReadingPositions } from '../reading-positions';
 import { type ConversationAttention } from './attention';
 import { type ConversationEditor } from './editor';
@@ -111,6 +111,26 @@ export class ConversationHistory {
     const topInset = this.rowTop(this.timeline.messageElement(messageId)!);
     this.positioning.adjustLayout({ type: PositionKind.Anchor, messageId, topInset });
     this.timeline.toggleBlocked(group);
+  }
+
+  toggleNotices({ ids, expanded }: NoticeGroup) {
+    this.positioning.pauseFollowing();
+    const messageId = ids[0];
+    const top = this.rowTop(this.timeline.messageElement(messageId)!);
+    this.positioning.adjustLayout({
+      type: PositionKind.Anchor,
+      messageId,
+      topInset: expanded ? Math.max(0, top) : top,
+      throughId: expanded ? undefined : ids.at(-1),
+    });
+    this.timeline.expandedNotices.update((current) => {
+      const next = new Set(current);
+      for (const id of ids) {
+        if (expanded) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
   }
 
   readonly showDownButton = computed(
@@ -596,12 +616,20 @@ export class ConversationHistory {
         if (offset != null && scroll.clientHeight > 0 && (offset <= 0 || offset - rect.height >= scroll.clientHeight))
           offset = undefined;
         const edge = offset == null ? rect.top : rect.bottom;
-        const inset =
+        let inset =
           position.type === PositionKind.Anchor
             ? (offset ?? position.topInset ?? 0)
             : position.type === PositionKind.Row
               ? position.topInset
               : Math.max(0, (scroll.clientHeight - element.offsetHeight) / 2);
+        // Reveal the expanded card without moving its heading above the viewport.
+        if (position.type === PositionKind.Anchor && position.throughId != null) {
+          const end = this.timeline.messageElement(position.throughId);
+          if (end) {
+            const height = end.getBoundingClientRect().bottom - rect.top;
+            inset = Math.min(inset, Math.max(0, scroll.clientHeight - height));
+          }
+        }
         const before = scroll.scrollTop;
         const top = before + edge - scroll.getBoundingClientRect().top - inset;
         scroll.scrollTop = top;

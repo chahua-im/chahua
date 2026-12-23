@@ -52,7 +52,7 @@ import {
   toMessagePreview,
   type MessageChange,
 } from '../messages/message-change';
-import { isMembershipMessage } from '../messages/system-message';
+import { isMembershipMessage, isThreadNotice } from '../messages/system-message';
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { ChatPins } from './chat-pins';
 import { createUnreadSync } from './unread-sync';
@@ -1366,7 +1366,9 @@ export class ChatStore {
     );
   }
 
+  /** Whether this row can affect the chat list, including a refresh for an unloaded chat. */
   isChatMessageVisible(message: Pick<MessageResponse, 'chatId' | 'messageType' | 'systemKind'>) {
+    if (isThreadNotice(message)) return false;
     return (
       (this.session.user()?.showMembershipMessages !== false &&
         this.membershipPolicy(message.chatId)?.canView !== false) ||
