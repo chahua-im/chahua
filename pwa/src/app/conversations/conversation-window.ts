@@ -14,6 +14,16 @@ export type MessageRange = Pick<
   'messages' | 'olderCursor' | 'newerCursor' | 'chatSettings' | 'membershipMessagePolicy'
 >;
 
+// Only a missing message inside the recovered range can be treated as removed.
+export function coversMessage(page: MessageRange, id: SnowflakeID) {
+  const first = page.messages[0]?.id;
+  const last = page.messages.at(-1)?.id;
+  return (
+    (page.olderCursor == null || (first != null && first <= id)) &&
+    (page.newerCursor == null || (last != null && id <= last))
+  );
+}
+
 export function isUnreadMessage(message: MessageResponse, after: SnowflakeID, uid?: number) {
   return !message.isDeleted && message.id > after && message.sender.uid !== uid;
 }

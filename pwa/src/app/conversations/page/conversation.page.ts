@@ -308,7 +308,7 @@ export class ConversationPage implements OnDestroy {
       if (!this.scope.isCurrent()) return;
       if (this.positioning.visibleScrollAnchor) this.positioning.restorePosition(this.positioning.visibleScrollAnchor);
       else this.positioning.awaitViewport();
-      if (recovery) this.editor.refreshReplyFromWindow(page);
+      if (recovery) this.editor.reconcileWindow(page);
     });
     this.messageSync.resets$.pipe(takeUntilDestroyed()).subscribe(({ chatId, reason }) => {
       if (chatId !== this.id()) return;
@@ -423,7 +423,7 @@ export class ConversationPage implements OnDestroy {
       if (recalled?.length) {
         const ids = new Set(recalled);
         this.reads.recallReadProgress(ids);
-        this.editor.removeRecalledReply(ids);
+        this.editor.onRecall(ids);
         this.selection.removeRecalled(ids);
         this.attention.dismissMentions(recalled);
       } else if (event.type === ServerWsMessageType.messageUpdated) {

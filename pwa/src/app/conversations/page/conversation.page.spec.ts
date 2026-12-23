@@ -251,9 +251,12 @@ describe('ConversationPage', () => {
       const item = outbox.enqueueEdit(testMessage, undefined, '已确认的编辑', composition);
       const patch = peer.expect('messages.edit');
       outbox.edit(item, '尚未发出的下一版', composition);
+      await component['editor'].startEdit(item);
+      expect(component['editor'].editing()).toBeDefined();
       const recall = outbox.cancel(item);
       const deletion = peer.expect('messages.delete');
       fixture.detectChanges();
+      expect(component['editor'].editing()).toBeUndefined();
       const row = () => fixture.nativeElement.querySelector(`[data-message-id="${wireMessage.id}"]`);
       expect(row()).toBeNull();
       if (recallFirst) {
@@ -1694,13 +1697,14 @@ describe('ConversationPage', () => {
     expect(await component['editor']['confirmLeaveEdit']()).toBe(true);
     // The router may still cancel navigation: approval alone must not clear input.
     expect(component['editor'].editText()).toBe('Edited text');
+    component['editor'].cancelEdit();
     component['editor'].startEdit(testMessage);
     const attachments = vi.spyOn(component['composer']()!, 'hasAttachmentEdits').mockReturnValue(true);
     discard.mockResolvedValue(false);
     expect(await component['editor']['confirmLeaveEdit']()).toBe(false);
     attachments.mockReturnValue(false);
     const url = 'https://example.com/';
-    component['editor'].startEdit({ ...testMessage, message: url });
+    await component['editor'].startEdit({ ...testMessage, message: url });
     component['editor'].setLinkChoices([{ url, status: LinkPreviewInputStatus.disabled }]);
     expect(await component['editor']['confirmLeaveEdit']()).toBe(false);
     component['editor'].setLinkChoices([{ url, status: LinkPreviewInputStatus.enabled }]);
@@ -2698,6 +2702,61 @@ describe('ConversationPage', () => {
     expect(item.message().metadata?.mentionsEveryone).toBe(true);
     request.flush({ ...wireMessage, message, metadata: { linkPreviews: [], mentionsEveryone: true }, isEdited: true });
     await item.operation;
+  });
+
+  it('protects a changed edit when switching targets and restores the ordinary draft upload on cancel', async () => {
+    const editor = component['editor'];
+    const composer = component['composer']()!;
+    const draft = pendingUpload('draft.png').upload;
+    const edit = pendingUpload().upload;
+    composer['uploads'].set([draft]);
+    fixture.detectChanges();
+    await editor.startEdit(testMessage);
+    fixture.detectChanges();
+    expect(composer['uploads']()).toEqual([]);
+    composer['uploads'].set([edit]);
+    editor.updateDraft('保留本次修改');
+    const next = { ...testMessage, id: encodeId('9007199254741005'), clientGeneratedId: 'next', message: '下一条' };
+    const discard = vi
+      .spyOn(TestBed.inject(DiscardChanges), 'confirm')
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    await editor.startEdit(next);
+    expect(discard).toHaveBeenCalledWith(DiscardReason.MessageEdit);
+    expect(editor.editText()).toBe('保留本次修改');
+    expect(edit.dispose).not.toHaveBeenCalled();
+    await editor.startEdit(next);
+    fixture.detectChanges();
+    expect(editor.editText()).toBe(next.message);
+    expect(edit.dispose).toHaveBeenCalledOnce();
+    editor.cancelEdit();
+    fixture.detectChanges();
+    expect(composer['uploads']()).toEqual([draft]);
+    expect(draft.dispose).not.toHaveBeenCalled();
+    await editor.startEdit(testMessage);
+    fixture.detectChanges();
+    composer.reset();
+    expect(draft.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('keeps text available to copy but prevents submitting a recalled edit', async () => {
+    const editor = component['editor'];
+    editor.updateDraft('原草稿');
+    await editor.startEdit(testMessage);
+    fixture.detectChanges();
+    editor.updateDraft('我的修改');
+    events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...testMessage, isDeleted: true } });
+    fixture.detectChanges();
+    expect(component['composer']()!.text()).toBe('我的修改');
+    expect(fixture.nativeElement.querySelector('.reply-description').textContent).not.toContain(testMessage.message);
+    expect(fixture.nativeElement.querySelector('.send-button').disabled).toBe(true);
+    await editor.sendMessage();
+    peer.expectNone('messages.edit');
+    expect(component['outbox'].items()).toEqual([]);
+    editor.cancelEdit();
+    fixture.detectChanges();
+    expect(component['composer']()!.text()).toBe('原草稿');
+    expect(editor.editRecalled()).toBe(false);
   });
 
   it('enqueues an edit and immediately restores the separate unsent draft and reply', async () => {

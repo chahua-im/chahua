@@ -180,6 +180,7 @@ export class MessageComposer {
   readonly mentionMessages = input<readonly MessageResponse[]>([]);
   readonly replySenderUid = input<number>();
   readonly editing = input<MessageContent>();
+  readonly editRecalled = input(false);
   readonly attachmentsLocked = input(false);
   readonly editingUploads = input<readonly AttachmentUpload[]>([]);
   readonly forwarding = input(false);
@@ -218,6 +219,7 @@ export class MessageComposer {
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly textarea = viewChild(IonTextarea);
   private readonly stickerPicker = viewChild(StickerPicker);
+  private draftUploads?: AttachmentUpload[];
   protected readonly uploads = signal<AttachmentUpload[]>([]);
   protected readonly borrowedUploads = linkedSignal(() => this.editingUploads());
   protected readonly selectedUploads = computed(() => [...this.borrowedUploads(), ...this.uploads()]);
@@ -351,6 +353,7 @@ export class MessageComposer {
   protected readonly canSend = computed(
     () =>
       !this.writeDisabled() &&
+      !this.editRecalled() &&
       !this.voiceActive() &&
       (this.forwarding() ||
         ((this.attachmentsLocked() || !this.error()) &&
@@ -457,11 +460,25 @@ export class MessageComposer {
     effect(() => {
       if (this.forwarding()) this.panel.set(Panel.None);
     });
+    let previousChat: SnowflakeID | undefined;
     effect(() => {
-      this.chatId();
+      const chatId = this.chatId();
       const message = this.editing();
       untracked(() => {
-        this.reset();
+        if (previousChat !== chatId) {
+          this.reset();
+          previousChat = chatId;
+        } else {
+          if (message && !this.draftUploads) {
+            this.draftUploads = this.uploads();
+            this.uploads.set([]);
+          }
+          this.resetCurrent();
+          if (!message && this.draftUploads) {
+            this.uploads.set(this.draftUploads);
+            this.draftUploads = undefined;
+          }
+        }
         this.existing.set(
           message?.attachments.filter((attachment): attachment is AttachmentResponse => attachment.id != null) ?? [],
         );
@@ -514,6 +531,11 @@ export class MessageComposer {
     this.discardVoice();
   }
   reset() {
+    this.draftUploads?.forEach((upload) => upload.dispose());
+    this.draftUploads = undefined;
+    this.resetCurrent();
+  }
+  private resetCurrent() {
     this.cancelAttachmentPicker?.();
     const menu = this.attachmentMenu()?.nativeElement;
     if (menu?.matches(':popover-open')) menu.hidePopover();

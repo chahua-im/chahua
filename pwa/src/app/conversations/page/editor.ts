@@ -36,7 +36,7 @@ import { registerEscape } from '../../navigation/escape-navigation';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { SessionStore } from '../../session/session-store';
 import { ConversationTargetKind } from '../conversation-navigation';
-import { type MessageRange } from '../conversation-window';
+import { coversMessage, type MessageRange } from '../conversation-window';
 import { DraftStore } from '../draft-store';
 import { PositionKind, type ConversationPosition, type NavigationTarget } from './position';
 import { type ConversationScope } from './scope';
@@ -62,13 +62,20 @@ export class ConversationEditor {
     this.scope.entryVersion();
     return undefined;
   });
+  // Keep the original content for editing, but follow the server copy as a create acquires its ID.
+  private readonly editedMessage = computed(() => {
+    const target = this.editTarget();
+    return target && 'delivery' in target ? target.confirmed() : target;
+  });
+  private readonly recalledBySync = linkedSignal({ source: this.editTarget, computation: () => false });
+  readonly editRecalled = computed(() => this.recalledBySync() || !!this.editedMessage()?.isDeleted);
   readonly editing = computed(() => {
     const target = this.editTarget();
     return target && ('delivery' in target ? untracked(target.message) : target);
   });
   readonly editingPendingCreate = computed(() => {
-    const target = this.editTarget();
-    return !!target && 'delivery' in target && !target.editId && this.editing()?.id == null;
+    const original = this.editing();
+    return !!original && original.id == null;
   });
   private readonly initialEditLinks = computed(() => {
     const target = this.editTarget();
@@ -109,11 +116,19 @@ export class ConversationEditor {
     });
     effect(() => {
       const target = this.editTarget();
-      if (target && 'delivery' in target && target.cancelled()) untracked(() => this.cancelEdit());
+      if (target && 'delivery' in target && target.cancelled() && !this.editRecalled())
+        untracked(() => this.cancelEdit());
     });
   }
 
-  startEdit(message: MessageResponse | OutgoingMessage) {
+  async startEdit(message: MessageResponse | OutgoingMessage) {
+    if (this.editTarget() === message) {
+      void this.view.composer()?.setFocus();
+      return;
+    }
+    if (this.editTarget() && !(await this.confirmLeaveEdit())) return;
+    if (!this.scope.isCurrent()) return;
+    if ('delivery' in message ? message.cancelled() : this.realtime.redactKnownRecalls(message).isDeleted) return;
     const content = 'delivery' in message ? message.message() : message;
     if (
       !this.chatInfo.canSpeak(
@@ -165,9 +180,7 @@ export class ConversationEditor {
       return true;
     }
     if (this.editing()) {
-      const target = this.editTarget();
-      if (this.hasEditChanges() && !(await this.discardChanges.confirm(DiscardReason.MessageEdit))) return true;
-      if (!this.scope.isCurrent(entry) || target !== this.editTarget()) return true;
+      if (!(await this.confirmLeaveEdit()) || !this.scope.isCurrent(entry)) return true;
       this.cancelEdit();
     } else if (this.replyTo() || this.savedReplyId()) this.cancelReply();
     else {
@@ -300,7 +313,9 @@ export class ConversationEditor {
     this.replyTo.set(undefined);
   }
 
-  removeRecalledReply(ids: ReadonlySet<SnowflakeID>) {
+  onRecall(ids: ReadonlySet<SnowflakeID>) {
+    const editId = this.editedMessage()?.id;
+    if (editId != null && ids.has(editId)) this.recalledBySync.set(true);
     const replyId = this.replyTo()?.id ?? this.savedReplyId();
     if (replyId != null && ids.has(replyId)) this.markReplyDeleted();
   }
@@ -352,7 +367,11 @@ export class ConversationEditor {
     else if (!reply.isDeleted) this.replyTo.set(redactDeletedMessage(reply));
   }
 
-  refreshReplyFromWindow(page: MessageRange) {
+  reconcileWindow(page: MessageRange) {
+    const editId = this.editedMessage()?.id;
+    if (editId != null && coversMessage(page, editId) && !page.messages.some((m) => m.id === editId && !m.isDeleted))
+      this.recalledBySync.set(true);
+
     const reply = this.replyTo();
     const messageId = reply?.id ?? this.savedReplyId();
     if (messageId == null || reply?.isDeleted || this.savedReplyDeleted()) return;
@@ -361,14 +380,7 @@ export class ConversationEditor {
       this.stopReplyLookup();
       this.replyNeedsRefresh = false;
       this.replyTo.set(message);
-      return;
-    }
-    const first = page.messages[0]?.id;
-    const last = page.messages.at(-1)?.id;
-    const coversReply =
-      (!page.olderCursor || (first != null && first <= messageId)) &&
-      (!page.newerCursor || (last != null && messageId <= last));
-    if (coversReply) {
+    } else if (coversMessage(page, messageId)) {
       this.stopReplyLookup();
       this.markReplyDeleted();
     } else if (this.replyLookupGeneration !== this.messageSync.connectionGeneration) {
@@ -417,7 +429,7 @@ export class ConversationEditor {
   }
 
   async sendMessage(composition: Composition = { messageType: MessageType.text, attachmentIds: [] }) {
-    if (this.scope.groupChatWriteDisabled() || this.speakingRestriction()) return;
+    if (this.editRecalled() || this.scope.groupChatWriteDisabled() || this.speakingRestriction()) return;
     const target = this.editTarget();
     if (
       composition.messageType === MessageType.text &&
@@ -453,9 +465,9 @@ export class ConversationEditor {
         };
       }
     }
-    if (target && 'delivery' in target && this.editingPendingCreate()) {
+    if (this.editingPendingCreate()) {
       // A create may have been acknowledged with server attachments while its caption editor was open.
-      const confirmed = target.confirmed();
+      const confirmed = this.editedMessage();
       if (confirmed)
         composition = { ...composition, attachmentIds: confirmed.attachments.map((attachment) => attachment.id) };
     }

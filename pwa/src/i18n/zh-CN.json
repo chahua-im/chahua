@@ -645,6 +645,7 @@
     "emptyVisible": "暂无可显示的消息",
     "missing": "这条消息已删除或无法查看。",
     "loadFailed": "消息加载失败",
+    "editRecalled": "消息已撤回，无法保存编辑",
     "editing": "编辑消息",
     "replyingTo": "正在回复 {{ name }}",
     "reply": "回复消息",
