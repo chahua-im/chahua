@@ -367,6 +367,13 @@ export class ConversationEditor {
     else if (!reply.isDeleted) this.replyTo.set(redactDeletedMessage(reply));
   }
 
+  updateReply(message: MessageResponse) {
+    const reply = this.replyTo();
+    if (message.id !== (reply?.id ?? this.savedReplyId()) || reply?.isDeleted || this.savedReplyDeleted()) return;
+    this.resetReplyLookup();
+    this.replyTo.set(message);
+  }
+
   reconcileWindow(page: MessageRange) {
     const editId = this.editedMessage()?.id;
     if (editId != null && coversMessage(page, editId) && !page.messages.some((m) => m.id === editId && !m.isDeleted))
@@ -377,9 +384,7 @@ export class ConversationEditor {
     if (messageId == null || reply?.isDeleted || this.savedReplyDeleted()) return;
     const message = page.messages.find(({ id }) => id === messageId);
     if (message) {
-      this.stopReplyLookup();
-      this.replyNeedsRefresh = false;
-      this.replyTo.set(message);
+      this.updateReply(message);
     } else if (coversMessage(page, messageId)) {
       this.stopReplyLookup();
       this.markReplyDeleted();
