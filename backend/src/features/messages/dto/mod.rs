@@ -85,6 +85,9 @@ pub struct MentionInfo {
 #[derive(Debug, Serialize, Clone, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadInfo {
+    /// Only present for active roots in the watched group's sync batches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<message_sync::ThreadActivity>,
     /// Published, non-deleted replies, excluding system messages.
     pub reply_count: i64,
 }

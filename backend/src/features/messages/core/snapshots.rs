@@ -17,11 +17,11 @@ use crate::{
         },
         messages::{
             dto::{
-                ForwardedBundlePayloadItem, ForwardedBundleRefSnapshot,
-                ForwardedMessagePreviewSnapshot, ForwardedMessageSnapshot,
-                ForwardedMessagesPreviewSnapshot, ForwardedReplySnapshot, ForwardedStickerSnapshot,
-                ForwardedStickerSnapshotDetails, MessagePreview, MessagePreviewAttachment,
-                MessagePreviewSticker,
+                message_sync::ThreadActivity, ForwardedBundlePayloadItem,
+                ForwardedBundleRefSnapshot, ForwardedMessagePreviewSnapshot,
+                ForwardedMessageSnapshot, ForwardedMessagesPreviewSnapshot, ForwardedReplySnapshot,
+                ForwardedStickerSnapshot, ForwardedStickerSnapshotDetails, MessagePreview,
+                MessagePreviewAttachment, MessagePreviewSticker, ThreadInfo,
             },
             forwarding,
             message_previews::load_message_previews,
@@ -171,10 +171,11 @@ pub fn snapshot_link_metadata(message: &Message) -> Option<StoredMessageMetadata
     }
 }
 
-pub(super) fn load_thread_reply_counts<'a>(
+pub(super) fn load_thread_info<'a>(
     conn: &mut PgConnection,
     messages: impl IntoIterator<Item = &'a Message>,
-) -> QueryResult<HashMap<i64, i64>> {
+    with_activity: bool,
+) -> QueryResult<HashMap<i64, ThreadInfo>> {
     use crate::schema::thread_meta::dsl as t;
     let roots: Vec<_> = messages
         .into_iter()
@@ -184,13 +185,47 @@ pub(super) fn load_thread_reply_counts<'a>(
         return Ok(HashMap::new());
     }
     let chats: std::collections::HashSet<_> = roots.iter().map(|m| m.chat_id).collect();
-    Ok(t::thread_meta
+    let query = t::thread_meta
         .filter(t::chat_id.eq_any(chats))
         .filter(t::thread_root_id.eq_any(roots.iter().map(|m| m.id)))
-        .filter(t::reply_count.gt(0))
-        .select((t::thread_root_id, t::reply_count))
-        .load::<(i64, i64)>(conn)?
+        .filter(t::reply_count.gt(0));
+    if !with_activity {
+        return Ok(query
+            .select((t::thread_root_id, t::reply_count))
+            .load::<(i64, i64)>(conn)?
+            .into_iter()
+            .map(|(id, reply_count)| {
+                (
+                    id,
+                    ThreadInfo {
+                        reply_count,
+                        activity: None,
+                    },
+                )
+            })
+            .collect());
+    }
+    let now = chrono::Utc::now();
+    Ok(query
+        .select((
+            t::thread_root_id,
+            t::reply_count,
+            diesel::dsl::lower(t::active_window),
+            diesel::dsl::upper(t::active_window),
+            t::warm_until,
+            t::hot_until,
+        ))
+        .load::<(i64, i64, _, _, _, _)>(conn)?
         .into_iter()
+        .map(|(id, reply_count, latest, active, warm, hot)| {
+            (
+                id,
+                ThreadInfo {
+                    reply_count,
+                    activity: ThreadActivity::from_deadlines(latest, active, warm, hot, now),
+                },
+            )
+        })
         .collect())
 }
 
@@ -213,8 +248,14 @@ pub(in crate::features::messages) fn capture_forwarded_thread_reply_counts(
             stored_forwarded_thread_reply_count(source).map(|count| (source.id, count))
         })
         .collect();
-    let mut counts =
-        load_thread_reply_counts(conn, sources.iter().filter(|m| !frozen.contains_key(&m.id)))?;
+    let mut counts: HashMap<_, _> = load_thread_info(
+        conn,
+        sources.iter().filter(|m| !frozen.contains_key(&m.id)),
+        false,
+    )?
+    .into_iter()
+    .map(|(id, info)| (id, info.reply_count))
+    .collect();
     counts.extend(frozen);
     Ok(counts)
 }

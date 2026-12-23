@@ -148,6 +148,50 @@ unattached or inaccessible chat. If the server discovers that a membership
 was lost, `Revoked` precedes the null result. RPC controls return `{}` after
 all events for the call have been enqueued.
 
+## Group thread discovery
+
+After message sync resumes, send `threadDiscovery.snapshot` (ticket frame
+`threadDiscoverySnapshot`) with `{requestId, chatId}` to load and watch the
+group currently on screen. This call opts in one chat per connection. A
+successful request replaces the preceding watch without changing personal
+subscriptions, read progress or the chat list. Both transports use the same
+ordering as history pages. The RPC acknowledgement is `{}`.
+
+The `threadDiscoverySnapshot` event contains `requestId`, `chatId`, `at`,
+`serverNow` and `items`. Only install the latest requested result on the same
+connection when `at` matches the applied checkpoint. An empty array with a
+checkpoint means a valid group with no active threads. A null checkpoint and
+empty array indicate a stopped watch or an unavailable group, including DMs.
+To release a watch, send the same call with `stop: true` and its chat ID.
+Stopping an older chat leaves a newer watch intact.
+
+Each item has `threadRootId`, `rootPreview`, `replyCount` and `activity`.
+A withdrawn root with live replies has a null preview. Order by descending
+`activity.lastReplyAt` then ascending root ID. In the watched group's
+`messageSyncBatch`, apply top-level upserts even outside the loaded timeline.
+Replace the item from the root message and its `threadInfo` when
+`threadInfo.activity` is present. Otherwise remove the item, including
+when the last reply disappears. A root delete removes the item as well.
+Do not derive removals from ordinary history pages or a deleted reply alone.
+
+Activity timestamps are absolute UTC instants. Published, non-system replies
+use server creation time even for delayed audio. Each publication earns a
+window based on the live reply count, five minutes through 10 replies,
+15 minutes at 100 and 30 minutes from 500, interpolated linearly.
+A recall reduces `replyCount` but preserves `lastReplyAt` and all deadlines
+while any replies remain. A subsequent publication can extend `activeUntil`
+but cannot shorten it. When the last reply disappears, remove the thread.
+`warmUntil` and `hotUntil` represent three and six distinct authors within
+five minutes, including authors of recalled replies. Ignore missing or
+expired thresholds. Use `serverNow` to
+calibrate expiry locally. Expiration alone produces no event or fetch.
+
+On continuous reconnect, include `threadDiscoveryChatId` with the cached
+chat cursor in `messageSync.resume` to receive activity during catch-up.
+A reset invalidates that baseline. Fetch one new snapshot for the visible
+group after resume. On revocation discard the group state immediately.
+Clients without a watch keep the existing payload shape.
+
 ## Native conversation list
 
 Authenticated native clients use `GET /chats/difference?cursor=…` for one

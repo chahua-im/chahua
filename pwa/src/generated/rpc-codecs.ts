@@ -174,6 +174,7 @@ import type {
   StickersUpdatePackParams,
   StickersUpdateParams,
   SubscriptionStatusQuery,
+  ThreadDiscoveryParams,
   ThreadsArchiveParams,
   ThreadsGetReadStateParams,
   ThreadsGetSubscriptionStatusParams,
@@ -205,6 +206,11 @@ export type RpcMethodCodec = { params?: JsonCodec; result?: JsonCodec };
 export const rpcSchemas: Record<string, JsonCodec> = {
   AcknowledgeReactionsBody: {
     threadId: 1,
+  },
+  ActiveThread: {
+    activity: 'ThreadActivity',
+    rootPreview: 'MessagePreview',
+    threadRootId: 1,
   },
   AddMemberBody: {
     role: 'GroupRole',
@@ -903,6 +909,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   MessageSyncResumeParams: {
     chats: ['MessageSyncChat'],
     priorityChatId: 1,
+    threadDiscoveryChatId: 1,
   },
   MessageSyncRevoked: {
     chatId: 1,
@@ -1376,6 +1383,13 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   SystemMessageLinks: {
     messageId: 1,
   },
+  ThreadDiscoveryParams: {
+    chatId: 1,
+  },
+  ThreadDiscoverySnapshot: {
+    chatId: 1,
+    items: ['ActiveThread'],
+  },
   ThreadEntry: {
     category: 'UnreadCategory',
     chatId: 1,
@@ -1386,6 +1400,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     peerLastReadMessageId: 1,
     threadId: 1,
     threadRootMessage: 'MessagePreview',
+  },
+  ThreadInfo: {
+    activity: 'ThreadActivity',
   },
   ThreadListItem: {
     chatId: 1,
@@ -1614,6 +1631,10 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   },
   'messageSync.page': {
     params: 'MessageSyncPageParams',
+    result: 'EmptyResult',
+  },
+  'threadDiscovery.snapshot': {
+    params: 'ThreadDiscoveryParams',
     result: 'EmptyResult',
   },
   'messages.list': {
@@ -2202,6 +2223,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'chats.advanceRead': 'mutation',
   'messageSync.resume': 'control',
   'messageSync.page': 'control',
+  'threadDiscovery.snapshot': 'control',
   'messages.list': 'read',
   'messages.previewLinks': 'read',
   'messages.send': 'mutation',
@@ -2366,6 +2388,7 @@ export const rpcEvents: Record<string, JsonCodec> = {
   'events.messageSyncReset': 'MessageSyncReset',
   'events.messageSyncRevoked': 'MessageSyncRevoked',
   'events.messageSyncPageResult': 'MessageSyncPageResult',
+  'events.threadDiscoverySnapshot': 'ThreadDiscoverySnapshot',
   'events.messageSyncResumed': 'MessageSyncResumed',
   'events.unreadSyncHello': 'UnreadSyncHello',
   'events.presenceUpdate': 'PresenceUpdatePayload',
@@ -2413,6 +2436,7 @@ export interface RpcEventMap {
   'events.messageSyncReset': Shared.MessageSyncReset;
   'events.messageSyncRevoked': Shared.MessageSyncRevoked;
   'events.messageSyncPageResult': Shared.MessageSyncPageResult;
+  'events.threadDiscoverySnapshot': Shared.ThreadDiscoverySnapshot;
   'events.messageSyncResumed': Shared.MessageSyncResumed;
   'events.unreadSyncHello': Shared.UnreadSyncHello;
   'events.presenceUpdate': Shared.PresenceUpdatePayload;

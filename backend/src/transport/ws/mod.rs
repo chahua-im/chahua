@@ -541,6 +541,14 @@ async fn handle_socket(
                                     }
                                 }
                             }
+                            ClientWsMessage::ThreadDiscoverySnapshot(params) => {
+                                if let Some(driver) = sync.as_mut() {
+                                    if let Err(error) = driver.discovery(params, TicketSyncSink(&mut socket)).await {
+                                        close_sync_error(&mut socket, error).await;
+                                        break;
+                                    }
+                                }
+                            }
                             ClientWsMessage::Auth { .. } | ClientWsMessage::Unknown => {}
                         }
                     }

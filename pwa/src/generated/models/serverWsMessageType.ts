@@ -21,6 +21,7 @@ export enum ServerWsMessageType {
   messageSyncReset = 'messageSyncReset',
   messageSyncRevoked = 'messageSyncRevoked',
   messageSyncPageResult = 'messageSyncPageResult',
+  threadDiscoverySnapshot = 'threadDiscoverySnapshot',
   messageSyncResumed = 'messageSyncResumed',
   unreadSyncHello = 'unreadSyncHello',
   presenceUpdate = 'presenceUpdate',

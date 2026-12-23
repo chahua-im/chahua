@@ -11,6 +11,10 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   AcknowledgeReactionsBody: {
     threadId: 1,
   },
+  ActiveThread: {
+    rootPreview: 'MessagePreview',
+    threadRootId: 1,
+  },
   AdvanceReadRequest: {
     chatId: 1,
     messageId: 1,
@@ -493,6 +497,10 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   },
   SystemMessageLinks: {
     messageId: 1,
+  },
+  ThreadDiscoverySnapshot: {
+    chatId: 1,
+    items: ['ActiveThread'],
   },
   ThreadEntry: {
     chatId: 1,
@@ -1320,6 +1328,7 @@ export const wsPayloadCodecs: Record<string, JsonCodec> = {
   messageSyncReset: 'MessageSyncReset',
   messageSyncRevoked: 'MessageSyncRevoked',
   messageSyncPageResult: 'MessageSyncPageResult',
+  threadDiscoverySnapshot: 'ThreadDiscoverySnapshot',
   messageSyncResumed: 'MessageSyncResumed',
   unreadSyncHello: 'UnreadSyncHello',
   presenceUpdate: 'PresenceUpdatePayload',

@@ -14,7 +14,7 @@ use super::{
     extract_mention_uids,
     projection::{build_message_sticker_response, load_favorited_sticker_ids, load_sticker_rows},
     redact_deleted_message_response, reply_in_scope,
-    snapshots::{load_thread_reply_counts, stored_forwarded_thread_reply_count},
+    snapshots::{load_thread_info, stored_forwarded_thread_reply_count},
     MessagePreviewInput, PreparedForwardOrigin,
 };
 use crate::{
@@ -25,7 +25,7 @@ use crate::{
         messages::{
             dto::{
                 ForwardedFromInfo, ForwardedMessagesPreviewSnapshot, MessageResponse,
-                ReactionReactor, ReactionSummary, ThreadInfo,
+                ReactionReactor, ReactionSummary,
             },
             message_previews,
             single_forwarding::ForwardOrigins,
@@ -168,6 +168,7 @@ pub async fn attach_metadata(
 
 pub enum HydrationMode {
     Conversation,
+    Discovery,
     ForwardSources,
     Sent {
         message_id: i64,
@@ -235,6 +236,7 @@ pub async fn hydrate_messages(
             .iter()
             .chain(reply_messages_map.values()),
     )?;
+    let discovery = matches!(mode, HydrationMode::Discovery);
     let origin_only = matches!(mode, HydrationMode::ForwardOrigin);
     let interactive = !matches!(
         mode,
@@ -408,8 +410,7 @@ pub async fn hydrate_messages(
         Default::default()
     };
 
-    let thread_counts_map =
-        load_thread_reply_counts(conn, &messages_to_process).unwrap_or_default();
+    let threads = load_thread_info(conn, &messages_to_process, discovery)?;
 
     // --- Reactions ---
     let mut reaction_summaries_map: std::collections::HashMap<i64, Vec<ReactionSummary>> =
@@ -598,9 +599,7 @@ pub async fn hydrate_messages(
             is_edited: m.updated_at.is_some(),
             is_deleted,
             has_attachments: !is_deleted && m.has_attachments,
-            thread_info: thread_counts_map
-                .get(&m.id)
-                .map(|&reply_count| ThreadInfo { reply_count }),
+            thread_info: threads.get(&m.id).cloned(),
             forwarded_thread_reply_count,
             reply_to_message,
             attachments,

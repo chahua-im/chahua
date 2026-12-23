@@ -178,6 +178,7 @@ import type {
   StickersUpdatePackParams,
   StickersUpdateParams,
   SubscriptionStatusQuery,
+  ThreadDiscoveryParams,
   ThreadsArchiveParams,
   ThreadsGetReadStateParams,
   ThreadsGetSubscriptionStatusParams,
@@ -267,6 +268,10 @@ export class RpcApi {
   readonly messageSync = {
     resume: (params: MessageSyncResumeParams) => this.#call<EmptyResult>('messageSync.resume', params),
     page: (params: MessageSyncPageParams) => this.#call<EmptyResult>('messageSync.page', params),
+  } as const;
+
+  readonly threadDiscovery = {
+    snapshot: (params: ThreadDiscoveryParams) => this.#call<EmptyResult>('threadDiscovery.snapshot', params),
   } as const;
 
   readonly messages = {

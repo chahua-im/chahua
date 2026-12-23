@@ -140,7 +140,13 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
     ("SearchUsersQuery", &["excludeMemberOf"]),
     ("ChatMembershipChangedPayload", &["chatId"]),
     ("MessageSyncChat", &["chatId"]),
-    ("MessageSyncResumeParams", &["priorityChatId"]),
+    (
+        "MessageSyncResumeParams",
+        &["priorityChatId", "threadDiscoveryChatId"],
+    ),
+    ("ThreadDiscoveryParams", &["chatId"]),
+    ("ThreadDiscoverySnapshot", &["chatId"]),
+    ("ActiveThread", &["threadRootId"]),
     (
         "MessageSyncPageParams",
         &["chatId", "threadId", "before", "after", "around"],

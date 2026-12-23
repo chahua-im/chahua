@@ -574,6 +574,9 @@ diesel::table! {
         thread_root_id -> Int8,
         reply_count -> Int8,
         last_reply_at -> Nullable<Timestamptz>,
+        active_window -> Nullable<Tstzrange>,
+        warm_until -> Nullable<Timestamptz>,
+        hot_until -> Nullable<Timestamptz>,
     }
 }
 

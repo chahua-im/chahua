@@ -95,7 +95,10 @@ fn deleted_message_response_redaction_preserves_metadata_only() {
         is_edited: true,
         is_deleted: true,
         has_attachments: true,
-        thread_info: Some(ThreadInfo { reply_count: 2 }),
+        thread_info: Some(ThreadInfo {
+            reply_count: 2,
+            activity: None,
+        }),
         forwarded_thread_reply_count: Some(12),
         reply_to_message: None,
         attachments: vec![attachment_response()],
