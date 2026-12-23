@@ -196,15 +196,19 @@ export class ConversationHistory {
         around = this.unreachedBoundary(scroll);
       }
       const reaction = target.origin === NavigationOrigin.Reaction;
+      let reactionId: SnowflakeID | undefined;
       const opening = this.conversation.open(
         around,
         target.type === ConversationTargetKind.Message,
         this.timeline.hideMembershipMessages(),
         {
           acceptTarget: reaction
-            ? (message) => this.attention.hasReaction(message)
+            ? (message, page) => {
+                reactionId = this.attention.reactionTargetOnPage(message, page);
+                return reactionId != null;
+              }
             : target.origin === NavigationOrigin.Mention && this.scope.blockedGroupUsers()?.size
-              ? (message) => !this.blocks.hides(message)
+              ? (message) => !!message && !this.blocks.hides(message)
               : undefined,
           unreadAfter: unread ? around : undefined,
           needsMessagesAfterAnchor:
@@ -221,12 +225,11 @@ export class ConversationHistory {
       const loaded = await opening;
       if (!isNavigating()) return;
       if (loaded !== LoadResult.Success) return loaded;
-      if (
-        reaction &&
-        target.type === ConversationTargetKind.Message &&
-        !this.attention.hasReaction(this.conversation.items().find((item) => item.id === target.messageId))
-      )
-        return LoadResult.Missing;
+      if (reaction && target.type === ConversationTargetKind.Message) {
+        const id = reactionId ?? target.messageId;
+        if (!this.attention.hasReaction(this.conversation.items().find((item) => item.id === id)))
+          return LoadResult.Missing;
+      }
       if (!resume) this.positioning.resumeAfter = undefined;
       const latest = target.type === ConversationTargetKind.Latest || (unread && around == null);
       if (latest) {
@@ -246,7 +249,10 @@ export class ConversationHistory {
             ? { ...viewport, alignFallbackToTop: true, skipDeleted: viewport === resumeAnchor }
             : viewport;
       } else if (target.type === ConversationTargetKind.Message) {
-        position = { type: reaction ? PositionKind.Reaction : PositionKind.Message, messageId: target.messageId };
+        position = {
+          type: reaction ? PositionKind.Reaction : PositionKind.Message,
+          messageId: reactionId ?? target.messageId,
+        };
       } else {
         const boundary = resume ? this.timeline.entryReadId() : around;
         if (boundary != null) position = { type: PositionKind.Unread, boundary, divider: resume };

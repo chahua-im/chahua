@@ -430,7 +430,10 @@ export class ConversationPage implements OnDestroy {
         this.thread.onRecall(ids);
         this.selection.removeRecalled(ids);
         this.attention.dismissMentions(recalled);
+      } else if (event.type === ServerWsMessageType.reactionUpdated) {
+        this.attention.updateReactions(event.payload.messageId, event.payload.reactions);
       } else if (event.type === ServerWsMessageType.messageUpdated) {
+        this.attention.updateReactions(event.payload.id, event.payload.reactions);
         this.selection.updateMessage(event.payload);
         this.editor.updateReply(event.payload);
         if (this.scope.accessible() && event.payload.id === this.threadId()) this.thread.replaceRoot(event.payload);

@@ -178,7 +178,7 @@ describe('ConversationPage', () => {
         payload: { notificationType, chatId: testChat.id, actorUid: 2, messageId: hidden },
       });
     component['attention']['mentionJumpIds'].set([mixed, hidden]);
-    component['attention']['reactionJumpIds'].set([mixed, hidden]);
+    component['attention']['applyReactionSnapshot']([mixed, hidden]);
     expect(component['attention'].mentionRemaining()).toBe(1);
     expect(component['attention'].reactionRemaining()).toBe(1);
     blocks.setEnabled(false);
@@ -679,7 +679,7 @@ describe('ConversationPage', () => {
 
   it('clears only mention targets as scrolling advances the read cursor', () => {
     component['attention']['mentionJumpIds'].set([encodeId('201'), encodeId('202')]);
-    component['attention']['reactionJumpIds'].set([encodeId('302'), encodeId('301')]);
+    component['attention']['applyReactionSnapshot']([encodeId('302'), encodeId('301')]);
     const changes = TestBed.inject(ChatStore) as unknown as {
       changes: { next: (change: object) => void };
     };
@@ -689,13 +689,13 @@ describe('ConversationPage', () => {
       readThrough: encodeId('201'),
     });
     expect(component['attention']['mentionJumpIds']()).toEqual([encodeId('202')]);
-    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('302'), encodeId('301')]);
+    expect(component['attention']['reactionTargets']()).toEqual([encodeId('302'), encodeId('301')]);
     changes.changes.next({
       kind: ChatChangeKind.Read,
       chatId: testChat.id,
       readThrough: encodeId('301'),
     });
-    expect(component['attention']['reactionJumpIds']()).toEqual([encodeId('302'), encodeId('301')]);
+    expect(component['attention']['reactionTargets']()).toEqual([encodeId('302'), encodeId('301')]);
   });
 
   it('keeps a one-item multi-selection eligible for forwarding and removes recalled selections', () => {
