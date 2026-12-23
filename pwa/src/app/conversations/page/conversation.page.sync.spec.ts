@@ -2153,12 +2153,33 @@ describe('ConversationPage sync', () => {
     expect(component['thread'].threadError()).toBe(ThreadError.Update);
   });
 
-  it('applies remote edits and recall to the current conversation through the change stream', () => {
+  it('refreshes selected messages only within the replacement window before forwarding', async () => {
+    const selection = component['selection'];
+    const removed = { ...testMessage, id: encodeId('9007199254741101'), clientGeneratedId: 'removed' };
+    const older = { ...testMessage, id: encodeId('90'), clientGeneratedId: 'older' };
+    const updated = { ...testMessage, isEdited: true, message: '更新后' };
+    selection.beginSelection(older);
+    selection.toggleSelection(testMessage);
+    selection.toggleSelection(removed);
+    const { reset, receivePage } = mockWindowSync();
+    reset();
+    const request = await peer.expectAsync('messageSync.page', { chatId: wireChat.id, requestId: 1, max: 50 });
+    receivePage(1, [updated], { olderCursor: updated.id });
+    request.flush({});
+    await renderHistory();
+    selection.forwardSelection();
+    expect(selection.forwardSources()).toEqual([older, updated]);
+  });
+
+  it('updates the timeline and composer quote together on remote edits and recall', () => {
+    component['editor'].startReply(testMessage);
     events.next({
       type: ServerWsMessageType.messageUpdated,
       payload: { ...testMessage, message: '更新后的正文', isEdited: true },
     });
     expect(component['conversation'].items()[0].message).toBe('更新后的正文');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.reply-description').textContent).toContain('更新后的正文');
     events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...testMessage, isDeleted: true } });
     expect(component['conversation'].items()[0].isDeleted).toBe(true);
     fixture.detectChanges();

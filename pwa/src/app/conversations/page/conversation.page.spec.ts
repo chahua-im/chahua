@@ -2793,7 +2793,7 @@ describe('ConversationPage', () => {
     expect(component['conversation'].items()[0].message).toBe('编辑内容');
     expect(component['timeline'].rows()).toHaveLength(1);
     expect(component['editor'].draft()).toBe('未发送的草稿');
-    expect(component['editor'].replyTo()).toBe(testMessage);
+    expect(component['editor'].replyTo()).toMatchObject({ id: testMessage.id, message: '编辑内容', isEdited: true });
     expect(component['outbox'].items()).toEqual([]);
   });
 

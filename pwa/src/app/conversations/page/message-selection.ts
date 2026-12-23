@@ -14,6 +14,7 @@ import { MessageActions } from '../../messages/message-actions';
 import { MessageOutbox, type OutgoingMessage } from '../../messages/message-outbox';
 import { SessionStore } from '../../session/session-store';
 import { ConversationStore, PageDirection } from '../conversation-store';
+import { coversMessage, type MessageRange } from '../conversation-window';
 import { type ConversationPosition } from './position';
 import { type ConversationScope } from './scope';
 import { type ConversationTimeline } from './timeline';
@@ -139,6 +140,21 @@ export class MessageSelection {
           ),
       );
     }
+  }
+
+  reconcileWindow(page: MessageRange) {
+    const selected = this.selectedMessages();
+    if (!selected.size) return;
+    const current = new Map(page.messages.map((message) => [message.id, message]));
+    const next = new Map(selected);
+    for (const [key, source] of selected) {
+      const message = forwardSourceMessage(source);
+      if (!message) continue;
+      const replacement = current.get(message.id);
+      if (replacement && canSelect(replacement)) next.set(key, replacement);
+      else if (replacement || coversMessage(page, message.id)) next.delete(key);
+    }
+    this.selectedMessages.set(next);
   }
 
   updateMessage(message: MessageResponse) {
