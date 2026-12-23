@@ -246,7 +246,7 @@ describe('ConversationPage viewport', () => {
     const rendering = vi.spyOn(component['history'], 'positionAndRead').mockResolvedValue();
     const target = { ...testMessage, id: encodeId('100') };
     pinMessage('201', target);
-    component['attention']['reactionJumpIds'].set([target.id]);
+    component['attention']['applyReactionSnapshot']([target.id]);
     component['attention']['mentionJumpIds'].set([target.id]);
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;

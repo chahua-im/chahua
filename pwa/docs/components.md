@@ -133,7 +133,7 @@ UserPresenceDisplay 按 online、away、模糊区间、精确时间的顺序展�
 
 输入文字、回复对象与编辑目标由 ConversationEditor 持有。编辑待发消息时保留打开时的内容，按创建回包、实时撤回和同步恢复结果判断目标是否已撤回。服务端撤回即使先于创建确认到达，也保留编辑文字并禁止提交。本地取消待发消息时退出编辑。Composer 通过 model 和输出传递变化。引用来源栈、当前置顶选择等只保留需要重新查找的 ID；已有同一对象引用无需转成 ID。下箭头的未读数字和定位边界由 ChatStore 的共享读状态与[本地阅读进度](data-flow.md)共同决定。滚动中的已读与分页判断共用一次滚动尺寸读取；已确认消息的元素集合随消息行和视图变化派生，不在每次滚动时重新过滤。置顶栏持有当前显示的置顶对象引用，仅在栏位出现或消失时等待触摸与惯性结束；共享的置顶数据仍即时更新。
 
-ConversationAttention 持有当前群聊或群聊话题的 mention 跳转 ID、请求及过期状态。私聊及其话题不显示 mention 跳转入口。所有会话的 reaction 跳转 ID、已查看目标、查询快照边界及确认请求也由 ConversationAttention 持有。ReactionVisibility 是会话页面内的 DOM 观察器，管理 reaction 区域的连续可见计时；页面负责观察范围、前后台及面板状态。新目标与尚未处理的目标去重合并，加载、确认及并发规则见[数据流](data-flow.md)。FAB 按消息时间从旧到新逐个定位，同时可见时纵向堆叠。消息已读游标推进时仅移除游标及之前的 mention 目标；reaction 目标在对应表态区域达到可见条件后移除；FAB 定位表态区域，使用同一判断，目标已删除或确认没有表态时跳过，临时失败保留。表态 FAB 的消失及退出语义见[需求与边界](requirements.md)。
+ConversationAttention 持有当前群聊或群聊话题的 mention 跳转 ID、请求及过期状态。私聊及其话题不显示 mention 跳转入口。ConversationAttention 按消息 ID 记录表态来源和处理状态（已通知、待查看、已处理），并管理快照边界及确认请求。ReactionVisibility 是会话页面内的 DOM 观察器，管理 reaction 区域的连续可见计时；页面负责观察范围、前后台及面板状态。新目标与尚未处理的目标去重合并，加载、确认及并发规则见[数据流](data-flow.md)。FAB 按消息时间从旧到新逐个定位，同时可见时纵向堆叠。消息已读游标推进时仅移除游标及之前的 mention 目标；reaction 目标在对应表态区域达到可见条件后移除；FAB 定位表态区域，使用同一判断，目标已删除或确认没有表态时跳过，临时失败保留。表态 FAB 的消失及退出语义见[需求与边界](requirements.md)。
 
 时间线普通头像通过 Message 的 canMention 输入与 mention 输出交给 ConversationPage，浮动头像由页面直接交给 MessageComposer.insertMention。两种头像复用 AvatarMention 指令处理右键、长按、移动取消及后续点击抑制；Composer 复用候选选择的提及编码与用户展示快照，在原生输入选区插入。
 

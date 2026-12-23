@@ -1679,7 +1679,7 @@ describe('ConversationPage reading position', () => {
   it('keeps the current window when a remote reaction was withdrawn', async () => {
     await openHistoryForResume(300);
     expect(component['positioning'].viewportConfirmed()).toBe(true);
-    component['attention']['reactionJumpIds'].set([encodeId('210')]);
+    component['attention']['applyReactionSnapshot']([encodeId('210')]);
     const jumping = component['attention'].jumpToNextReaction();
     const req = await historyAround('210');
     req.flush(historyPage(resumeRows(185, 234), { olderCursor: '185', newerCursor: '234' }));
@@ -1687,7 +1687,7 @@ describe('ConversationPage reading position', () => {
     await renderHistory();
     expect({
       first: decodeId(component['conversation'].items()[0].id),
-      targets: component['attention']['reactionJumpIds']().length,
+      targets: component['attention']['reactionTargets']().length,
       confirmed: component['positioning'].viewportConfirmed(),
       down: component['history'].showDownButton(),
       read: component['reads'].canObserveReadProgress(),

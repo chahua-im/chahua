@@ -68,7 +68,7 @@ interface ViewportTarget {
 
 interface SyncWindow {
   /** Skip an unavailable optional target without replacing the window or showing a missing-message error. */
-  acceptTarget?: (message: MessageResponse) => boolean;
+  acceptTarget?: (message: MessageResponse | undefined, page: MessageRange) => boolean;
   around?: SnowflakeID;
   needsMessagesAfterAnchor?: boolean;
   unreadAfter?: SnowflakeID;
@@ -566,7 +566,7 @@ export class ConversationStore {
         ? page.messages.find((message) => message.id === around && isVisibleMessage(message))
         : undefined;
       const accept = windowRead.viewport?.acceptTarget;
-      const missing = exact && (!target || (accept != null && !accept(target)));
+      const missing = exact && !(accept ? accept(target, page) : target);
       if (missing && !this.needsWindow) {
         if (!accept) this.currentError.set(ConversationError.Missing);
         return LoadResult.Missing;
