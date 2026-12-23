@@ -511,15 +511,48 @@ describe('Message', () => {
     expect(element.querySelector('.chat-row.no-details')).toBeNull();
   });
 
-  it('marks captions longer than 40 characters for extra reading space', async () => {
-    const fixture = await render();
-    const attachments = [{ kind: 'image/jpeg', url: '/photo.jpg', width: 400, height: 1600 }];
-    for (const length of [40, 41, 1]) {
-      fixture.componentRef.setInput('message', { ...testMessage, attachments, message: '图'.repeat(length) });
-      fixture.detectChanges();
-      expect(!!fixture.nativeElement.querySelector('.message-body.long-caption')).toBe(length > 40);
-    }
-  });
+  it.runIf(document.documentElement.clientWidth > 0)(
+    'sizes mobile portraits by bubble width and desktop portraits by viewport height',
+    async () => {
+      const fixture = await render();
+      const host: HTMLElement = fixture.nativeElement;
+      host.classList.add('plt-ios');
+      host.style.width = '394px';
+      host.style.setProperty('--app-reply-button-display', 'none');
+      fixture.componentRef.setInput('first', false);
+      const measure = (width: number, height: number, message = '') => {
+        const attachments = [
+          { kind: 'image/png', url: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=', width, height },
+        ];
+        fixture.componentRef.setInput('message', { ...testMessage, attachments, message });
+        fixture.detectChanges();
+        const frame = host.querySelector<HTMLElement>('.media-frame')!;
+        if (!message) {
+          const photo = frame.querySelector('img')!;
+          expect(photo.offsetWidth).toBe(frame.offsetWidth);
+          expect(photo.offsetHeight).toBe(frame.offsetHeight);
+        }
+        return [frame.offsetWidth, frame.offsetHeight];
+      };
+      expect(measure(40, 40, 'Hi')).toEqual([120, 120]);
+      for (const length of [25, 40, 41]) {
+        expect(measure(40, 40, 'W'.repeat(length))).toEqual([300, 120]);
+      }
+      expect(measure(1080, 2400)).toEqual([120, 267]);
+      expect(measure(1080, 1920)).toEqual([169, 300]);
+      expect(measure(1080, 2400, 'W'.repeat(40))).toEqual([300, 400]);
+      expect(measure(6000, 1000)).toEqual([300, 50]);
+
+      host.classList.remove('plt-ios');
+      host.style.width = '900px';
+      const height = Math.min(720, window.innerHeight * 0.65);
+      const portrait = measure(1080, 2400);
+      expect(portrait[0]).toBe(Math.round(Math.max(120, height * 0.45)));
+      expect(portrait[1]).toBe(Math.round(height));
+      expect(measure(1080, 2400, 'W'.repeat(40))[1]).toBe(Math.round(height));
+      expect(measure(1200, 800)).toEqual([420, 280]);
+    },
+  );
 
   it('renders attachments with captions and replaces the recalled body with a tombstone', async () => {
     const fixture = await render();
@@ -645,6 +678,7 @@ describe('Message', () => {
       });
       fixture.detectChanges();
       const element: HTMLElement = fixture.nativeElement;
+      expect(!!element.querySelector('app-message-attachments.photo-only')).toBe(overlay && kind === 'image/jpeg');
       expect(!!element.querySelector('.media-time time')).toBe(overlay);
       expect(!!element.querySelector('.bubble .message-body time')).toBe(!overlay);
       expect(element.querySelector('.bubble app-message-reactions')).toBeNull();

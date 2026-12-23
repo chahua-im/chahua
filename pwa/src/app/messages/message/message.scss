@@ -55,7 +55,6 @@
 }
 
 .bubble:has(app-message-attachments.visual) {
-  --reply-summary-contain: inline-size;
   --forward-label-white-space: nowrap;
   --forward-label-overflow: hidden;
 
@@ -69,23 +68,15 @@
   display: flow-root;
 }
 
-// Captions and reactions wrap to the width established by the media and its header.
-.bubble:has(app-message-attachments.album) .message-body,
+// Captions size the bubble like ordinary text. Reactions follow the resolved width.
 .bubble:has(app-message-attachments.visual) ~ app-message-reactions {
   contain: inline-size;
 }
 
-.bubble:has(app-message-attachments.visual:not(.album)) .message-body {
-  // Keep room for the unbreakable timestamp on tiny media, then fill the resolved content width.
-  box-sizing: content-box;
-  width: min-content;
-  min-width: 100%;
-
-  &:is(.long-caption, :has(app-message-link-previews:not(:empty))) {
-    width: auto;
-    contain: inline-size;
-    contain-intrinsic-inline-size: calc(240px - 2 * var(--message-padding-inline));
-  }
+// Reserve the Apple client's preferred link card width, including the bubble padding.
+.bubble:has(app-message-attachments.visual) app-message-link-previews:not(:empty) {
+  contain: inline-size;
+  contain-intrinsic-inline-size: calc(max(284px, 284em / 17) - 2 * var(--message-padding-inline));
 }
 
 .message-body > app-message-link-previews:not(:empty) {
@@ -121,11 +112,13 @@
 }
 
 :host(.compact-preview) .chat-row {
-  padding: 0;
+  --row-padding: 0px;
+  padding-block: 0;
 }
 
 :host(.menu-preview) .chat-row {
   --bubble-column: minmax(0, 1fr);
+  --bubble-max-width: calc(var(--row-width) - var(--avatar-column-width));
 }
 
 .timestamp,

@@ -64,10 +64,6 @@ import { MessagePreview } from '../message-preview/message-preview';
       font-weight: 600;
       color: var(--message-accent);
     }
-
-    .reply-text {
-      contain: var(--reply-summary-contain, none);
-    }
   `,
   host: {
     class: 'reply-preview',
