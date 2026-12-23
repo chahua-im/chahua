@@ -9,6 +9,7 @@ import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { ChatStore } from '../../chats/chat-store';
 import { SpeakingAction } from '../../chats/speaking';
+import { redactDeletedMessage, redactDeletedPreview } from '../../messages/message-change';
 import { MAX_FORWARD_MESSAGES } from '../../messages/forwarding';
 import { ConversationStore } from '../conversation-store';
 import { type ConversationEntry, type ConversationScope } from './scope';
@@ -38,6 +39,7 @@ export class ConversationThread {
     source: () => this.scope.entryKey(),
     computation: (): MessageResponse | undefined => undefined,
   });
+  private readonly rootRecalled = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });
   private threadRootUpdate?: ThreadUpdatePayload;
   private threadRootVersion = 0;
   private threadRootRead?: { entry: ConversationEntry; request: Observable<MessageResponse> };
@@ -48,11 +50,14 @@ export class ConversationThread {
   readonly threadRoot = computed(() => {
     if (!this.scope.accessible()) return undefined;
     const rootId = this.scope.threadId();
-    return rootId
-      ? (this.conversation.items().find((message) => message.id === rootId) ??
-          this.chatInfo.threadSummary(rootId)?.threadRootMessage ??
-          this.loadedThreadRoot())
-      : undefined;
+    if (!rootId) return undefined;
+    const root =
+      this.conversation.items().find((message) => message.id === rootId) ??
+      this.chatInfo.threadSummary(rootId)?.threadRootMessage ??
+      this.loadedThreadRoot();
+    // A separately fetched root can arrive after its recall, outside the current window.
+    if (!root || root.isDeleted || !this.rootRecalled()) return root;
+    return 'chatId' in root ? redactDeletedMessage(root) : redactDeletedPreview(root);
   });
   /** Root plus replies; a root without threadInfo has no live replies. */
   private readonly topicMessageCount = computed(() => {
@@ -100,6 +105,11 @@ export class ConversationThread {
     this.threadRootRead = undefined;
     this.threadRootUpdate = undefined;
     this.loadedThreadRoot.set(undefined);
+  }
+
+  onRecall(ids: ReadonlySet<SnowflakeID>) {
+    const id = this.scope.threadId();
+    if (id != null && ids.has(id)) this.rootRecalled.set(true);
   }
 
   updateRoot(update: ThreadUpdatePayload) {
@@ -190,7 +200,7 @@ export class ConversationThread {
     } catch {
       if (this.scope.isCurrent(entry) && version === this.subscriptionVersion) this.threadError.set(ThreadError.Load);
     } finally {
-      if (this.scope.isCurrent(entry) && version === this.subscriptionVersion) this.threadLoading.set(false);
+      if (entry === this.scope.entryKey() && version === this.subscriptionVersion) this.threadLoading.set(false);
     }
   }
 
@@ -226,7 +236,7 @@ export class ConversationThread {
     } catch {
       if (this.scope.isCurrent(entry)) this.threadError.set(ThreadError.Update);
     } finally {
-      if (this.scope.isCurrent(entry)) this.threadUpdating.set(false);
+      if (entry === this.scope.entryKey()) this.threadUpdating.set(false);
     }
   }
 

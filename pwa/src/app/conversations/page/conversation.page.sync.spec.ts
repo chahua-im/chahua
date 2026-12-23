@@ -296,6 +296,32 @@ describe('ConversationPage sync', () => {
     },
   );
 
+  it.each([false, true])('redacts a separately fetched topic root on recall (before response: %s)', async (early) => {
+    const id = encodeId('100');
+    fixture.componentRef.setInput('threadId', '100');
+    component['conversation'].reset(testChat.id, id);
+    const thread = component['thread'];
+    const loading = thread.loadThreadRoot();
+    if (early)
+      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...testMessage, id, isDeleted: true } });
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' }).flush({
+      ...wireMessage,
+      id: '100',
+      threadInfo: { replyCount: 2 },
+    });
+    await loading;
+    if (!early) {
+      expect(thread.threadRoot()?.message).toBe(testMessage.message);
+      events.next({
+        type: ServerWsMessageType.messagesBulkDeleted,
+        payload: { chatId: testChat.id, messageIds: [id] },
+      });
+    }
+    expect(thread.threadRoot()?.isDeleted).toBe(true);
+    expect(thread.threadRoot()?.message).toBeUndefined();
+    expect(thread['topicMessageCount']()).toBe(2);
+  });
+
   it('keeps a live root edit when its earlier detail response arrives late', async () => {
     const rootId = encodeId('100');
     fixture.componentRef.setInput('threadId', '100');
@@ -2589,6 +2615,31 @@ describe('ConversationPage sync', () => {
     await fixture.whenStable();
     expect(component['receipts'].isReadByPeer(testMessage)).toBe(false);
     peer.expectNone('chats.getReadReceipt');
+  });
+
+  it('keeps a covered topic through return navigation and releases its completed action', async () => {
+    await enterThread();
+    await settleMetadata();
+    const pending = deferred<void>();
+    vi.mocked(TestBed.inject(ChatStore).subscribeThread).mockReturnValueOnce(pending.promise);
+    const updating = component['thread'].updateThread();
+    const router = TestBed.inject(Router);
+    const destination = new ActivatedRouteSnapshot();
+    destination.data = { preserveConversation: true };
+    vi.spyOn(router.routerState.snapshot.root, 'firstChild', 'get').mockReturnValue(destination);
+    const page = component['conversation'].page();
+    const reset = vi.spyOn(component['composer']()!, 'reset');
+    component.ionViewWillLeave();
+    component.ionViewDidLeave();
+    pending.resolve();
+    await updating;
+    expect(component['thread'].threadUpdating()).toBe(false);
+    destination.data = {};
+    const path = `/chats/chat/${wireChat.id}/thread/100`;
+    vi.mocked(router.isActive).mockImplementation((tree) => tree.toString() === path);
+    (router.events as Subject<NavigationEnd>).next(new NavigationEnd(1, path, path));
+    expect(component['conversation'].page()).toBe(page);
+    expect(reset).not.toHaveBeenCalled();
   });
 
   it('retains conversation nodes, drafts and composer uploads when a record page covers it', () => {

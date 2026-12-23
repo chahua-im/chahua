@@ -371,7 +371,7 @@ export class ConversationPage implements OnDestroy {
         !this.scope.active() &&
         this.conversation.page() &&
         !this.coveredByPage() &&
-        event.urlAfterRedirects.split(/[?#]/)[0] !== `/chats/chat/${decodeId(this.id())}`
+        !this.navigation.isOpen(this.id(), this.threadId())
       ) {
         this.leave();
         this.changeDetector.detectChanges();
@@ -427,11 +427,13 @@ export class ConversationPage implements OnDestroy {
         const ids = new Set(recalled);
         this.reads.recallReadProgress(ids);
         this.editor.onRecall(ids);
+        this.thread.onRecall(ids);
         this.selection.removeRecalled(ids);
         this.attention.dismissMentions(recalled);
       } else if (event.type === ServerWsMessageType.messageUpdated) {
         this.selection.updateMessage(event.payload);
         this.editor.updateReply(event.payload);
+        if (this.scope.accessible() && event.payload.id === this.threadId()) this.thread.replaceRoot(event.payload);
       }
     }
     if (
@@ -443,8 +445,6 @@ export class ConversationPage implements OnDestroy {
       this.thread.updateRoot(event.payload);
     }
     if (!this.scope.isCurrent() || !this.scope.accessible()) return;
-    if (event.type === ServerWsMessageType.messageUpdated && event.payload.id === this.threadId())
-      this.thread.replaceRoot(event.payload);
     if (
       event.type === ServerWsMessageType.threadMembershipChanged &&
       event.payload.chatId === this.id() &&

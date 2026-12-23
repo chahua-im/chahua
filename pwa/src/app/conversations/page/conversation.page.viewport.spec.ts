@@ -1081,6 +1081,7 @@ describe('ConversationPage viewport', () => {
     component.ionViewDidLeave();
     expect(component['conversation'].items()).toHaveLength(1);
     url.mockReturnValue('/chats');
+    vi.mocked(router.isActive).mockReturnValue(false);
     (router.events as Subject<NavigationEnd>).next(new NavigationEnd(1, '/chats', '/chats'));
     expect(component['conversation'].page()).toBeUndefined();
     expect(fixture.nativeElement.querySelector('app-message')).toBeNull();
