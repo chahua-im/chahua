@@ -65,6 +65,20 @@ fn message_sync_schema_marks_ids_but_not_checkpoints_or_request_ids() {
     let openrpc = crate::transport::rpc::schema::openrpc_document(&openapi);
     for document in [serde_json::to_value(openapi).unwrap(), openrpc] {
         let schemas = &document["components"]["schemas"];
+        for (model, field) in [
+            ("ActiveThread", "threadRootId"),
+            ("ThreadDiscoverySnapshot", "chatId"),
+            ("MessageSyncResumeParams", "threadDiscoveryChatId"),
+            ("ThreadDiscoveryParams", "chatId"),
+        ] {
+            // RPC-only params are absent from the HTTP schema.
+            if !schemas[model].is_null() {
+                assert_eq!(
+                    schemas[model]["properties"][field]["x-snowflake-id"], true,
+                    "{model}.{field}"
+                );
+            }
+        }
         let batch = &schemas["MessageSyncBatch"]["properties"];
         assert_eq!(batch["chatId"]["x-snowflake-id"], true);
         assert!(batch["from"]["x-snowflake-id"].is_null());

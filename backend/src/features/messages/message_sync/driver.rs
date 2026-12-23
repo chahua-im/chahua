@@ -15,12 +15,15 @@ use crate::{
             message_sync::{
                 MessageSyncBatch, MessageSyncPageParams, MessageSyncPageResult, MessageSyncReady,
                 MessageSyncReset, MessageSyncResumeParams, MessageSyncRevoked,
+                ThreadDiscoveryParams, ThreadDiscoverySnapshot,
             },
             ListMessagesQuery,
         },
         operations::load_history,
+        threads::activity,
     },
-    schema::group_membership,
+    models::GroupKind,
+    schema::{group_membership, groups},
     services::{events::ServerWsMessage, sync_projection::check_projection},
 };
 
@@ -102,6 +105,9 @@ impl SyncDriver {
         serde_json::to_writer(&mut budget, &params)
             .map_err(|_| SyncError::Protocol("message sync manifest exceeds the frame limit"))?;
         manifest.bytes = MAX_FRAME_BYTES - budget.0;
+        if let Some(chat_id) = params.thread_discovery_chat_id {
+            self.replay.discovery_chat = Some(chat_id);
+        }
         if let Some(priority) = params.priority_chat_id {
             manifest.priority = Some(priority);
         }
@@ -255,42 +261,111 @@ impl SyncDriver {
             at: None,
             page: None,
         };
-        if let Some(cursor) = self.installed.get(&chat_id).cloned() {
-            let uid = self.uid;
-            let (advance, cursor, page) = self
-                .replay
-                .snapshot(move |service, conn| {
-                    let advance = service.advance_in_snapshot(conn, uid, chat_id, Some(&cursor))?;
-                    let page = if matches!(advance, Advance::Revoked) {
-                        None
-                    } else {
-                        let page = futures::executor::block_on(load_history(
-                            uid,
-                            chat_id,
-                            ListMessagesQuery {
-                                before,
-                                after,
-                                around,
-                                max,
-                                thread_id,
-                            },
-                            conn,
-                            &service.media,
-                            &service.avatars,
-                        ))?;
-                        check_projection(conn)?;
-                        Some(page)
-                    };
-                    Ok((advance, cursor, page))
-                })
-                .await?;
-            self.apply(chat_id, Some(cursor), advance, true, &mut send)
-                .await?;
-            result.at = self.installed.get(&chat_id).cloned();
-            result.page = page;
-        }
+        result.page = self
+            .aligned_read(chat_id, &mut send, move |service, conn, uid| {
+                futures::executor::block_on(load_history(
+                    uid,
+                    chat_id,
+                    ListMessagesQuery {
+                        before,
+                        after,
+                        around,
+                        max,
+                        thread_id,
+                    },
+                    conn,
+                    &service.media,
+                    &service.avatars,
+                ))
+            })
+            .await?;
+        result.at = self.installed.get(&chat_id).cloned();
         send.send(&ServerWsMessage::MessageSyncPageResult(result))
             .await
+    }
+
+    pub(crate) async fn discovery(
+        &mut self,
+        params: ThreadDiscoveryParams,
+        mut send: impl SyncSink,
+    ) -> Result<(), SyncError> {
+        if !self.is_resumed() {
+            return Err(SyncError::Protocol("message sync resume is not complete"));
+        }
+        let ThreadDiscoveryParams {
+            request_id,
+            chat_id,
+            stop,
+        } = params;
+        let mut result = ThreadDiscoverySnapshot {
+            request_id,
+            chat_id,
+            at: None,
+            server_now: chrono::Utc::now(),
+            items: Vec::new(),
+        };
+        if stop {
+            if self.replay.discovery_chat == Some(chat_id) {
+                self.replay.discovery_chat = None;
+            }
+        } else {
+            let data = self
+                .aligned_read(chat_id, &mut send, move |service, conn, _| {
+                    if groups::table
+                        .find(chat_id)
+                        .select(groups::kind)
+                        .first::<GroupKind>(conn)?
+                        != GroupKind::Group
+                    {
+                        return Ok(None);
+                    }
+                    let now = chrono::Utc::now();
+                    let items = activity::snapshot(conn, chat_id, now, &service.avatars)?;
+                    Ok(Some((now, items)))
+                })
+                .await?;
+            if let Some((now, items)) = data.flatten() {
+                result.at = self.installed.get(&chat_id).cloned();
+                result.server_now = now;
+                result.items = items;
+                self.replay.discovery_chat = Some(chat_id);
+            }
+        }
+        send.send(&ServerWsMessage::ThreadDiscoverySnapshot(result))
+            .await
+    }
+
+    /// Serialize the checkpoint advance and the aligned read on this connection.
+    /// No database connection is held across the network send.
+    async fn aligned_read<T: Send + 'static>(
+        &mut self,
+        chat_id: i64,
+        send: &mut impl SyncSink,
+        read: impl FnOnce(&ReplayService, &mut PgConnection, i32) -> Result<T, AppError>
+            + Send
+            + 'static,
+    ) -> Result<Option<T>, SyncError> {
+        let Some(cursor) = self.installed.get(&chat_id).cloned() else {
+            return Ok(None);
+        };
+        let uid = self.uid;
+        let (advance, cursor, data) = self
+            .replay
+            .snapshot(move |service, conn| {
+                let advance = service.advance_in_snapshot(conn, uid, chat_id, Some(&cursor))?;
+                let data = if matches!(advance, Advance::Revoked) {
+                    None
+                } else {
+                    let data = read(service, conn, uid)?;
+                    check_projection(conn)?;
+                    Some(data)
+                };
+                Ok((advance, cursor, data))
+            })
+            .await?;
+        self.apply(chat_id, Some(cursor), advance, true, send)
+            .await?;
+        Ok(data)
     }
 
     async fn apply(
@@ -308,6 +383,9 @@ impl SyncDriver {
                         chat_id,
                     }))
                     .await?;
+                }
+                if self.replay.discovery_chat == Some(chat_id) {
+                    self.replay.discovery_chat = None;
                 }
                 self.subscription.detach(chat_id);
                 self.installed.remove(&chat_id);

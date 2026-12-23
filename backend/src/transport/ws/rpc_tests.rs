@@ -1131,3 +1131,159 @@ async fn message_sync_ticket_closes_when_pruned_before_final_resume_chunk() {
             )))
     ));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn thread_discovery_follows_unsubscribed_roots_and_stops_on_request() {
+    let Some(services) = test_support::services().await else {
+        return;
+    };
+    services.db.get().unwrap().batch_execute("
+        INSERT INTO groups(id,name) VALUES (9876900000,'discovery');
+        INSERT INTO group_membership(chat_id,uid) VALUES(9876900000,1),(9876900000,2);
+        INSERT INTO messages(id,chat_id,sender_uid,message_type,message,client_generated_id,created_at)
+        VALUES(9876900001,9876900000,2,'text','old topic','discovery-root',now()-interval '1 year');
+    ").unwrap();
+    let server = server(&services).await;
+    let chat = "9876900000";
+    let root = "9876900001";
+    let token = services
+        .auth_token_service
+        .issue_session(1, "discovery-viewer", 0)
+        .unwrap();
+    let mut receiver = connect(&server, &token).await;
+    rpc(
+        &mut receiver,
+        "open",
+        "session.open",
+        json!({"protocolVersion":1,"token":token,"messageSync":1}),
+    )
+    .await;
+    rpc(
+        &mut receiver,
+        "resume",
+        "messageSync.resume",
+        json!({"chats":[],"last":true}),
+    )
+    .await;
+    let snapshot = |id, stop| json!({"chatId":chat,"requestId":id,"stop":stop});
+    send_call(
+        &mut receiver,
+        "snapshot",
+        "threadDiscovery.snapshot",
+        snapshot(1, false),
+    )
+    .await;
+    let initial = next_notification(&mut receiver, "events.threadDiscoverySnapshot").await;
+    assert_eq!(initial["items"], json!([]));
+    assert!(initial["at"].is_string());
+    let sender_token = services
+        .auth_token_service
+        .issue_session(2, "discovery-sender", 0)
+        .unwrap();
+    let mut sender = connect(&server, &sender_token).await;
+    rpc(
+        &mut sender,
+        "open",
+        "session.open",
+        json!({"protocolVersion":1,"token":sender_token}),
+    )
+    .await;
+    let reply = |id| json!({"chatId":chat,"threadId":root,"message":"new","messageType":"text","clientGeneratedId":id});
+    let sent = rpc(
+        &mut sender,
+        "reply",
+        "messages.sendInThread",
+        reply("discovery-reply"),
+    )
+    .await;
+    let batch = next_notification(&mut receiver, "events.messageSyncBatch").await;
+    assert_eq!(batch["from"], initial["at"]);
+    let root_info = |batch: &Value| {
+        batch["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["message"]["id"] == root)
+            .unwrap()["message"]["threadInfo"]
+            .clone()
+    };
+    let info = root_info(&batch);
+    assert_eq!(info["replyCount"], 1);
+    assert!(info["activity"]["activeUntil"].is_string());
+    assert!(info["activity"].get("warmUntil").is_none());
+    assert!(info["activity"].get("hotUntil").is_none());
+    send_call(
+        &mut receiver,
+        "active",
+        "threadDiscovery.snapshot",
+        snapshot(2, false),
+    )
+    .await;
+    let active = next_notification(&mut receiver, "events.threadDiscoverySnapshot").await;
+    assert_eq!(active["at"], batch["to"]);
+    assert_eq!(active["items"][0]["threadRootId"], root);
+    assert_eq!(active["items"][0]["rootPreview"]["message"], "old topic");
+    assert_eq!(active["items"][0]["activity"], info["activity"]);
+
+    rpc(
+        &mut sender,
+        "remove",
+        "messages.delete",
+        json!({"chatId":chat,"messageId":sent["id"]}),
+    )
+    .await;
+    let removed = next_notification(&mut receiver, "events.messageSyncBatch").await;
+    assert!(root_info(&removed).is_null());
+    send_call(
+        &mut receiver,
+        "stop",
+        "threadDiscovery.snapshot",
+        snapshot(3, true),
+    )
+    .await;
+    let stopped = next_notification(&mut receiver, "events.threadDiscoverySnapshot").await;
+    assert!(stopped["at"].is_null());
+    rpc(
+        &mut sender,
+        "again",
+        "messages.sendInThread",
+        reply("discovery-again"),
+    )
+    .await;
+    let quiet = next_notification(&mut receiver, "events.messageSyncBatch").await;
+    assert_eq!(root_info(&quiet)["replyCount"], 1);
+    assert!(root_info(&quiet).get("activity").is_none());
+
+    // A resumed watch must include activity in the initial catch-up batch.
+    let mut resumed = connect(&server, &token).await;
+    rpc(
+        &mut resumed,
+        "open",
+        "session.open",
+        json!({"protocolVersion":1,"token":token,"messageSync":1}),
+    )
+    .await;
+    send_call(&mut resumed,"resume","messageSync.resume",json!({
+        "chats":[{"chatId":chat,"cursor":removed["to"]}],"last":true,"threadDiscoveryChatId":chat
+    })).await;
+    let replay = next_notification(&mut resumed, "events.messageSyncBatch").await;
+    assert!(root_info(&replay)["activity"]["activeUntil"].is_string());
+    services
+        .db
+        .get()
+        .unwrap()
+        .batch_execute("DELETE FROM group_membership WHERE chat_id=9876900000 AND uid=1;")
+        .unwrap();
+    send_call(
+        &mut resumed,
+        "revoked",
+        "threadDiscovery.snapshot",
+        snapshot(4, false),
+    )
+    .await;
+    let revoked = next_notification(&mut resumed, "events.messageSyncRevoked").await;
+    assert_eq!(revoked["chatId"], chat);
+    let unavailable = next_notification(&mut resumed, "events.threadDiscoverySnapshot").await;
+    assert_eq!(unavailable["items"], json!([]));
+    assert!(unavailable["at"].is_null());
+}

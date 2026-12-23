@@ -1,3 +1,4 @@
+pub(super) mod activity;
 mod api;
 pub(in crate::features) mod operations;
 
@@ -58,6 +59,17 @@ pub(super) fn record_thread_send(
     let chat_id = response.chat_id;
     let thread_id = root.id;
     let uid = response.sender.uid;
+    // Recalls also lock the root before moving personal read cursors.
+    if options.publish_immediately {
+        increment_thread_meta(conn, chat_id, thread_id, response.created_at)?;
+        diesel::update(
+            messages::table
+                .find(thread_id)
+                .filter(messages::has_thread.eq(false)),
+        )
+        .set(messages::has_thread.eq(true))
+        .execute(conn)?;
+    }
     let mut subscription_changes = Vec::new();
     if ensure_thread_subscription(conn, chat_id, thread_id, uid)? {
         subscription_changes.push(uid);
@@ -80,16 +92,6 @@ pub(super) fn record_thread_send(
                 }
             }
         }
-    }
-    if options.publish_immediately {
-        increment_thread_meta(conn, chat_id, thread_id, response.created_at)?;
-        diesel::update(
-            messages::table
-                .find(thread_id)
-                .filter(messages::has_thread.eq(false)),
-        )
-        .set(messages::has_thread.eq(true))
-        .execute(conn)?;
     }
     Ok(ThreadSendState {
         read,
@@ -420,18 +422,26 @@ pub fn increment_thread_meta(
     thread_root_id: i64,
     reply_at: DateTime<Utc>,
 ) -> Result<(), diesel::result::Error> {
+    activity::lock_root(conn, chat_id, thread_root_id)?;
+    let deadlines = activity::deadlines(conn, chat_id, thread_root_id)?;
     diesel::insert_into(thread_meta::table)
         .values((
             thread_meta::chat_id.eq(chat_id),
             thread_meta::thread_root_id.eq(thread_root_id),
             thread_meta::reply_count.eq(1i64),
             thread_meta::last_reply_at.eq(Some(reply_at)),
+            &deadlines,
         ))
         .on_conflict((thread_meta::chat_id, thread_meta::thread_root_id))
         .do_update()
         .set((
             thread_meta::reply_count.eq(thread_meta::reply_count + 1),
-            thread_meta::last_reply_at.eq(Some(reply_at)),
+            thread_meta::last_reply_at.eq(diesel::dsl::sql::<
+                diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>,
+            >(
+                "GREATEST(thread_meta.last_reply_at, excluded.last_reply_at)",
+            )),
+            &deadlines,
         ))
         .execute(conn)?;
     Ok(())
@@ -443,6 +453,7 @@ pub fn recalculate_thread_meta(
     chat_id: i64,
     thread_root_id: i64,
 ) -> Result<(), diesel::result::Error> {
+    activity::lock_root(conn, chat_id, thread_root_id)?;
     let stats: Option<(i64, Option<DateTime<Utc>>)> = messages::table
         .filter(
             messages::reply_root_id
@@ -463,6 +474,7 @@ pub fn recalculate_thread_meta(
 
     match stats {
         Some((count, last_at)) if count > 0 => {
+            // Recall changes the personal timeline, never a live discovery window.
             diesel::insert_into(thread_meta::table)
                 .values((
                     thread_meta::chat_id.eq(chat_id),

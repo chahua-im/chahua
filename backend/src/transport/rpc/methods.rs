@@ -28,6 +28,13 @@ use super::error::{RpcError, RpcErrorCode, RpcLifecycleFailure};
 use super::protocol::{decode_params, RpcCall, RpcResponse};
 use super::{RpcCallContext, RpcServices};
 
+pub(super) fn is_sync_control(method: &str) -> bool {
+    matches!(
+        method,
+        "messageSync.resume" | "messageSync.page" | "threadDiscovery.snapshot"
+    )
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExecutionClass {
     Read,
@@ -112,6 +119,7 @@ register_methods! {
     ("chats.advanceRead", crate::features::inbox::dto::conversations::AdvanceReadRequest, crate::features::inbox::dto::conversations::AdvanceReadResponse, Mutation, chats::advance_read),
     ("messageSync.resume", crate::features::messages::dto::message_sync::MessageSyncResumeParams, crate::transport::rpc::dto::session::EmptyResult, Control, control::message_sync_resume),
     ("messageSync.page", crate::features::messages::dto::message_sync::MessageSyncPageParams, crate::transport::rpc::dto::session::EmptyResult, Control, control::message_sync_page),
+    ("threadDiscovery.snapshot", crate::features::messages::dto::message_sync::ThreadDiscoveryParams, crate::transport::rpc::dto::session::EmptyResult, Control, control::thread_discovery_snapshot),
     ("messages.list", crate::transport::rpc::dto::messages::MessagesListParams, crate::features::messages::dto::ListMessagesResponse, Read, messages::list),
     ("messages.previewLinks", crate::transport::rpc::dto::messages::MessagesPreviewLinksParams, Vec<crate::features::media::link_previews::dto::LinkPreviewResponse>, Read, messages::preview_links),
     ("messages.send", crate::transport::rpc::dto::messages::MessagesSendParams, crate::features::messages::dto::MessageResponse, Mutation, messages::send),
@@ -280,9 +288,7 @@ pub async fn dispatch_call(
         method = registered_method
     );
     let result = async {
-        if matches!(method.as_str(), "messageSync.resume" | "messageSync.page")
-            && !context.message_sync_enabled
-        {
+        if is_sync_control(&method) && !context.message_sync_enabled {
             return Err(RpcError::with_message(
                 RpcErrorCode::InvalidParams,
                 "message sync is not enabled for this session",
@@ -291,8 +297,7 @@ pub async fn dispatch_call(
         if context.session.is_none()
             && method != "session.open"
             && method != "auth.createDevSession"
-            && method != "messageSync.resume"
-            && method != "messageSync.page"
+            && !is_sync_control(&method)
         {
             return Err(RpcError::with_message(
                 RpcErrorCode::Unauthorized,

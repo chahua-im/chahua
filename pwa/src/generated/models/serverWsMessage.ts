@@ -38,6 +38,7 @@ import type { ReactionUpdatePayload } from './reactionUpdatePayload';
 import type { ReadReceiptChangedPayload } from './readReceiptChangedPayload';
 import type { StickerPackChangedPayload } from './stickerPackChangedPayload';
 import type { StickerPackOrderUpdatePayload } from './stickerPackOrderUpdatePayload';
+import type { ThreadDiscoverySnapshot } from './threadDiscoverySnapshot';
 import type { ThreadMembershipChangedPayload } from './threadMembershipChangedPayload';
 import type { ThreadUpdatePayload } from './threadUpdatePayload';
 import type { UnreadSyncHello } from './unreadSyncHello';
@@ -99,6 +100,10 @@ export type ServerWsMessage =
   | {
       payload: MessageSyncPageResult;
       type: 'messageSyncPageResult';
+    }
+  | {
+      payload: ThreadDiscoverySnapshot;
+      type: 'threadDiscoverySnapshot';
     }
   | {
       payload: MessageSyncResumed;

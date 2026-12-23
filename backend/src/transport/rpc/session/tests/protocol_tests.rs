@@ -81,7 +81,11 @@ async fn anonymous_sync_opt_ins_are_not_enabled() {
     assert_eq!(opened["result"]["authenticated"], false);
     assert!(opened["result"].get("messageSync").is_none());
     assert!(opened["result"].get("unreadSync").is_none());
-    for (id, method) in [(2, "messageSync.resume"), (3, "messageSync.page")] {
+    for (id, method) in [
+        (2, "messageSync.resume"),
+        (3, "messageSync.page"),
+        (4, "threadDiscovery.snapshot"),
+    ] {
         let response = exchange(
             &input,
             &mut output,

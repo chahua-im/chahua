@@ -2,11 +2,11 @@ use tokio::sync::oneshot;
 
 use crate::features::identity::dto::auth::AuthTokenResponse;
 use crate::features::messages::dto::message_sync::{
-    MessageSyncPageParams, MessageSyncResumeParams,
+    MessageSyncPageParams, MessageSyncResumeParams, ThreadDiscoveryParams,
 };
 use crate::transport::rpc::dto::session::EmptyResult;
 use crate::transport::rpc::error::{RpcError, RpcErrorCode};
-use crate::transport::rpc::session::{ControlReply, RpcControlCommand};
+use crate::transport::rpc::session::{ControlReply, RpcControlCommand, SyncOperation};
 use crate::transport::rpc::{RpcCallContext, RpcServices};
 use crate::{
     features::{
@@ -71,21 +71,28 @@ pub async fn open(
     command(context, |reply| RpcControlCommand::Open { params, reply }).await
 }
 
-pub async fn message_sync_resume(
+async fn sync_command(
     context: &RpcCallContext,
-    _services: &RpcServices,
-    params: MessageSyncResumeParams,
+    operation: SyncOperation,
 ) -> Result<EmptyResult, RpcError> {
-    command(context, |reply| RpcControlCommand::MessageSyncResume {
+    command(context, |reply| RpcControlCommand::MessageSync {
         sync_seq: context
             .sync_control
             .as_ref()
             .expect("sync control slot")
             .seq,
-        params,
+        operation,
         reply,
     })
     .await
+}
+
+pub async fn message_sync_resume(
+    context: &RpcCallContext,
+    _services: &RpcServices,
+    params: MessageSyncResumeParams,
+) -> Result<EmptyResult, RpcError> {
+    sync_command(context, SyncOperation::Resume(params)).await
 }
 
 pub async fn message_sync_page(
@@ -93,16 +100,15 @@ pub async fn message_sync_page(
     _services: &RpcServices,
     params: MessageSyncPageParams,
 ) -> Result<EmptyResult, RpcError> {
-    command(context, |reply| RpcControlCommand::MessageSyncPage {
-        sync_seq: context
-            .sync_control
-            .as_ref()
-            .expect("sync control slot")
-            .seq,
-        params,
-        reply,
-    })
-    .await
+    sync_command(context, SyncOperation::Page(params)).await
+}
+
+pub async fn thread_discovery_snapshot(
+    context: &RpcCallContext,
+    _services: &RpcServices,
+    params: ThreadDiscoveryParams,
+) -> Result<EmptyResult, RpcError> {
+    sync_command(context, SyncOperation::Discovery(params)).await
 }
 
 pub async fn create_dev_session(

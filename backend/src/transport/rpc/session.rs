@@ -35,7 +35,9 @@ use crate::{
             unread,
         },
         messages::{
-            dto::message_sync::{MessageSyncPageParams, MessageSyncResumeParams},
+            dto::message_sync::{
+                MessageSyncPageParams, MessageSyncResumeParams, ThreadDiscoveryParams,
+            },
             message_sync::{SyncDriver, SyncError, SyncSink},
         },
         presence::{
@@ -110,16 +112,17 @@ fn supervise(work: impl Future<Output = ()> + Send + 'static, transport: Arc<Tra
 
 pub type ControlReply<T> = oneshot::Sender<Result<T, RpcError>>;
 
+pub enum SyncOperation {
+    Resume(MessageSyncResumeParams),
+    Page(MessageSyncPageParams),
+    Discovery(ThreadDiscoveryParams),
+}
+
 /// Typed commands carried by the session's bounded, serial control lane.
 pub enum RpcControlCommand {
-    MessageSyncResume {
+    MessageSync {
         sync_seq: u64,
-        params: MessageSyncResumeParams,
-        reply: ControlReply<crate::transport::rpc::dto::session::EmptyResult>,
-    },
-    MessageSyncPage {
-        sync_seq: u64,
-        params: MessageSyncPageParams,
+        operation: SyncOperation,
         reply: ControlReply<crate::transport::rpc::dto::session::EmptyResult>,
     },
     MessageSyncSkip {
@@ -161,9 +164,9 @@ pub enum RpcControlCommand {
 impl RpcControlCommand {
     fn sync_seq(&self) -> Option<u64> {
         match self {
-            Self::MessageSyncResume { sync_seq, .. }
-            | Self::MessageSyncPage { sync_seq, .. }
-            | Self::MessageSyncSkip { sync_seq } => Some(*sync_seq),
+            Self::MessageSync { sync_seq, .. } | Self::MessageSyncSkip { sync_seq } => {
+                Some(*sync_seq)
+            }
             _ => None,
         }
     }
@@ -1499,8 +1502,7 @@ async fn run_sync_control(
     shared: &Arc<SessionShared>,
     services: &RpcServices,
     sink: &RpcOutputSink,
-    resume: Option<MessageSyncResumeParams>,
-    page: Option<MessageSyncPageParams>,
+    operation: SyncOperation,
 ) -> Result<crate::transport::rpc::dto::session::EmptyResult, RpcError> {
     let driver = {
         let state = shared.state.lock().await;
@@ -1520,12 +1522,10 @@ async fn run_sync_control(
     let operation = async {
         let mut driver = driver.lock().await;
         let sender = RpcSyncSink { shared, sink };
-        if let Some(params) = resume {
-            driver.resume(params, sender).await
-        } else {
-            driver
-                .page(page.expect("page control has parameters"), sender)
-                .await
+        match operation {
+            SyncOperation::Resume(params) => driver.resume(params, sender).await,
+            SyncOperation::Page(params) => driver.page(params, sender).await,
+            SyncOperation::Discovery(params) => driver.discovery(params, sender).await,
         }
     };
     let result = tokio::select! {
@@ -1556,12 +1556,10 @@ async fn handle_control(
     activity_tasks: &mut JoinSet<()>,
 ) {
     match command {
-        RpcControlCommand::MessageSyncResume { params, reply, .. } => {
-            let result = run_sync_control(shared, services, sink, Some(params), None).await;
-            let _ = reply.send(result);
-        }
-        RpcControlCommand::MessageSyncPage { params, reply, .. } => {
-            let result = run_sync_control(shared, services, sink, None, Some(params)).await;
+        RpcControlCommand::MessageSync {
+            operation, reply, ..
+        } => {
+            let result = run_sync_control(shared, services, sink, operation).await;
             let _ = reply.send(result);
         }
         RpcControlCommand::MessageSyncSkip { .. } => {}
@@ -2002,7 +2000,7 @@ async fn schedule_call(
     let method = call.method.clone();
     let activate_after_success =
         matches!(method.as_str(), "session.open" | "auth.createDevSession");
-    let sync_control = matches!(method.as_str(), "messageSync.resume" | "messageSync.page");
+    let sync_control = methods::is_sync_control(&method);
     if sync_control && context.message_sync_enabled {
         let Ok(permit) = context.controls.clone().try_reserve_owned() else {
             let _ = record_rejection(
@@ -2506,8 +2504,8 @@ pub async fn serve_rpc_session(
                                     let counts_toward_batch = call.id.is_some()
                                         || matches!(
                                             call.method.as_str(),
-                                            "session.open" | "auth.createDevSession" | "messageSync.resume" | "messageSync.page"
-                                        );
+                                            "session.open" | "auth.createDevSession"
+                                        ) || methods::is_sync_control(&call.method);
                                     if counts_toward_batch {
                                         batch.pending += 1;
                                     }

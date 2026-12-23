@@ -2,7 +2,9 @@ use serde::Deserialize;
 
 use crate::features::{
     inbox::dto::conversations::{ConversationsWatchStatesParams, ConversationsWatchUnreadParams},
-    messages::dto::message_sync::{MessageSyncPageParams, MessageSyncResumeParams},
+    messages::dto::message_sync::{
+        MessageSyncPageParams, MessageSyncResumeParams, ThreadDiscoveryParams,
+    },
     presence::dto::{OnlineClientStatus, PresenceWatchParams},
 };
 
@@ -32,6 +34,7 @@ pub enum ClientWsMessage {
     WatchConversationStates(ConversationsWatchStatesParams),
     MessageSyncResume(MessageSyncResumeParams),
     MessageSyncPage(MessageSyncPageParams),
+    ThreadDiscoverySnapshot(ThreadDiscoveryParams),
     #[serde(other)]
     Unknown,
 }

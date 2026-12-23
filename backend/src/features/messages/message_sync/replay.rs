@@ -11,7 +11,7 @@ use crate::{
         identity::{avatars::AvatarService, user::load_chat_viewer},
         media::storage::MediaStore,
         messages::{
-            core::attach_metadata,
+            core::{hydrate_messages, HydrationMode},
             dto::message_sync::{
                 MessageSyncChange as Change, MessageSyncResetReason as ResetReason,
             },
@@ -42,6 +42,8 @@ pub struct ReplayService {
     pub(super) media: MediaStore,
     pub(super) avatars: Arc<AvatarService>,
     pub(super) key: CursorKey,
+    // Each SyncDriver owns its own clone. Never enable activity on the shared service.
+    pub(super) discovery_chat: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -86,6 +88,7 @@ impl ReplayService {
             pool,
             media,
             avatars,
+            discovery_chat: None,
             key: CursorKey::new(jwt_signing_key, b"chahua.message-sync.cursor.v1"),
         }
     }
@@ -278,12 +281,19 @@ impl ReplayService {
             }
         }
         if !upserts.is_empty() {
-            let projected = futures::executor::block_on(attach_metadata(
+            let mode = if self.discovery_chat == Some(chat_id) && viewer.kind == GroupKind::Group {
+                HydrationMode::Discovery
+            } else {
+                HydrationMode::Conversation
+            };
+            let projected = futures::executor::block_on(hydrate_messages(
                 conn,
                 upserts,
                 &self.media,
                 &self.avatars,
                 uid,
+                None,
+                mode,
             ))?;
             check_projection(conn)?;
             changes.extend(

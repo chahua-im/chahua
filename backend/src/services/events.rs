@@ -21,6 +21,7 @@ macro_rules! server_ws_messages {
             MessageSyncReset(crate::features::messages::dto::message_sync::MessageSyncReset) => "messageSyncReset",
             MessageSyncRevoked(crate::features::messages::dto::message_sync::MessageSyncRevoked) => "messageSyncRevoked",
             MessageSyncPageResult(crate::features::messages::dto::message_sync::MessageSyncPageResult) => "messageSyncPageResult",
+            ThreadDiscoverySnapshot(crate::features::messages::dto::message_sync::ThreadDiscoverySnapshot) => "threadDiscoverySnapshot",
             MessageSyncResumed(crate::features::messages::dto::message_sync::MessageSyncResumed) => "messageSyncResumed",
             UnreadSyncHello(crate::features::inbox::dto::conversations::UnreadSyncHello) => "unreadSyncHello",
             PresenceUpdate(crate::features::presence::dto::PresenceUpdatePayload) => "presenceUpdate",

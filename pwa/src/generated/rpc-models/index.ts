@@ -5,6 +5,7 @@ export type { SnowflakeID } from '../models';
 export { RpcErrorCode } from './rpc-error-code';
 export type {
   AcknowledgeReactionsBody,
+  ActiveThread,
   AddMemberBody,
   AdvanceReadRequest,
   AdvanceReadResponse,
@@ -242,6 +243,8 @@ export type {
   SubscriptionStatusResponse,
   SystemMessageKind,
   SystemMessageLinks,
+  ThreadActivity,
+  ThreadDiscoverySnapshot,
   ThreadEntry,
   ThreadInfo,
   ThreadListItem,
@@ -502,6 +505,7 @@ export type MessageSyncResumeParams = {
   chats: Array<MessageSyncChat>;
   last: boolean;
   priorityChatId?: Shared.SnowflakeID;
+  threadDiscoveryChatId?: Shared.SnowflakeID;
 };
 export type MessagesDeleteManyParams = { chatId: Shared.SnowflakeID; messageIds: Array<Shared.SnowflakeID> };
 export type MessagesDeleteParams = { chatId: Shared.SnowflakeID; messageId: Shared.SnowflakeID };
@@ -719,6 +723,7 @@ export type SubscriptionStatusQuery = {
   environment?: Shared.PushEnvironment;
   provider?: Shared.ApiPushProvider;
 };
+export type ThreadDiscoveryParams = { chatId: Shared.SnowflakeID; requestId: number; stop?: boolean };
 export type ThreadsArchiveParams = { chatId: Shared.SnowflakeID; threadRootId: Shared.SnowflakeID };
 export type ThreadsGetReadStateParams = { chatId: Shared.SnowflakeID; threadRootId: Shared.SnowflakeID };
 export type ThreadsGetSubscriptionStatusParams = { chatId: Shared.SnowflakeID; threadRootId: Shared.SnowflakeID };
