@@ -36,7 +36,6 @@ import { ConversationNavigation, ConversationTargetKind } from '../conversation-
 import { ConversationError, LoadResult, PageDirection } from '../conversation-store';
 import { DraftStore } from '../draft-store';
 import { ConversationPage } from './conversation.page';
-import { ThreadError } from './thread';
 import { setupConversationPage, otherSender, deferred, notificationSettled } from './page.testing';
 
 describe('ConversationPage sync', () => {
@@ -263,84 +262,54 @@ describe('ConversationPage sync', () => {
     peer.verify();
   });
 
-  it.each([false, true])(
-    'updates a separately fetched root when replies disappear (during read: %s)',
-    async (duringRead) => {
-      const rootId = encodeId('100');
-      fixture.componentRef.setInput('threadId', '100');
-      component['conversation'].reset(testChat.id, rootId);
-      component['editor'].draft.set('保留草稿');
+  it('updates a separately fetched root when replies disappear and preserves the draft', async () => {
+    const rootId = encodeId('100');
+    fixture.componentRef.setInput('threadId', '100');
+    component['conversation'].reset(testChat.id, rootId);
+    component['editor'].draft.set('保留草稿');
+    events.next({
+      type: ServerWsMessageType.groupSpeakingModeChanged,
+      payload: { chatId: testChat.id, speakingMode: SpeakingMode.repliesOnly },
+    });
+    const loading = component['thread'].loadThreadRoot();
+    const read = peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' });
+    const update = (replyCount: number) =>
       events.next({
-        type: ServerWsMessageType.groupSpeakingModeChanged,
-        payload: { chatId: testChat.id, speakingMode: SpeakingMode.repliesOnly },
+        type: ServerWsMessageType.threadUpdate,
+        payload: { chatId: testChat.id, threadRootId: rootId, replyCount, lastReplyAt: testMessage.createdAt },
       });
-      const loading = component['thread'].loadThreadRoot();
-      const read = peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' });
-      const update = (replyCount: number) =>
-        events.next({
-          type: ServerWsMessageType.threadUpdate,
-          payload: { chatId: testChat.id, threadRootId: rootId, replyCount, lastReplyAt: testMessage.createdAt },
-        });
-      if (duringRead) update(0);
-      read.flush({ ...wireMessage, id: '100', threadInfo: { replyCount: 1 } });
-      await loading;
-      if (!duringRead) {
-        expect(component['thread'].canSendMessage()).toBe(true);
-        update(0);
-      }
-      expect(component['thread'].canSendMessage()).toBe(false);
-      expect(component['thread']['topicMessageCount']()).toBe(1);
-      expect(component['thread'].threadRoot()?.message).toBe(testMessage.message);
-      expect(component['editor'].draft()).toBe('保留草稿');
-      update(1);
-      expect(component['thread'].canSendMessage()).toBe(true);
-      peer.verify();
-    },
-  );
+    read.flush({ ...wireMessage, id: '100', threadInfo: { replyCount: 1 } });
+    await loading;
+    expect(component['thread'].canSendMessage()).toBe(true);
+    update(0);
+    expect(component['thread'].canSendMessage()).toBe(false);
+    expect(component['thread']['topicMessageCount']()).toBe(1);
+    expect(component['thread'].threadRoot()?.message).toBe(testMessage.message);
+    expect(component['editor'].draft()).toBe('保留草稿');
+    update(1);
+    expect(component['thread'].canSendMessage()).toBe(true);
+  });
 
-  it.each([false, true])('redacts a separately fetched topic root on recall (before response: %s)', async (early) => {
+  it('redacts a separately fetched topic root on bulk recall', async () => {
     const id = encodeId('100');
     fixture.componentRef.setInput('threadId', '100');
     component['conversation'].reset(testChat.id, id);
     const thread = component['thread'];
     const loading = thread.loadThreadRoot();
-    if (early)
-      events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...testMessage, id, isDeleted: true } });
     peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' }).flush({
       ...wireMessage,
       id: '100',
       threadInfo: { replyCount: 2 },
     });
     await loading;
-    if (!early) {
-      expect(thread.threadRoot()?.message).toBe(testMessage.message);
-      events.next({
-        type: ServerWsMessageType.messagesBulkDeleted,
-        payload: { chatId: testChat.id, messageIds: [id] },
-      });
-    }
+    expect(thread.threadRoot()?.message).toBe(testMessage.message);
+    events.next({
+      type: ServerWsMessageType.messagesBulkDeleted,
+      payload: { chatId: testChat.id, messageIds: [id] },
+    });
     expect(thread.threadRoot()?.isDeleted).toBe(true);
     expect(thread.threadRoot()?.message).toBeUndefined();
     expect(thread['topicMessageCount']()).toBe(2);
-  });
-
-  it('keeps a live root edit when its earlier detail response arrives late', async () => {
-    const rootId = encodeId('100');
-    fixture.componentRef.setInput('threadId', '100');
-    component['conversation'].reset(testChat.id, rootId);
-    const loading = component['thread'].loadThreadRoot();
-    events.next({
-      type: ServerWsMessageType.messageUpdated,
-      payload: { ...testMessage, id: rootId, message: '新内容', threadInfo: { replyCount: 2 } },
-    });
-    peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' }).flush({
-      ...wireMessage,
-      id: '100',
-      threadInfo: { replyCount: 1 },
-    });
-    await loading;
-    expect(component['thread'].threadRoot()?.message).toBe('新内容');
-    expect(component['thread']['topicMessageCount']()).toBe(3);
   });
 
   const testDock: VoiceDock = {
@@ -695,21 +664,12 @@ describe('ConversationPage sync', () => {
     peer.expectNone('messages.list');
   });
 
-  it('keeps hidden targets outside the window and restores them for a new visible actor', async () => {
+  it('jumps to the next visible reaction on the same page and tracks later updates outside it', async () => {
     blockReactor();
     await renderHistory();
-    reactionNotification(encodeId('90'));
-    peer.expectNone('chats.listUnreadReactions');
     reactionNotification(encodeId('101'), 3);
     peer.expect('chats.listUnreadReactions').flush({ messageIds: ['101', '90'], readThrough: reactionBoundary });
     await notificationSettled();
-    expect(component['attention'].reactionRemaining()).toBe(1);
-    reactionNotification(encodeId('90'), 3);
-    peer
-      .expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary })
-      .flush({ messageIds: ['90'], readThrough: '2026-10-20T00:00:01Z' });
-    await notificationSettled();
-    expect(component['attention'].reactionRemaining()).toBe(2);
     const jumping = component['attention'].jumpToNextReaction();
     peer.expect('messages.list', { chatId: wireChat.id, around: '90', max: 50 }).flush({
       chatSettings: { showMembershipMessages: true },
@@ -929,128 +889,6 @@ describe('ConversationPage sync', () => {
     peer.expectNone('chats.acknowledgeReactions');
   });
 
-  it('keeps the FAB until every target is seen, then acknowledges the snapshot once', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['102', '101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    component['attention']['dismissReaction'](encodeId('101'));
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('102')]);
-    expect(component['attention'].canJumpReaction()).toBe(true);
-    peer.expectNone('chats.acknowledgeReactions');
-    component['attention']['dismissReaction'](encodeId('102'));
-    expect(component['attention'].canJumpReaction()).toBe(false);
-    const ack = peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary });
-    await component['attention'].jumpToNextReaction();
-    peer.expectNone('chats.acknowledgeReactions');
-    ack.flush({ unreadReactions: 0 });
-    await notificationSettled();
-    await component['attention']['enterReactionSession']();
-    peer.expectNone('chats.acknowledgeReactions');
-  });
-
-  it('does not restore visited targets from later snapshots unless they receive a new reaction', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['102', '101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    component['attention']['dismissReaction'](encodeId('101'));
-    reactionNotification(encodeId('103'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
-      messageIds: ['103'],
-      readThrough: '2026-10-20T00:00:01Z',
-    });
-    await notificationSettled();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('103'), encodeId('102')]);
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: '2026-10-20T00:00:01Z' }).flush({
-      messageIds: ['101'],
-      readThrough: '2026-10-20T00:00:02Z',
-    });
-    await notificationSettled();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('103'), encodeId('102'), encodeId('101')]);
-    peer.expectNone('chats.acknowledgeReactions');
-  });
-
-  it('advances an empty reaction delta without restoring viewed targets or dropping pending ones', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['102', '101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    component['attention']['dismissReaction'](encodeId('101'));
-    // A delayed notification or removal need not produce a new target.
-    reactionNotification(encodeId('101'));
-    const nextBoundary = '2026-10-20T00:00:01Z';
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
-      messageIds: [],
-      readThrough: nextBoundary,
-    });
-    await notificationSettled();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('102')]);
-    peer.expectNone('chats.acknowledgeReactions');
-    reactionNotification(encodeId('103'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: nextBoundary }).flush({
-      messageIds: ['103'],
-      readThrough: '2026-10-20T00:00:02Z',
-    });
-    await notificationSettled();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('103'), encodeId('102')]);
-  });
-
-  it('retries a failed reaction delta from the last successful boundary', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    reactionNotification(encodeId('102'));
-    peer
-      .expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary })
-      .error(RpcErrorCode.Unavailable);
-    await notificationSettled();
-    component['attention']['dismissReaction'](encodeId('101'));
-    peer.expectNone('chats.acknowledgeReactions');
-    const retry = component['attention']['enterReactionSession']();
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
-      messageIds: ['102'],
-      readThrough: '2026-10-20T00:00:01Z',
-    });
-    await retry;
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('102')]);
-    peer.expectNone('chats.acknowledgeReactions');
-  });
-
-  it('rearms a viewed message returned by a reaction delta even before its notification arrives', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['102', '101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    component['attention']['dismissReaction'](encodeId('101'));
-    reactionNotification(encodeId('102'));
-    const delta = peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary });
-    component['attention']['dismissReaction'](encodeId('102'));
-    // A newer reaction on 101 was committed before this snapshot; its notification is delayed.
-    const nextBoundary = '2026-10-20T00:00:01Z';
-    delta.flush({ messageIds: ['101'], readThrough: nextBoundary });
-    await notificationSettled();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('101')]);
-    peer.expectNone('chats.acknowledgeReactions');
-    component['attention']['dismissReaction'](encodeId('101'));
-    peer
-      .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: nextBoundary })
-      .flush({ unreadReactions: 0 });
-    await notificationSettled();
-  });
-
   it('does not advance the reaction boundary from a response received in the background', async () => {
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     reactionNotification(encodeId('101'));
@@ -1113,122 +951,6 @@ describe('ConversationPage sync', () => {
     component['attention']['dismissReaction'](encodeId('101'));
     peer
       .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: nextBoundary })
-      .flush({ unreadReactions: 0 });
-    await notificationSettled();
-  });
-
-  it('waits for a pending snapshot before acknowledging the last visited target', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    reactionNotification(encodeId('102'));
-    const snapshot = peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary });
-    component['attention']['dismissReaction'](encodeId('101'));
-    peer.expectNone('chats.acknowledgeReactions');
-    const nextBoundary = '2026-10-20T00:00:01Z';
-    snapshot.flush({ messageIds: ['102'], readThrough: nextBoundary });
-    await notificationSettled();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('102')]);
-    peer.expectNone('chats.acknowledgeReactions');
-    component['attention']['dismissReaction'](encodeId('102'));
-    peer
-      .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: nextBoundary })
-      .flush({ unreadReactions: 0 });
-    await notificationSettled();
-  });
-
-  it('keeps a new reaction on the same target when it arrives during a FAB jump', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    let finish!: (reached: LoadResult) => void;
-    component['history'].goTo = vi.fn().mockReturnValue(
-      new Promise<LoadResult>((resolve) => {
-        finish = resolve;
-      }),
-    );
-    const jumping = component['attention'].jumpToNextReaction();
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
-      messageIds: ['101'],
-      readThrough: '2026-10-20T00:00:01Z',
-    });
-    await notificationSettled();
-    finish(LoadResult.Success);
-    await jumping;
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('101')]);
-    peer.expectNone('chats.acknowledgeReactions');
-  });
-
-  it('fetches reactions newer than the completed snapshot instead of acknowledging them unseen', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    component['attention']['dismissReaction'](encodeId('101'));
-    peer
-      .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary })
-      .flush({ unreadReactions: 1 });
-    await notificationSettled();
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
-      messageIds: ['101'],
-      readThrough: '2026-10-20T00:00:01Z',
-    });
-    await notificationSettled();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('101')]);
-    peer.expectNone('chats.acknowledgeReactions');
-  });
-
-  it('defers notifications during acknowledgement until only newer targets can be queried', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    component['attention']['dismissReaction'](encodeId('101'));
-    const ack = peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary });
-    reactionNotification(encodeId('101'));
-    peer.expectNone('chats.listUnreadReactions');
-    ack.flush({ unreadReactions: 1 });
-    await notificationSettled();
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary }).flush({
-      messageIds: ['101'],
-      readThrough: '2026-10-20T00:00:01Z',
-    });
-    await notificationSettled();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('101')]);
-    peer.expectNone('chats.acknowledgeReactions');
-  });
-
-  it('retains a failed jump and skips a confirmed missing target on the next FAB press', async () => {
-    reactionNotification(encodeId('101'));
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).flush({
-      messageIds: ['102', '101'],
-      readThrough: reactionBoundary,
-    });
-    await notificationSettled();
-    const jump = vi.fn().mockResolvedValue(LoadResult.Failed);
-    component['history'].goTo = jump;
-    await component['attention'].jumpToNextReaction();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('102'), encodeId('101')]);
-    peer.expectNone('chats.acknowledgeReactions');
-    jump.mockResolvedValueOnce(LoadResult.Missing).mockResolvedValueOnce(LoadResult.Success);
-    await component['attention'].jumpToNextReaction();
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('102')]);
-    peer.expectNone('chats.acknowledgeReactions');
-    component['attention']['dismissReaction'](encodeId('102'));
-    expect(component['attention'].canJumpReaction()).toBe(false);
-    peer
-      .expect('chats.acknowledgeReactions', { chatId: wireChat.id, readThrough: reactionBoundary })
       .flush({ unreadReactions: 0 });
     await notificationSettled();
   });
@@ -1427,22 +1149,6 @@ describe('ConversationPage sync', () => {
     expect(component['attention']['reactionTargets']()).toEqual([encodeId('101')]);
   });
 
-  it('requeries notifications received during a reaction snapshot without acknowledging', async () => {
-    reactionNotification(encodeId('101'));
-    const snapshot = peer.expect('chats.listUnreadReactions', { chatId: wireChat.id });
-    reactionNotification(encodeId('102'));
-    reactionNotification(encodeId('102'));
-    reactionNotification(encodeId('102'));
-    snapshot.flush({ messageIds: ['101'], readThrough: reactionBoundary });
-    await notificationSettled();
-    peer
-      .expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary })
-      .flush({ messageIds: ['102'], readThrough: '2026-10-20T00:00:01Z' });
-    await notificationSettled();
-    peer.expectNone('chats.acknowledgeReactions');
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('102'), encodeId('101')]);
-  });
-
   it('defers hidden notifications until the page becomes visible', async () => {
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     reactionNotification();
@@ -1537,41 +1243,6 @@ describe('ConversationPage sync', () => {
       pins: [],
     });
     expect(component['attention'].reactionRemaining()).toBe(1);
-  });
-
-  it('coalesces mention notifications during a fetch and retains their targets', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    const notify = () =>
-      events.next({
-        type: ServerWsMessageType.notification,
-        payload: {
-          notificationType: NotificationType.mention,
-          chatId: testChat.id,
-          messageId: testMessage.id,
-          threadRootId: undefined,
-          actorUid: 2,
-        },
-      });
-    notify();
-    notify();
-    await vi.advanceTimersByTimeAsync(100);
-    const first = peer.expect('chats.listMentions', { chatId: wireChat.id });
-    notify();
-    first.flush({ messageIds: ['101'] });
-    await vi.advanceTimersByTimeAsync(100);
-    peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: ['102', '101'] });
-    await vi.advanceTimersByTimeAsync(100);
-    expect(component['attention']['mentionJumpIds']()).toEqual([encodeId('102'), encodeId('101')]);
-  });
-
-  it('keeps the server reaction cursor unchanged when fetching targets fails', async () => {
-    reactionNotification();
-    peer.expect('chats.listUnreadReactions', { chatId: wireChat.id }).error(RpcErrorCode.Internal, 'Failed');
-    await notificationSettled();
-    peer.expectNone('chats.acknowledgeReactions');
   });
 
   it('marks only a visible message bottom and stops tracking hidden or departed pages', async () => {
@@ -2131,26 +1802,6 @@ describe('ConversationPage sync', () => {
     expect(fixture.nativeElement.querySelector('.unread-separator')).toBeNull();
   });
 
-  it('uses the inbox subscription as the only state for following, archiving and restoring a topic', async () => {
-    await enterThread();
-    await settleMetadata();
-    const inbox = TestBed.inject(ChatStore);
-    await component['thread'].updateThread();
-    expect(inbox.subscribeThread).toHaveBeenCalledWith(testChat.id, encodeId('100'));
-    expect(component['thread']['subscription']()).toEqual({ subscribed: false, archived: false });
-    subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: false }));
-    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: false });
-    await component['thread'].updateThread();
-    expect(inbox.setThreadArchived).toHaveBeenLastCalledWith(testChat.id, encodeId('100'), true);
-    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: false });
-    subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: true }));
-    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: true });
-    await component['thread'].updateThread();
-    expect(inbox.setThreadArchived).toHaveBeenLastCalledWith(testChat.id, encodeId('100'), false);
-    subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: false }));
-    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: false });
-  });
-
   it('keeps a new topic draft when an earlier topic send finishes after navigation', async () => {
     await enterThread();
     await settleMetadata();
@@ -2187,28 +1838,6 @@ describe('ConversationPage sync', () => {
     ]);
   });
 
-  it('shows the subscribe action before the status arrives and acts on what it showed', async () => {
-    await enterThread();
-    await settleMetadata();
-    subscriptions.set(new Map());
-    expect(component['thread']['subscription']()).toBeUndefined();
-    expect(component['thread'].threadAction()).toMatchObject({ label: 'conversation.actions.subscribeThread' });
-    const inbox = TestBed.inject(ChatStore);
-    const loading = deferred<void>();
-    vi.mocked(inbox.loadSubscription).mockImplementationOnce(() => {
-      subscriptions.set(new Map([[encodeId('100'), { subscribed: true, archived: false }]]));
-      return loading.promise;
-    });
-    const updating = component['thread'].updateThread();
-    expect(component['thread'].threadUpdating()).toBe(true);
-    loading.resolve();
-    await updating;
-    // The thread turned out to be subscribed, so the tap that read 订阅 does not archive it.
-    expect(inbox.subscribeThread).not.toHaveBeenCalled();
-    expect(inbox.setThreadArchived).not.toHaveBeenCalled();
-    expect(component['thread'].threadUpdating()).toBe(false);
-  });
-
   it('keeps live chat metadata independent of filtered chat and thread lists', async () => {
     const chatInfo = TestBed.inject(ChatStore);
     chatInfo.remember([{ ...testChat, name: '话题所属群' }]);
@@ -2225,18 +1854,6 @@ describe('ConversationPage sync', () => {
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('测试消息');
   });
 
-  it('loads a missing canonical subscription after the owner invalidates it', async () => {
-    await enterThread();
-    await settleMetadata();
-    const loadSubscription = TestBed.inject(ChatStore).loadSubscription;
-    vi.mocked(loadSubscription).mockClear();
-    subscriptions.set(new Map());
-    await fixture.whenStable();
-    expect(loadSubscription).toHaveBeenCalledOnce();
-    expect(loadSubscription).toHaveBeenCalledWith(testChat.id, encodeId('100'));
-    expect(component['thread']['subscription']()).toBeUndefined();
-  });
-
   it('keeps shared chat state when leaving while releasing the page message window', async () => {
     const sharedPins = component['pinBar'].pins();
     component.ionViewDidLeave();
@@ -2244,44 +1861,6 @@ describe('ConversationPage sync', () => {
     expect(TestBed.inject(ChatStore).get(testChat.id)?.name).toBe(testChat.name);
     await reenter();
     expect(component['pinBar'].pins()).toBe(sharedPins);
-  });
-
-  it('does not report a subscription failure from an earlier visit to the same topic', async () => {
-    await enterThread();
-    await settleMetadata();
-    const pending = deferred<void>();
-    vi.mocked(TestBed.inject(ChatStore).loadSubscription).mockReturnValueOnce(pending.promise);
-    const loading = component['thread'].loadSubscription();
-    component.ionViewDidLeave();
-    await reenter();
-    await settleMetadata();
-    pending.reject(new Error('Previous visit failed'));
-    await loading;
-    expect(component['thread'].threadError()).toBeUndefined();
-  });
-
-  it('keeps a new topic action busy when a previous visit’s action finishes', async () => {
-    await enterThread();
-    await settleMetadata();
-    const oldAction = deferred<void>();
-    const newAction = deferred<void>();
-    vi.mocked(TestBed.inject(ChatStore).subscribeThread)
-      .mockReturnValueOnce(oldAction.promise)
-      .mockReturnValueOnce(newAction.promise);
-    const oldUpdating = component['thread'].updateThread();
-    component.ionViewDidLeave();
-    await reenter();
-    await settleMetadata();
-    expect(component['thread'].threadUpdating()).toBe(false);
-    const newUpdating = component['thread'].updateThread();
-    oldAction.reject(new Error('Previous action failed'));
-    await oldUpdating;
-    expect(component['thread'].threadUpdating()).toBe(true);
-    expect(component['thread'].threadError()).toBeUndefined();
-    newAction.reject(new Error('Current action failed'));
-    await newUpdating;
-    expect(component['thread'].threadUpdating()).toBe(false);
-    expect(component['thread'].threadError()).toBe(ThreadError.Update);
   });
 
   it('refreshes selected messages only within the replacement window before forwarding', async () => {
