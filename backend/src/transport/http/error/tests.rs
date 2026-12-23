@@ -156,3 +156,21 @@ async fn outbox_conflict_uses_the_same_detail_for_http_and_rpc() {
     assert_eq!(rpc["code"], 1009);
     assert_eq!(rpc["data"], detail);
 }
+
+#[tokio::test]
+async fn message_text_limit_is_identical_over_http_and_rpc() {
+    use crate::transport::rpc::error::{RpcError, RpcErrorCode};
+    let response = AppError::MessageTooLarge.into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap();
+    let detail: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        detail,
+        serde_json::json!({"reason":"messageTooLarge","maxBytes":65536})
+    );
+    let rpc = RpcError::from(AppError::MessageTooLarge);
+    assert_eq!(rpc.code, RpcErrorCode::BadRequest);
+    assert_eq!(rpc.data, Some(detail));
+}

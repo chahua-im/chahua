@@ -751,9 +751,22 @@
       }
     },
     "message": {
+      "expandText": "展开全文",
+      "collapseText": "收起",
       "edited": "已编辑"
     },
     "composer": {
+      "longText": "消息较长",
+      "tooLong": "消息过长",
+      "textFileBase": "消息",
+      "suggestFile": "建议将这段文字作为纯文本文件「{{ fileName }}」发送，方便对方阅读。",
+      "confirmLong": "这段文字超过 12 KiB，是否继续？",
+      "overLimitFile": "正文超过 64 KiB，无法直接发送。可以转为纯文本文件「{{ fileName }}」发送。",
+      "overLimit": "正文超过 64 KiB，请缩短后再试。",
+      "backToEdit": "返回编辑",
+      "sendAnyway": "仍然发送",
+      "saveAnyway": "仍然保存",
+      "sendTextFile": "转为文件发送",
       "allMembers": "全体成员",
       "mixedAttachments": "照片和视频不能与文件同时添加。",
       "tooManyAttachments": "每条消息最多添加 20 个附件。",
@@ -840,6 +853,7 @@
       "sending": "正在转发…",
       "sent": "已转发",
       "openChat": "进入聊天 ›",
+      "tooLong": "原消息正文超过 64 KiB，无法转发。",
       "sendFailed": "转发失败",
       "networkError": "网络异常，请重试。",
       "busy": "当前请求过多，请稍后重试。",

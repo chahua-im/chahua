@@ -11,6 +11,7 @@ import type { MessageMetadataInput } from './messageMetadataInput';
 export interface UpdateMessageBody {
   /** Complete attachment selection in display order, including retained uploads. */
   attachmentIds?: SnowflakeID[];
+  /** At most 65,536 UTF-8 bytes including Markdown and mention tokens. */
   message: string;
   metadata?: MessageMetadataInput;
 }

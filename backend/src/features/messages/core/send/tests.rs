@@ -595,3 +595,104 @@ async fn database_all_mention_keeps_one_recipient_snapshot_on_retry_and_edit() {
     assert_eq!(rows(&mut conn), vec![8, 12]);
     assert_eq!(count_notifications(), [0; 4]);
 }
+
+#[tokio::test]
+async fn database_message_text_limit_preserves_history_but_requires_shorter_edits_and_forwards() {
+    use crate::{
+        constants::MAX_MESSAGE_TEXT_BYTES,
+        features::{
+            authorization::{Actor, ChatMember},
+            media::link_previews::LinkPreviewService,
+            messages::{
+                dto::UpdateMessageBody, operations::MessageEditor, previews::PreviewPublisher,
+            },
+        },
+        schema::messages,
+        services::ws_registry::ConnectionRegistry,
+    };
+    use diesel::{connection::SimpleConnection, prelude::*};
+    use std::sync::Arc;
+
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        return;
+    };
+    let pool = crate::state::DbPool::builder()
+        .max_size(1)
+        .build(diesel::r2d2::ConnectionManager::new(url))
+        .unwrap();
+    let mut conn = pool.get().unwrap();
+    conn.begin_test_transaction().unwrap();
+    conn.batch_execute(
+        "INSERT INTO groups (id, name) VALUES (-87500, 'historical text');
+         INSERT INTO group_membership (chat_id, uid, role) VALUES (-87500, 7, 'admin');
+         INSERT INTO messages(id, message_type, client_generated_id, sender_uid, chat_id, created_at, message)
+         VALUES (-87501, 'text', 'historical-text', 7, -87500, now(), repeat('x', 65538));
+         UPDATE messages SET has_reactions = true WHERE id = -87501;"
+    ).unwrap();
+    let media = media_store("https://media.example");
+    let metrics = crate::metrics::Metrics::new();
+    let avatars = Arc::new(crate::features::identity::avatars::AvatarService::new(
+        None,
+        metrics.avatars,
+    ));
+    let registry = Arc::new(ConnectionRegistry::new(metrics.ws));
+    let publisher = PreviewPublisher::new(
+        pool.clone(),
+        media.clone(),
+        avatars.clone(),
+        registry.clone(),
+    );
+    let previews = LinkPreviewService::start(media.clone(), publisher, Default::default());
+    let editor = MessageEditor {
+        media: &media,
+        avatars: &avatars,
+        ws_registry: &registry,
+        link_previews: &previews,
+        restricted_user_group_ids: &[],
+        message_search: &None,
+    };
+    let actor = Actor::for_test(7);
+    let member = ChatMember::authorize(&mut conn, &actor, -87500).unwrap();
+    let edit = |size| UpdateMessageBody {
+        message: "x".repeat(size),
+        attachment_ids: vec![],
+        metadata: None,
+    };
+    assert!(matches!(
+        editor
+            .edit(&member, -87501, edit(MAX_MESSAGE_TEXT_BYTES + 1), &mut conn)
+            .await,
+        Err(AppError::MessageTooLarge)
+    ));
+    let original = messages::table
+        .find(-87501_i64)
+        .select(messages::message)
+        .first::<Option<String>>(&mut conn)
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.len(), MAX_MESSAGE_TEXT_BYTES + 2);
+    let copy = PreparedMessageSend {
+        chat_id: -87500,
+        forwarded_from_message_id: Some(-87501),
+        message: Some(original),
+        attachments: Default::default(),
+        reply_to_id: None,
+        ..test_prepared_message()
+    };
+    assert!(matches!(
+        super::write_prepared_message(
+            &mut conn,
+            &crate::utils::ids::new_generator(0),
+            &media,
+            &avatars,
+            copy
+        )
+        .await,
+        Err(AppError::MessageTooLarge)
+    ));
+    let response = editor
+        .edit(&member, -87501, edit(MAX_MESSAGE_TEXT_BYTES), &mut conn)
+        .await
+        .unwrap();
+    assert_eq!(response.message.unwrap().len(), MAX_MESSAGE_TEXT_BYTES);
+}

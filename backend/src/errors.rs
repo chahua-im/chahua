@@ -12,6 +12,7 @@ pub enum AppError {
     DbQuery(diesel::result::Error),
     /// 400 Bad Request with a static message.
     BadRequest(&'static str),
+    MessageTooLarge,
     /// This forward can proceed after the user agrees to a placeholder.
     ForwardPlaceholderRequired(ForwardPlaceholderConsent),
     /// 413 Payload Too Large with a static message.

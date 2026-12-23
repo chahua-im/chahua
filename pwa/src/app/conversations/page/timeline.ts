@@ -89,6 +89,27 @@ export class ConversationTimeline {
     }
     return entries;
   });
+  readonly expandedText = linkedSignal(() => {
+    this.scope.entryKey();
+    return new Set<SnowflakeID | string>();
+  });
+
+  // A local row keeps its key when its server id arrives.
+  textExpanded(id: SnowflakeID | undefined, key: string) {
+    const expanded = this.expandedText();
+    return expanded.has(key) || (id != null && expanded.has(id));
+  }
+
+  setTextExpanded(id: SnowflakeID | string, expanded: boolean, localKey?: string) {
+    this.expandedText.update((current) => {
+      const next = new Set(current);
+      if (localKey) next.delete(localKey);
+      if (expanded) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   readonly expandedMessages = linkedSignal(() => {
     this.scope.entryKey();
     this.blocks.activeIds();
@@ -144,6 +165,11 @@ export class ConversationTimeline {
       )
     );
   });
+
+  rowElement(key: string): HTMLElement | undefined {
+    const index = this.rows().findIndex((row) => row.key === key);
+    return this.view.messageElements()[index]?.nativeElement;
+  }
 
   /** Message node by id; messageElements stays index-aligned with messages. */
   messageElement(messageId: SnowflakeID): HTMLElement | undefined {

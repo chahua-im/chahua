@@ -232,6 +232,8 @@
           [showAllAvatars]="preferences.showAllAvatars()"
           [showDetails]="timeline.showMessageDetails()"
           [message]="row.message"
+          [textExpanded]="timeline.textExpanded(row.message.id, row.key)"
+          (toggleText)="history.toggleText(row.message.id, row.key)"
           [blockedGroup]="row.blockedGroup"
           (toggleBlocked)="history.toggleBlocked($event)"
           [selecting]="selection.selecting()"

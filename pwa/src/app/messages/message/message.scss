@@ -88,6 +88,27 @@
   overflow-wrap: anywhere;
 }
 
+.message-text.measured {
+  display: block;
+  overflow: clip;
+
+  app-message-text {
+    display: flow-root;
+  }
+}
+
+.text-toggle {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 0 2px;
+  background: transparent;
+  color: var(--message-link-color, var(--ion-color-primary));
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
 // Ionic disables selection on ion-app for any coarse pointer, including touchscreen PCs.
 :host-context(html:not(.plt-ios):not(.plt-android)) {
   :is(.message-text, .system-message) {

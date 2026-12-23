@@ -13,6 +13,7 @@ export interface CreateMessageBody {
   /** Uploaded attachment IDs in display order; allocation-time order is replaced. */
   attachmentIds?: SnowflakeID[];
   clientGeneratedId: string;
+  /** At most 65,536 UTF-8 bytes including Markdown and mention tokens. */
   message?: string;
   messageType: MessageType;
   metadata?: MessageMetadataInput;

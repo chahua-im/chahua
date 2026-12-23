@@ -80,6 +80,36 @@ describe('ConversationPage', () => {
     ({ component, fixture, peer, incoming, events, realtime, scroll } = current());
   });
 
+  it('keeps the local row visible when collapsing a pending long message at its end', async () => {
+    realtime.connected.set(false);
+    typeText('pending\n'.repeat(160));
+    await component['editor'].sendMessage();
+    await fixture.whenStable();
+    const key = component['outbox'].items()[0].clientGeneratedId;
+    const local = component['timeline'].rowElement(key)!;
+    component['timeline'].setTextExpanded(key, true);
+    vi.spyOn(local, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -2400, 300, 3200));
+    vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 800));
+    scroll.scrollTop = 3000;
+    component['history'].toggleText(undefined, key);
+    await component['history'].positionAndRead();
+    expect(scroll.scrollTop).toBe(600);
+    expect(component['timeline'].textExpanded(undefined, key)).toBe(false);
+  });
+
+  it('keeps long text expanded across acknowledgement and resets it for the next visit', () => {
+    const timeline = component['timeline'];
+    const key = 'pending-text';
+    component['history'].toggleText(undefined, key);
+    expect(timeline.textExpanded(testMessage.id, key)).toBe(true);
+    expect(timeline.textExpanded(encodeId('999'), 'other-row')).toBe(false);
+    timeline.setTextExpanded(testMessage.id, false, key);
+    expect(timeline.textExpanded(testMessage.id, key)).toBe(false);
+    timeline.setTextExpanded(testMessage.id, true);
+    component['scope'].entryVersion.update((version) => version + 1);
+    expect(timeline.textExpanded(testMessage.id, key)).toBe(false);
+  });
+
   it('folds blocked runs, keeps thread links and anchors, and leaves arrivals folded after expansion', async () => {
     const blocks = TestBed.inject(BlockedGroupMessages);
     blocks.setEnabled(true);
@@ -1702,6 +1732,29 @@ describe('ConversationPage', () => {
       expect(drafts.get(testChat.id)).toBe(saved);
     },
   );
+
+  it('queues converted text as a local file with its reply and clears only that draft', () => {
+    realtime.connected.set(false);
+    const storage = TestBed.inject(OutboxStorage);
+    vi.spyOn(storage, 'available', 'get').mockReturnValue(true);
+    const createRecord = vi.spyOn(storage, 'create');
+    const composer = component['composer']()!;
+    const { upload } = pendingUpload('message.txt');
+    vi.spyOn(composer['attachmentUploads'], 'create').mockReturnValue(upload);
+    component['editor'].startReply(testMessage);
+    typeText('文'.repeat(4097));
+    composer['submit']();
+    expect(component['editor'].draft()).toHaveLength(4097);
+    composer['resolveLengthPrompt']('file');
+    const [item] = TestBed.inject(MessageOutbox).items();
+    expect(item.body).toMatchObject({ messageType: MessageType.file, replyToId: testMessage.id });
+    expect(item.body.message).toBeUndefined();
+    expect(item.uploads).toEqual([upload]);
+    expect(createRecord).not.toHaveBeenCalled();
+    expect(TestBed.inject(MessageOutbox).hasVolatileChanges()).toBe(true);
+    expect(component['editor'].draft()).toBe('');
+    expect(component['editor'].replyTo()).toBeUndefined();
+  });
 
   it.each(['Enter', 'send button'])(
     'clears on %s while the outbox writes and preserves the next draft',

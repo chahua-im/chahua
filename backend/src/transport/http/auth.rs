@@ -19,6 +19,7 @@ pub struct BearerSession(pub VerifiedSession);
 fn auth_error_rejection(error: AppError) -> (StatusCode, &'static str) {
     match error {
         AppError::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
+        AppError::MessageTooLarge => (StatusCode::BAD_REQUEST, "Message too large"),
         AppError::ForwardPlaceholderRequired(reason) => (
             StatusCode::BAD_REQUEST,
             reason.confirmation_required_message(),

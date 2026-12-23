@@ -751,9 +751,22 @@
       }
     },
     "message": {
+      "expandText": "Show more",
+      "collapseText": "Show less",
       "edited": "Edited"
     },
     "composer": {
+      "longText": "Long message",
+      "tooLong": "Message too long",
+      "textFileBase": "Message",
+      "suggestFile": "For easier reading, consider sending this message as a plain text file named “{{ fileName }}”.",
+      "confirmLong": "This message exceeds 12 KiB. Continue?",
+      "overLimitFile": "This message exceeds 64 KiB. You can send it as a plain text file named “{{ fileName }}”.",
+      "overLimit": "This message exceeds 64 KiB. Shorten it and try again.",
+      "backToEdit": "Back to editing",
+      "sendAnyway": "Send anyway",
+      "saveAnyway": "Save anyway",
+      "sendTextFile": "Send as file",
       "allMembers": "Everyone",
       "mixedAttachments": "Photos and videos can’t be added together with files.",
       "tooManyAttachments": "You can add up to 20 attachments per message.",
@@ -840,6 +853,7 @@
       "sending": "Forwarding…",
       "sent": "Forwarded",
       "openChat": "Open chat ›",
+      "tooLong": "The original message exceeds 64 KiB and cannot be forwarded.",
       "sendFailed": "Could not forward messages",
       "networkError": "Network error. Please retry.",
       "busy": "Too many requests. Try again shortly.",

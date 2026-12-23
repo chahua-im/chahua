@@ -28,6 +28,7 @@ use crate::{
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateMessageBody {
+    /// At most 65,536 UTF-8 bytes including Markdown and mention tokens.
     pub message: Option<String>,
     pub message_type: MessageType,
     #[serde(
@@ -53,6 +54,7 @@ pub struct CreateMessageBody {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateMessageBody {
+    /// At most 65,536 UTF-8 bytes including Markdown and mention tokens.
     pub message: String,
     /// Complete attachment selection in display order, including retained uploads.
     #[serde(default)]

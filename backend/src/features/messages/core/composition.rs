@@ -74,6 +74,15 @@ pub fn parse_attachment_ids(raw_ids: &[String]) -> Result<Vec<i64>, AppError> {
     Ok(parsed)
 }
 
+pub(in crate::features::messages) fn validate_text_size(
+    text: Option<&str>,
+) -> Result<(), AppError> {
+    if text.is_some_and(|s| s.len() > crate::constants::MAX_MESSAGE_TEXT_BYTES) {
+        return Err(AppError::MessageTooLarge);
+    }
+    Ok(())
+}
+
 /// Composition rules that need no attachment rows.
 ///
 /// Checked before the message row is inserted so a malformed request cannot
@@ -84,6 +93,7 @@ pub(super) fn validate_message_shape(
     message: Option<&str>,
     sticker_id: Option<i64>,
 ) -> Result<(), AppError> {
+    validate_text_size(message)?;
     if matches!(message_type, MessageType::Placeholder)
         && message.and_then(ForwardPlaceholder::from_code).is_none()
     {

@@ -751,9 +751,22 @@
       }
     },
     "message": {
+      "expandText": "展開全文",
+      "collapseText": "收合",
       "edited": "已編輯"
     },
     "composer": {
+      "longText": "訊息較長",
+      "tooLong": "訊息過長",
+      "textFileBase": "訊息",
+      "suggestFile": "建議將這段文字以純文字檔案「{{ fileName }}」傳送，方便對方閱讀。",
+      "confirmLong": "這段文字超過 12 KiB，是否繼續？",
+      "overLimitFile": "內文超過 64 KiB，無法直接傳送。可以轉為純文字檔案「{{ fileName }}」傳送。",
+      "overLimit": "內文超過 64 KiB，請縮短後再試。",
+      "backToEdit": "返回編輯",
+      "sendAnyway": "仍要傳送",
+      "saveAnyway": "仍要儲存",
+      "sendTextFile": "轉為檔案傳送",
       "allMembers": "全體成員",
       "mixedAttachments": "照片和影片不能與檔案同時新增。",
       "tooManyAttachments": "每則訊息最多新增 20 個附件。",
@@ -840,6 +853,7 @@
       "sending": "正在轉發…",
       "sent": "已轉發",
       "openChat": "進入聊天 ›",
+      "tooLong": "原訊息內文超過 64 KiB，無法轉傳。",
       "sendFailed": "轉發失敗",
       "networkError": "網路異常，請重試。",
       "busy": "目前請求過多，請稍後再試。",

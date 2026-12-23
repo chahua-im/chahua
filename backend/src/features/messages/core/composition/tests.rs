@@ -160,3 +160,22 @@ fn thread_scope_visibility_allows_only_deleted_root_shell_exception() {
     ));
     assert!(message_is_visible_in_thread_scope(&visible_reply, root_id));
 }
+
+#[test]
+fn message_text_limit_counts_stored_utf8_bytes() {
+    let prefix = "文".repeat(21845);
+    for suffix in ["", "a", "ab", "😀", "@[uid:5]"] {
+        let text = format!("{prefix}{suffix}");
+        for result in [
+            validate_message_shape(&MessageType::System, Some(&text), None),
+            validate_message_shape(&MessageType::Text, Some(&text), None),
+            validate_message(&MessageType::Text, Some(&text), None, &[]),
+        ] {
+            if suffix.len() <= 1 {
+                result.unwrap();
+            } else {
+                assert!(matches!(result, Err(AppError::MessageTooLarge)));
+            }
+        }
+    }
+}

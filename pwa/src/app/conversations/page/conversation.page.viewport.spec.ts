@@ -1831,6 +1831,8 @@ describe('ConversationPage viewport', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await component['history'].goTo({ type: ConversationTargetKind.Message, messageId: encodeId('103') });
+      expect(component['timeline'].expandedText().has(encodeId('103'))).toBe(true);
+      expect(component['timeline'].expandedText().has(encodeId('102'))).toBe(false);
       component.ionViewDidEnter();
       await settleMetadata();
       await component['history'].positionAndRead();

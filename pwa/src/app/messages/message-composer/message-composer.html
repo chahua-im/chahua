@@ -276,3 +276,19 @@
   "
   [buttons]="['common.ok' | transloco]"
   (didDismiss)="blocked.set(false)" />
+
+<ion-alert
+  [isOpen]="!!lengthPrompt()"
+  [header]="(lengthPrompt()?.oversized ? 'messages.composer.tooLong' : 'messages.composer.longText') | transloco"
+  [message]="
+    (lengthPrompt()?.oversized
+      ? lengthPrompt()?.fileName
+        ? 'messages.composer.overLimitFile'
+        : 'messages.composer.overLimit'
+      : lengthPrompt()?.fileName
+        ? 'messages.composer.suggestFile'
+        : 'messages.composer.confirmLong'
+    ) | transloco: { fileName: lengthPrompt()?.fileName }
+  "
+  [buttons]="lengthButtons()"
+  (didDismiss)="resolveLengthPrompt($event.detail.role)" />

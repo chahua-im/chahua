@@ -3,6 +3,7 @@ import { profileRoute } from '../../navigation/profile-route';
 import { NgTemplateOutlet } from '@angular/common';
 import { Router } from '@angular/router';
 import {
+  afterRenderEffect,
   Component,
   computed,
   DestroyRef,
@@ -126,6 +127,20 @@ export class Message<T extends MessageContent = MessageResponse> {
     return id != null ? decodeId(id) : undefined;
   });
   readonly message = input.required<T>();
+  // Only conversation and thread timelines opt in to folding.
+  readonly textExpanded = input<boolean>();
+  readonly toggleText = output<void>();
+  protected readonly foldable = computed(
+    () =>
+      this.textExpanded() != null &&
+      this.message().messageType === MessageType.text &&
+      !this.message().isDeleted &&
+      !!this.message().message,
+  );
+  protected readonly textRows = 30;
+  protected readonly longText = signal(false);
+  private readonly bodyContainer = viewChild<ElementRef<HTMLElement>>('messageBody');
+  private readonly bodyText = viewChild<MessageText, ElementRef<HTMLElement>>(MessageText, { read: ElementRef });
   readonly blockedGroup = input<BlockedGroup>();
   readonly blockedReactors = input<ReadonlySet<number>>();
   readonly toggleBlocked = output<BlockedGroup>();
@@ -332,6 +347,26 @@ export class Message<T extends MessageContent = MessageResponse> {
   protected readonly topicIcon = chatbubbles;
 
   constructor() {
+    // Keep short text inline beside its timestamp. Observe its container until
+    // folded, then also measure the full block inside the clipped wrapper.
+    afterRenderEffect({
+      read: (cleanup) => {
+        const body = this.foldable() && this.bodyText()?.nativeElement;
+        if (!body) {
+          this.longText.set(false);
+          return;
+        }
+        const measure = () => {
+          const limit = parseFloat(getComputedStyle(body).lineHeight) * this.textRows;
+          this.longText.set(body.getBoundingClientRect().height > limit + 0.5);
+        };
+        const observer = new ResizeObserver(measure);
+        observer.observe(this.bodyContainer()!.nativeElement);
+        observer.observe(body);
+        cleanup(() => observer.disconnect());
+        measure();
+      },
+    });
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
     const suppressClick = (event: MouseEvent) => {
       if (this.selecting()) {

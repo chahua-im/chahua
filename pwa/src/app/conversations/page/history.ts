@@ -89,12 +89,26 @@ export class ConversationHistory {
     });
   }
 
-  toggleBlocked(group: BlockedGroup) {
-    const messageId = group.messages[0].id;
-    const topInset =
-      this.timeline.messageElement(messageId)!.getBoundingClientRect().top -
-      this.view.contentElement()!.nativeElement.getBoundingClientRect().top;
+  private rowTop(element: HTMLElement) {
+    return element.getBoundingClientRect().top - this.view.contentElement()!.nativeElement.getBoundingClientRect().top;
+  }
+
+  toggleText(messageId: SnowflakeID | undefined, key: string) {
+    const expanded = this.timeline.textExpanded(messageId, key);
     this.positioning.pauseFollowing();
+    const row = this.timeline.rowElement(key);
+    if (row) {
+      const top = this.rowTop(row);
+      // Keep the collapsed row visible even when reading the end of a long message.
+      this.positioning.adjustLayout({ type: PositionKind.Row, key, topInset: expanded ? Math.max(0, top) : top });
+    }
+    this.timeline.setTextExpanded(messageId ?? key, !expanded, key);
+  }
+
+  toggleBlocked(group: BlockedGroup) {
+    this.positioning.pauseFollowing();
+    const messageId = group.messages[0].id;
+    const topInset = this.rowTop(this.timeline.messageElement(messageId)!);
     this.positioning.adjustLayout({ type: PositionKind.Anchor, messageId, topInset });
     this.timeline.toggleBlocked(group);
   }
@@ -123,6 +137,7 @@ export class ConversationHistory {
     const entry = this.scope.entryKey();
     const uid = this.session.user()?.uid;
     const provisional = this.conversation.provisional();
+    if (target.type === ConversationTargetKind.Message) this.timeline.setTextExpanded(target.messageId, true);
     const task = new PositioningTask(target);
     this.positioning.task.set(task);
     // A retry on the same cached rows keeps the user's intervening scroll.
@@ -560,7 +575,10 @@ export class ConversationHistory {
           scroll.scrollTop = Math.max(0, Math.min(top, scroll.scrollHeight - scroll.clientHeight));
         }
       } else {
-        const message = this.timeline.messageElement(position.messageId);
+        const message =
+          position.type === PositionKind.Row
+            ? this.timeline.rowElement(position.key)
+            : this.timeline.messageElement(position.messageId);
         // An equally sized replacement can still have different rows in the DOM.
         if (!message) {
           if (position.type !== PositionKind.Anchor) this.positioning.clearPosition();
@@ -581,7 +599,9 @@ export class ConversationHistory {
         const inset =
           position.type === PositionKind.Anchor
             ? (offset ?? position.topInset ?? 0)
-            : Math.max(0, (scroll.clientHeight - element.offsetHeight) / 2);
+            : position.type === PositionKind.Row
+              ? position.topInset
+              : Math.max(0, (scroll.clientHeight - element.offsetHeight) / 2);
         const before = scroll.scrollTop;
         const top = before + edge - scroll.getBoundingClientRect().top - inset;
         scroll.scrollTop = top;

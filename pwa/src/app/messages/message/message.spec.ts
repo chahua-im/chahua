@@ -332,6 +332,46 @@ describe('Message', () => {
     expect(reply).not.toHaveBeenCalled();
   });
 
+  it('folds only timeline text taller than 30 rendered lines and remeasures after reflow', async () => {
+    const fixture = await render();
+    const text = fixture.nativeElement.querySelector('app-message-text') as HTMLElement;
+    text.style.lineHeight = '20px';
+    let height = 600;
+    vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 250, height));
+    let resize!: () => void;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const toggle = () => fixture.nativeElement.querySelector('.text-toggle') as HTMLButtonElement | null;
+    fixture.componentRef.setInput('textExpanded', false);
+    fixture.detectChanges();
+    expect(toggle()).toBeNull();
+    height = 620;
+    resize();
+    fixture.detectChanges();
+    expect(text.parentElement!.style.maxHeight).toBe('30lh');
+    expect(text.textContent).toContain(testMessage.message);
+    const expand = vi.fn();
+    fixture.componentInstance.toggleText.subscribe(expand);
+    toggle()!.click();
+    expect(expand).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('textExpanded', true);
+    fixture.detectChanges();
+    expect(text.parentElement!.style.maxHeight).toBe('');
+    expect(toggle()?.textContent).toContain('收起');
+    height = 420;
+    resize();
+    fixture.detectChanges();
+    expect(toggle()).toBeNull();
+  });
+
   it('keeps formatted blank lines inline and reserves block layout for lists and code blocks', async () => {
     const fixture = await render();
     fixture.componentRef.setInput('message', { ...testMessage, message: '# 标题\n\nline two **bold**' });

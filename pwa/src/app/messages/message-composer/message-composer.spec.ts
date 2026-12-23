@@ -547,6 +547,81 @@ describe('Message composer upload ownership', () => {
     },
   );
 
+  it('checks trimmed UTF-8 wire bytes at both inclusive boundaries', () => {
+    composer.text.set('  ' + '文'.repeat(4096) + '\n');
+    composer['submit']();
+    expect(submitted).toHaveBeenCalledTimes(1);
+    submitted.mockClear();
+    for (const text of ['文'.repeat(4096) + 'a', 'a'.repeat(65532) + '😀']) {
+      composer.text.set(text);
+      composer['submit']();
+      expect(composer['lengthPrompt']()).toEqual({ oversized: false, fileName: expect.stringMatching(/\.txt$/) });
+      expect(submitted).not.toHaveBeenCalled();
+      composer['resolveLengthPrompt']('send');
+      expect(submitted).toHaveBeenCalledOnce();
+      submitted.mockClear();
+    }
+    composer.text.set('a'.repeat(65533) + '😀');
+    composer['submit']();
+    expect(composer['lengthButtons']().map((b) => b.role)).toEqual(['cancel', 'file']);
+    composer['resolveLengthPrompt']('send');
+    expect(submitted).not.toHaveBeenCalled();
+  });
+
+  it.each([4097, 21846])(
+    'converts %i Chinese characters into one plain text attachment with readable mentions',
+    async (size) => {
+      composer.mentionInfos.set(new Map([[17, { uid: 17, username: '小茶', gender: 0 }]]));
+      const source = '  **标题** @[uid:17]\n    ' + '茶'.repeat(size) + '\n';
+      composer.text.set(source);
+      composer['submit']();
+      fixture.detectChanges();
+      const alert = fixture.nativeElement.querySelector('ion-alert:last-of-type') as HTMLIonAlertElement;
+      expect(alert.message).toContain('标题 @小茶.txt');
+      composer['resolveLengthPrompt']('file');
+      const item = submitted.mock.calls[0][0];
+      expect(item).toMatchObject({ convertedText: true, messageType: MessageType.file, attachmentIds: [] });
+      expect(item.mentions).toBeUndefined();
+      const [{ file, purpose }] = item.uploads!;
+      expect(purpose).toBe(AttachmentUploadPurpose.file);
+      expect(file.name).toBe('标题 @小茶.txt');
+      expect(file.type).toBe('text/plain');
+      expect(await file.text()).toBe(source.replace('@[uid:17]', '@小茶'));
+    },
+  );
+
+  it.each(['edit', 'caption', 'forward'])('warns on a long %s without offering a file', (kind) => {
+    if (kind === 'edit') fixture.componentRef.setInput('editing', pendingMessage);
+    if (kind === 'forward') fixture.componentRef.setInput('forwarding', true);
+    fixture.detectChanges();
+    if (kind === 'caption') add(AttachmentUploadPurpose.media);
+    const forward = vi.fn();
+    composer.forwardSubmitted.subscribe(forward);
+    for (const size of [65537, 12289]) {
+      composer.text.set('x'.repeat(size));
+      composer['submit']();
+      expect(composer['lengthButtons']().map((b) => b.role)).toEqual(size > 65536 ? ['cancel'] : ['cancel', 'send']);
+      composer['resolveLengthPrompt']('file');
+      expect(submitted).not.toHaveBeenCalled();
+      expect(forward).not.toHaveBeenCalled();
+    }
+    composer['submit']();
+    composer['resolveLengthPrompt']('send');
+    expect(kind === 'forward' ? forward : submitted).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the draft on dismissal and ignores a late confirmation for replaced text', () => {
+    composer.text.set('x'.repeat(12289));
+    composer['submit']();
+    composer['resolveLengthPrompt']('cancel');
+    expect(composer.text()).toHaveLength(12289);
+    composer['submit']();
+    composer.text.set('new draft');
+    composer['resolveLengthPrompt']('file');
+    expect(submitted).not.toHaveBeenCalled();
+    expect(composer.text()).toBe('new draft');
+  });
+
   it('sends files independently of the voice task and draft text', () => {
     const voice = add(AttachmentUploadPurpose.voice);
     const first = add();
