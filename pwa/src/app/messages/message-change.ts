@@ -91,7 +91,7 @@ export function redactRemovedMessage(message: MessageResponse): MessageResponse 
 type ReplyPreview = Omit<MessagePreview, 'clientGeneratedId'>;
 type MessageIdLookup = Pick<ReadonlySet<SnowflakeID>, 'has' | 'size'>;
 
-function redactDeletedPreview<T extends ReplyPreview>(quote: T): T {
+export function redactDeletedPreview<T extends ReplyPreview>(quote: T): T {
   return {
     ...quote,
     isDeleted: true,
