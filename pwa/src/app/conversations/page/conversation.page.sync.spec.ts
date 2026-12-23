@@ -89,6 +89,7 @@ describe('ConversationPage sync', () => {
     expect(fixture.nativeElement.querySelector('.pinned-bar')).toBeNull();
     expect(fixture.nativeElement.querySelector('app-message')).toBeNull();
     expect(fixture.nativeElement.querySelector('app-message-composer')).toBe(composer);
+    expect(composer.closest('ion-footer').classList.contains('ion-display-none')).toBe(true);
     expect(component['editor'].draft()).toBe('local draft');
     expect(component['conversation'].error()).toBe(ConversationError.Open);
   });
@@ -558,26 +559,27 @@ describe('ConversationPage sync', () => {
     expect(component['attention']['reactionTargets']()).toEqual([encodeId('102'), encodeId('101')]);
   });
 
-  it('keeps offscreen reaction targets and server unread state on entry', async () => {
+  it('keeps offscreen reaction targets until leaving, then acknowledges the whole conversation', async () => {
     const chatInfo = TestBed.inject(ChatStore);
-    vi.spyOn(chatInfo, 'unreadReactions').mockReturnValue(2);
+    vi.mocked(chatInfo.cachedUnreadReactions).mockReturnValue(2);
     const applied = vi.spyOn(chatInfo, 'applyReactionRead').mockImplementation(() => {});
     const ids = [encodeId('102'), encodeId('101')];
 
     component.ionViewDidEnter();
-    await Promise.resolve();
     const reactions = peer.expect('chats.listUnreadReactions', { chatId: wireChat.id });
     reactions.flush({ messageIds: ids.map(decodeId), readThrough: reactionBoundary });
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: [] });
-    await Promise.resolve();
-    await Promise.resolve();
 
+    await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
-    await Promise.resolve();
 
     expect(applied).not.toHaveBeenCalled();
     expect(component['attention']['reactionTargets']()).toEqual(ids);
     expect(component['attention'].canJumpReaction()).toBe(true);
+    component.ionViewWillLeave();
+    peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id }).flush({ unreadReactions: 0 });
+    await notificationSettled();
+    expect(applied).toHaveBeenCalledOnce();
   });
 
   async function reactionViewport(enter = true) {
@@ -1291,8 +1293,8 @@ describe('ConversationPage sync', () => {
 
   it('fetches mention IDs on entry without acknowledging', async () => {
     const chatInfo = TestBed.inject(ChatStore);
-    vi.spyOn(chatInfo, 'unreadMentions').mockReturnValue(2);
-    vi.spyOn(chatInfo, 'cachedUnreadReactions').mockReturnValue(0);
+    vi.mocked(chatInfo.cachedUnreadMentions).mockReturnValue(2);
+    vi.mocked(chatInfo.cachedUnreadReactions).mockReturnValue(0);
     const ids = [encodeId('202'), encodeId('201')];
 
     component.ionViewDidEnter();
@@ -1314,7 +1316,7 @@ describe('ConversationPage sync', () => {
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: ['201'] });
     await first;
     await component['attention']['enterMentionSession']();
-    vi.spyOn(TestBed.inject(ChatStore), 'cachedUnreadReactions').mockReturnValue(0);
+    vi.mocked(TestBed.inject(ChatStore).cachedUnreadReactions).mockReturnValue(0);
     component['visibilityChanged']();
     await notificationSettled();
     peer.expectNone('chats.listMentions');
@@ -1322,7 +1324,7 @@ describe('ConversationPage sync', () => {
   });
 
   it('skips a confirmed zero but reads unknown counts, cancelling the query when the page leaves', async () => {
-    const known = vi.spyOn(TestBed.inject(ChatStore), 'cachedUnreadMentions').mockReturnValue(0);
+    const known = vi.mocked(TestBed.inject(ChatStore).cachedUnreadMentions).mockReturnValue(0);
     await component['attention']['enterMentionSession']();
     peer.expectNone('chats.listMentions');
     component['attention'].resetMentionSession();
@@ -1358,7 +1360,7 @@ describe('ConversationPage sync', () => {
       vi.useRealTimers();
     });
     const chatInfo = TestBed.inject(ChatStore);
-    vi.spyOn(chatInfo, 'unreadMentions').mockReturnValue(0);
+    vi.mocked(chatInfo.cachedUnreadMentions).mockReturnValue(0);
 
     events.next({
       type: ServerWsMessageType.notification,
@@ -1380,54 +1382,6 @@ describe('ConversationPage sync', () => {
     peer.expectNone('chats.acknowledgeReactions');
   });
 
-  it('adds reaction notifications without acknowledging while the conversation is active', async () => {
-    const chatInfo = TestBed.inject(ChatStore);
-    vi.spyOn(chatInfo, 'applyReactionRead').mockImplementation(() => {});
-
-    events.next({
-      type: ServerWsMessageType.notification,
-      payload: {
-        notificationType: NotificationType.reaction,
-        chatId: testChat.id,
-        messageId: testMessage.id,
-        threadRootId: undefined,
-        actorUid: 2,
-      },
-    });
-    await Promise.resolve();
-    peer
-      .expect('chats.listUnreadReactions', { chatId: wireChat.id })
-      .flush({ messageIds: [decodeId(testMessage.id)], readThrough: reactionBoundary });
-    await Promise.resolve();
-    await Promise.resolve();
-    peer.expectNone('chats.acknowledgeReactions');
-    await Promise.resolve();
-
-    expect(component['attention']['reactionTargets']()).toEqual([testMessage.id]);
-  });
-
-  it('acknowledges reactions when leaving without using the FAB', async () => {
-    const chatInfo = TestBed.inject(ChatStore);
-    vi.spyOn(chatInfo, 'unreadReactions').mockReturnValue(2);
-    vi.spyOn(chatInfo, 'applyReactionRead').mockImplementation(() => {});
-
-    component.ionViewDidEnter();
-    await Promise.resolve();
-    peer
-      .expect('chats.listUnreadReactions', { chatId: wireChat.id })
-      .flush({ messageIds: [decodeId(testMessage.id)], readThrough: reactionBoundary });
-    peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: [] });
-    await Promise.resolve();
-    await Promise.resolve();
-    peer.expectNone('chats.acknowledgeReactions');
-    await Promise.resolve();
-
-    component.ionViewWillLeave();
-    await Promise.resolve();
-    peer.expect('chats.acknowledgeReactions', { chatId: wireChat.id }).flush({ unreadReactions: 0 });
-    await Promise.resolve();
-  });
-
   it('retains loaded and delayed reaction targets after reading newer messages', async () => {
     reactionNotification(encodeId('101'));
     const snapshot = peer.expect('chats.listUnreadReactions', { chatId: wireChat.id });
@@ -1442,22 +1396,6 @@ describe('ConversationPage sync', () => {
     expect(component['attention']['reactionTargets']()).toEqual([encodeId('102'), encodeId('101')]);
     expect(component['attention'].canJumpReaction()).toBe(true);
     peer.expectNone('chats.acknowledgeReactions');
-  });
-
-  it('preserves unvisited reaction targets when another notification arrives', async () => {
-    reactionNotification(encodeId('101'));
-    peer
-      .expect('chats.listUnreadReactions', { chatId: wireChat.id })
-      .flush({ messageIds: ['101'], readThrough: reactionBoundary });
-    await notificationSettled();
-    peer.expectNone('chats.acknowledgeReactions');
-    reactionNotification(encodeId('102'));
-    peer
-      .expect('chats.listUnreadReactions', { chatId: wireChat.id, after: reactionBoundary })
-      .flush({ messageIds: ['102'], readThrough: '2026-10-20T00:00:01Z' });
-    await notificationSettled();
-    peer.expectNone('chats.acknowledgeReactions');
-    expect(component['attention']['reactionTargets']()).toEqual([encodeId('102'), encodeId('101')]);
   });
 
   it('shares reaction lifecycle refreshes without scheduling a second snapshot', async () => {
@@ -1476,16 +1414,17 @@ describe('ConversationPage sync', () => {
   });
 
   it('skips a fresh known zero reaction count but still fetches a new notification', async () => {
-    vi.spyOn(TestBed.inject(ChatStore), 'cachedUnreadReactions').mockReturnValue(0);
+    vi.mocked(TestBed.inject(ChatStore).cachedUnreadReactions).mockReturnValue(0);
     component['visibilityChanged']();
     peer.expect('chats.listMentions', { chatId: wireChat.id }).flush({ messageIds: [] });
     peer.expectNone('chats.listUnreadReactions');
-    reactionNotification();
+    reactionNotification(encodeId('101'));
     peer
       .expect('chats.listUnreadReactions', { chatId: wireChat.id })
       .flush({ messageIds: ['101'], readThrough: reactionBoundary });
     await notificationSettled();
     peer.expectNone('chats.acknowledgeReactions');
+    expect(component['attention']['reactionTargets']()).toEqual([encodeId('101')]);
   });
 
   it('requeries notifications received during a reaction snapshot without acknowledging', async () => {
@@ -1570,6 +1509,13 @@ describe('ConversationPage sync', () => {
       pins: [],
     });
     vi.spyOn(component['conversation'], 'reconnect').mockResolvedValue();
+    const store = TestBed.inject(ChatStore);
+    vi.mocked(store.cachedUnreadReactions).mockReturnValue(0);
+    vi.mocked(store.cachedUnreadMentions).mockReturnValue(0);
+    component.ionViewDidEnter();
+    await notificationSettled();
+    peer.expectNone('chats.listUnreadReactions');
+    peer.expectNone('chats.listMentions');
     resync.next();
     peer.expect('users.getNotificationSettings').flush(testUser);
     peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, myRole: GroupRole.member });

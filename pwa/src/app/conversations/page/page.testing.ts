@@ -26,6 +26,7 @@ import {
   wireUnreadState,
 } from '../../api/testing';
 import { ChatStore } from '../../chats/chat-store';
+import { MessageComposer } from '../../messages/message-composer/message-composer';
 import { MessageSync } from '../../messages/message-sync';
 import { SavedMessageStore } from '../../messages/saved-message-store';
 import { StickerFavorites } from '../../messages/sticker-favorites';
@@ -53,7 +54,7 @@ export function notificationSettled() {
   return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-export function setupConversationPage() {
+export function setupConversationPage({ renderComposer = false } = {}) {
   let component: ConversationPage;
 
   let fixture: ComponentFixture<ConversationPage>;
@@ -154,6 +155,9 @@ export function setupConversationPage() {
     subscriptions = signal(new Map());
     scroll = document.createElement('div');
     vi.spyOn(IonContent.prototype, 'getScrollElement').mockResolvedValue(scroll);
+    // Preserve the real composer bindings and projected reply context without mounting its controls.
+    if (!renderComposer)
+      TestBed.overrideComponent(MessageComposer, { set: { template: '<ng-content />', imports: [], styles: [] } });
     await TestBed.configureTestingModule({
       imports: [ConversationPage, VoicePlayer],
       providers: [

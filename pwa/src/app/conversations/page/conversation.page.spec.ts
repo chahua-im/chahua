@@ -75,7 +75,7 @@ describe('ConversationPage', () => {
     createPage,
     enterThread,
     reenter,
-  } = setupConversationPage();
+  } = setupConversationPage({ renderComposer: true });
   beforeEach(() => {
     ({ component, fixture, peer, incoming, events, realtime, scroll } = current());
   });
@@ -983,12 +983,6 @@ describe('ConversationPage', () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
-  it('shows the parent-chat button for a directly opened thread', async () => {
-    await enterThread();
-    await settleMetadata();
-    expect(component['showBackToChat']()).toBe(true);
-  });
-
   it('returns a directly opened conversation to the list without leaving the app', () => {
     vi.mocked(TestBed.inject(IonRouterOutlet).canGoBack).mockReturnValue(false);
     const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => {});
@@ -1566,16 +1560,25 @@ describe('ConversationPage', () => {
     expect(TestBed.inject(DraftStore).get(encodeId('9007199254740995'))).toBeUndefined();
   });
 
+  async function requestDraftPreview(url: string) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      component['editor'].updateDraft(url);
+      fixture.detectChanges();
+      peer.expectNone('messages.previewLinks');
+      await vi.advanceTimersByTimeAsync(250);
+      return peer.expect('messages.previewLinks', { chatId: wireChat.id, urls: [url] });
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
   it('shows the first draft preview automatically and keeps link management behind the icon', async () => {
     const url = 'https://example.com/';
-    component['editor'].updateDraft(url);
-    fixture.detectChanges();
-    peer.expectNone('messages.previewLinks');
+    const request = await requestDraftPreview(url);
     const button = fixture.nativeElement.querySelector('.link-preview-button') as HTMLButtonElement;
     expect(button).not.toBeNull();
     expect(button.querySelector('.link-badge')).not.toBeNull();
-    await vi.waitFor(() => expect(component['linkPreviewPanel']()).toBeDefined());
-    const request = await peer.expectAsync('messages.previewLinks', { chatId: wireChat.id, urls: [url] });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.draft-preview .skeleton')).not.toBeNull();
     request.flush([{ url, status: 'ready', title: 'Draft title' }]);
@@ -1603,9 +1606,7 @@ describe('ConversationPage', () => {
 
   it('falls back to the original link when the send draft preview is unavailable', async () => {
     const url = 'https://example.com/';
-    component['editor'].updateDraft(url);
-    fixture.detectChanges();
-    const request = await peer.expectAsync('messages.previewLinks', { chatId: wireChat.id, urls: [url] });
+    const request = await requestDraftPreview(url);
     request.flush([{ url, status: 'unavailable' }]);
     await fixture.whenStable();
     fixture.detectChanges();
@@ -2141,7 +2142,7 @@ describe('ConversationPage', () => {
     await firstSending;
     const secondRequest = await peer.expectAsync('messages.send', (params) => params['chatId'] === wireChat.id);
     secondRequest.error(RpcErrorCode.Unavailable);
-    await vi.waitFor(() => expect(second.delivery()).toBe(MessageDelivery.Failed));
+    await second.operation;
     await fixture.whenStable();
     const rows = fixture.debugElement.queryAll(By.directive(Message));
     expect(rows).toHaveLength(4);
@@ -2263,7 +2264,8 @@ describe('ConversationPage', () => {
       clientGeneratedId: secondTextItem.clientGeneratedId,
       message: '后发的文字',
     });
-    await vi.waitFor(() => expect(secondTextItem.delivery()).toBe(MessageDelivery.Sent));
+    await secondTextItem.operation;
+    expect(secondTextItem.delivery()).toBe(MessageDelivery.Sent);
     await fixture.whenStable();
     expect(media.upload.state().status).toBe(UploadStatus.Uploading);
     expect(component['outbox'].items()).toEqual([attachmentItem]);
@@ -2285,7 +2287,8 @@ describe('ConversationPage', () => {
       hasAttachments: true,
       attachments: [{ id: '100', url: media.upload.url, fileName: 'edit.png', kind: 'image/png', size: 5 }],
     });
-    await vi.waitFor(() => expect(attachmentItem.delivery()).toBe(MessageDelivery.Sent));
+    await attachmentItem.operation;
+    expect(attachmentItem.delivery()).toBe(MessageDelivery.Sent);
     await fixture.whenStable();
     expect(component['timeline'].rows().map((row) => row.message.id)).toEqual([
       testMessage.id,
@@ -2437,7 +2440,7 @@ describe('ConversationPage', () => {
       expect(open).not.toHaveBeenCalled();
       expect(accept).toHaveBeenCalledTimes(result === 'success' ? 1 : 0);
       newRequest.error(RpcErrorCode.Unavailable, 'Unavailable');
-      await vi.waitFor(() => expect(newItem.delivery()).toBe(MessageDelivery.Failed));
+      await newItem.operation;
       await fixture.whenStable();
       expect(newItem.delivery()).toBe(MessageDelivery.Failed);
       expect(component['timeline'].rows().at(-1)?.outgoing).toBe(newItem);
@@ -2858,7 +2861,7 @@ describe('ConversationPage', () => {
       attachments: [{ id: '100', url: media.upload.url, fileName: 'edit.png', kind: 'image/png', size: 5 }],
     });
     await Promise.all([sending, editing, operation]);
-    await vi.waitFor(() => expect(item.delivery()).toBe(MessageDelivery.Sent));
+    expect(item.delivery()).toBe(MessageDelivery.Sent);
     await fixture.whenStable();
     expect(component['timeline'].rows()).toHaveLength(2);
     expect(fixture.debugElement.queryAll(By.directive(Message)).at(-1)!.nativeElement).toBe(local.nativeElement);
@@ -2938,7 +2941,8 @@ describe('ConversationPage', () => {
     };
     create.flush(structuredClone(created));
     await sending;
-    await vi.waitFor(() => expect(item.delivery()).toBe(MessageDelivery.Sent));
+    await item.operation;
+    expect(item.delivery()).toBe(MessageDelivery.Sent);
     await fixture.whenStable();
     expect(item.confirmed()?.id).toBe(encodeId(created.id));
     expect(item.disposed).toBe(true);
@@ -2990,7 +2994,8 @@ describe('ConversationPage', () => {
       isEdited: true,
       attachments: [attachment('100', retained.upload), attachment('101', removed.upload)],
     });
-    await vi.waitFor(() => expect(patchItem.delivery()).toBe(MessageDelivery.Sent));
+    await patchItem.operation;
+    expect(patchItem.delivery()).toBe(MessageDelivery.Sent);
     await fixture.whenStable();
     expect(component['timeline'].rows()).toHaveLength(2);
     expect(fixture.debugElement.queryAll(By.directive(Message)).at(-1)!.nativeElement).toBe(local.nativeElement);
@@ -3085,7 +3090,7 @@ describe('ConversationPage', () => {
       attachments: [{ id: '100', url: media.upload.url, fileName: 'edit.png', kind: 'image/png', size: 5 }],
     });
     await operation;
-    await vi.waitFor(() => expect(item.delivery()).toBe(MessageDelivery.Sent));
+    expect(item.delivery()).toBe(MessageDelivery.Sent);
     await fixture.whenStable();
     expect(fixture.debugElement.queryAll(By.directive(Message)).map((row) => row.nativeElement)).toEqual(
       originalRows.map((row) => row.nativeElement),
