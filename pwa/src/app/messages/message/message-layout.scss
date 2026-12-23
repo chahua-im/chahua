@@ -1,4 +1,4 @@
-@mixin metrics {
+:host {
   --message-padding-inline: 11px;
   --message-padding-block: 8px;
 }
@@ -121,9 +121,7 @@
   .avatar {
     right: 0;
   }
-}
 
-.sent {
   &:not(.group-start) .bubble {
     --bubble-top-left: 16px;
     --bubble-top-right: 8px;
@@ -133,14 +131,14 @@
     --bubble-bottom-right: 0px;
   }
 
-  .bubble::after {
-    left: auto;
-    right: -8px;
-    transform: scaleX(-1);
-  }
-}
+  .bubble {
+    --bubble-bottom-right: 8px;
+    --bubble-bottom-left: 16px;
 
-.sent .bubble {
-  --bubble-bottom-right: 8px;
-  --bubble-bottom-left: 16px;
+    &::after {
+      left: auto;
+      right: -8px;
+      transform: scaleX(-1);
+    }
+  }
 }

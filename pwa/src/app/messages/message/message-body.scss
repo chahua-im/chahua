@@ -1,0 +1,144 @@
+.message-body {
+  display: flow-root;
+}
+
+.message-body > app-message-link-previews:not(:empty) {
+  margin-top: 4px;
+}
+
+.message-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message-text.measured {
+  display: block;
+  overflow: clip;
+
+  app-message-text {
+    display: flow-root;
+  }
+}
+
+.text-toggle {
+  display: flex;
+  align-items: center;
+  background: transparent;
+  gap: 3px;
+  padding: 6px 0 2px;
+  color: var(--message-link-color, var(--ion-color-primary));
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+// Ionic disables selection on ion-app for any coarse pointer, including touchscreen PCs.
+:host-context(html:not(.plt-ios):not(.plt-android)) {
+  :is(.message-text, .system-message) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  // Reuse the bubble gutter on the block; inline padding with negative margins rewraps text in Firefox.
+  .message-body:has(> .message-text > app-message-text:not(.blocks)) {
+    margin-inline: calc(-1 * var(--message-padding-inline));
+    padding-inline: var(--message-padding-inline);
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+}
+
+.preview :is(.message-text, .message-text :is(app-message-text, app-message-preview)) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.timestamp,
+.forwarded-topic {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--app-font-micro);
+  line-height: var(--app-line-micro);
+  color: color-mix(in srgb, currentColor var(--message-meta-opacity, 70%), transparent);
+  white-space: nowrap;
+}
+
+.timestamp {
+  margin-left: 8px;
+}
+
+.message-body > .timestamp {
+  float: inline-end;
+  margin-top: calc(var(--app-line-body) - var(--app-line-micro));
+}
+
+.message-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 4px;
+
+  .timestamp {
+    margin-left: 0;
+    margin-inline-start: auto;
+  }
+}
+
+.invite-card {
+  position: relative;
+  display: block;
+}
+
+.invite-card,
+.forwarded-card {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  text-align: start;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.invite-card:disabled,
+.forwarded-card:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.chat-row .card-bubble {
+  --thread-color: var(--ion-color-primary);
+  color: var(--ion-text-color, var(--ion-color-dark));
+
+  &::after {
+    display: none;
+  }
+
+  > .bubble-surface {
+    padding: 0;
+    background: transparent;
+    clip-path: none;
+  }
+
+  .message-text {
+    display: block;
+  }
+}
+
+.invite-time {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  font-size: var(--app-font-micro);
+  line-height: var(--app-line-micro);
+  font-weight: 400;
+  pointer-events: none;
+}
