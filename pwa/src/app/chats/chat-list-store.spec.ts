@@ -1330,6 +1330,15 @@ describe('ChatListStore', () => {
     peer.expectNone('chats.list');
   });
 
+  it('does not refetch the list when an off-page chat publishes a thread notice', async () => {
+    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
+    await settle();
+    incoming.next({ ...testMessage, messageType: MessageType.system, systemKind: SystemMessageKind.thread_revived });
+    await settle();
+    peer.expectNone('chats.list');
+    peer.expectNone('chats.getUnreadStates');
+  });
+
   it('reorders a covered list as soon as a live message arrives', async () => {
     const olderId = encodeId('9007199254742001');
     const newerId = encodeId('9007199254742003');

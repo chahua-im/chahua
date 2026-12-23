@@ -122,7 +122,7 @@ pub struct ForwardMessageBody {
     pub allow_placeholders: bool,
 }
 
-/// Stable destinations for the target named in a system message.
+/// Stable destinations and context for the target named in a system message.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemMessageLinks {
@@ -135,6 +135,9 @@ pub struct SystemMessageLinks {
     )]
     #[schema(value_type = Option<String>)]
     pub message_id: Option<i64>,
+    /// Whole days from the root (started) or previous published reply (revived) to the triggering reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_interval_days: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Clone, utoipa::ToSchema)]
@@ -181,6 +184,9 @@ pub struct MessageResponse {
     /// Display-only reply count captured from the forwarded source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarded_thread_reply_count: Option<i64>,
+    /// Current root preview for a thread notice. Absent when the discussion no longer exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_target_preview: Option<Box<MessagePreview>>,
     pub reply_to_message: Option<Box<MessagePreview>>,
     pub attachments: Vec<AttachmentResponse>,
     pub reactions: Vec<ReactionSummary>,

@@ -107,6 +107,18 @@ describe('ChatStore', () => {
     }
   });
 
+  it('keeps the last chat preview on both kinds of thread notice', () => {
+    const previous = { ...testMessage, id: encodeId('100'), mentions: [] };
+    store.acceptChats([{ ...testChat, lastMessage: previous }], store.snapshot());
+    for (const systemKind of [SystemMessageKind.thread_started, SystemMessageKind.thread_revived]) {
+      events.next({
+        type: ServerWsMessageType.message,
+        payload: { ...testMessage, id: encodeId('101'), messageType: MessageType.system, systemKind },
+      });
+      expect(store.chat(testChat.id).lastMessage?.id).toBe(previous.id);
+    }
+  });
+
   it('accepts newer chat and thread previews after the target of a cached pin notice is edited', () => {
     const root = { ...testMessage, id: encodeId('100'), mentions: [] };
     const target = { ...root, id: encodeId('101'), replyRootId: root.id };

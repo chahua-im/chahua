@@ -154,6 +154,7 @@ fn message() -> super::MessageResponse {
         thread_info: None,
         forwarded_thread_reply_count: None,
         reply_to_message: None,
+        thread_target_preview: None,
         attachments: Vec::new(),
         reactions: Vec::new(),
         mentions: Vec::new(),

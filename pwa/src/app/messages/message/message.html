@@ -16,7 +16,16 @@
     }
   </div>
 }
-@if (message().messageType === system) {
+@if (isThreadNotice(message()) && !message().isDeleted) {
+  <app-thread-notice
+    [message]="message()"
+    [first]="first()"
+    [last]="last()"
+    [expanded]="noticeGroup()?.expanded"
+    (toggle)="toggleNotices.emit()"
+    [interactive]="canInteract() && canOpenThread()"
+    (open)="openThread.emit($event)" />
+} @else if (message().messageType === system) {
   <p
     #systemMessage
     class="system-message"

@@ -1207,6 +1207,31 @@ async fn thread_discovery_follows_unsubscribed_roots_and_stops_on_request() {
             .unwrap()["message"]["threadInfo"]
             .clone()
     };
+    let notices = |batch: &Value| {
+        batch["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|change| &change["message"])
+            .filter(|row| {
+                row["systemKind"] == "thread_started" || row["systemKind"] == "thread_revived"
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let events = notices(&batch);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["systemKind"], "thread_started");
+    assert_eq!(events[0]["systemLinks"]["messageId"], root);
+    assert!(
+        events[0]["systemLinks"]["threadIntervalDays"]
+            .as_i64()
+            .unwrap()
+            >= 365
+    );
+    assert_eq!(events[0]["threadTargetPreview"]["message"], "old topic");
+    assert!(events[0]["replyRootId"].is_null());
+    assert!(events[0]["replyToMessage"].is_null());
     let info = root_info(&batch);
     assert_eq!(info["replyCount"], 1);
     assert!(info["activity"]["activeUntil"].is_string());
@@ -1251,6 +1276,7 @@ async fn thread_discovery_follows_unsubscribed_roots_and_stops_on_request() {
     )
     .await;
     let quiet = next_notification(&mut receiver, "events.messageSyncBatch").await;
+    assert!(notices(&quiet).is_empty());
     assert_eq!(root_info(&quiet)["replyCount"], 1);
     assert!(root_info(&quiet).get("activity").is_none());
 
@@ -1286,4 +1312,70 @@ async fn thread_discovery_follows_unsubscribed_roots_and_stops_on_request() {
     let unavailable = next_notification(&mut resumed, "events.threadDiscoverySnapshot").await;
     assert_eq!(unavailable["items"], json!([]));
     assert!(unavailable["at"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_replies_and_retry_publish_one_notice_per_old_root() {
+    let Some(services) = test_support::services().await else {
+        return;
+    };
+    services.db.get().unwrap().batch_execute("
+        INSERT INTO groups(id,name) VALUES (9876910000,'thread-notices');
+        INSERT INTO group_membership(chat_id,uid) VALUES(9876910000,1),(9876910000,2);
+        INSERT INTO messages(id,chat_id,sender_uid,message_type,message,client_generated_id,created_at)
+        VALUES(9876910001,9876910000,1,'text','first','notice-first',now()-interval '3 days'),
+              (9876910002,9876910000,2,'text','second','notice-second',now()-interval '3 days'),
+              (9876910003,9876910000,2,'text','recent','notice-recent',now()-interval '23 hours 59 minutes');
+    ").unwrap();
+    let server = server(&services).await;
+    let mut clients = Vec::new();
+    for uid in [1, 2, 1] {
+        let token = services
+            .auth_token_service
+            .issue_session(uid, "thread-notices", 0)
+            .unwrap();
+        let mut client = connect(&server, &token).await;
+        rpc(
+            &mut client,
+            "open",
+            "session.open",
+            json!({"protocolVersion":1,"token":token}),
+        )
+        .await;
+        clients.push(client);
+    }
+    let [a, b, observer] = clients.as_mut_slice() else {
+        unreachable!()
+    };
+    let chat = "9876910000";
+    let send = "messages.sendInThread";
+    let reply = |root, id| json!({"chatId":chat,"threadId":root,"message":"reply","messageType":"text","clientGeneratedId":id});
+    let first = reply("9876910001", "notice-send-a");
+    let (sent, other) = tokio::join!(
+        rpc(a, "a", send, first.clone()),
+        rpc(b, "b", send, reply("9876910001", "notice-send-b"))
+    );
+    assert_ne!(sent["id"], other["id"]);
+    assert_eq!(rpc(a, "retry", send, first).await["id"], sent["id"]);
+    let mut legacy_notices = Vec::new();
+    for _ in 0..3 {
+        let row = next_notification(observer, "events.message").await;
+        if row["messageType"] == "system" {
+            legacy_notices.push(row);
+        }
+    }
+    assert_eq!(legacy_notices.len(), 1);
+    assert_eq!(legacy_notices[0]["threadTargetPreview"]["message"], "first");
+    rpc(b, "second", send, reply("9876910002", "notice-send-c")).await;
+    rpc(b, "recent", send, reply("9876910003", "notice-send-d")).await;
+    let history = rpc(a, "history", "messages.list", json!({"chatId":chat})).await;
+    let notices: Vec<_> = history["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["systemKind"] == "thread_started")
+        .collect();
+    assert_eq!(notices.len(), 2);
+    assert_eq!(notices[0]["id"], legacy_notices[0]["id"]);
+    assert_eq!(notices[1]["threadTargetPreview"]["message"], "second");
 }

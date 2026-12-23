@@ -192,6 +192,27 @@ A reset invalidates that baseline. Fetch one new snapshot for the visible
 group after resume. On revocation discard the group state immediately.
 Clients without a watch keep the existing payload shape.
 
+### Thread notices in group history
+
+Regardless of the activity watch, one published ordinary reply can produce
+a top-level system message in its transaction. With no live replies,
+`thread_started` requires a root at least 24 hours old and no other published
+ordinary reply in the preceding 24 hours. With live replies, `thread_revived`
+requires at least 168 hours of silence. Both checks use creation times and
+include recalled replies. The sender is the triggering reply's author.
+
+`systemLinks.threadIntervalDays` records whole 24-hour periods from the root
+for a start or from the previous published reply for a revival, ending at the
+triggering reply's creation time. Older events can lack this field.
+
+`systemLinks.messageId` identifies the root. `threadTargetPreview` contains its
+current preview while there is a thread. A deleted preview remains navigable.
+When the preview is missing, show the event without a link. Apply root changes
+to loaded notices, including when a thread loses its final live reply.
+Keep every event ID in history but exclude these two kinds from chat previews,
+ordering, notifications and unread counts. Unknown clients can display the
+fallback text. No additional subscription or fetch is required.
+
 ## Native conversation list
 
 Authenticated native clients use `GET /chats/difference?cursor=…` for one

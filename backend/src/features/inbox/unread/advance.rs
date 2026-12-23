@@ -19,7 +19,7 @@ use crate::{
         messages::{
             system_messages::{
                 load_membership_message_filter, MEMBERSHIP_ALLOWED_PREDICATE,
-                NON_MEMBERSHIP_PREDICATE,
+                NON_MEMBERSHIP_PREDICATE, NOT_THREAD_NOTICE,
             },
             threads,
         },
@@ -283,8 +283,8 @@ struct CaughtUp {
 // Keep the visibility branches separate so the hidden-events branch can use
 // the non-membership partial index instead of scanning a run of hidden rows.
 static MAIN_CAUGHT_UP: LazyLock<String> = LazyLock::new(|| {
-    let eligible = "m.chat_id = $2 AND m.id > $3 AND m.reply_root_id IS NULL
-        AND m.deleted_at IS NULL AND m.is_published AND ($4 IS NULL OR m.id <> $4)";
+    let eligible = format!("m.chat_id = $2 AND m.id > $3 AND m.reply_root_id IS NULL
+        AND m.deleted_at IS NULL AND m.is_published AND ($4 IS NULL OR m.id <> $4) AND {NOT_THREAD_NOTICE}");
     format!("SELECT CASE WHEN groups.kind = 'dm' OR
                     (COALESCE(user_extra.show_membership_messages, TRUE) AND {MEMBERSHIP_ALLOWED_PREDICATE})
                 THEN NOT EXISTS (SELECT 1 FROM messages m WHERE {eligible})
@@ -372,6 +372,7 @@ pub(crate) fn mark_unread(
         };
         let visible = messages::table
             .filter(diesel::dsl::sql::<Bool>(predicate))
+            .filter(diesel::dsl::sql::<Bool>(NOT_THREAD_NOTICE))
             .filter(messages::chat_id.eq(chat_id))
             .filter(messages::reply_root_id.is_null())
             .filter(messages::deleted_at.is_null())

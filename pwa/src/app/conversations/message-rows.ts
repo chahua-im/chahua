@@ -1,5 +1,6 @@
 import type { ElementRef } from '@angular/core';
 import type { SnowflakeID } from '../api/snowflake-id';
+import { isThreadNotice } from '../messages/system-message';
 import type { Preferences } from '../settings/preferences';
 import { GroupKind, MessageType, type MessageResponse } from '../../generated/models';
 
@@ -13,6 +14,7 @@ export function messageRows<T extends Pick<MessageResponse, 'createdAt' | 'messa
   const continuesGroup = (left: number, right: number) => {
     const previous = messages[left];
     const next = messages[right];
+    if (previous && next && isThreadNotice(previous) && isThreadNotice(next)) return dates[left] === dates[right];
     return (
       previous &&
       next &&
@@ -27,7 +29,8 @@ export function messageRows<T extends Pick<MessageResponse, 'createdAt' | 'messa
     const first =
       index === groupBreakIndex ||
       !continuesGroup(index - 1, index) ||
-      Date.parse(message.createdAt) - Date.parse(messages[groupStart].createdAt) > MAX_GROUP_SPAN_MS;
+      (!isThreadNotice(message) &&
+        Date.parse(message.createdAt) - Date.parse(messages[groupStart].createdAt) > MAX_GROUP_SPAN_MS);
     if (first) groupStart = index;
     return {
       message,
@@ -44,6 +47,34 @@ export function messageRows<T extends Pick<MessageResponse, 'createdAt' | 'messa
 
 export function showMessageDetails(kind: GroupKind | undefined, preferences: Pick<Preferences, 'showDmDetails'>) {
   return kind !== GroupKind.dm || preferences.showDmDetails();
+}
+
+export interface NoticeGroup {
+  ids: SnowflakeID[];
+  expanded: boolean;
+}
+
+/** Keep the control on the last visible notice so a folded card is still one continuous group. */
+export function foldThreadNotices<T extends { confirmed?: MessageResponse; first: boolean; last: boolean }>(
+  rows: T[],
+  expanded: ReadonlySet<SnowflakeID>,
+): (T & { noticeGroup?: NoticeGroup })[] {
+  const result: (T & { noticeGroup?: NoticeGroup })[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row.first || row.last || rows[i + 1].last || !row.confirmed || !isThreadNotice(row.confirmed)) {
+      result.push(row);
+      continue;
+    }
+    const start = i;
+    const ids = [row.confirmed.id];
+    while (!rows[i].last) ids.push(rows[++i].confirmed!.id);
+    const open = ids.some((id) => expanded.has(id));
+    const end = open ? i : start + 1;
+    for (let j = start; j < end; j++) result.push(rows[j]);
+    result.push({ ...rows[end], last: true, noticeGroup: { ids, expanded: open } });
+  }
+  return result;
 }
 
 export function viewportBottomRow(elements: readonly ElementRef<HTMLElement>[], bottom: number) {

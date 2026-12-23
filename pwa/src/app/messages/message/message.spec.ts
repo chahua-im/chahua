@@ -14,10 +14,12 @@ import {
   AttachmentUploadPurpose,
   LinkPreviewStatus,
   MessageType,
+  SystemMessageKind,
   type MessagePreview,
 } from '../../../generated/models';
 import { encodeId } from '../../api/snowflake-id';
 import { testMessage } from '../../api/testing';
+import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { MessageDelivery } from '../message-delivery';
 import { UploadStatus, type AttachmentUpload } from '../upload';
 import { UploadErrorCode, UploadStage } from '../upload-error';
@@ -85,6 +87,74 @@ describe('Message', () => {
     fixture.detectChanges();
     return fixture;
   }
+
+  it('credits the thread starter and counts full days between the root and the notice', async () => {
+    const fixture = await render();
+    const notice = {
+      ...testMessage,
+      id: encodeId('555'),
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.thread_started,
+      sender: { uid: 2, name: '小茶', gender: 2 },
+      createdAt: '2026-09-08T11:59:59Z',
+      systemLinks: { messageId: testMessage.id },
+      threadTargetPreview: { ...testMessage, createdAt: '2026-09-05T12:00:00Z', mentions: [] },
+    };
+    fixture.componentRef.setInput('message', notice);
+    fixture.detectChanges();
+    const reason = fixture.nativeElement.querySelector('app-thread-notice .reason');
+    expect(reason.textContent.trim()).toBe('小茶 在 2 天前的消息上开启了新话题');
+    fixture.componentRef.setInput('message', { ...notice, threadTargetPreview: undefined });
+    fixture.detectChanges();
+    expect(reason.textContent.trim()).toBe('小茶 开启了新话题');
+    fixture.componentRef.setInput('message', {
+      ...notice,
+      systemLinks: { messageId: testMessage.id, threadIntervalDays: 1 },
+      threadTargetPreview: undefined,
+    });
+    fixture.detectChanges();
+    expect(reason.textContent.trim()).toBe('小茶 在 1 天前的消息上开启了新话题');
+  });
+
+  it('opens the referenced thread, protects blocked previews and disables vanished targets', async () => {
+    const hidden = signal(false);
+    TestBed.overrideProvider(BlockedGroupMessages, { useValue: { hidesThreadPreview: () => hidden() } });
+    const fixture = await render();
+    const root = { ...testMessage, mentions: [], message: 'secret root' };
+    const notice = {
+      ...testMessage,
+      id: encodeId('555'),
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.thread_revived,
+      systemLinks: { messageId: root.id },
+      threadTargetPreview: root,
+    };
+    fixture.componentRef.setInput('message', notice);
+    fixture.componentRef.setInput('canOpenThread', true);
+    fixture.detectChanges();
+    const open = vi.fn();
+    fixture.componentInstance.openThread.subscribe(open);
+    const button = fixture.nativeElement.querySelector('app-thread-notice button');
+    expect(button.querySelector('.reason').textContent.trim()).toBe('测试用户 回复了一个沉寂的话题');
+    fixture.componentRef.setInput('message', {
+      ...notice,
+      sender: { uid: 2, name: '小茶', gender: 2 },
+      systemLinks: { messageId: root.id, threadIntervalDays: 7 },
+    });
+    fixture.detectChanges();
+    expect(button.querySelector('.reason').textContent.trim()).toBe('小茶 回复了沉寂了 7 天的话题');
+    expect(button.textContent).toContain('secret root');
+    button.click();
+    expect(open).toHaveBeenCalledWith(root.id);
+    hidden.set(true);
+    fixture.detectChanges();
+    expect(button.textContent).not.toContain('secret root');
+    fixture.componentRef.setInput('message', { ...notice, threadTargetPreview: undefined });
+    fixture.detectChanges();
+    expect(button.disabled).toBe(true);
+    button.click();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
 
   it('shows link previews only for live content and disables them in menu and selection', async () => {
     const fixture = await render();

@@ -12,7 +12,8 @@ use diesel::{
 
 use super::super::dto::conversations::ConversationRef;
 use crate::{
-    constants::MAX_UNREAD_COUNT, features::messages::system_messages::NON_MEMBERSHIP_PREDICATE,
+    constants::MAX_UNREAD_COUNT,
+    features::messages::system_messages::{NON_MEMBERSHIP_PREDICATE, NOT_THREAD_NOTICE},
 };
 
 #[derive(Clone, Copy)]
@@ -59,10 +60,12 @@ fn range_query(predicate: &str) -> String {
     )
 }
 
-const MAIN: &str = "m.chat_id = s.id AND m.reply_root_id IS NULL";
-static CHAT: LazyLock<String> = LazyLock::new(|| range_query(MAIN));
+static MAIN: LazyLock<String> = LazyLock::new(|| {
+    format!("m.chat_id = s.id AND m.reply_root_id IS NULL AND {NOT_THREAD_NOTICE}")
+});
+static CHAT: LazyLock<String> = LazyLock::new(|| range_query(&MAIN));
 static FILTERED: LazyLock<String> =
-    LazyLock::new(|| range_query(&format!("{MAIN} AND {NON_MEMBERSHIP_PREDICATE}")));
+    LazyLock::new(|| range_query(&format!("{} AND {NON_MEMBERSHIP_PREDICATE}", *MAIN)));
 const REPLIES: &str = "m.reply_root_id = s.id";
 static THREAD: LazyLock<String> = LazyLock::new(|| range_query(REPLIES));
 
@@ -109,9 +112,9 @@ pub(in crate::features::inbox) fn visit_windows(
         #[diesel(sql_type = Array<BigInt>)]
         ids: Vec<i64>,
     }
-    static CHAT_IDS: LazyLock<String> = LazyLock::new(|| window_query(MAIN));
+    static CHAT_IDS: LazyLock<String> = LazyLock::new(|| window_query(&MAIN));
     static FILTERED_IDS: LazyLock<String> =
-        LazyLock::new(|| window_query(&format!("{MAIN} AND {NON_MEMBERSHIP_PREDICATE}")));
+        LazyLock::new(|| window_query(&format!("{} AND {NON_MEMBERSHIP_PREDICATE}", *MAIN)));
     static THREAD_IDS: LazyLock<String> = LazyLock::new(|| window_query(REPLIES));
     let query = match kind {
         WindowKind::Chat => &CHAT_IDS,
@@ -158,9 +161,9 @@ pub(in crate::features::inbox) fn has_main_messages(
              ) AS found"
         )
     }
-    static ALL: LazyLock<String> = LazyLock::new(|| query(MAIN));
+    static ALL: LazyLock<String> = LazyLock::new(|| query(&MAIN));
     static VISIBLE: LazyLock<String> =
-        LazyLock::new(|| query(&format!("{MAIN} AND {NON_MEMBERSHIP_PREDICATE}")));
+        LazyLock::new(|| query(&format!("{} AND {NON_MEMBERSHIP_PREDICATE}", *MAIN)));
     for (hidden, sql) in [(false, &ALL), (true, &VISIBLE)] {
         let (ids, cursors): (Vec<_>, Vec<_>) = probes
             .iter()

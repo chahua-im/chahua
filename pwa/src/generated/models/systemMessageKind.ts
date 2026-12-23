@@ -19,5 +19,7 @@ export enum SystemMessageKind {
   thread_message_pinned = 'thread_message_pinned',
   thread_message_unpinned = 'thread_message_unpinned',
   friend_request_accepted = 'friend_request_accepted',
+  thread_started = 'thread_started',
+  thread_revived = 'thread_revived',
   unknown = 'unknown',
 }

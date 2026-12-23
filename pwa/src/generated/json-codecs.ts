@@ -311,6 +311,7 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     replyToMessage: 'MessagePreview',
     sticker: 'StickerSummary',
     systemLinks: 'SystemMessageLinks',
+    threadTargetPreview: 'MessagePreview',
   },
   MessageSyncBatch: {
     changes: ['MessageSyncChange'],

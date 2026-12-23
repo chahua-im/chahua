@@ -6,7 +6,7 @@ import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { IonContent } from '@ionic/angular';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
-import { RpcTestPeer } from '../../api/rpc-testing';
+import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { RpcErrorCode } from '../../api/rpc-error';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import {
@@ -29,6 +29,7 @@ import { MessageAction } from '../../messages/message-menu/message-menu';
 import { MessageNotice } from '../../messages/message-notice';
 import { MessageSync } from '../../messages/message-sync';
 import { Message } from '../../messages/message/message';
+import { scrollActivity } from '../../scrolling/scroll-activity';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
 import {
@@ -39,6 +40,8 @@ import {
 } from '../conversation-navigation';
 import { ConversationError, LoadResult, PageDirection } from '../conversation-store';
 import { ConversationPage } from './conversation.page';
+import { GroupStatus } from './group-status';
+import { ConversationScope } from './scope';
 import { setupConversationPage, otherSender, deferred, notificationSettled } from './page.testing';
 
 describe('ConversationPage viewport', () => {
@@ -128,9 +131,50 @@ describe('ConversationPage viewport', () => {
     expect(component['conversation'].items()).toHaveLength(2);
   });
 
-  it('opens a pinned topic directly without locating or cycling the pinned preview', () => {
-    const message = { ...testMessage, threadInfo: { replyCount: 0 } };
+  it('folds independent chat-area controls and opens the list from the counter without cycling', () => {
+    const discovery = component['groupStatus'].discovery;
+    const now = Date.now();
+    pinMessage('201');
+    const activity = {
+      lastReplyAt: new Date(now).toISOString(),
+      activeUntil: new Date(now + 15000).toISOString(),
+      warmUntil: new Date(now + 5000).toISOString(),
+    };
+    discovery['update']([{ activity, threadRootId: testMessage.id, rootPreview: null, replyCount: 7 }]);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const link = fixture.debugElement.query(By.css('.active-bar .status-list')).injector.get(RouterLink).urlTree!;
+    expect(TestBed.inject(Router).serializeUrl(link)).toBe(`/chats/chat/${wireChat.id}/active-threads`);
+    expect(root.querySelector('.active-bar')?.textContent).toContain('1/1');
+    expect(root.querySelector('.active-preview')?.textContent).toContain('消息已删除');
+    const navigate = vi.spyOn(component['thread'], 'openThread').mockImplementation(() => {});
+    root.querySelector<HTMLButtonElement>('.active-preview')!.click();
+    expect(navigate).toHaveBeenCalledWith(testMessage.id);
+    root.querySelector<HTMLButtonElement>('.collapse-threads')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector('.active-bar')).toBeNull();
+    expect(root.querySelector('.pinned-bar')).not.toBeNull();
+    expect(root.querySelector('ion-content [slot=fixed] .thread-capsule.heated')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('.collapse-pin')!.click();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('.status-capsules button')).toHaveLength(2);
+    expect(root.querySelector('.status-row')).toBeNull();
+    discovery['update']([]);
+    fixture.detectChanges();
+    expect(root.querySelector('.thread-capsule')).toBeNull();
+    discovery['update']([{ activity, threadRootId: testMessage.id, rootPreview: null, replyCount: 7 }]);
+    fixture.detectChanges();
+    expect(root.querySelector('.active-bar')).toBeNull();
+    root.querySelector<HTMLButtonElement>('.thread-capsule')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector('.active-bar')).not.toBeNull();
+    expect(root.querySelector('.pin-capsule')).not.toBeNull();
+  });
+
+  it('opens a pinned topic without cycling and hides the shortcut on an ordinary pin', () => {
+    const message = { ...testMessage, threadInfo: { replyCount: 1 } };
     pinMessage('201', message);
+    pinMessage('202', { ...testMessage, id: encodeId('9007199254741002'), threadInfo: undefined });
     fixture.detectChanges();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const locate = vi.spyOn(component['pinBar'], 'locatePin');
@@ -139,12 +183,11 @@ describe('ConversationPage viewport', () => {
     button.click();
     expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'thread', decodeId(message.id)]);
     expect(locate).not.toHaveBeenCalled();
-    expect(component['pinBar']['selectedPinId']()).toBe(encodeId('201'));
-  });
+    expect(component['pinBar'].selectedPin()?.id).toBe(encodeId('201'));
 
-  it('does not show a topic shortcut for an ordinary pinned message', () => {
-    pinMessage('201', { ...testMessage, threadInfo: undefined });
+    unpinMessage('201');
     fixture.detectChanges();
+    expect(component['pinBar'].selectedPin()?.id).toBe(encodeId('202'));
     expect(fixture.nativeElement.querySelector('.pinned-thread')).toBeNull();
   });
 
@@ -343,7 +386,7 @@ describe('ConversationPage viewport', () => {
     pinMessage('202', newer);
     await fixture.whenStable();
     const bar: HTMLElement = fixture.nativeElement.querySelector('.pinned-bar');
-    expect(bar.previousElementSibling?.tagName).toBe('ION-TOOLBAR');
+    expect(bar.closest('.group-status')?.previousElementSibling?.tagName).toBe('ION-HEADER');
     expect(bar.textContent).toContain('较新的置顶');
     const jump = vi.spyOn(component['history'], 'goTo').mockResolvedValue(LoadResult.Success);
     await component['pinBar'].locatePin();
@@ -3231,5 +3274,77 @@ describe('ConversationPage viewport', () => {
     expect(message.stickyAvatar()).toBe(true);
     expect(fixture.nativeElement.querySelector('.sticky-avatar')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('.sticky-avatar').hidden).toBe(false);
+  });
+});
+
+describe('GroupStatus', () => {
+  it('finishes a rotation despite hot updates and pauses while reading or holding a topic', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      TestBed.configureTestingModule({ providers: [provideRpcTesting()] });
+      const peer = TestBed.inject(RpcTestPeer);
+      peer.authenticate();
+      TestBed.inject(ChatStore).remember([testChat]);
+      const scrolling = scrollActivity();
+      const status = TestBed.runInInjectionContext(() => {
+        const scope = new ConversationScope(signal(testChat.id), signal(undefined), signal(undefined));
+        scope.active.set(true);
+        scope.stateWatchVisible.set(true);
+        return new GroupStatus(scope, scrolling.idle, () => false);
+      });
+      TestBed.tick();
+      const now = Date.now();
+      const date = (ms: number) => new Date(now + ms).toISOString();
+      const topic = (id: string, age: number) => ({
+        threadRootId: encodeId(id),
+        replyCount: 7,
+        rootPreview: null,
+        activity: {
+          lastReplyAt: date(-age),
+          activeUntil: date(300000),
+          hotUntil: id === '101' ? date(240000) : undefined,
+        },
+      });
+      const first = topic('101', 200);
+      const second = topic('102', 400);
+      const third = topic('103', 600);
+      const show = (...items: ReturnType<typeof topic>[]) => {
+        status.discovery['update'](items);
+        TestBed.tick();
+      };
+      const tick = (ms: number) => {
+        vi.advanceTimersByTime(ms);
+        TestBed.tick();
+      };
+      show(first, second, third);
+      expect(status.current()?.threadRootId).toBe(first.threadRootId);
+      tick(7900);
+      show({ ...first, replyCount: 812 }, second, third, topic('104', 50));
+      expect(status.current()?.threadRootId).toBe(first.threadRootId);
+      tick(100);
+      expect(status.current()?.threadRootId).toBe(second.threadRootId);
+      status.hovering.set(true);
+      TestBed.tick();
+      tick(20000);
+      expect(status.current()?.threadRootId).toBe(second.threadRootId);
+      status.hovering.set(false);
+      scrolling.scrollStart();
+      TestBed.tick();
+      tick(20000);
+      expect(status.current()?.threadRootId).toBe(second.threadRootId);
+      scrolling.scrollEnd();
+      TestBed.tick();
+      tick(6000);
+      expect(status.current()?.threadRootId).toBe(third.threadRootId);
+      tick(6000);
+      expect(status.current()?.threadRootId).toBe(encodeId('104'));
+      tick(6000);
+      expect(status.current()?.threadRootId).toBe(first.threadRootId);
+      show(second, third);
+      expect(status.current()?.threadRootId).toBe(second.threadRootId);
+      peer.verify();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

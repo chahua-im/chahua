@@ -103,7 +103,7 @@ pub fn soft_delete_batch(
 
 /// Reconcile once for the complete deleted set, inside the caller's transaction.
 /// Member cleanup merges its committed batches before calling this function.
-pub fn reconcile_deletions(
+fn reconcile_deletions(
     conn: &mut PgConnection,
     chat_id: i64,
     impact: &DeletionImpact,
@@ -152,6 +152,58 @@ pub fn validate_message_ids(mut ids: Vec<i64>) -> Result<Vec<i64>, AppError> {
     Ok(ids)
 }
 
+/// A reply FK takes KEY SHARE on its quoted message. Wait for the same
+/// root as the sender *before* locking any reply FOR UPDATE. Root links
+/// are immutable. Include selected main messages in the same ordered pass
+/// so mixed selections cannot invert the order of two roots.
+pub(super) fn lock_recall_roots(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    ids: &[i64],
+) -> QueryResult<()> {
+    let target = diesel::alias!(crate::schema::messages as target);
+    let parent = target.field(messages::reply_root_id);
+    let roots = target
+        .filter(target.field(messages::chat_id).eq(chat_id))
+        .filter(target.field(messages::id).eq_any(ids))
+        .select(
+            diesel::dsl::case_when(parent.is_null(), target.field(messages::id))
+                .otherwise(parent.assume_not_null()),
+        );
+    messages::table
+        .filter(messages::chat_id.eq(chat_id))
+        .filter(messages::id.eq_any(diesel::dsl::array(roots)))
+        .order(messages::id.asc())
+        .select(messages::id)
+        .for_no_key_update()
+        .load::<i64>(conn)?;
+    Ok(())
+}
+
+/// Cleanup commits deletion batches before their final reconciliation.
+/// A watcher can already have consumed every deletion. Re-publish the roots
+/// in the reconciliation transaction so it also sees the final reply counts.
+pub(super) fn reconcile_member_cleanup(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    impact: &DeletionImpact,
+) -> Result<(), AppError> {
+    if !impact.reply_ids.is_empty() {
+        let roots: Vec<_> = impact.reply_ids.keys().copied().collect();
+        // Trigger-private staging table. Its deferred flush deduplicates roots
+        // whose has_thread flag also changes when their final reply disappears.
+        diesel::sql_query(
+            "INSERT INTO message_sync_pending(chat_id,message_id,created)
+            SELECT chat_id, id, false FROM messages
+            WHERE chat_id = $1 AND id = ANY($2) ORDER BY id FOR NO KEY UPDATE",
+        )
+        .bind::<diesel::sql_types::BigInt, _>(chat_id)
+        .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(&roots)
+        .execute(conn)?;
+    }
+    reconcile_deletions(conn, chat_id, impact)
+}
+
 /// The caller has checked chat membership and writability. Validate the entire
 /// selection before writing; already deleted messages make retries idempotent.
 pub fn delete_selection(
@@ -162,10 +214,11 @@ pub fn delete_selection(
     ids: &[i64],
 ) -> Result<BulkDeletion, AppError> {
     conn.transaction(|conn| {
-        let selected: Vec<DeletionTarget> = messages::table
+        lock_recall_roots(conn, chat_id, ids)?;
+        let mut selected: Vec<DeletionTarget> = messages::table
             .filter(messages::chat_id.eq(chat_id))
             .filter(messages::id.eq_any(ids))
-            .order(messages::id.asc())
+            .order((messages::reply_root_id.is_not_null(), messages::id.asc()))
             .for_update()
             .select(DeletionTarget::as_select())
             .load(conn)?;
@@ -179,6 +232,7 @@ pub fn delete_selection(
             return Err(AppError::BadRequest("Cannot delete unpublished message"));
         }
 
+        selected.sort_unstable_by_key(|row| row.id);
         let impact = soft_delete_batch(conn, &selected)?;
         reconcile_deletions(conn, chat_id, &impact)?;
 

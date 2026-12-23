@@ -160,7 +160,9 @@ fn system_kind_contract() {
     let kinds = document["components"]["schemas"]["SystemMessageKind"]["enum"]
         .as_array()
         .unwrap();
-    assert_eq!(kinds.len(), 10);
+    assert_eq!(kinds.len(), 12);
+    assert!(kinds.contains(&serde_json::json!("thread_started")));
+    assert!(kinds.contains(&serde_json::json!("thread_revived")));
     assert!(kinds.contains(&serde_json::json!("member_joined")));
     for name in ["MessageResponse", "MessagePreview"] {
         assert!(document["components"]["schemas"][name]["properties"]["systemKind"].is_object());

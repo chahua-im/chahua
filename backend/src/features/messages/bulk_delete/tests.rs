@@ -251,3 +251,49 @@ fn database_member_cleanup_merges_batches_and_preserves_scope() {
     process_bulk_delete(deletion(DeleteScope::All), &pool, &registry, &None).unwrap();
     assert!(events.try_recv().is_err(), "an empty cleanup has no events");
 }
+
+#[test]
+fn cleanup_waits_before_locking_an_older_forward_source() {
+    use crate::features::messages::{
+        core::{authorize_sender_message, SenderReadPolicy},
+        forwarding::load_locked_forward_sources,
+    };
+    use crate::services::sync_test_support::{backend_pid, wait_for_blocked_writer, SyncFixture};
+
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let mut sender = fixture.connect();
+    sender
+        .batch_execute(
+            "INSERT INTO groups(id,name) VALUES (10,'forward cleanup');
+        INSERT INTO group_membership(chat_id,uid) VALUES (10,2);
+        INSERT INTO messages(id,chat_id,sender_uid,message_type,client_generated_id,created_at)
+        VALUES (100,10,1,'text','source',now()), (101,10,1,'text','destination',now());
+        BEGIN;",
+        )
+        .unwrap();
+    authorize_sender_message(
+        &mut sender,
+        10,
+        Some(101),
+        2,
+        &[],
+        SenderReadPolicy::IfCaughtUp,
+    )
+    .unwrap();
+
+    let mut cleaner = fixture.connect();
+    let pid = backend_pid(&mut cleaner);
+    let cleanup = std::thread::spawn(move || {
+        delete_member_batch(&mut cleaner, 10, 1, &DeleteScope::All)
+            .unwrap()
+            .message_ids
+    });
+    wait_for_blocked_writer(&mut sender, pid);
+    // Cleanup must not own source 100 while waiting for destination 101.
+    let sources = load_locked_forward_sources(&mut sender, 2, 10, &[100]).unwrap();
+    assert_eq!(sources.selected[0].id, 100);
+    sender.batch_execute("COMMIT").unwrap();
+    assert_eq!(cleanup.join().unwrap(), [100, 101]);
+}

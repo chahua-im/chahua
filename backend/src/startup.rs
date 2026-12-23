@@ -79,6 +79,7 @@ pub fn build_services(
         LinkPreviewService::start(media.clone(), publisher, config.link_previews.clone());
     let (audio, worker) = AudioTranscodeService::channel();
     let audio_messages = AudioMessages::new(
+        id_gen.clone(),
         db.clone(),
         media.clone(),
         avatars.clone(),

@@ -186,7 +186,7 @@ ion-title app-message-preview {
   --min-height: 48px;
 }
 
-.pinned-preview {
+ion-toolbar .pinned-preview {
   position: relative;
   display: flex;
   flex-direction: column;

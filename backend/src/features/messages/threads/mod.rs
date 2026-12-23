@@ -1,5 +1,7 @@
 pub(super) mod activity;
 mod api;
+mod notices;
+pub(super) use notices::publish_reply;
 pub(in crate::features) mod operations;
 
 use chrono::{DateTime, Utc};
@@ -42,7 +44,6 @@ pub(super) struct ThreadSendState {
 }
 
 pub(super) struct ThreadSendOptions {
-    pub publish_immediately: bool,
     pub subscribe_mentioned_users: bool,
     pub read_policy: SenderReadPolicy,
 }
@@ -59,17 +60,6 @@ pub(super) fn record_thread_send(
     let chat_id = response.chat_id;
     let thread_id = root.id;
     let uid = response.sender.uid;
-    // Recalls also lock the root before moving personal read cursors.
-    if options.publish_immediately {
-        increment_thread_meta(conn, chat_id, thread_id, response.created_at)?;
-        diesel::update(
-            messages::table
-                .find(thread_id)
-                .filter(messages::has_thread.eq(false)),
-        )
-        .set(messages::has_thread.eq(true))
-        .execute(conn)?;
-    }
     let mut subscription_changes = Vec::new();
     if ensure_thread_subscription(conn, chat_id, thread_id, uid)? {
         subscription_changes.push(uid);
@@ -416,14 +406,17 @@ pub fn get_thread_participant_uids(
 // --- thread_meta maintenance ---
 
 /// Upsert thread_meta after a new reply is created.
-pub fn increment_thread_meta(
+fn increment_thread_meta(
     conn: &mut PgConnection,
     chat_id: i64,
+    chat_kind: GroupKind,
     thread_root_id: i64,
     reply_at: DateTime<Utc>,
 ) -> Result<(), diesel::result::Error> {
-    activity::lock_root(conn, chat_id, thread_root_id)?;
-    let deadlines = activity::deadlines(conn, chat_id, thread_root_id)?;
+    let deadlines = match chat_kind {
+        GroupKind::Group => activity::deadlines(conn, chat_id, thread_root_id)?,
+        GroupKind::Dm => activity::Deadlines::default(),
+    };
     diesel::insert_into(thread_meta::table)
         .values((
             thread_meta::chat_id.eq(chat_id),
@@ -447,13 +440,12 @@ pub fn increment_thread_meta(
     Ok(())
 }
 
-/// Recalculate thread_meta from messages after a reply is deleted.
+/// The caller locks affected roots in order before deleting or reconciling replies.
 pub fn recalculate_thread_meta(
     conn: &mut PgConnection,
     chat_id: i64,
     thread_root_id: i64,
 ) -> Result<(), diesel::result::Error> {
-    activity::lock_root(conn, chat_id, thread_root_id)?;
     let stats: Option<(i64, Option<DateTime<Utc>>)> = messages::table
         .filter(
             messages::reply_root_id

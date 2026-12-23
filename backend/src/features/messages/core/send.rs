@@ -19,7 +19,7 @@ use crate::{
         messages::{
             all_mentions,
             dto::{ForwardedFromInfo, ForwardedMessagesPreviewSnapshot, MessageResponse},
-            forwarding,
+            forwarding, threads,
         },
     },
     metrics::Metrics,
@@ -121,7 +121,7 @@ pub async fn send_prepared_message(
 ) -> Result<SendMessageOutcome, AppError> {
     if prepared.message_type != MessageType::System {
         // Invites already hold the shared lock from send authorization.
-        return send_prepared_message_inner(conn, deps, prepared, false).await;
+        return send_prepared_message_inner(conn, deps, prepared, None).await;
     }
 
     // Announcements run after the action they describe commits. They bypass
@@ -129,7 +129,7 @@ pub async fn send_prepared_message(
     let mut transaction = AsyncTransaction::begin(conn)?;
     let conn = transaction.connection();
     speaking::lock_chat(conn, prepared.chat_id, false)?;
-    let result = send_prepared_message_inner(conn, deps, prepared, false).await;
+    let result = send_prepared_message_inner(conn, deps, prepared, None).await;
     transaction.finish(result)
 }
 
@@ -153,14 +153,14 @@ pub(in crate::features::messages) async fn send_client_message(
     {
         all_mentions::mark_active(&mut prepared.metadata, None);
     }
-    send_prepared_message_inner(conn, deps, prepared, true).await
+    send_prepared_message_inner(conn, deps, prepared, Some(target)).await
 }
 
 async fn send_prepared_message_inner(
     conn: &mut PgConnection,
     deps: SendPreparedMessageDeps<'_>,
     prepared: PreparedMessageSend,
-    return_conflict_copy: bool,
+    authorized: Option<&AuthorizedMessageTarget>,
 ) -> Result<SendMessageOutcome, AppError> {
     let chat_id = prepared.chat_id;
     let chat_kind = prepared.chat_kind;
@@ -170,7 +170,8 @@ async fn send_prepared_message_inner(
         deps.media,
         deps.avatars,
         prepared,
-        return_conflict_copy,
+        authorized.and_then(|target| target.thread_root.as_ref()),
+        authorized.is_some(),
     )
     .await?;
     if matches!(outcome, SendMessageOutcome::Created(_)) {
@@ -186,8 +187,9 @@ pub(in crate::features::messages) async fn write_prepared_message(
     media: &MediaStore,
     avatars: &AvatarService,
     prepared: PreparedMessageSend,
+    locked_root: Option<&Message>,
 ) -> Result<SendMessageOutcome, AppError> {
-    write_prepared_message_inner(conn, id_gen, media, avatars, prepared, false).await
+    write_prepared_message_inner(conn, id_gen, media, avatars, prepared, locked_root, false).await
 }
 
 /// Insert once per client ID. Only a new send binds uploads and stages publication; retries hydrate the stored row.
@@ -197,6 +199,7 @@ async fn write_prepared_message_inner(
     media: &MediaStore,
     avatars: &AvatarService,
     prepared: PreparedMessageSend,
+    locked_root: Option<&Message>,
     return_conflict_copy: bool,
 ) -> Result<SendMessageOutcome, AppError> {
     if prepared.message_type == MessageType::Placeholder
@@ -335,6 +338,17 @@ async fn write_prepared_message_inner(
         &associated,
     )?;
 
+    let mut published = vec![inserted_msg.clone()];
+    if prepared.publish_immediately && !is_system_message {
+        if let Some(root) = prepared.reply_root_id {
+            // Authorization locked this row in the same transaction, before insertion.
+            let locked = locked_root
+                .filter(|row| row.id == root && row.chat_id == prepared.chat_id)
+                .ok_or(AppError::Internal("Missing authorized thread root"))?;
+            let root = threads::activity::LockedRoot::from_message(locked, prepared.chat_kind);
+            published.extend(threads::publish_reply(conn, &inserted_msg, root, id_gen).await?);
+        }
+    }
     if prepared.publish_immediately && prepared.reply_root_id.is_none() {
         use crate::schema::groups::dsl as g_dsl;
         diesel::update(groups::table.filter(g_dsl::id.eq(prepared.chat_id)))
@@ -345,9 +359,9 @@ async fn write_prepared_message_inner(
             .execute(conn)?;
     }
 
-    let response = hydrate_messages(
+    let mut responses = hydrate_messages(
         conn,
-        vec![inserted_msg.clone()],
+        published,
         media,
         avatars,
         prepared.sender_uid,
@@ -359,11 +373,12 @@ async fn write_prepared_message_inner(
         },
     )
     .await?
-    .into_iter()
-    .next()
-    .ok_or(AppError::Internal("Failed to build message response"))?;
+    .into_iter();
+    let response = responses
+        .next()
+        .ok_or(AppError::Internal("Failed to build message response"))?;
     let (member_uids, side_effects) = if prepared.publish_immediately {
-        let side_effects = build_message_side_effects(
+        let mut side_effects = build_message_side_effects(
             conn,
             &response,
             prepared.sender_uid,
@@ -371,12 +386,16 @@ async fn write_prepared_message_inner(
             !is_system_message,
             prepared.forwarded_from_message_id.is_none(),
         )?;
+        side_effects.thread_notice = responses
+            .next()
+            .map(|msg| Arc::new(ServerWsMessage::Message(msg)));
         let member_uids = side_effects.broadcast_uids.clone();
         (member_uids, side_effects)
     } else {
         (
             Vec::new(),
             PendingSideEffects {
+                thread_notice: None,
                 ws_msg: std::sync::Arc::new(ServerWsMessage::Message(response.clone())),
                 broadcast_uids: Vec::new(),
                 push_job: None,

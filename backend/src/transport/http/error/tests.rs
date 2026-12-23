@@ -132,6 +132,7 @@ async fn outbox_conflict_uses_the_same_detail_for_http_and_rpc() {
         thread_info: None,
         forwarded_thread_reply_count: None,
         reply_to_message: None,
+        thread_target_preview: None,
         attachments: Vec::new(),
         reactions: Vec::new(),
         mentions: Vec::new(),

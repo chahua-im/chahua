@@ -159,6 +159,7 @@ export class Connection {
       authenticated = connected;
     });
     this.transport.foreground$.pipe(takeUntilDestroyed(this.destroy)).subscribe(() => {
+      this.sync.discovery.refreshTime();
       if (this.connected()) this.resync.next(ResyncReason.Foreground);
     });
     this.destroy.onDestroy(() => {

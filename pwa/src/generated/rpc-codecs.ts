@@ -875,6 +875,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     systemKind: 'SystemMessageKind',
     systemLinks: 'SystemMessageLinks',
     threadInfo: 'ThreadInfo',
+    threadTargetPreview: 'MessagePreview',
   },
   MessageSyncBatch: {
     changes: ['MessageSyncChange'],

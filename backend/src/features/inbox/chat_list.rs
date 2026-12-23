@@ -81,12 +81,13 @@ fn visible_last_message_id(hide_membership_messages: bool) -> String {
         "CASE WHEN groups.kind = 'group' AND ({} OR NOT {}) THEN (
            SELECT id FROM messages WHERE chat_id = groups.id
              AND is_published = true AND reply_root_id IS NULL
-             AND deleted_at IS NULL AND {}
+             AND deleted_at IS NULL AND {} AND {}
            ORDER BY id DESC LIMIT 1
          ) ELSE groups.last_message_id END",
         hide_membership_messages,
         system_messages::MEMBERSHIP_ALLOWED_PREDICATE,
         system_messages::NON_MEMBERSHIP_PREDICATE,
+        system_messages::NOT_THREAD_NOTICE,
     )
 }
 

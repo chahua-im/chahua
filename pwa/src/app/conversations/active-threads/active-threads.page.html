@@ -1,0 +1,59 @@
+<ion-header>
+  <ion-toolbar>
+    <ion-buttons slot="start"><app-page-back [fallback]="href()" /></ion-buttons>
+    <ion-title>{{ 'conversation.activeThreads' | transloco }}</ion-title>
+  </ion-toolbar>
+</ion-header>
+<ion-content appScrollbars [scrollEvents]="true" (ionScroll)="scrolled.set($event.detail.scrollTop > 0)">
+  @if (!accessible()) {
+    <app-load-error [retryable]="false" [message]="'conversation.activeThreadsFailed' | transloco" />
+  } @else {
+    @if (discovery.failed()) {
+      <app-load-error
+        [compact]="!!items()?.length"
+        [busy]="discovery.loading()"
+        [message]="'conversation.activeThreadsFailed' | transloco"
+        (retry)="discovery.retry()" />
+    }
+    @if (items(); as threads) {
+      <ion-list>
+        @for (item of threads; track item.threadRootId) {
+          @let root = item.rootPreview;
+          @let blocked = root && blocks.hidesThreadPreview(root);
+          @let sender = blocked ? undefined : root?.sender;
+          <app-chat-list-item
+            [entry]="{
+              avatar: sender?.avatarUrl,
+              avatarName: sender?.name ?? sender?.uid?.toString() ?? ('chats.threads.title' | transloco),
+              time: item.activity.lastReplyAt,
+              link: [href(), 'thread', decodeId(item.threadRootId)],
+            }">
+            <span slot="title">
+              @if (item.heat !== Heat.Normal) {
+                <ion-icon [icon]="flame" [color]="item.heat === Heat.Hot ? 'danger' : 'warning'" />
+              }
+              @if (blocked) {
+                {{ 'conversation.blockedPreview' | transloco }}
+              } @else if (root) {
+                <app-message-preview [message]="root" />
+              } @else {
+                {{ 'messages.preview.deleted' | transloco }}
+              }
+            </span>
+            <span slot="preview">
+              @if (sender) {
+                {{ sender.name ?? sender.uid }} ·
+              }
+              {{ 'chats.threads.replies' | transloco: { count: item.replyCount } }}
+            </span>
+          </app-chat-list-item>
+        }
+      </ion-list>
+      @if (!threads.length && !discovery.failed()) {
+        <p class="ion-padding ion-text-center">{{ 'conversation.noActiveThreads' | transloco }}</p>
+      }
+    } @else if (!discovery.failed()) {
+      <div class="page-loading"><ion-spinner /></div>
+    }
+  }
+</ion-content>

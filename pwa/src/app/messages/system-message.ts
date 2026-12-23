@@ -48,6 +48,13 @@ export function isMembershipMessage(message: Pick<MessageResponse, 'messageType'
   }
 }
 
+export function isThreadNotice(message: Pick<MessageResponse, 'messageType' | 'systemKind'>) {
+  return (
+    message.messageType === MessageType.system &&
+    (message.systemKind === SystemMessageKind.thread_started || message.systemKind === SystemMessageKind.thread_revived)
+  );
+}
+
 export function isPinNotice(kind: MessageResponse['systemKind']) {
   return (
     kind === SystemMessageKind.message_pinned ||

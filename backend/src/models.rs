@@ -234,10 +234,16 @@ pub enum SystemMessageKind {
     ThreadMessagePinned,
     ThreadMessageUnpinned,
     FriendRequestAccepted,
+    ThreadStarted,
+    ThreadRevived,
     Unknown,
 }
 
 impl SystemMessageKind {
+    pub fn is_thread_notice(self) -> bool {
+        matches!(self, Self::ThreadStarted | Self::ThreadRevived)
+    }
+
     pub fn is_membership(self) -> bool {
         matches!(
             self,

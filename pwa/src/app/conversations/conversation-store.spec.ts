@@ -1595,6 +1595,36 @@ describe('ConversationStore', () => {
     expect(timeline.items()[0].pinTargetPreview).toBeUndefined();
   });
 
+  it('refreshes thread notices when a root outside the page changes or loses its last reply', async () => {
+    const opening = timeline.open();
+    const root = { ...message('99'), threadInfo: { replyCount: 1 }, message: 'new title' };
+    const notice = {
+      ...wire('102'),
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.thread_revived,
+      systemLinks: { messageId: '99' },
+      threadTargetPreview: { ...wire('99'), mentions: [] },
+    };
+    messages().flush({ chatSettings: { showMembershipMessages: true }, messages: [notice], olderCursor: '102' });
+    await opening;
+    const target = () => timeline.items()[0].threadTargetPreview;
+    expect(target()?.id).toBe(root.id);
+    timeline.update(root);
+    expect(target()?.message).toBe('new title');
+    timeline.update({ ...root, isDeleted: true });
+    expect(target()?.isDeleted).toBe(true);
+    expect(target()?.message).toBeUndefined();
+    const older = timeline.load(PageDirection.Older);
+    timeline.update({ ...root, isDeleted: true, threadInfo: undefined });
+    messages({ before: '102' }).flush({
+      chatSettings: { showMembershipMessages: true },
+      messages: [{ ...notice, id: '101' }],
+    });
+    await older;
+    expect(timeline.items().length).toBe(2);
+    expect(timeline.items().every((m) => !m.threadTargetPreview)).toBe(true);
+  });
+
   it.each([undefined, encodeId('100')])(
     'updates a loaded pin notice after editing its target and clears it on recall (target thread: %s)',
     async (replyRootId) => {

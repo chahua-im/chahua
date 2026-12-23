@@ -53,4 +53,6 @@ export interface MessageResponse {
   systemLinks?: SystemMessageLinks;
   /** Present only while at least one published, non-deleted, non-system reply exists. */
   threadInfo?: ThreadInfo;
+  /** Current root preview for a thread notice. Absent when the discussion no longer exists. */
+  threadTargetPreview?: MessagePreview;
 }

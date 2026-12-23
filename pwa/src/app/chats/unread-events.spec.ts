@@ -397,6 +397,16 @@ describe('negotiated unread events', () => {
     expect(f.invalidate).toHaveBeenCalledTimes(2);
   });
 
+  it('ignores discovery events without invalidation while counting other system messages', () => {
+    const f = fixture();
+    f.publish(11, { messageType: MessageType.system, systemKind: SystemMessageKind.thread_revived });
+    f.publish(12, { messageType: MessageType.system, systemKind: SystemMessageKind.thread_started });
+    expect(f.state()?.unreadMessageCount).toBe(0);
+    expect(f.invalidate).not.toHaveBeenCalled();
+    f.publish(13, { messageType: MessageType.system, systemKind: SystemMessageKind.message_pinned });
+    expect(f.state()?.unreadMessageCount).toBe(1);
+  });
+
   it('invalidates visibility changes without counting hidden membership messages', () => {
     const f = fixture();
     const systemMessage = { messageType: MessageType.system, systemKind: SystemMessageKind.member_joined };

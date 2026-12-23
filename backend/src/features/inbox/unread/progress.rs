@@ -66,16 +66,17 @@ fn skip_hidden_membership_tail(
         "WITH next_visible AS (
         SELECT id FROM messages WHERE chat_id = $1 AND id > $2
           AND is_published = true AND reply_root_id IS NULL
-          AND (deleted_at IS NULL OR has_thread = true) AND {}
+          AND (deleted_at IS NULL OR has_thread = true) AND {} AND {1}
         ORDER BY id ASC LIMIT 1
     ) SELECT COALESCE((
         SELECT id FROM messages WHERE chat_id = $1 AND id > $2
           AND id < COALESCE((SELECT id FROM next_visible), 9223372036854775807)
           AND is_published = true AND reply_root_id IS NULL
-          AND (deleted_at IS NULL OR has_thread = true)
+          AND (deleted_at IS NULL OR has_thread = true) AND {1}
         ORDER BY id DESC LIMIT 1
     ), $2) AS id",
-        system_messages::NON_MEMBERSHIP_PREDICATE
+        system_messages::NON_MEMBERSHIP_PREDICATE,
+        system_messages::NOT_THREAD_NOTICE
     );
     Ok(diesel::sql_query(query)
         .bind::<diesel::sql_types::BigInt, _>(chat_id)

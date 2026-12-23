@@ -115,10 +115,6 @@ impl MessagesApi {
                 )?;
                 None
             };
-            let sources = load_locked_forward_sources(tx_conn, uid, params.source_chat_id, &ids)?;
-            if sources.selected.len() != ids.len() {
-                return Err(AppError::Gone("Forward sources unavailable"));
-            }
             let membership = match target_membership {
                 Some(member) => member,
                 None => MessageSendMembership::load(tx_conn, target.chat_id, uid)?
@@ -131,6 +127,11 @@ impl MessagesApi {
                 uid,
                 &self.restricted_user_group_ids,
             )?;
+            // Lock the destination root before any quoted replies, as in recall.
+            let sources = load_locked_forward_sources(tx_conn, uid, params.source_chat_id, &ids)?;
+            if sources.selected.len() != ids.len() {
+                return Err(AppError::Gone("Forward sources unavailable"));
+            }
             let permits = |id, reason| params.confirmed_placeholders.get(&id) == Some(&reason);
             let prepared = if let [source] = sources.selected.as_slice() {
                 capture_single_forward(
@@ -162,9 +163,15 @@ impl MessagesApi {
                     .execute(tx_conn)?;
                 prepared
             };
-            let SendMessageOutcome::Created(sent) =
-                write_prepared_message(tx_conn, &self.id_gen, &self.media, &self.avatars, prepared)
-                    .await?
+            let SendMessageOutcome::Created(sent) = write_prepared_message(
+                tx_conn,
+                &self.id_gen,
+                &self.media,
+                &self.avatars,
+                prepared,
+                destination.thread_root.as_ref(),
+            )
+            .await?
             else {
                 return Err(AppError::Conflict("Forward operation already sent"));
             };
