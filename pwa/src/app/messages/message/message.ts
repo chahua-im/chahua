@@ -81,7 +81,7 @@ export interface MessageMenuSelection {
 @Component({
   selector: 'app-message',
   templateUrl: './message.html',
-  styleUrl: './message.scss',
+  styleUrls: ['./message-layout.scss', './message.scss', './message-bubble.scss', './message-body.scss'],
   imports: [
     NgTemplateOutlet,
     AvatarMention,

@@ -1,7 +1,4 @@
-@use '../../messages/message/message-layout' as message;
-
 :host {
-  @include message.metrics;
   display: block;
   padding-block: 8px;
 }

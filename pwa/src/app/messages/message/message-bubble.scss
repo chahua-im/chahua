@@ -1,0 +1,108 @@
+.bubble,
+.sticker-content {
+  position: relative;
+  grid-row: 1;
+  -webkit-touch-callout: none;
+}
+
+// Resolve on each child host so replies can supply their own author's color.
+:is(.sender, .reply-preview, app-message-link-previews) {
+  --message-accent: var(--message-contrast, var(--message-accent-source, var(--sender-color)));
+}
+
+.sent {
+  --message-link-color: var(--ion-color-primary-contrast);
+  --message-mention-color: var(--ion-color-primary-contrast);
+  --message-mention-background: rgba(var(--ion-color-primary-contrast-rgb), 0.18);
+  --message-mention-self-background: rgba(var(--ion-color-primary-contrast-rgb), 0.28);
+
+  .bubble {
+    --thread-color: var(--ion-color-primary-contrast);
+    --voice-color: var(--ion-color-primary-contrast);
+    --voice-wave-color: rgba(var(--ion-color-primary-contrast-rgb), 0.35);
+    --voice-play-color: var(--ion-color-primary-shade);
+    --bubble-background: var(--ion-color-primary);
+    color: var(--ion-color-primary-contrast);
+  }
+}
+
+.sent .bubble:not(.card-bubble) {
+  --message-contrast: var(--ion-color-primary-contrast);
+  --message-stripe-opacity: 50%;
+  --message-background-opacity: 12%;
+  --message-group-background: color-mix(in srgb, var(--message-contrast) 25%, transparent);
+  --forward-muted: currentColor;
+  --message-meta-opacity: 95%;
+}
+
+.forward-origin {
+  display: flex;
+  margin-bottom: 4px;
+}
+
+.media-content {
+  display: flex;
+}
+
+// Keep outgoing stickers beside the avatar even when a quote or menu preview widens the row.
+.sent .sticker-content app-message-attachments {
+  width: fit-content;
+  margin-inline-start: auto;
+}
+
+.bubble:has(app-message-attachments.visual) {
+  --forward-label-white-space: nowrap;
+  --forward-label-overflow: hidden;
+
+  > .bubble-surface {
+    // Composite media and its backing before the rounded clip, so edge antialiasing runs once.
+    filter: opacity(1);
+  }
+
+  &:not(:has(.sender, .reply-preview, .forward-origin)) > .bubble-surface {
+    padding-top: 0;
+  }
+
+  // Captions size the bubble like ordinary text. Reactions follow the resolved width.
+  ~ app-message-reactions {
+    contain: inline-size;
+  }
+
+  // Reserve the Apple client's preferred link card width, including the bubble padding.
+  app-message-link-previews:not(:empty) {
+    contain: inline-size;
+    contain-intrinsic-inline-size: calc(max(284px, 284em / 17) - 2 * var(--message-padding-inline));
+  }
+}
+
+// Visual media (images/videos) runs edge to edge, with or without a caption;
+// audio and files keep the bubble's padding.
+.bubble .media-content:has(> .visual) {
+  background: var(--ion-color-medium);
+  overflow: hidden;
+  margin-inline: calc(-1 * var(--message-padding-inline));
+}
+
+// Keep caption spacing outside the painted media area.
+.bubble .media-content > .visual {
+  margin-bottom: 0;
+}
+
+.bubble .media-content:has(> .visual:not(.overlay-time)) {
+  margin-bottom: 4px;
+}
+
+.bubble.media-only > .bubble-surface {
+  padding-bottom: 0;
+}
+
+.media-only app-message-thread {
+  margin-top: 0;
+  margin-bottom: 0;
+  border-top: 0;
+}
+
+// Keep the album's width within the menu preview's measured bubble.
+:host(.menu-preview) .media-content:has(> .album) {
+  display: block;
+}

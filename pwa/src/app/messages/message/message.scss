@@ -1,32 +1,37 @@
-@use './message-layout' as layout;
 :host {
   display: block;
   position: relative;
   touch-action: pan-y pinch-zoom;
   container-type: inline-size;
-  @include layout.metrics;
   --sender-color: light-dark(var(--sender-light), var(--sender-dark));
 }
 
-// Resolve on each child host so replies can supply their own author's color.
-:is(.sender, .reply-preview, app-message-link-previews) {
-  --message-accent: var(--message-contrast, var(--message-accent-source, var(--sender-color)));
+:host(.selecting) {
+  cursor: pointer;
+  padding-inline-start: 30px;
 }
 
-.sent .bubble:not(.card-bubble) {
-  --message-contrast: var(--ion-color-primary-contrast);
-  --message-stripe-opacity: 50%;
-  --message-background-opacity: 12%;
-  --message-group-background: color-mix(in srgb, var(--message-contrast) 25%, transparent);
-  --forward-muted: currentColor;
-  --message-meta-opacity: 95%;
+:host(.selected) {
+  background: rgba(var(--ion-color-primary-rgb), 0.12);
 }
 
-.bubble,
-.sticker-content {
-  position: relative;
-  grid-row: 1;
-  -webkit-touch-callout: none;
+:host(.unselectable) {
+  opacity: 0.5;
+  cursor: default;
+}
+
+:host(.compact-preview) .chat-row {
+  --row-padding: 0px;
+  padding-block: 0;
+}
+
+:host(.menu-preview) .chat-row {
+  --bubble-column: minmax(0, 1fr);
+  --bubble-max-width: calc(var(--row-width) - var(--avatar-column-width));
+}
+
+.chat-row.dragging {
+  transition: none;
 }
 
 // A menu action in flight sits outside the bubble, in the gutter the reply button uses:
@@ -54,127 +59,6 @@
   height: 14px;
 }
 
-.bubble:has(app-message-attachments.visual) {
-  --forward-label-white-space: nowrap;
-  --forward-label-overflow: hidden;
-
-  > .bubble-surface {
-    // Composite media and its backing before the rounded clip, so edge antialiasing runs once.
-    filter: opacity(1);
-  }
-}
-
-.message-body {
-  display: flow-root;
-}
-
-// Captions size the bubble like ordinary text. Reactions follow the resolved width.
-.bubble:has(app-message-attachments.visual) ~ app-message-reactions {
-  contain: inline-size;
-}
-
-// Reserve the Apple client's preferred link card width, including the bubble padding.
-.bubble:has(app-message-attachments.visual) app-message-link-previews:not(:empty) {
-  contain: inline-size;
-  contain-intrinsic-inline-size: calc(max(284px, 284em / 17) - 2 * var(--message-padding-inline));
-}
-
-.message-body > app-message-link-previews:not(:empty) {
-  margin-top: 4px;
-}
-
-.message-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.message-text.measured {
-  display: block;
-  overflow: clip;
-
-  app-message-text {
-    display: flow-root;
-  }
-}
-
-.text-toggle {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 6px 0 2px;
-  background: transparent;
-  color: var(--message-link-color, var(--ion-color-primary));
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-// Ionic disables selection on ion-app for any coarse pointer, including touchscreen PCs.
-:host-context(html:not(.plt-ios):not(.plt-android)) {
-  :is(.message-text, .system-message) {
-    -webkit-user-select: text;
-    user-select: text;
-  }
-
-  // Reuse the bubble gutter on the block; inline padding with negative margins rewraps text in Firefox.
-  .message-body:has(> .message-text > app-message-text:not(.blocks)) {
-    margin-inline: calc(-1 * var(--message-padding-inline));
-    padding-inline: var(--message-padding-inline);
-    -webkit-user-select: text;
-    user-select: text;
-    cursor: text;
-  }
-}
-
-.preview :is(.message-text, .message-text :is(app-message-text, app-message-preview)) {
-  -webkit-user-select: text;
-  user-select: text;
-  -webkit-touch-callout: default;
-}
-
-:host(.compact-preview) .chat-row {
-  --row-padding: 0px;
-  padding-block: 0;
-}
-
-:host(.menu-preview) .chat-row {
-  --bubble-column: minmax(0, 1fr);
-  --bubble-max-width: calc(var(--row-width) - var(--avatar-column-width));
-}
-
-.timestamp,
-.forwarded-topic {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: var(--app-font-micro);
-  line-height: var(--app-line-micro);
-  color: color-mix(in srgb, currentColor var(--message-meta-opacity, 70%), transparent);
-  white-space: nowrap;
-}
-
-.timestamp {
-  margin-left: 8px;
-}
-
-.message-body > .timestamp {
-  float: inline-end;
-  margin-top: calc(var(--app-line-body) - var(--app-line-micro));
-}
-
-.message-metadata {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 8px;
-  margin-top: 4px;
-
-  .timestamp {
-    margin-left: 0;
-    margin-inline-start: auto;
-  }
-}
-
 .retry-button {
   display: grid;
   place-items: center;
@@ -191,6 +75,7 @@
   font-size: 22px;
   cursor: pointer;
 }
+
 .retry-button:disabled {
   color: var(--ion-color-medium);
   cursor: default;
@@ -215,84 +100,9 @@
   }
 }
 
-.sent {
-  --message-link-color: var(--ion-color-primary-contrast);
-  --message-mention-color: var(--ion-color-primary-contrast);
-  --message-mention-background: rgba(var(--ion-color-primary-contrast-rgb), 0.18);
-  --message-mention-self-background: rgba(var(--ion-color-primary-contrast-rgb), 0.28);
-
-  .reply-button {
-    grid-column: 1;
-    margin-inline: 0 10px;
-  }
-
-  .bubble {
-    --thread-color: var(--ion-color-primary-contrast);
-    --voice-color: var(--ion-color-primary-contrast);
-    --voice-wave-color: rgba(var(--ion-color-primary-contrast-rgb), 0.35);
-    --voice-play-color: var(--ion-color-primary-shade);
-    --bubble-background: var(--ion-color-primary);
-    color: var(--ion-color-primary-contrast);
-  }
-}
-
-.media-content {
-  display: flex;
-}
-
-// Keep outgoing stickers beside the avatar even when a quote or menu preview widens the row.
-.sent .sticker-content app-message-attachments {
-  width: fit-content;
-  margin-inline-start: auto;
-}
-
-// Visual media (images/videos) runs edge to edge, with or without a caption;
-// audio and files keep the bubble's padding.
-.bubble:has(app-message-attachments.visual) .media-content {
-  background: var(--ion-color-medium);
-  overflow: hidden;
-  margin-inline: calc(-1 * var(--message-padding-inline));
-
-  // Keep caption spacing outside the painted media area.
-  &:has(app-message-attachments:not(.overlay-time)) {
-    margin-bottom: 4px;
-  }
-
-  app-message-attachments {
-    margin-bottom: 0;
-  }
-}
-.bubble:has(app-message-attachments.visual):not(:has(.sender, .reply-preview, .forward-origin)) > .bubble-surface {
-  padding-top: 0;
-}
-.bubble.media-only > .bubble-surface {
-  padding-bottom: 0;
-}
-// Keep the album's width within the menu preview's measured bubble.
-:host(.menu-preview) .media-content:has(app-message-attachments.album) {
-  display: block;
-}
-.media-only app-message-thread {
-  margin-top: 0;
-  margin-bottom: 0;
-  border-top: 0;
-}
-
-.system-message {
-  --message-preview-link-color: light-dark(
-    var(--ion-color-primary-shade),
-    color-mix(in srgb, var(--ion-color-primary), var(--ion-background-color, #fff) 65%)
-  );
-  box-sizing: border-box;
-  width: fit-content;
-  max-width: calc(100% - 24px);
-  margin: 8px auto;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-
-.system-message:has(> .pin-notice) {
-  max-width: 60%;
+.sent .reply-button {
+  grid-column: 1;
+  margin-inline: 0 10px;
 }
 
 .chat-row:hover .reply-button {
@@ -303,84 +113,28 @@
   opacity: 0;
 }
 
-.chat-row.dragging {
-  transition: none;
-}
-.invite-card {
-  position: relative;
-  display: block;
-}
-
-.invite-card,
-.forwarded-card {
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  text-align: start;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.invite-card:disabled,
-.forwarded-card:disabled {
-  opacity: 1;
-  cursor: default;
-}
-
-.chat-row .card-bubble {
-  --thread-color: var(--ion-color-primary);
-  color: var(--ion-text-color, var(--ion-color-dark));
-
-  &::after {
-    display: none;
-  }
-
-  > .bubble-surface {
-    padding: 0;
-    background: transparent;
-    clip-path: none;
-  }
-
-  .message-text {
-    display: block;
-  }
-}
-
-.invite-time {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  font-size: var(--app-font-micro);
-  line-height: var(--app-line-micro);
-  font-weight: 400;
-  pointer-events: none;
-}
-
-.forward-origin {
-  display: flex;
-  margin-bottom: 4px;
-}
-:host(.selecting) {
-  cursor: pointer;
-  padding-inline-start: 30px;
-}
-:host(.selected) {
-  background: rgba(var(--ion-color-primary-rgb), 0.12);
-}
-:host(.unselectable) {
-  opacity: 0.5;
-  cursor: default;
-}
-
+.system-message,
 .blocked-group {
   width: fit-content;
   max-width: calc(100% - 24px);
   margin: 8px auto;
+}
+
+.system-message {
+  --message-preview-link-color: light-dark(
+    var(--ion-color-primary-shade),
+    color-mix(in srgb, var(--ion-color-primary), var(--ion-background-color, #fff) 65%)
+  );
+  box-sizing: border-box;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.system-message:has(> .pin-notice) {
+  max-width: 60%;
+}
+
+.blocked-group {
   border-radius: 16px;
   background: var(--app-received-bubble-background);
   color: var(--ion-color-step-600, var(--ion-color-medium));
@@ -397,11 +151,11 @@
 .blocked-toggle {
   display: flex;
   align-items: center;
+  background: transparent;
   justify-content: space-between;
   gap: 8px;
   width: 100%;
   padding: 8px 14px;
-  background: transparent;
   color: inherit;
   font-size: var(--app-font-compact);
   line-height: var(--app-line-compact);
