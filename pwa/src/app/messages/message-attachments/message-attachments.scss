@@ -11,10 +11,39 @@
   flex: 1 1 auto;
 }
 
-// A single image or video also stretches; the bubble is sized by the host's inline width.
+// Fit within the available lane first. Text can widen the bubble beyond this preferred size.
 :host(.fill) {
+  --media-max-width: min(420px, var(--bubble-max-width, 420px));
+  --media-max-height: min(720px, 65dvh);
+  // Enlarge small images proportionally, reserving a minimum frame for extreme aspect ratios.
+  --preferred-width: max(var(--media-width), 80px * var(--media-ratio));
+  --preferred-height: max(var(--media-height), 120px / var(--media-ratio));
+  --fitted-width: clamp(
+    120px,
+    min(var(--preferred-width), var(--media-max-height) * var(--media-ratio)),
+    var(--media-max-width)
+  );
+  width: var(--fitted-width);
   flex: 1 1 auto;
   min-width: var(--time-min-width, 0px);
+}
+
+// Mobile also limits the height relative to the bubble. Shrink portraits on both axes.
+:host-context(.plt-ios),
+:host-context(.plt-android) {
+  --media-max-height: calc(var(--media-max-width) * 4 / 3);
+  --frame-height: auto;
+  --photo-width: clamp(120px, var(--fitted-width) * 4 / 3 * var(--media-ratio), var(--fitted-width));
+}
+
+:host(.photo-only) {
+  width: min(var(--media-max-height) * var(--media-ratio), var(--photo-width, var(--fitted-width)));
+
+  .media-frame.fill::before {
+    height: auto;
+    aspect-ratio: var(--media-ratio);
+    max-height: var(--menu-photo-height, var(--media-max-height));
+  }
 }
 
 :host(.fill):has(.media-error) {
@@ -101,10 +130,6 @@
   object-fit: cover;
 }
 
-.media-frame.crop-top img {
-  object-position: top;
-}
-
 .media-frame:not(.fill) {
   aspect-ratio: var(--preview-ratio);
 }
@@ -121,23 +146,35 @@
     content: '';
     grid-area: 1 / 1;
     width: 100%;
-    aspect-ratio: var(--preview-ratio);
-    max-height: var(--preview-height);
+    // Only automatic height follows the bubble's aspect ratio.
+    height: var(--frame-height, var(--media-max-height));
+    aspect-ratio: 3 / 4;
+    max-height: min(
+      var(--media-max-height),
+      max(80px, min(var(--preferred-height), var(--media-max-width) / var(--media-ratio)))
+    );
   }
 }
 
 :host(.overlay-time) .media-frame.fill {
-  min-height: calc(var(--time-pill-height) + 2 * var(--time-inset));
+  min-height: max(var(--bubble-min-height, 0px), var(--time-pill-height) + 2 * var(--time-inset));
 }
 
 .backdrop {
+  --blur: 20px;
   position: absolute;
-  inset: -20px;
+  inset: calc(-1 * var(--blur));
   background-position: center;
   background-size: cover;
-  filter: blur(20px);
+  filter: blur(var(--blur));
   opacity: 0.8;
   pointer-events: none;
+}
+
+canvas.backdrop {
+  width: calc(100% + 2 * var(--blur));
+  height: calc(100% + 2 * var(--blur));
+  object-fit: cover;
 }
 
 .media-frame,
@@ -194,11 +231,17 @@
   object-fit: contain;
 }
 
-// Keep the opaque image backing inside the preview, leaving blurred gutters on wider bubbles.
+// Fit the opaque backing to the image itself, leaving the blurred backdrop visible on either axis.
+.media-frame.fill > a {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+
 .media-frame.fill img {
-  width: min(100%, var(--media-natural-width));
-  left: 50%;
-  transform: translateX(-50%);
+  width: min(100%, 100cqh * var(--media-ratio));
+  height: min(100%, 100cqw / var(--media-ratio));
+  margin: auto;
   background: var(--ion-color-medium);
 }
 

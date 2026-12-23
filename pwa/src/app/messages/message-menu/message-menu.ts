@@ -418,6 +418,10 @@ export class MessageMenu {
         const availableHeight = (viewport?.height ?? window.innerHeight) - verticalInset - 24;
         const avatarSpace = row.querySelector<HTMLElement>('.avatar-slot')!.offsetWidth;
         const baseWidth = rect.width + avatarSpace;
+        // The menu's width is already fitted to the photo. Reapplying the lane limit would shrink it twice.
+        const photo = selection.element.querySelector('app-message-attachments.photo-only');
+        if (photo?.isConnected)
+          preview.style.setProperty('--menu-photo-height', photo.getBoundingClientRect().height + 'px');
         if (!nameWidth) {
           const author = preview.querySelector<HTMLElement>('.sender');
           nameWidth = baseWidth;

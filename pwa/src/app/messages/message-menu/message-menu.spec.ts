@@ -803,6 +803,22 @@ describe('MessageMenu', () => {
     expect(menu['selection']()).toBeUndefined();
   });
 
+  it('keeps the original photo height when the menu reuses an already fitted portrait width', () => {
+    menu.reset();
+    setMessages([imageMessage]);
+    const source = selection();
+    const photo = document.createElement('app-message-attachments');
+    photo.className = 'photo-only';
+    source.element.append(photo);
+    fixture.nativeElement.append(source.element);
+    vi.spyOn(photo, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 120, 267));
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(276);
+    menu.open(source);
+    fixture.detectChanges();
+    const preview: HTMLElement = fixture.nativeElement.querySelector('.preview');
+    expect(preview.style.getPropertyValue('--menu-photo-height')).toBe('267px');
+  });
+
   it('widens the preview when the sender row it adds does not fit the original bubble', () => {
     menu.reset();
     authorWidth = 358;

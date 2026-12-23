@@ -5,7 +5,10 @@
 
 .chat-row {
   --avatar-column-width: 44px;
-  --bubble-max-width: calc(100% - 36px - var(--avatar-column-width));
+  // Share the available width with media before the grid resolves the bubble's actual width.
+  --row-padding: 7px;
+  --row-width: calc(100cqi - 2 * var(--row-padding));
+  --bubble-max-width: calc(var(--row-width) - 36px - var(--avatar-column-width));
   --bubble-column: fit-content(var(--bubble-max-width));
   position: relative;
   transition: transform 160ms ease-out;
@@ -13,7 +16,7 @@
   grid-template-columns: 44px var(--bubble-column) auto;
   align-items: end;
   justify-content: start;
-  padding: 2px 7px;
+  padding: 2px var(--row-padding);
 
   &.group-start {
     padding-top: 4px;
@@ -27,9 +30,9 @@
 @container (width > 500px) {
   .chat-row {
     --bubble-max-width: min(
-      calc(85% - var(--avatar-column-width)),
+      calc(0.85 * var(--row-width) - var(--avatar-column-width)),
       560px,
-      calc(100% - 36px - var(--avatar-column-width))
+      calc(var(--row-width) - 36px - var(--avatar-column-width))
     );
   }
 }
@@ -37,8 +40,8 @@
 // Without author details the avatar column collapses and bubbles take its place.
 .chat-row.no-details {
   --avatar-column-width: 0px;
+  --row-padding: 15px;
   grid-template-columns: var(--bubble-column) auto;
-  padding-inline: 15px;
 
   &:not(.sent) > :not(.reply-button, .swipe-reply) {
     grid-column: 1;
@@ -64,7 +67,8 @@
   line-height: var(--app-chat-line-height, var(--app-line-body));
   isolation: isolate;
   min-width: 0;
-  min-height: calc(var(--app-line-body) + 2 * var(--message-padding-block));
+  --bubble-min-height: calc(var(--app-line-body) + 2 * var(--message-padding-block));
+  min-height: var(--bubble-min-height);
   --bubble-background: var(--app-received-bubble-background);
   --bubble-top-left: 16px;
   --bubble-top-right: 16px;

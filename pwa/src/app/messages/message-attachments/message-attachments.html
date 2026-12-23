@@ -6,26 +6,21 @@
   @for (item of renderedItems(); track item.id ?? item.url; let last = $last; let index = $index) {
     @let frame = album() ? layout().frames[index] : undefined;
     @if (item.kind === MediaKind.Image || item.kind === MediaKind.Video) {
-      @let cropTop = item.previewHeight < item.height;
-      @let cropped = cropTop || item.previewWidth < item.width;
       <div
         class="media-frame"
         [class.sticker]="item.sticker"
-        [class.cover]="!!frame || cropped"
-        [class.crop-top]="cropTop"
-        [class.fill]="fill()"
-        [style.--media-natural-width]="fill() ? (cropTop ? item.width : item.displayWidth) + 'px' : null"
-        [style.--preview-height.px]="fill() ? item.displayHeight : null"
-        [style.--time-pill-height]="fill() && overlayTime() ? timePillHeight() + 'px' : null"
+        [class.cover]="!!frame"
+        [class.fill]="!!single()"
+        [style.--time-pill-height]="single() && overlayTime() ? timePillHeight() + 'px' : null"
         [style.left.px]="frame?.x"
         [style.top.px]="frame?.y"
-        [style.width.px]="frame?.width ?? (fill() ? null : item.displayWidth)"
+        [style.width.px]="frame?.width ?? (single() ? null : item.displayWidth)"
         [style.height.px]="frame?.height"
-        [style.--preview-ratio]="frame ? null : item.previewWidth + ' / ' + item.previewHeight">
+        [style.--preview-ratio]="frame || single() ? null : item.width + ' / ' + item.height">
         <span class="media-skeleton skeleton-block"></span>
         @if (
           item.state !== AttachmentState.unavailable &&
-          fill() &&
+          single() &&
           item.kind === MediaKind.Image &&
           !failed().has(item.id ?? item.url)
         ) {
@@ -64,7 +59,11 @@
             preload="metadata"
             (error)="fail(item.id ?? item.url)"></video>
         } @else {
+          @if (single()) {
+            <canvas #videoBackdrop class="backdrop" width="0" height="0"></canvas>
+          }
           <video
+            #previewVideo
             appMediaLoaded
             appVideoPreview
             [src]="item.url"

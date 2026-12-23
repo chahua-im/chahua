@@ -58,7 +58,6 @@ import { OpenPdf } from './open-pdf';
 
 type Attachment = MessageResponse['attachments'][number];
 type Sticker = NonNullable<MessageResponse['sticker']>;
-const maxPreviewRatio = 4;
 const collapsedFileCount = 3;
 export type MessageAttachmentSource = Pick<
   MessageResponse,
@@ -105,8 +104,12 @@ export type MessageAttachmentSource = Pick<
     '[class.overlay-time]': 'overlayTime()',
     '[class.album]': 'album()',
     '[class.visual]': 'visual()',
-    '[class.fill]': 'fill()',
-    '[style.width.px]': 'album() ? layout().intrinsicWidth : fillWidth()',
+    '[class.fill]': '!!single()',
+    '[class.photo-only]': 'overlayTime() && single()?.kind === MediaKind.Image',
+    '[style.width.px]': 'album() ? layout().intrinsicWidth : null',
+    '[style.--media-width.px]': 'single()?.width',
+    '[style.--media-height.px]': 'single()?.height',
+    '[style.--media-ratio]': 'single()?.ratio',
     '[style.--time-min-width.px]': 'minWidth()',
   },
 })
@@ -216,28 +219,21 @@ export class MessageAttachments {
       const knownSize = width != null && height != null && width > 0 && height > 0;
       const dimensions = knownSize ? { width, height } : { width: 240, height: 240 };
       const kind = attachmentKind(message.messageType, attachment.kind);
-      // Crop only the preview. The viewer and album layout use the original dimensions.
-      const singleImage = !sticker && attachments.length === 1 && kind === MediaKind.Image;
-      const { width: w, height: h } = dimensions;
-      const previewWidth = singleImage ? Math.min(w, h * maxPreviewRatio) : w;
-      const previewHeight = singleImage ? Math.min(h, w * maxPreviewRatio) : h;
-      const maxWidth = sticker ? 160 : 420;
-      const maxHeight = sticker ? 160 : 480;
-      const displayWidth = Math.min(previewWidth, maxWidth, (maxHeight * previewWidth) / previewHeight);
+      const ratio = dimensions.width / dimensions.height;
       return {
         ...attachment,
         upload,
         kind,
         previewKind: mediaKind(state?.contentType ?? attachment.kind),
         sticker: !!sticker,
-        knownSize,
         pendingUpload:
           state?.status === UploadStatus.Processing || state?.status === UploadStatus.Uploading ? state : undefined,
         ...dimensions,
-        previewWidth,
-        previewHeight,
-        displayWidth,
-        displayHeight: (displayWidth * previewHeight) / previewWidth,
+        ratio,
+        // Only stickers and mixed non-album rows use a fixed inline width.
+        displayWidth: sticker
+          ? Math.min(dimensions.width, 160, 160 * ratio)
+          : Math.min(dimensions.width, 420, 480 * ratio),
       };
     });
   });
@@ -249,20 +245,17 @@ export class MessageAttachments {
   protected readonly visual = computed(() =>
     this.items().every((item) => item.kind === MediaKind.Image || item.kind === MediaKind.Video),
   );
-  /** A single known-size image or video fills the bubble width; images blur only the side gutters. */
-  protected readonly fill = computed(() => {
+  protected readonly single = computed(() => {
     const items = this.items();
-    return !this.album() && items.length === 1 && this.visual() && items[0].knownSize && !items[0].sticker;
+    return items.length === 1 && this.visual() && !items[0].sticker ? items[0] : undefined;
   });
-  /** The unstretched display width gives the bubble its intrinsic size; flex-grow stretches beyond it.
-   *  A real width (not flex-basis) is required: flex-basis is ignored when sizing the flex container,
-   *  and the absolutely-positioned media contributes zero, collapsing media-only bubbles. */
-  protected readonly fillWidth = computed(() => (this.fill() ? this.items()[0].displayWidth : null));
+  private readonly videoBackdrop = viewChild<ElementRef<HTMLCanvasElement>>('videoBackdrop');
+  private readonly previewVideo = viewChild<ElementRef<HTMLVideoElement>>('previewVideo');
   /** Keep the timestamp and its delivery status inside even the smallest media-only preview. */
   private readonly timePill = viewChild('timePill', { read: ElementRef<HTMLElement> });
   private readonly timePillWidth = signal(0);
   protected readonly timePillHeight = signal(0);
-  protected readonly minWidth = computed(() => (this.overlayTime() && this.fill() ? 2 * this.timePillWidth() : null));
+  protected readonly minWidth = computed(() => (this.overlayTime() && this.single() ? 2 * this.timePillWidth() : null));
   protected readonly extraFiles = computed(() =>
     this.message().messageType === MessageType.file && !this.staticPreview()
       ? Math.max(0, this.items().length - collapsedFileCount)
@@ -314,6 +307,31 @@ export class MessageAttachments {
 
   constructor() {
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    afterRenderEffect((onCleanup) => {
+      const canvas = this.videoBackdrop()?.nativeElement;
+      if (!canvas) return;
+      const video = this.previewVideo()!.nativeElement;
+      // Reuse the decoded still. A small copy is sufficient for blur, even on high-density screens.
+      const draw = () => {
+        if (canvas.width || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+        const scale = Math.min(1, 128 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+      };
+      const clear = () => {
+        canvas.width = 0;
+      };
+      video.addEventListener('loadeddata', draw);
+      video.addEventListener('seeked', draw);
+      video.addEventListener('emptied', clear);
+      draw();
+      onCleanup(() => {
+        video.removeEventListener('loadeddata', draw);
+        video.removeEventListener('seeked', draw);
+        video.removeEventListener('emptied', clear);
+      });
+    });
     effect(() => {
       if (!this.dockEnabled() || this.staticPreview()) return;
       const { id, chatId, attachments } = this.message();
@@ -340,7 +358,7 @@ export class MessageAttachments {
       });
     });
     afterRenderEffect((onCleanup) => {
-      if (!this.fill()) return;
+      if (!this.single()) return;
       const pill = this.timePill()?.nativeElement;
       if (!pill) return;
       const measure = () => {
