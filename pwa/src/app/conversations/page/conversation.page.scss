@@ -180,6 +180,11 @@ ion-title app-message-preview {
   color: var(--ion-color-medium);
 }
 
+.conversation-bars {
+  // Nested toolbars follow the main toolbar, which already includes the safe area.
+  --ion-safe-area-top: 0px;
+}
+
 .pinned-bar {
   --load-error-padding: 4px 12px;
   --background: var(--ion-background-color, #fff);

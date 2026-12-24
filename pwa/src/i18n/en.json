@@ -652,6 +652,7 @@
     "activeThreads": "Active threads",
     "noActiveThreads": "No active threads",
     "activeThreadsFailed": "Failed to load active threads",
+    "unknownCount": "?",
     "pinnedLoadFailed": "Could not load pinned messages",
     "unreadBelow": "Unread messages below",
     "threadLoadFailed": "Could not load thread status",

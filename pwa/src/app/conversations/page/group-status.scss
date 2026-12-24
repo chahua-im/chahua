@@ -1,6 +1,4 @@
 .group-status {
-  z-index: 3;
-  flex: none;
   background: var(--app-received-bubble-background);
   --load-error-padding: 4px 12px;
 }
@@ -43,9 +41,12 @@
   button {
     min-height: 40px;
   }
+  app-load-error,
   .status-preview {
     flex: 1;
     min-width: 0;
+  }
+  .status-preview {
     gap: 9px;
     text-align: start;
     overflow: hidden;

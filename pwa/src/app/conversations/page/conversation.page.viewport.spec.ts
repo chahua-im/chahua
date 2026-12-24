@@ -133,6 +133,9 @@ describe('ConversationPage viewport', () => {
 
   it('folds independent chat-area controls and opens the list from the counter without cycling', () => {
     const discovery = component['groupStatus'].discovery;
+    const root: HTMLElement = fixture.nativeElement;
+    const bars = root.querySelector(':scope > ion-header > .conversation-bars')!;
+    expect(bars.querySelector('app-voice-bar')).not.toBeNull();
     const now = Date.now();
     pinMessage('201');
     const activity = {
@@ -142,7 +145,8 @@ describe('ConversationPage viewport', () => {
     };
     discovery['update']([{ activity, threadRootId: testMessage.id, rootPreview: null, replyCount: 7 }]);
     fixture.detectChanges();
-    const root: HTMLElement = fixture.nativeElement;
+    expect(bars.querySelector('.group-status .active-bar')).not.toBeNull();
+    expect(bars.querySelector('.group-status .pinned-bar')).not.toBeNull();
     const link = fixture.debugElement.query(By.css('.active-bar .status-list')).injector.get(RouterLink).urlTree!;
     expect(TestBed.inject(Router).serializeUrl(link)).toBe(`/chats/chat/${wireChat.id}/active-threads`);
     expect(root.querySelector('.active-bar')?.textContent).toContain('1/1');
@@ -150,15 +154,21 @@ describe('ConversationPage viewport', () => {
     const navigate = vi.spyOn(component['thread'], 'openThread').mockImplementation(() => {});
     root.querySelector<HTMLButtonElement>('.active-preview')!.click();
     expect(navigate).toHaveBeenCalledWith(testMessage.id);
+    discovery.failed.set(true);
+    fixture.detectChanges();
+    expect(root.querySelectorAll('.collapse-threads')).toHaveLength(1);
+    expect(root.querySelector('.group-status app-load-error')).not.toBeNull();
     root.querySelector<HTMLButtonElement>('.collapse-threads')!.click();
     fixture.detectChanges();
     expect(root.querySelector('.active-bar')).toBeNull();
+    expect(root.querySelector('.group-status app-load-error')).toBeNull();
     expect(root.querySelector('.pinned-bar')).not.toBeNull();
-    expect(root.querySelector('ion-content [slot=fixed] .thread-capsule.heated')).not.toBeNull();
+    expect(root.querySelector('ion-content [slot=fixed] .thread-capsule.heated')?.textContent).toContain('1');
     root.querySelector<HTMLButtonElement>('.collapse-pin')!.click();
     fixture.detectChanges();
     expect(root.querySelectorAll('.status-capsules button')).toHaveLength(2);
     expect(root.querySelector('.status-row')).toBeNull();
+    discovery.failed.set(false);
     discovery['update']([]);
     fixture.detectChanges();
     expect(root.querySelector('.thread-capsule')).toBeNull();
@@ -169,6 +179,35 @@ describe('ConversationPage viewport', () => {
     fixture.detectChanges();
     expect(root.querySelector('.active-bar')).not.toBeNull();
     expect(root.querySelector('.pin-capsule')).not.toBeNull();
+  });
+
+  it('folds and reopens failed group controls independently without retrying', () => {
+    const pins = component['pinBar'];
+    const discovery = component['groupStatus'].discovery;
+    const loadPins = vi.spyOn(pins, 'loadPins');
+    const retryThreads = vi.spyOn(discovery, 'retry');
+    pins.pinsFailed.set(true);
+    discovery.failed.set(true);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const click = (selector: string) => {
+      root.querySelector<HTMLButtonElement>(selector)!.click();
+      fixture.detectChanges();
+    };
+
+    expect(root.querySelectorAll('.group-status app-load-error')).toHaveLength(2);
+    click('.collapse-threads');
+    expect(root.querySelectorAll('.group-status app-load-error')).toHaveLength(1);
+    expect(root.querySelector('.thread-capsule')?.textContent?.trim()).toBe('?');
+    click('.collapse-pin');
+    expect(root.querySelector('.group-status app-load-error')).toBeNull();
+    expect(root.querySelector('.pin-capsule')?.textContent?.trim()).toBe('?');
+
+    click('.pin-capsule');
+    click('.thread-capsule');
+    expect(root.querySelectorAll('.group-status app-load-error ion-button')).toHaveLength(2);
+    expect(loadPins).not.toHaveBeenCalled();
+    expect(retryThreads).not.toHaveBeenCalled();
   });
 
   it('opens a pinned topic without cycling and hides the shortcut on an ordinary pin', () => {
@@ -386,7 +425,7 @@ describe('ConversationPage viewport', () => {
     pinMessage('202', newer);
     await fixture.whenStable();
     const bar: HTMLElement = fixture.nativeElement.querySelector('.pinned-bar');
-    expect(bar.closest('.group-status')?.previousElementSibling?.tagName).toBe('ION-HEADER');
+    expect(bar.closest('.group-status')?.previousElementSibling?.tagName).toBe('APP-VOICE-BAR');
     expect(bar.textContent).toContain('较新的置顶');
     const jump = vi.spyOn(component['history'], 'goTo').mockResolvedValue(LoadResult.Success);
     await component['pinBar'].locatePin();
@@ -517,10 +556,13 @@ describe('ConversationPage viewport', () => {
   it('uses this topic pin collection and resets the selected preview on entry', async () => {
     pinMessage('201');
     await enterThread();
+    const bars = fixture.nativeElement.querySelector(':scope > ion-header > .conversation-bars');
+    expect(bars.querySelector('.pinned-bar')).toBeNull();
     peer.expect('pins.listForThread', { chatId: wireChat.id, threadRootId: '100' }).flush({ pins: [] });
     expect(component['pinBar'].selectedPin()).toBeUndefined();
     pinMessage('202');
     await fixture.whenStable();
+    expect(bars.querySelector('ion-toolbar.pinned-bar')).not.toBeNull();
     const link = fixture.debugElement.query(By.directive(RouterLink)).injector.get(RouterLink).urlTree!;
     expect(TestBed.inject(Router).serializeUrl(link)).toBe(`/chats/chat/${wireChat.id}/thread/100/pins`);
     await settleMetadata();
