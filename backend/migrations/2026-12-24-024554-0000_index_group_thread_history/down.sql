@@ -1,0 +1,2 @@
+DROP INDEX idx_thread_meta_chat_replies;
+DROP INDEX idx_thread_meta_chat_recent;

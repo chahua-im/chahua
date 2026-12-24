@@ -5,11 +5,14 @@
  * Real-time chat application backend API supporting groups, messaging, threads, stickers, invites, and push notifications.
  * OpenAPI spec version: 0.1.0
  */
+import type { MessagePreview } from './messagePreview';
 import type { ThreadActivity } from './threadActivity';
 
 export interface ThreadInfo {
-  /** Only present for active roots in the watched group's sync batches. */
+  /** Present for active roots in watched sync batches and the chat thread browser. */
   activity?: ThreadActivity;
+  /** Latest visible ordinary reply, when requested by the chat thread browser. */
+  lastReply?: MessagePreview;
   /** Published, non-deleted replies, excluding system messages. */
   replyCount: number;
 }

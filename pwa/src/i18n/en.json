@@ -565,6 +565,11 @@
     "threads": {
       "empty": "No threads yet",
       "title": "Thread",
+      "recent": "Recently active",
+      "mostReplies": "Most replies",
+      "newest": "Newest",
+      "sortFailed": "Could not sort by “{{ order }}”",
+      "recalled": "Original message recalled",
       "replies": "{{ count }} replies",
       "openFailed": "Couldn't open the thread. Try again.",
       "noParticipants": "No participants yet"

@@ -214,7 +214,6 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     olderCursor: 1,
   },
   ListChatThreadsResponse: {
-    nextCursor: 1,
     threads: ['MessageResponse'],
   },
   ListChatsResponse: {
@@ -311,6 +310,7 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     replyToMessage: 'MessagePreview',
     sticker: 'StickerSummary',
     systemLinks: 'SystemMessageLinks',
+    threadInfo: 'ThreadInfo',
     threadTargetPreview: 'MessagePreview',
   },
   MessageSyncBatch: {
@@ -510,6 +510,9 @@ export const jsonSchemas: Record<string, JsonCodec> = {
     peerLastReadMessageId: 1,
     lastReply: 'MessageResponse',
     threadRootMessage: 'MessagePreview',
+  },
+  ThreadInfo: {
+    lastReply: 'MessagePreview',
   },
   ThreadListItem: {
     chatId: 1,
@@ -778,9 +781,6 @@ export const jsonOperations: JsonOperationCodec[] = [
     method: 'GET',
     path: '/chats/{chat_id}/threads',
     response: 'ListChatThreadsResponse',
-    query: {
-      cursor: 1,
-    },
   },
   {
     method: 'POST',

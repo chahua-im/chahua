@@ -35,7 +35,7 @@ import { ChatListStore } from '../chat-list-store';
 import { ChatStore } from '../chat-store';
 import { ChatDetails, DetailView } from './chat-details';
 
-const threadParams = (chatId = wireChat.id) => ({ chatId, limit: 50, order: 'newest' });
+const threadParams = (chatId = wireChat.id) => ({ chatId, limit: 50, order: 'recent', includeLastReply: true });
 const attachmentParams = (kind: ChatAttachmentKindFilter) => ({ chatId: wireChat.id, kind, limit: 36 });
 
 describe('ChatDetails', () => {
@@ -798,6 +798,8 @@ describe('ChatDetails', () => {
     fixture.componentRef.setInput('view', DetailView.Threads);
     fixture.detectChanges();
     peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat });
+    await fixture.whenStable();
+    fixture.detectChanges();
     peer.expect('threads.listForChat', threadParams()).flush({ threads: [] });
     await fixture.whenStable();
     fixture.detectChanges();

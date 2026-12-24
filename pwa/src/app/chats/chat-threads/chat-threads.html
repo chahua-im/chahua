@@ -1,28 +1,64 @@
+<ion-segment [value]="order()" (ionChange)="sort($event.detail.value)">
+  <ion-segment-button [value]="Order.recent">
+    <ion-label>{{ 'chats.threads.recent' | transloco }}</ion-label>
+  </ion-segment-button>
+  <ion-segment-button [value]="Order.mostReplies">
+    <ion-label>{{ 'chats.threads.mostReplies' | transloco }}</ion-label>
+  </ion-segment-button>
+  <ion-segment-button [value]="Order.newest">
+    <ion-label>{{ 'chats.threads.newest' | transloco }}</ion-label>
+  </ion-segment-button>
+</ion-segment>
+@if (failedOrder(); as failed) {
+  <app-load-error
+    compact
+    [busy]="loading()"
+    [message]="'chats.threads.sortFailed' | transloco: { order: ('chats.threads.' + failed | transloco) }"
+    (retry)="sort(failed)" />
+}
 <ion-list>
   @for (root of items(); track root.id) {
-    @let blocked = group() && (blocks.waiting() || blocks.hides(root));
+    @let blocked = group() && blocks.hidesThreadPreview(root);
+    @let last = root.threadInfo?.lastReply;
     <app-chat-list-item
       [button]="true"
       [entry]="{
         avatar: blocked ? undefined : root.sender.avatarUrl,
         avatarName: blocked ? ('chats.threads.title' | transloco) : (root.sender.name ?? root.sender.uid.toString()),
-        time: root.createdAt,
+        time: displayedOrder() === Order.newest ? root.createdAt : last?.createdAt,
       }"
       (selected)="open(root)">
       <span slot="title">
+        @if (heat().get(root.id); as level) {
+          <ion-icon [icon]="flame" [color]="level === Heat.Hot ? 'danger' : 'warning'" />
+        }
         @if (blocked) {
           {{ 'conversation.blockedPreview' | transloco }}
         } @else if (root.isDeleted) {
-          {{ 'chats.threads.title' | transloco }}
+          {{ 'chats.threads.recalled' | transloco }}
         } @else {
           <app-message-preview [message]="root" />
         }
       </span>
       <span slot="preview">
-        @if (!blocked) {
-          {{ root.sender.name ?? root.sender.uid }} ·
+        <span class="topic-meta">
+          @if (!blocked) {
+            <span class="author">{{ root.sender.name ?? root.sender.uid }}</span>
+            ·
+          }
+          {{ 'chats.threads.replies' | transloco: { count: root.threadInfo?.replyCount } }}
+        </span>
+        @if (last) {
+          <span class="last-reply">
+            @if (group() && blocks.hidesThreadPreview(last)) {
+              {{ 'conversation.blockedPreview' | transloco }}
+            } @else {
+              <span class="author">{{ last.sender.name ?? last.sender.uid }}</span>
+              :
+              <app-message-preview [message]="last" />
+            }
+          </span>
         }
-        {{ 'chats.threads.replies' | transloco: { count: root.threadInfo?.replyCount } }}
       </span>
     </app-chat-list-item>
   }

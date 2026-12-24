@@ -83,19 +83,19 @@ impl MessagesApi {
         let member = ChatMember::authorize(conn, actor, chat_id)?;
         let uid = member.uid();
         let limit = validate_limit(query.limit.or(Some(20)), 100);
-        let mut roots =
-            thread_svc::get_chat_threads(conn, &member, query.cursor, query.order, limit + 1)?;
-        let has_more = roots.len() as i64 > limit;
-        roots.truncate(limit as usize);
-        let next_cursor = has_more.then(|| roots.last().unwrap().id.to_string());
-        let threads = crate::features::messages::core::attach_metadata(
-            conn,
-            roots,
-            &self.media,
-            &self.avatars,
-            uid,
-        )
-        .await?;
+        let (roots, next_cursor) =
+            super::browse::page(conn, &member, query.order, query.cursor.as_deref(), limit)?;
+        use crate::features::messages::core::{hydrate_messages, HydrationMode};
+        let mode = if query.include_last_reply {
+            HydrationMode::Discovery
+        } else {
+            HydrationMode::Conversation
+        };
+        let mut threads =
+            hydrate_messages(conn, roots, &self.media, &self.avatars, uid, None, mode).await?;
+        if query.include_last_reply {
+            super::browse::attach_last_replies(conn, chat_id, &mut threads, &self.avatars)?;
+        }
         Ok(ListChatThreadsResponse {
             threads,
             next_cursor,

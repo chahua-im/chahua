@@ -1,5 +1,6 @@
 pub(super) mod activity;
 mod api;
+mod browse;
 mod notices;
 pub(super) use notices::publish_reply;
 pub(in crate::features) mod operations;
@@ -339,36 +340,6 @@ pub fn get_thread_subscriber_uids(
         .load(conn)
 }
 
-/// Seek thread roots using the partial (chat_id, id) browse index.
-/// Deleted roots remain visible while they have surviving replies, as in the inbox.
-pub(in crate::features) fn get_chat_threads(
-    conn: &mut PgConnection,
-    member: &crate::features::authorization::ChatMember<'_>,
-    cursor: Option<i64>,
-    order: crate::features::messages::dto::threads::ThreadOrder,
-    limit: i64,
-) -> QueryResult<Vec<Message>> {
-    use crate::features::messages::dto::threads::ThreadOrder;
-
-    let mut query = messages::table
-        .filter(messages::chat_id.eq(member.chat_id()))
-        .filter(messages::reply_root_id.is_null())
-        .filter(messages::has_thread.eq(true))
-        .filter(messages::is_published.eq(true))
-        .into_boxed();
-    if let Some(cursor) = cursor {
-        query = match order {
-            ThreadOrder::Oldest => query.filter(messages::id.gt(cursor)),
-            ThreadOrder::Newest => query.filter(messages::id.lt(cursor)),
-        };
-    }
-    query = match order {
-        ThreadOrder::Oldest => query.order(messages::id.asc()),
-        ThreadOrder::Newest => query.order(messages::id.desc()),
-    };
-    query.limit(limit).select(Message::as_select()).load(conn)
-}
-
 /// Participants are authors, not subscribers. Match the inbox definition:
 /// root author plus authors of surviving published replies, deduplicated by UID.
 pub fn get_thread_participant_uids(
@@ -453,12 +424,9 @@ pub fn recalculate_thread_meta(
                 .and(messages::deleted_at.is_null())
                 .and(messages::is_published.eq(true)),
         )
+        .filter(messages::message_type.ne(crate::models::MessageType::System))
         .select((
-            // System events may update activity, but cannot keep a thread alive.
-            diesel::dsl::count(diesel::dsl::case_when(
-                messages::message_type.ne(crate::models::MessageType::System),
-                messages::id,
-            )),
+            diesel::dsl::count_star(),
             diesel::dsl::max(messages::created_at),
         ))
         .first(conn)

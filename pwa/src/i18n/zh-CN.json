@@ -565,6 +565,11 @@
     "threads": {
       "empty": "暂无话题",
       "title": "话题",
+      "recent": "最近活跃",
+      "mostReplies": "最多回复",
+      "newest": "最近开启",
+      "sortFailed": "切换到「{{ order }}」失败",
+      "recalled": "原消息已撤回",
       "replies": "{{ count }} 条回复",
       "openFailed": "无法打开话题，请重试。",
       "noParticipants": "暂无参与者信息"

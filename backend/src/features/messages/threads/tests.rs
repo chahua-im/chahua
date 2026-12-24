@@ -14,7 +14,7 @@ fn thread_reply_count_excludes_system_events() {
                                   reply_root_id, has_thread, is_published, deleted_at, system_kind, created_at)
              VALUES (9876790001, 9876790000, 1, 'text', 'count-root', NULL, true, true, NULL, NULL, NOW()),
                     (9876790002, 9876790000, 1, 'text', 'count-reply', 9876790001, false, true, NULL, NULL, NOW()),
-                    (9876790003, 9876790000, 1, 'system', 'count-pin', 9876790001, false, true, NULL, 'thread_message_pinned', NOW()),
+                    (9876790003, 9876790000, 1, 'system', 'count-pin', 9876790001, false, true, NULL, 'thread_message_pinned', NOW()+interval '1 hour'),
                     (9876790004, 9876790000, 1, 'text', 'count-deleted', 9876790001, false, true, NOW(), NULL, NOW()),
                     (9876790005, 9876790000, 1, 'audio', 'count-pending', 9876790001, false, false, NULL, NULL, NOW());
              INSERT INTO thread_meta(chat_id, thread_root_id, reply_count)
@@ -31,6 +31,10 @@ fn thread_reply_count_excludes_system_events() {
         assert_eq!(count(conn)?, 2);
         recalculate_thread_meta(conn, 9876790000, 9876790001)?;
         assert_eq!(count(conn)?, 1);
+        let reply = messages::table.find(9876790002_i64).select(messages::created_at).first::<DateTime<Utc>>(conn)?;
+        assert_eq!(thread_meta::table.find((9876790000_i64,9876790001_i64))
+            .select(thread_meta::last_reply_at).first::<Option<DateTime<Utc>>>(conn)?,Some(reply));
+        assert_eq!(browse::latest_replies(conn,9876790000,&[9876790001])?[0].id,9876790002);
         let listed = |conn: &mut PgConnection| get_user_threads(conn, 1, 1, None, false, Some(9876790001));
         assert_eq!(listed(conn)?[0].thread_root_id, 9876790001);
         conn.batch_execute("UPDATE messages SET deleted_at = NOW() WHERE id = 9876790002")?;
@@ -83,22 +87,36 @@ fn thread_browse_keysets_filter_and_deduplicate_authors() {
         let actor = crate::features::authorization::Actor::for_test(1);
         let member = crate::features::authorization::ChatMember::authorize(conn, &actor, 9876730000).unwrap();
         let ids = |rows: Vec<Message>| rows.into_iter().map(|m| m.id).collect::<Vec<_>>();
-        assert_eq!(
-            ids(get_chat_threads(conn, &member, None, ThreadOrder::Newest, 2)?),
-            vec![9876730003, 9876730002]
-        );
-        assert_eq!(
-            ids(get_chat_threads(conn, &member, Some(9876730002), ThreadOrder::Newest, 2)?),
-            vec![9876730001]
-        );
-        assert_eq!(
-            ids(get_chat_threads(conn, &member, None, ThreadOrder::Oldest, 2)?),
-            vec![9876730001, 9876730002]
-        );
-        assert_eq!(
-            ids(get_chat_threads(conn, &member, Some(9876730002), ThreadOrder::Oldest, 2)?),
-            vec![9876730003]
-        );
+        let page = |conn: &mut PgConnection, order, cursor: Option<String>| {
+            let (items, next) = browse::page(conn, &member, order, cursor.as_deref(), 2).unwrap();
+            (ids(items), next)
+        };
+        let (roots, next) = page(conn, ThreadOrder::Newest, None);
+        assert_eq!(roots, [9876730003, 9876730002]);
+        assert_eq!(next.as_deref(), Some("9876730002"));
+        assert_eq!(page(conn, ThreadOrder::Newest, next), (vec![9876730001], None));
+        let (roots, next) = page(conn, ThreadOrder::Oldest, None);
+        assert_eq!(roots, [9876730001, 9876730002]);
+        assert_eq!(page(conn, ThreadOrder::Oldest, next), (vec![9876730003], None));
+
+        conn.batch_execute("INSERT INTO thread_meta(chat_id,thread_root_id,last_reply_at,reply_count)
+            VALUES (9876730000,9876730001,now(),106),
+                   (9876730000,9876730002,now()-interval '1 hour',1),
+                   (9876730000,9876730003,now()-interval '1 hour',1),
+                   (9876740000,9876740001,now(),200);")?;
+        for order in [ThreadOrder::Recent, ThreadOrder::MostReplies] {
+            let (roots, next) = page(conn,order,None);
+            assert_eq!(roots,[9876730001,9876730003]);
+            assert_eq!(page(conn,order,next),(vec![9876730002],None));
+        }
+        let (_, boundary) = page(conn,ThreadOrder::Recent,None);
+        assert!(browse::page(conn, &member, ThreadOrder::MostReplies, boundary.as_deref(),2).is_err());
+        conn.batch_execute("UPDATE thread_meta SET last_reply_at = now() + interval '1 hour'
+            WHERE thread_root_id=9876730003;")?;
+        assert_eq!(page(conn,ThreadOrder::Recent,boundary),(vec![9876730002],None));
+        assert_eq!(page(conn,ThreadOrder::Recent,None).0,[9876730003,9876730001]);
+        assert_eq!(page(conn,ThreadOrder::MostReplies,None).0,[9876730001,9876730003]);
+        assert_eq!(ids(browse::latest_replies(conn, member.chat_id(), &[9876730001,9876730002])?),[9876732000]);
         assert_eq!(
             get_thread_participant_uids(conn, 9876730001, None, 100)?,
             (1..=100).collect::<Vec<_>>()

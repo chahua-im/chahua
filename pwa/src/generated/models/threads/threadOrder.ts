@@ -9,4 +9,6 @@
 export enum ThreadOrder {
   oldest = 'oldest',
   newest = 'newest',
+  recent = 'recent',
+  mostReplies = 'mostReplies',
 }
