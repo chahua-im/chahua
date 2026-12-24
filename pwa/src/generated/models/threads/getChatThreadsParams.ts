@@ -5,7 +5,6 @@
  * Real-time chat application backend API supporting groups, messaging, threads, stickers, invites, and push notifications.
  * OpenAPI spec version: 0.1.0
  */
-import type { SnowflakeID } from '../snowflakeID';
 import type { ThreadOrder } from './threadOrder';
 
 export type GetChatThreadsParams = {
@@ -14,11 +13,15 @@ export type GetChatThreadsParams = {
    */
   limit?: number;
   /**
-   * Exclusive root ID cursor from nextCursor; retain the same order
+   * Opaque nextCursor from the same order
    */
-  cursor?: SnowflakeID;
+  cursor?: string;
   /**
-   * Root ID ordering: newest (default) or oldest
+   * Include latest ordinary reply previews and activity
+   */
+  includeLastReply?: boolean;
+  /**
+   * newest (default), oldest, recent or mostReplies
    */
   order?: ThreadOrder;
 };

@@ -51,6 +51,8 @@ pub enum ThreadOrder {
     Oldest,
     #[default]
     Newest,
+    Recent,
+    MostReplies,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -74,12 +76,10 @@ pub struct ListThreadsQuery {
 #[serde(rename_all = "camelCase")]
 pub struct ListChatThreadsQuery {
     pub limit: Option<i64>,
-    #[serde(
-        default,
-        deserialize_with = "crate::serde_i64_string::opt::deserialize"
-    )]
-    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
-    pub cursor: Option<i64>,
+    /// Opaque continuation for the selected ordering.
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub include_last_reply: bool,
     #[serde(default)]
     pub order: ThreadOrder,
 }
@@ -102,7 +102,7 @@ pub struct MarkThreadReadBody {
 #[serde(rename_all = "camelCase")]
 pub struct ListChatThreadsResponse {
     pub threads: Vec<crate::features::messages::dto::MessageResponse>,
-    /// Last returned root ID; pass as `cursor` with the same ordering.
+    /// Pass as `cursor` with the same ordering.
     pub next_cursor: Option<String>,
 }
 

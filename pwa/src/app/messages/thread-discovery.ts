@@ -1,5 +1,5 @@
 import { computed, DestroyRef, effect, EnvironmentInjector, inject, signal, untracked } from '@angular/core';
-import type { ActiveThread, MessageSyncBatch, ThreadDiscoverySnapshot } from '../../generated/models';
+import type { ActiveThread, MessageSyncBatch, ThreadActivity, ThreadDiscoverySnapshot } from '../../generated/models';
 import { RpcApi } from '../../generated/rpc-api';
 import type { SnowflakeID } from '../api/snowflake-id';
 import { toMessagePreview } from './message-change';
@@ -10,6 +10,15 @@ export enum Heat {
   Hot,
 }
 export type LiveThread = ActiveThread & { heat: Heat };
+
+export function threadHeat(activity: ThreadActivity, now: number) {
+  const end = Date.parse(activity.activeUntil);
+  const hot = activity.hotUntil ? Date.parse(activity.hotUntil) : 0;
+  const warm = activity.warmUntil ? Date.parse(activity.warmUntil) : 0;
+  if (end > now && hot > now) return { heat: Heat.Hot, until: Math.min(end, hot) };
+  if (end > now && warm > now) return { heat: Heat.Warm, until: Math.min(end, warm) };
+  return { heat: Heat.Normal, until: end };
+}
 
 function byRecent(a: LiveThread, b: LiveThread) {
   return Date.parse(b.activity.lastReplyAt) - Date.parse(a.activity.lastReplyAt) || a.threadRootId - b.threadRootId;
@@ -209,14 +218,10 @@ export class ThreadDiscovery {
     let deadline = Infinity;
     const live: LiveThread[] = [];
     for (const item of items) {
-      const { activeUntil, warmUntil, hotUntil } = item.activity;
-      const end = Date.parse(activeUntil);
-      if (end <= now) continue;
+      const { heat, until } = threadHeat(item.activity, now);
+      if (until <= now) continue;
       this.byRoot.set(item.threadRootId, item);
-      const hot = hotUntil ? Date.parse(hotUntil) : 0;
-      const warm = warmUntil ? Date.parse(warmUntil) : 0;
-      const heat = hot > now ? Heat.Hot : warm > now ? Heat.Warm : Heat.Normal;
-      deadline = Math.min(deadline, end, heat === Heat.Hot ? hot : heat === Heat.Warm ? warm : Infinity);
+      deadline = Math.min(deadline, until);
       live.push({ ...item, heat });
     }
     this.items.set(live.sort(byRecent));

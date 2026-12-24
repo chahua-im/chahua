@@ -686,11 +686,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     olderCursor: 1,
   },
   ListChatThreadsQuery: {
-    cursor: 1,
     order: 'ThreadOrder',
   },
   ListChatThreadsResponse: {
-    nextCursor: 1,
     threads: ['MessageResponse'],
   },
   ListChatsQuery: {
@@ -1404,6 +1402,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   ThreadInfo: {
     activity: 'ThreadActivity',
+    lastReply: 'MessagePreview',
   },
   ThreadListItem: {
     chatId: 1,
@@ -1437,7 +1436,6 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   ThreadsListForChatParams: {
     chatId: 1,
-    cursor: 1,
     order: 'ThreadOrder',
   },
   ThreadsListForwardSourcesParams: {

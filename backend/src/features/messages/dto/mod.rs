@@ -85,7 +85,10 @@ pub struct MentionInfo {
 #[derive(Debug, Serialize, Clone, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadInfo {
-    /// Only present for active roots in the watched group's sync batches.
+    /// Latest visible ordinary reply, when requested by the chat thread browser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_reply: Option<Box<MessagePreview>>,
+    /// Present for active roots in watched sync batches and the chat thread browser.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activity: Option<message_sync::ThreadActivity>,
     /// Published, non-deleted replies, excluding system messages.

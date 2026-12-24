@@ -463,7 +463,12 @@ export type ListChatAttachmentsQuery = {
   kind: Shared.ChatAttachmentKindFilter;
   limit?: number;
 };
-export type ListChatThreadsQuery = { cursor?: Shared.SnowflakeID; limit?: number; order?: Shared.ThreadOrder };
+export type ListChatThreadsQuery = {
+  cursor?: string;
+  includeLastReply?: boolean;
+  limit?: number;
+  order?: Shared.ThreadOrder;
+};
 export type ListChatsQuery = {
   after?: Shared.SnowflakeID;
   archived?: boolean;
@@ -730,7 +735,8 @@ export type ThreadsGetSubscriptionStatusParams = { chatId: Shared.SnowflakeID; t
 export type ThreadsGetUnreadCountParams = {};
 export type ThreadsListForChatParams = {
   chatId: Shared.SnowflakeID;
-  cursor?: Shared.SnowflakeID;
+  cursor?: string;
+  includeLastReply?: boolean;
   limit?: number;
   order?: Shared.ThreadOrder;
 };

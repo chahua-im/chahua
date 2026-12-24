@@ -198,6 +198,7 @@ pub(super) fn load_thread_info<'a>(
                 (
                     id,
                     ThreadInfo {
+                        last_reply: None,
                         reply_count,
                         activity: None,
                     },
@@ -221,6 +222,7 @@ pub(super) fn load_thread_info<'a>(
             (
                 id,
                 ThreadInfo {
+                    last_reply: None,
                     reply_count,
                     activity: ThreadActivity::from_deadlines(latest, active, warm, hot, now),
                 },

@@ -63,8 +63,9 @@ pub(super) struct ChatThreadsPath {
     params(
         ("chat_id" = String, Path, description = "Chat ID"),
         ("limit" = Option<i64>, Query, description = "Page size, default 20, clamped to 1–100"),
-        ("cursor" = Option<String>, Query, description = "Exclusive root ID cursor from nextCursor; retain the same order"),
-        ("order" = Option<ThreadOrder>, Query, description = "Root ID ordering: newest (default) or oldest"),
+        ("cursor" = Option<String>, Query, description = "Opaque nextCursor from the same order"),
+        ("includeLastReply" = Option<bool>, Query, description = "Include latest ordinary reply previews and activity"),
+        ("order" = Option<ThreadOrder>, Query, description = "newest (default), oldest, recent or mostReplies"),
     ),
     responses(
         (status = OK, body = ListChatThreadsResponse),

@@ -473,7 +473,7 @@
               }
             }
             @case (View.Threads) {
-              @if (id() && !threadId()) {
+              @if (id() && !threadId() && chat()) {
                 <app-chat-threads [chatId]="chatId" [group]="chat()?.kind === Kind.group" />
               }
             }

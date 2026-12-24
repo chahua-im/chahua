@@ -97,6 +97,7 @@ fn deleted_message_response_redaction_preserves_metadata_only() {
         is_deleted: true,
         has_attachments: true,
         thread_info: Some(ThreadInfo {
+            last_reply: None,
             reply_count: 2,
             activity: None,
         }),

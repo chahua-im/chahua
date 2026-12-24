@@ -136,7 +136,6 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
         "ThreadListItem",
         &["chatId", "lastReadMessageId", "peerLastReadMessageId"],
     ),
-    ("ListChatThreadsResponse", &["nextCursor"]),
     ("SearchUsersQuery", &["excludeMemberOf"]),
     ("ChatMembershipChangedPayload", &["chatId"]),
     ("MessageSyncChat", &["chatId"]),
