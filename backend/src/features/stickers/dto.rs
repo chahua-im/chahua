@@ -157,6 +157,50 @@ pub struct FavoriteStickerListResponse {
     pub stickers: Vec<StickerSummary>,
 }
 
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StickerSearchShortcutsResponse {
+    pub emojis: Vec<String>,
+    pub max_age_seconds: u32,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StickersSearchParams {
+    /// Nonempty literal name fragment or emoji.
+    pub q: String,
+    /// Additional whole emoji matched by the client's localized keyword index.
+    #[serde(default)]
+    pub emojis: Vec<String>,
+    #[serde(default = "default_search_limit")]
+    pub limit: i64,
+    #[serde(default)]
+    pub offset: i64,
+}
+
+fn default_search_limit() -> i64 {
+    40
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StickerSearchItem {
+    #[serde(flatten)]
+    #[schema(inline)]
+    pub sticker: StickerSummary,
+    /// Absent when only the favorite is accessible.
+    #[serde(with = "crate::serde_i64_string::opt")]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub pack_id: Option<i64>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StickerSearchResponse {
+    pub stickers: Vec<StickerSearchItem>,
+    pub has_more: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum StickerPackSort {

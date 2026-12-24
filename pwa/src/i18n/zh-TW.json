@@ -952,6 +952,13 @@
       "uncertain": "無法確認儲存結果，請先查看貼紙包，避免重複加入。",
       "noOwnedPacks": "暫無自有貼紙包，請先建立一個。"
     },
+    "search": {
+      "placeholder": "搜尋貼紙名稱或表情",
+      "submit": "搜尋",
+      "recent": "最近搜尋",
+      "clear": "清除",
+      "empty": "找不到貼紙"
+    },
     "discovery": {
       "search": "搜尋貼紙包",
       "trending": "近期熱門",

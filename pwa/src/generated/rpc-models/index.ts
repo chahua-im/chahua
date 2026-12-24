@@ -669,6 +669,17 @@ export type SessionUnavailableNotification = { reason: SessionUnavailableReason 
 export type SessionUnavailableReason = 'authLookupUnavailable' | 'messageSyncUnavailable';
 export type SessionsListClientsParams = {};
 export type StickerPackDiscoveryQuery = { limit?: number; offset?: number; q?: string; sort?: Shared.StickerPackSort };
+export type StickerSearchItem = {
+  createdAt: string;
+  emoji: string;
+  id: Shared.SnowflakeID;
+  isFavorited: boolean;
+  media: Shared.StickersStickerMediaResponse;
+  name: string;
+  packId?: Shared.SnowflakeID;
+};
+export type StickerSearchResponse = { hasMore: boolean; stickers: Array<StickerSearchItem> };
+export type StickerSearchShortcutsResponse = { emojis: Array<string>; maxAgeSeconds: number };
 export type StickersCreateFromMessageParams = {
   chatId: Shared.SnowflakeID;
   emoji?: string;
@@ -690,6 +701,8 @@ export type StickersListOwnedPacksParams = {};
 export type StickersListPacksParams = { limit?: number; offset?: number; q?: string; sort?: Shared.StickerPackSort };
 export type StickersListSubscribedPacksParams = {};
 export type StickersRemoveFromPackParams = { packId: Shared.SnowflakeID; stickerId: Shared.SnowflakeID };
+export type StickersSearchParams = { emojis?: Array<string>; limit?: number; offset?: number; q: string };
+export type StickersSearchShortcutsParams = {};
 export type StickersSubscribeToPackParams = { packId: Shared.SnowflakeID };
 export type StickersUnfavoriteParams = { stickerId: Shared.SnowflakeID };
 export type StickersUnsubscribeFromPackParams = { packId: Shared.SnowflakeID };

@@ -47,6 +47,9 @@ pub struct StickersDeletePackParams {
 pub struct StickersListSubscribedPacksParams {}
 
 #[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+pub struct StickersSearchShortcutsParams {}
+
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StickersListOwnedPacksParams {}
 

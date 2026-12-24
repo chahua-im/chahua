@@ -127,7 +127,7 @@ describe('StickerSettings', () => {
       contentChanged: true,
     });
     replyPacks();
-    await vi.waitFor(() => expect(component['loading']()).toBe(false));
+    await vi.waitFor(() => expect(component['loading']()).toBe(false), { interval: 1 });
     expect(component['orderedPacks']().some((p) => p.id === other.id)).toBe(false);
     expect(component['orderedPacks']().find((p) => p.id === subscribed.id)).toMatchObject({
       name: '新名字',
@@ -144,17 +144,16 @@ describe('StickerSettings', () => {
     const change = (isSubscribed: boolean) =>
       peer.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId: '202', isSubscribed } });
     change(false);
-    await vi.waitFor(() => expect(ids()).not.toContain(subscribed.id));
+    expect(ids()).not.toContain(subscribed.id);
     peer.expectNone('stickers.listSubscribedPacks');
     change(true);
     (await peer.expectAsync('stickers.listOwnedPacks')).flush({ packs: [wirePack(ownedPack)] });
     (await peer.expectAsync('stickers.listSubscribedPacks')).flush({ packs: [wirePack(subscribed), wirePack(other)] });
-    await vi.waitFor(() => expect(ids()).toContain(subscribed.id));
+    await vi.waitFor(() => expect(ids()).toContain(subscribed.id), { interval: 1 });
   });
 
   it('keeps loaded rows and their DOM during a failed resume refresh and retry', async () => {
     const fixture = await loaded();
-    fixture.detectChanges();
     const list = fixture.nativeElement.querySelector('ion-reorder-group');
     const row = list.querySelector('ion-item');
     fixture.componentInstance.panelResume();
@@ -164,7 +163,7 @@ describe('StickerSettings', () => {
     expect(fixture.nativeElement.querySelector('ion-reorder-group')).toBe(list);
     owned.error(1503);
     subscriptions.error(1503);
-    await vi.waitFor(() => expect(fixture.componentInstance['loadError']()).toBe(true));
+    await vi.waitFor(() => expect(fixture.componentInstance['loadError']()).toBe(true), { interval: 1 });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('ion-reorder-group')).toBe(list);
     expect(list.querySelector('ion-item')).toBe(row);
@@ -190,7 +189,6 @@ describe('StickerSettings', () => {
 
   it('opens the shared add-packs panel from the settings entry', async () => {
     const fixture = await loaded();
-    fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     const label = root.querySelector('ion-label[color="primary"]');
     expect(label).not.toBeNull();
@@ -214,7 +212,7 @@ describe('StickerSettings', () => {
     expect(component['orderedPacks']()).toHaveLength(3);
     peer.expect('stickers.listOwnedPacks').flush({ packs: [wirePack(ownedPack)] });
     peer.expect('stickers.listSubscribedPacks').flush({ packs: [subscribed, other, added].map(wirePack) });
-    await vi.waitFor(() => expect(component['loading']()).toBe(false));
+    await vi.waitFor(() => expect(component['loading']()).toBe(false), { interval: 1 });
     expect(component['orderedPacks']().map((pack) => pack.id)).toContain(added.id);
   });
 

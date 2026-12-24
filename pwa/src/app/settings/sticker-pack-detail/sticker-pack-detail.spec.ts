@@ -113,9 +113,9 @@ describe('StickerPackDetail', () => {
     return fixture;
   }
 
-  async function loaded() {
+  async function loaded(overrides: Partial<typeof wirePack> = {}) {
     const fixture = page();
-    peer.expect('stickers.getPack', { packId: '201' }).flush(wirePack);
+    peer.expect('stickers.getPack', { packId: '201' }).flush({ ...wirePack, ...overrides });
     await vi.waitFor(() => expect(fixture.componentInstance['pack']()).toBeDefined(), { interval: 1 });
     fixture.detectChanges();
     return fixture;
@@ -140,7 +140,7 @@ describe('StickerPackDetail', () => {
     const current = await peer.expectAsync('stickers.getPack');
     expect(component['pack']()).toBeUndefined();
     current.flush({ ...wirePack, ownerUid: 2, visibility: 'private', stickerCount: 0, stickers: [] });
-    await vi.waitFor(() => expect(component['pack']()?.stickers).toEqual([]));
+    await vi.waitFor(() => expect(component['pack']()?.stickers).toEqual([]), { interval: 1 });
   });
 
   it('refreshes private pack edits from another owner device without first removing the tiles', async () => {
@@ -150,28 +150,32 @@ describe('StickerPackDetail', () => {
     const read = await peer.expectAsync('stickers.getPack', { packId: '201' });
     expect(component['pack']()?.stickers).toEqual([sticker]);
     read.flush({ ...wirePack, visibility: 'private', name: '新名称', stickers: [] });
-    await vi.waitFor(() => expect(component['pack']()?.name).toBe('新名称'));
+    await vi.waitFor(() => expect(component['pack']()?.name).toBe('新名称'), { interval: 1 });
     expect(component['pack']()?.stickers).toEqual([]);
     peer.notify('events.stickerPackChanged', { ...wireChange, visibility: 'private', deleted: true });
-    await vi.waitFor(() => expect(component['pack']()).toBeUndefined());
+    expect(component['pack']()).toBeUndefined();
     peer.expectNone('stickers.getPack');
   });
 
   it('offers an inline retry when a republished pack fails to refresh', async () => {
-    const fixture = page();
-    const component = fixture.componentInstance;
     const subscribed = { ...wirePack, ownerUid: 2 };
-    peer.expect('stickers.getPack').flush({ ...subscribed, visibility: 'private', stickerCount: 0, stickers: [] });
-    await vi.waitFor(() => expect(component['pack']()?.visibility).toBe(StickerPackVisibility.private));
+    const fixture = await loaded({
+      ownerUid: 2,
+      visibility: StickerPackVisibility.private,
+      stickerCount: 0,
+      stickers: [],
+    });
+    const component = fixture.componentInstance;
+    expect(component['pack']()?.visibility).toBe(StickerPackVisibility.private);
     peer.notify('events.stickerPackChanged', { ...wireChange, contentChanged: false });
     (await peer.expectAsync('stickers.getPack')).error(1503);
-    await vi.waitFor(() => expect(component['error']()).toBe(true));
+    await vi.waitFor(() => expect(component['error']()).toBe(true), { interval: 1 });
     fixture.detectChanges();
     const grid = fixture.nativeElement.querySelector('.grid');
     expect(grid).not.toBeNull();
     fixture.nativeElement.querySelector('app-load-error.compact ion-button').click();
     peer.expect('stickers.getPack', { packId: '201' }).flush(subscribed);
-    await vi.waitFor(() => expect(component['pack']()?.stickers).toEqual([sticker]));
+    await vi.waitFor(() => expect(component['pack']()?.stickers).toEqual([sticker]), { interval: 1 });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.grid')).toBe(grid);
     expect(fixture.nativeElement.querySelector('app-load-error')).toBeNull();
@@ -189,13 +193,11 @@ describe('StickerPackDetail', () => {
     expect(component['pack']()?.name).toBe('New');
     expect(component['renaming']()).toBe(false);
     (await peer.expectAsync('stickers.getPack')).flush({ ...wirePack, name: 'New', stickers: [] });
-    await vi.waitFor(() => expect(component['pack']()?.stickers).toEqual([]));
+    await vi.waitFor(() => expect(component['pack']()?.stickers).toEqual([]), { interval: 1 });
   });
 
   it('warns about losing access to a deleted public pack before unsubscribing', async () => {
-    const fixture = page();
-    peer.expect('stickers.getPack').flush({ ...wirePack, ownerUid: 2, deletedAt: sticker.createdAt });
-    await vi.waitFor(() => expect(fixture.componentInstance['pack']()).toBeDefined());
+    const fixture = await loaded({ ownerUid: 2, deletedAt: sticker.createdAt });
     const unsubscribe = fixture.componentInstance['unsubscribe']();
     const request = await peer.expectAsync('stickers.unsubscribeFromPack');
     expect(alerts.create.mock.calls[0][0].message).toContain('无法重新订阅');
@@ -222,7 +224,7 @@ describe('StickerPackDetail', () => {
     component['editSticker'](sticker);
     peer.notify('events.stickerPackChanged', wireChange);
     (await peer.expectAsync('stickers.getPack')).flush({ ...wirePack, stickers: [{ ...wireSticker, ...remote }] });
-    await vi.waitFor(() => expect(component['pack']()?.stickers[0]).toMatchObject(remote));
+    await vi.waitFor(() => expect(component['pack']()?.stickers[0]).toMatchObject(remote), { interval: 1 });
     const saving = component['updateSticker'](draft);
     peer.expect('stickers.update', { stickerId: '101', ...patch }).flush({ ...wireSticker, ...remote, ...patch });
     await saving;
@@ -230,9 +232,7 @@ describe('StickerPackDetail', () => {
   });
 
   it('edits the original sticker in place and explicitly clears its metadata', async () => {
-    const component = page().componentInstance;
-    peer.expect('stickers.getPack').flush({ ...wirePack, stickers: [{ ...wireSticker, name: '茶' }] });
-    await vi.waitFor(() => expect(component['pack']()).toBeDefined());
+    const { componentInstance: component } = await loaded({ stickers: [{ ...wireSticker, name: '茶' }] });
     component['editSticker'](component['pack']()!.stickers[0]);
     const saving = component['updateSticker']({ name: '', emoji: '' });
     peer
@@ -343,12 +343,7 @@ describe('StickerPackDetail', () => {
   });
 
   it('does not expose visibility editing for another user’s pack', async () => {
-    const fixture = TestBed.createComponent(StickerPackDetail);
-    fixture.componentRef.setInput('packId', pack.id);
-    fixture.detectChanges();
-    peer.expect('stickers.getPack').flush({ ...wirePack, ownerUid: 2 });
-    await fixture.whenStable();
-    fixture.detectChanges();
+    const fixture = await loaded({ ownerUid: 2 });
     expect(fixture.componentInstance['pack']()?.ownerUid).toBe(2);
     fixture.componentInstance['rename']();
     expect(fixture.componentInstance['renaming']()).toBe(false);
@@ -417,10 +412,7 @@ describe('StickerPackDetail', () => {
   });
 
   it('unsubscribes from a foreign pack and closes the page', async () => {
-    const fixture = page();
-    peer.expect('stickers.getPack', { packId: '201' }).flush({ ...wirePack, ownerUid: 2 });
-    await vi.waitFor(() => expect(fixture.componentInstance['pack']()).toBeDefined());
-    const component = fixture.componentInstance;
+    const { componentInstance: component } = await loaded({ ownerUid: 2 });
     expect(component['owned']()).toBe(false);
     const removed = vi.spyOn(TestBed.inject(StickerUpdates).removed, 'next');
     const unsubscribe = component['unsubscribe']();
@@ -432,7 +424,7 @@ describe('StickerPackDetail', () => {
   });
 
   it.each(['deletePack', 'unsubscribe'] as const)('keeps open libraries unchanged when %s fails', async (action) => {
-    const component = (await loaded()).componentInstance;
+    const { componentInstance: component } = await loaded({ ownerUid: action === 'deletePack' ? 1 : 2 });
     const removed = vi.spyOn(TestBed.inject(StickerUpdates).removed, 'next');
     const pending = component[action]();
     (await peer.expectAsync(action === 'deletePack' ? 'stickers.deletePack' : 'stickers.unsubscribeFromPack')).error(
@@ -457,7 +449,7 @@ describe('StickerPackDetail', () => {
     expect(body.get('emoji')).toBe('🍵');
     expect(body.get('name')).toBe('茶');
     peer.notify('events.stickerPackChanged', { ...wireChange, stickerCount: 2 });
-    await vi.waitFor(() => expect(component['pack']()?.stickerCount).toBe(2));
+    expect(component['pack']()?.stickerCount).toBe(2);
     request.flush({ ...sticker, id: encodeId('105') });
     await saving;
     expect(component['pack']()?.stickers).toHaveLength(2);
@@ -484,7 +476,7 @@ describe('StickerPackDetail', () => {
   it('survives a failed load through the retry path', async () => {
     const fixture = page();
     peer.expect('stickers.getPack', { packId: '201' }).error(1503);
-    await vi.waitFor(() => expect(fixture.componentInstance['error']()).toBe(true));
+    await vi.waitFor(() => expect(fixture.componentInstance['error']()).toBe(true), { interval: 1 });
     const retry = fixture.componentInstance['retry']();
     peer.expect('stickers.getPack', { packId: '201' }).flush(wirePack);
     await retry;
@@ -507,7 +499,7 @@ describe('StickerPackDetail', () => {
     peer
       .expect('stickers.updatePack', { packId: '201', name: '新名' })
       .flush(wireSummary({ ...summary, name: '新名' }));
-    await vi.waitFor(() => expect(closing).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(closing).toHaveBeenCalledOnce(), { interval: 1 });
     expect(component['renaming']()).toBe(true);
     expect(component['busy']()).toBe(true);
     finish(true);

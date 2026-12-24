@@ -120,7 +120,7 @@ describe('StickerDiscovery', () => {
     expect(api.getPacks).toHaveBeenCalledTimes(2);
     api.getPacks.mockReturnValueOnce(of({ ...page, packs: [{ ...pack, isSubscribed: true }] }));
     resync$.next(ResyncReason.Connected);
-    await vi.waitFor(() => expect(discovery['packs']()[0].isSubscribed).toBe(true));
+    await vi.waitFor(() => expect(discovery['packs']()[0].isSubscribed).toBe(true), { interval: 1 });
   });
 
   it('applies pushed previews over an older market page without reloading the ranking', async () => {
@@ -205,7 +205,7 @@ describe('StickerDiscovery', () => {
       const refresh = new Subject<StickerPackDiscoveryResponse>();
       api.getPacks.mockReturnValueOnce(of(first)).mockReturnValueOnce(refresh);
       resync$.next(ResyncReason.Connected);
-      await vi.waitFor(() => expect(refresh.observed).toBe(true));
+      await vi.waitFor(() => expect(refresh.observed).toBe(true), { interval: 1 });
       fixture.detectChanges();
       expect(api.getPacks).toHaveBeenLastCalledWith({ sort, q: undefined, limit: 20, offset: 1 });
       expect(fixture.nativeElement.querySelectorAll('.pack')[1]).toBe(lastCard);
@@ -232,7 +232,7 @@ describe('StickerDiscovery', () => {
     const refresh = new Subject<StickerPackDiscoveryResponse>();
     api.getPacks.mockReturnValueOnce(of(updated)).mockReturnValueOnce(refresh);
     resync$.next(ResyncReason.Connected);
-    await vi.waitFor(() => expect(refresh.observed).toBe(true));
+    await vi.waitFor(() => expect(refresh.observed).toBe(true), { interval: 1 });
     expect(discovery['nextOffset']()).toBe(40);
     refresh.error(new Error('offline'));
     await fixture.whenStable();
@@ -268,7 +268,7 @@ describe('StickerDiscovery', () => {
       else refresh.error(new Error('offline'));
       await fixture.whenStable();
       fixture.detectChanges();
-      await vi.waitFor(() => expect(discovery['error']()).toBe(true));
+      await vi.waitFor(() => expect(discovery['error']()).toBe(true), { interval: 1 });
       fixture.detectChanges();
       expect(api.getPacks.mock.calls.map(([params]) => params.offset)).toEqual([0, 0, 1]);
       expect(fixture.nativeElement.querySelector('ion-infinite-scroll')).toBeNull();
@@ -303,7 +303,7 @@ describe('StickerDiscovery', () => {
     height = 600;
     discovery.panelResume();
     discovery.panelResume();
-    await vi.waitFor(() => expect(next.observed).toBe(true));
+    await vi.waitFor(() => expect(next.observed).toBe(true), { interval: 1 });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.infinite-scroll-loading ion-infinite-scroll-content')).not.toBeNull();
     next.error(new Error('offline'));

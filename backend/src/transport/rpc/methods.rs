@@ -237,6 +237,8 @@ register_methods! {
     ("push.getSubscriptionStatus", crate::transport::rpc::dto::push::PushGetSubscriptionStatusParams, crate::features::notifications::dto::push::SubscriptionStatusResponse, Read, push::get_subscription_status),
     ("push.subscribe", crate::transport::rpc::dto::push::PushSubscribeParams, (), Mutation, push::subscribe),
     ("push.unsubscribe", crate::transport::rpc::dto::push::PushUnsubscribeParams, (), Mutation, push::unsubscribe),
+    ("stickers.searchShortcuts", crate::transport::rpc::dto::stickers::StickersSearchShortcutsParams, crate::features::stickers::dto::StickerSearchShortcutsResponse, Read, stickers::search_shortcuts),
+    ("stickers.search", crate::features::stickers::dto::StickersSearchParams, crate::features::stickers::dto::StickerSearchResponse, Read, stickers::search),
     ("stickers.listPacks", crate::transport::rpc::dto::stickers::StickersListPacksParams, crate::features::stickers::dto::StickerPackDiscoveryResponse, Read, stickers::list_packs),
     ("stickers.createFromMessage", crate::transport::rpc::dto::stickers::StickersCreateFromMessageParams, crate::features::stickers::dto::StickerSummary, Mutation, stickers::create_from_message),
     ("stickers.createPack", crate::transport::rpc::dto::stickers::StickersCreatePackParams, crate::features::stickers::dto::StickerPackSummary, Mutation, stickers::create_pack),

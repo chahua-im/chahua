@@ -952,6 +952,13 @@
       "uncertain": "The save result could not be confirmed. Check the pack before trying again to avoid duplicates.",
       "noOwnedPacks": "You have no sticker packs of your own. Create one to continue."
     },
+    "search": {
+      "placeholder": "Search stickers by name or emoji",
+      "submit": "Search",
+      "recent": "Recent searches",
+      "clear": "Clear",
+      "empty": "No stickers found"
+    },
     "discovery": {
       "search": "Search sticker packs",
       "trending": "Trending",

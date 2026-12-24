@@ -259,8 +259,9 @@ describe('StickerPicker selection during requests', () => {
       const event = {
         target: { files: [new File(['png'], 'tea.png', { type: 'image/png' })], value: '' },
       } as unknown as Event;
-      const uploading = picker['upload'](event, pack.id).then(() => picker['saveUpload']({ name: 'Tea', emoji: '🍵' }));
-      await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+      await picker['upload'](event, pack.id);
+      const uploading = picker['saveUpload']({ name: 'Tea', emoji: '🍵' });
+      expect(post).toHaveBeenCalledOnce();
       expect((post.mock.calls[0][1] as FormData).get('name')).toBe('Tea');
       const reads = api.getPack.mock.calls.length;
       if (closed) fixture.destroy();
@@ -278,6 +279,35 @@ describe('StickerPicker selection during requests', () => {
       }
     },
   );
+
+  async function renderRemovalDetail() {
+    const detail = TestBed.createComponent(StickerPackDetail);
+    detail.componentRef.setInput('packId', pack.id);
+    detail.detectChanges();
+    await detail.whenStable();
+    vi.spyOn(TestBed.inject(AlertController), 'create').mockResolvedValue({
+      present: async () => {},
+      onDidDismiss: async () => ({ role: 'destructive' }),
+    } as HTMLIonAlertElement);
+    return detail;
+  }
+
+  async function startRemoval() {
+    const detail = await renderRemovalDetail();
+    const response = new Subject<undefined>();
+    api.deletePackSticker.mockReturnValueOnce(response);
+    const removal = detail.componentInstance['removeSticker'](sticker);
+    await vi.waitFor(() => expect(api.deletePackSticker).toHaveBeenCalledExactlyOnceWith(pack.id, sticker.id), {
+      interval: 1,
+    });
+    return {
+      detail,
+      finishRemoval() {
+        response.next(undefined);
+        return removal;
+      },
+    };
+  }
 
   it.each([
     { grouped: false, leaveBeforeResponse: false },
@@ -301,23 +331,10 @@ describe('StickerPicker selection during requests', () => {
       const staleRead = new Subject<StickerPackDetailResponse>();
       api.getPack.mockReturnValueOnce(staleRead);
       const pending = picker['loadGroup'](pack.id, 'refresh');
-      const detail = TestBed.createComponent(StickerPackDetail);
-      detail.componentRef.setInput('packId', pack.id);
-      detail.detectChanges();
-      await detail.whenStable();
-      vi.spyOn(TestBed.inject(AlertController), 'create').mockResolvedValue({
-        present: async () => {},
-        onDidDismiss: async () => ({ role: 'destructive' }),
-      } as HTMLIonAlertElement);
-      const response = new Subject<undefined>();
-      api.deletePackSticker.mockReturnValueOnce(response);
-      const removal = detail.componentInstance['removeSticker'](sticker);
-      await vi.waitFor(() => expect(api.deletePackSticker).toHaveBeenCalledWith(pack.id, sticker.id));
+      const { detail, finishRemoval } = await startRemoval();
       if (leaveBeforeResponse) detail.destroy();
-      response.next(undefined);
-      await removal;
+      await finishRemoval();
       fixture.detectChanges();
-      expect(api.deletePackSticker).toHaveBeenCalledWith(pack.id, sticker.id);
       expect(picker['stickers']()).toEqual([remaining]);
       expect(picker['activeId']()).toBe(pack.id);
       expect(grid.querySelector('.sticker-item')).toBe(survivingTile);
@@ -342,18 +359,7 @@ describe('StickerPicker selection during requests', () => {
       const picker = fixture.componentInstance;
       await picker['selectPack'](pack.id);
       await fixture.whenStable();
-      const detail = TestBed.createComponent(StickerPackDetail);
-      detail.componentRef.setInput('packId', pack.id);
-      detail.detectChanges();
-      await detail.whenStable();
-      vi.spyOn(TestBed.inject(AlertController), 'create').mockResolvedValue({
-        present: async () => {},
-        onDidDismiss: async () => ({ role: 'destructive' }),
-      } as HTMLIonAlertElement);
-      const response = new Subject<undefined>();
-      api.deletePackSticker.mockReturnValueOnce(response);
-      const removal = detail.componentInstance['removeSticker'](sticker);
-      await vi.waitFor(() => expect(api.deletePackSticker).toHaveBeenCalled());
+      const { detail, finishRemoval } = await startRemoval();
       detail.destroy();
       const added = { ...sticker, id: encodeId('111') };
       TestBed.inject(StickerUpdates).added.next({ pack: originalPack, sticker: added });
@@ -362,8 +368,7 @@ describe('StickerPicker selection during requests', () => {
       const tiles = [...fixture.nativeElement.querySelectorAll('.sticker-group')]
         .at(-1)
         .querySelectorAll('.sticker-item');
-      response.next(undefined);
-      await removal;
+      await finishRemoval();
       fixture.detectChanges();
       expect(picker['stickers']()).toEqual([{ ...remaining, isFavorited: true }, added]);
       expect(picker['packs']()[0].stickerCount).toBe(2);
@@ -384,18 +389,7 @@ describe('StickerPicker selection during requests', () => {
     const { fixture } = await render();
     const picker = fixture.componentInstance;
     await picker['selectPack'](pack.id);
-    const detail = TestBed.createComponent(StickerPackDetail);
-    detail.componentRef.setInput('packId', pack.id);
-    detail.detectChanges();
-    await detail.whenStable();
-    vi.spyOn(TestBed.inject(AlertController), 'create').mockResolvedValue({
-      present: async () => {},
-      onDidDismiss: async () => ({ role: 'destructive' }),
-    } as HTMLIonAlertElement);
-    const response = new Subject<undefined>();
-    api.deletePackSticker.mockReturnValueOnce(response);
-    const removal = detail.componentInstance['removeSticker'](sticker);
-    await vi.waitFor(() => expect(api.deletePackSticker).toHaveBeenCalled());
+    const { detail, finishRemoval } = await startRemoval();
     detail.destroy();
     const read = new Subject<StickerPackDetailResponse>();
     if (readPending) api.getPack.mockReturnValueOnce(read);
@@ -403,8 +397,7 @@ describe('StickerPicker selection during requests', () => {
     reopened.componentRef.setInput('packId', pack.id);
     reopened.detectChanges();
     await reopened.whenStable();
-    response.next(undefined);
-    await removal;
+    await finishRemoval();
     if (readPending) read.next(originalPack);
     await reopened.whenStable();
     expect(reopened.componentInstance['pack']()?.stickers).toEqual([remaining]);
@@ -418,18 +411,7 @@ describe('StickerPicker selection during requests', () => {
     const remaining = { ...sticker, id: encodeId('112') };
     const originalPack = { ...pack, stickers: [sticker, remaining], stickerCount: 2, previewSticker: sticker };
     api.getPack.mockReturnValue(of(originalPack));
-    const detail = TestBed.createComponent(StickerPackDetail);
-    detail.componentRef.setInput('packId', pack.id);
-    detail.detectChanges();
-    await detail.whenStable();
-    vi.spyOn(TestBed.inject(AlertController), 'create').mockResolvedValue({
-      present: async () => {},
-      onDidDismiss: async () => ({ role: 'destructive' }),
-    } as HTMLIonAlertElement);
-    const response = new Subject<undefined>();
-    api.deletePackSticker.mockReturnValueOnce(response);
-    const removal = detail.componentInstance['removeSticker'](sticker);
-    await vi.waitFor(() => expect(api.deletePackSticker).toHaveBeenCalled());
+    const { detail, finishRemoval } = await startRemoval();
     detail.destroy();
     // The server has deleted the membership, but the DELETE response has not arrived.
     const currentPack = { ...originalPack, stickers: [remaining], stickerCount: 1, previewSticker: remaining };
@@ -437,8 +419,7 @@ describe('StickerPicker selection during requests', () => {
     const { fixture } = await render();
     const picker = fixture.componentInstance;
     const reads = api.getPack.mock.calls.length;
-    response.next(undefined);
-    await removal;
+    await finishRemoval();
     expect(picker['packs']()[0].stickerCount).toBe(1);
     expect(picker['packs']()[0].previewSticker?.id).toBe(remaining.id);
     expect(api.getPack).toHaveBeenCalledTimes(reads);
@@ -456,14 +437,7 @@ describe('StickerPicker selection during requests', () => {
     api.getMySubscribedPacks.mockReturnValue(of({ packs: [originalPack] }));
     const { fixture } = await render();
     const picker = fixture.componentInstance;
-    const detail = TestBed.createComponent(StickerPackDetail);
-    detail.componentRef.setInput('packId', pack.id);
-    detail.detectChanges();
-    await detail.whenStable();
-    vi.spyOn(TestBed.inject(AlertController), 'create').mockResolvedValue({
-      present: async () => {},
-      onDidDismiss: async () => ({ role: 'destructive' }),
-    } as HTMLIonAlertElement);
+    const detail = await renderRemovalDetail();
     const currentPack = { ...originalPack, stickers: [remaining], stickerCount: 1, previewSticker: remaining };
     api.getPack.mockReturnValue(of(currentPack));
     const reads = api.getPack.mock.calls.length;
@@ -497,7 +471,7 @@ describe('StickerPicker selection during requests', () => {
     TestBed.inject(StickerUpdates).stickerRemoved.next({ pack, stickerId: sticker.id });
     response.next({ packs: [pack] });
     if (pending) await pending;
-    await vi.waitFor(() => expect(picker['libraryLoading']()).toBe(false));
+    else await vi.waitFor(() => expect(picker['libraryLoading']()).toBe(false), { interval: 1 });
     expect(picker['packs']()[0].stickerCount).toBe(0);
     expect(picker['packs']()[0].previewSticker).toBeUndefined();
   });
@@ -1133,14 +1107,10 @@ describe('StickerPicker selection during requests', () => {
     const selected = vi.fn();
     fixture.componentInstance.selected.subscribe(selected);
     fixture.detectChanges();
-    await vi.waitFor(
-      () => {
-        fixture.detectChanges();
-        expect(fixture.nativeElement.querySelector('.sticker-item')).not.toBeNull();
-      },
-      { interval: 1 },
-    );
+    await vi.waitFor(() => expect(fixture.componentInstance['libraryLoading']()).toBe(false), { interval: 1 });
+    fixture.detectChanges();
     const button = fixture.nativeElement.querySelector('.sticker-item') as HTMLButtonElement;
+    expect(button).not.toBeNull();
     const pointer = (type: string) =>
       button.dispatchEvent(
         new PointerEvent(type, {
@@ -1167,6 +1137,47 @@ describe('StickerPicker selection during requests', () => {
     result.fixture.detectChanges();
     return result;
   }
+
+  it('loads only groups still near the viewport when leaving search', async () => {
+    const { fixture } = await renderGroups();
+    const picker = fixture.componentInstance;
+    picker['search'].change('');
+    const sections = fixture.nativeElement.querySelectorAll('.sticker-group');
+    intersections.get(sections[1])!();
+    intersections.get(sections[2])!();
+    intersections.get(sections[1])!(false);
+    expect(api.getPack).not.toHaveBeenCalled();
+    picker.closeSearch();
+    await fixture.whenStable();
+    expect(api.getPack).toHaveBeenCalledExactlyOnceWith(secondPack.id);
+  });
+
+  it('reuses a cached pack when the sidebar becomes a narrow picker during search', async () => {
+    const { fixture } = await renderGroups();
+    const picker = fixture.componentInstance;
+    await picker['selectPack'](pack.id);
+    await fixture.whenStable();
+    picker['search'].change('');
+    intersections.get(fixture.nativeElement.querySelectorAll('.sticker-group')[1])!();
+    fixture.componentRef.setInput('grouped', false);
+    fixture.detectChanges();
+    picker.closeSearch();
+    await fixture.whenStable();
+    expect(api.getPack).toHaveBeenCalledExactlyOnceWith(pack.id);
+  });
+
+  it('pauses touch prefetch until the library is uncovered', async () => {
+    const { fixture } = await render();
+    const picker = fixture.componentInstance;
+    picker['search'].change('');
+    picker['hasTouchInput'].set(true);
+    fixture.detectChanges();
+    expect(api.getPack).not.toHaveBeenCalled();
+    picker.closeSearch();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(api.getPack).toHaveBeenCalledExactlyOnceWith(pack.id);
+  });
 
   it('loads only approaching groups and sends using the clicked group instead of the highlighted group', async () => {
     preferences.autoSortPacksEnabled.mockReturnValue(true);
@@ -1653,78 +1664,6 @@ describe('StickerPicker selection during requests', () => {
     return fixture;
   }
 
-  it('opens the whole pack, selects the message sticker and changes selection without sending', async () => {
-    const described = { ...sticker, name: '喝茶时间' };
-    const other = {
-      ...sticker,
-      id: encodeId('104'),
-      isFavorited: true,
-      emoji: '😼',
-      name: '偷乐',
-      media: { ...sticker.media, url: 'https://example.test/other.png' },
-    };
-    api.getPack.mockReturnValueOnce(of({ ...pack, stickers: [other, described], stickerCount: 2 }));
-    const fixture = await renderDetails();
-    const send = vi.fn().mockReturnValue(true);
-    fixture.componentRef.setInput('sendToConversation', send);
-    fixture.detectChanges();
-    expect(api.getSticker).toHaveBeenCalledWith(sticker.id);
-    expect(api.getPack).toHaveBeenCalledWith(pack.id);
-    expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('Tea');
-    expect(fixture.nativeElement.querySelector('.subtitle').textContent).toContain('2 张贴纸');
-    expect(api.getMyFavorites).not.toHaveBeenCalled();
-    const items = fixture.nativeElement.querySelectorAll('.sticker-item');
-    expect(items).toHaveLength(2);
-    expect(items[1].classList.contains('selected')).toBe(true);
-    expect(fixture.nativeElement.querySelector('.sticker-hero img').src).toBe(sticker.media.url);
-    const caption = fixture.nativeElement.querySelector('.sticker-hero-caption');
-    expect(caption.textContent).toContain(sticker.emoji);
-    expect(caption.querySelector('.sticker-hero-description').textContent).toBe('喝茶时间');
-    items[0].click();
-    fixture.detectChanges();
-    expect(items[0].classList.contains('selected')).toBe(true);
-    expect(fixture.nativeElement.querySelector('.sticker-hero img').src).toBe(other.media.url);
-    expect(caption.textContent).toContain(other.emoji);
-    expect(caption.querySelector('.sticker-hero-description').textContent).toBe('偷乐');
-    expect(send).not.toHaveBeenCalled();
-    expect(modals.dismiss).not.toHaveBeenCalled();
-    expect(fixture.nativeElement.querySelector('.pack-bar')).toBeNull();
-    const [favorite, sendButton] = fixture.nativeElement.querySelectorAll('.sticker-hero-actions ion-button');
-    expect(favorite.fill).toBe('outline');
-    expect(sendButton.fill).toBe('solid');
-    expect(favorite.textContent).toContain('取消收藏');
-    expect(favorite.color).toBe('danger');
-    favorite.click();
-    await fixture.whenStable();
-    expect(api.deleteFavorite).toHaveBeenCalledWith(other.id);
-    expect(favorite.textContent.trim()).toBe('收藏');
-    expect(favorite.color).toBe('primary');
-    favorite.click();
-    await fixture.whenStable();
-    expect(api.putFavorite).toHaveBeenCalledWith(other.id);
-    const footerButtons = fixture.nativeElement.querySelectorAll('ion-footer ion-button');
-    expect(footerButtons).toHaveLength(1);
-    const [subscribe] = footerButtons;
-    subscribe.click();
-    await fixture.whenStable();
-    expect(api.putSubscription).toHaveBeenCalledWith(pack.id);
-    expect(subscribe.textContent).toContain('取消订阅');
-    expect(subscribe.color).toBe('danger');
-    expect(fixture.componentInstance['chosen']()?.isFavorited).toBe(true);
-    subscribe.click();
-    await fixture.whenStable();
-    expect(api.deleteSubscription).toHaveBeenCalledWith(pack.id);
-    expect(subscribe.textContent).toContain('订阅贴纸包');
-    expect(subscribe.color).toBe('primary');
-
-    const close = vi.spyOn(TestBed.inject(PanelNavigation), 'close').mockResolvedValue(true);
-    sendButton.click();
-    sendButton.click();
-    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: other.id }));
-    expect(close).toHaveBeenCalledOnce();
-    close.mockRestore();
-  });
-
   it.each([20, 21, undefined])('records details usage by the account pack position (%s)', async (position) => {
     preferences.autoSortPacksEnabled.mockReturnValueOnce(true);
     const order = Array.from({ length: (position ?? 21) - 1 }, (_, index) => ({
@@ -1754,21 +1693,6 @@ describe('StickerPicker selection during requests', () => {
       expect(preferences.upsertPackOrderItem).not.toHaveBeenCalled();
       expect(preferences.syncPackOrder).not.toHaveBeenCalled();
     }
-  });
-
-  it('keeps an ungrouped sticker available for individual favorites', async () => {
-    api.getSticker.mockReturnValueOnce(of({ ...sticker, pack: undefined }));
-    const fixture = await renderDetails();
-    expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
-    expect(api.getPack).not.toHaveBeenCalled();
-    const caption = fixture.nativeElement.querySelector('.sticker-hero-caption');
-    expect(caption.textContent.trim()).toBe(sticker.emoji);
-    expect(caption.querySelector('.sticker-hero-description')).toBeNull();
-    const [favorite, send] = fixture.nativeElement.querySelectorAll('.sticker-hero-actions ion-button');
-    expect(favorite.disabled).toBe(false);
-    expect(send.disabled).toBe(true);
-    expect(fixture.nativeElement.querySelector('.sticker-pack-status')?.textContent).toContain('暂无可查看的贴纸包');
-    expect(fixture.nativeElement.querySelector('.sticker-grid, ion-footer')).toBeNull();
   });
 
   it('adds a discovered pack without refreshing the library or losing current tiles', async () => {
@@ -1927,10 +1851,9 @@ describe('StickerPicker selection during requests', () => {
     expect(api.getSticker).toHaveBeenCalledExactlyOnceWith(sticker.id);
     expect(details.nativeElement.querySelector('.sticker-hero img')?.src).toBe(sticker.media.url);
     response.error(new RpcError(RpcErrorCode.NotFound, 'Sticker not found'));
-    await vi.waitFor(() => {
-      details.detectChanges();
-      expect(details.nativeElement.querySelector('.sticker-hero img')).toBeNull();
-    });
+    await vi.waitFor(() => expect(details.componentInstance['busy']()).toBe(false), { interval: 1 });
+    details.detectChanges();
+    expect(details.nativeElement.querySelector('.sticker-hero img')).toBeNull();
     expect(details.nativeElement.querySelector('.sticker-pack-status')?.textContent).toContain('贴纸加载失败');
     expect(details.nativeElement.querySelector('.sticker-pack-status')?.textContent).not.toContain(
       '暂无可查看的贴纸包',

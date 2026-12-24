@@ -134,6 +134,7 @@ async fn main() {
         shutdown_requested,
     ));
     audio_worker.start(audio_messages);
+    state.stickers.start_shortcut_refresh();
     features::inbox::list_sync::start_pruning(pool.clone(), config.list_sync_retention_days);
     features::messages::message_sync::start_pruning(pool, config.message_sync_retention_hours);
 

@@ -41,6 +41,7 @@ use crate::{
 
 pub struct StickersApi {
     pool: DbPool,
+    shortcuts: super::shortcuts::Shortcuts,
     media: MediaStore,
     id_gen: Arc<IdGen>,
     ws_registry: Arc<ConnectionRegistry>,
@@ -55,10 +56,31 @@ impl StickersApi {
     ) -> Self {
         Self {
             pool,
+            shortcuts: Default::default(),
             media,
             id_gen,
             ws_registry,
         }
+    }
+
+    pub fn start_shortcut_refresh(&self) {
+        self.shortcuts.start(self.pool.clone());
+    }
+
+    pub async fn search_shortcuts(&self) -> super::dto::StickerSearchShortcutsResponse {
+        self.shortcuts.read().await
+    }
+
+    pub fn search(
+        &self,
+        actor: &Actor,
+        params: super::dto::StickersSearchParams,
+        conn: &mut PgConnection,
+    ) -> Result<super::dto::StickerSearchResponse, AppError> {
+        conn.build_transaction()
+            .read_only()
+            .repeatable_read()
+            .run(|conn| super::search::search(conn, &self.media, actor.uid(), params))
     }
 
     /// Read rankings and previews from one snapshot so pagination and counts agree.
