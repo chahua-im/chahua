@@ -347,22 +347,26 @@ export class ChatListContent {
   });
   protected readonly requestRows = computed(() => {
     const requests = this.friendRequests().items();
-    return requests.map((request) => {
+    const rows = requests.map((request) => {
       const incoming = request.direction === FriendRequestDirection.incoming;
+      const unresolved =
+        request.status === FriendRequestStatus.pending || request.status === FriendRequestStatus.archived;
       const peer = incoming ? request.from : request.to;
       return {
         request,
         incoming,
+        unresolved,
         peer,
         open: () => this.router.navigate(['/profile', peer.uid, 'request', decodeId(request.id)]),
-        canDecide:
-          incoming &&
-          (request.status === FriendRequestStatus.pending || request.status === FriendRequestStatus.archived),
+        canDecide: incoming && unresolved,
         accept: () => this.lists.decideRequest(request.id, FriendRequestAction.Accept),
         reject: () => this.lists.decideRequest(request.id, FriendRequestAction.Reject),
         archive: () => this.lists.decideRequest(request.id, FriendRequestAction.Archive),
       };
     });
+    // Stable sorting preserves the server's newest-first order within each group.
+    if (this.list().requestHistory) rows.sort((a, b) => Number(b.unresolved) - Number(a.unresolved));
+    return rows;
   });
   protected readonly showHistoryEntry = computed(
     () => this.list().tab === ListTab.Friends && !this.list().archived && !this.list().requestHistory,

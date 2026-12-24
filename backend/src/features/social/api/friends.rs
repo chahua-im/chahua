@@ -131,17 +131,7 @@ impl SocialApi {
         let summaries = build_member_summary_map(conn, &self.avatars, &uids)?;
         let requests = rows
             .into_iter()
-            .map(|row| {
-                let direction = if row.to_uid == uid {
-                    FriendRequestDirection::Incoming
-                } else {
-                    FriendRequestDirection::Outgoing
-                };
-                FriendRequestHistoryEntry {
-                    request: request_response(row, &summaries),
-                    direction,
-                }
-            })
+            .map(|row| request_history_entry(row, uid, &summaries))
             .collect();
         Ok(ListFriendRequestHistoryResponse { requests })
     }
@@ -398,6 +388,26 @@ impl SocialApi {
     }
 }
 
+fn request_history_entry(
+    mut row: FriendRequest,
+    viewer_uid: i32,
+    summaries: &HashMap<i32, MemberSummary>,
+) -> FriendRequestHistoryEntry {
+    let direction = if row.to_uid == viewer_uid {
+        FriendRequestDirection::Incoming
+    } else {
+        // Archiving is private to the recipient. The sender still awaits a decision.
+        if row.status == FriendRequestStatus::Archived {
+            row.status = FriendRequestStatus::Pending;
+        }
+        FriendRequestDirection::Outgoing
+    };
+    FriendRequestHistoryEntry {
+        request: request_response(row, summaries),
+        direction,
+    }
+}
+
 fn request_response(
     request: FriendRequest,
     summaries: &HashMap<i32, MemberSummary>,
@@ -417,5 +427,43 @@ fn request_response(
         decided_at: request.decided_at,
         message: request.message,
         question: request.question,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_recipient_sees_an_archived_friend_request() {
+        use FriendRequestStatus::{Accepted, Archived, Pending, Rejected};
+
+        let summaries = HashMap::new();
+        for (status, sender_status) in [
+            (Pending, Pending),
+            (Archived, Pending),
+            (Accepted, Accepted),
+            (Rejected, Rejected),
+        ] {
+            let row = FriendRequest {
+                id: 1,
+                from_uid: 10,
+                to_uid: 20,
+                status,
+                created_at: Utc::now(),
+                decided_at: None,
+                message: None,
+                question: None,
+            };
+            let sent = request_history_entry(row.clone(), row.from_uid, &summaries);
+            let received = request_history_entry(row, 20, &summaries);
+            assert!(matches!(sent.direction, FriendRequestDirection::Outgoing));
+            assert_eq!(sent.request.status, sender_status);
+            assert!(matches!(
+                received.direction,
+                FriendRequestDirection::Incoming
+            ));
+            assert_eq!(received.request.status, status);
+        }
     }
 }
