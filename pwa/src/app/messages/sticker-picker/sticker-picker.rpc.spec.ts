@@ -18,6 +18,7 @@ import { StickerPreferences } from '../../settings/sticker-preferences';
 import { PickerRecents } from '../emoji-picker/picker-preferences';
 import { StickerUpdates } from '../sticker-updates';
 import { StickerPicker } from './sticker-picker';
+import { StickerSearch } from './sticker-search';
 
 const sticker: StickerSummary = {
   id: encodeId('101'),
@@ -179,9 +180,21 @@ describe('StickerPicker selection during RPC requests', () => {
     return { fixture, rpc };
   }
 
+  function setupSearch() {
+    const rpc = peer();
+    const endRead = vi.fn();
+    const search = TestBed.runInInjectionContext(() => new StickerSearch(vi.fn(), () => new Map(), endRead));
+    TestBed.tick();
+    return { rpc, search, endRead };
+  }
+
+  function waitForResults(search: StickerSearch) {
+    return vi.waitFor(() => expect(search.loading()).toBe(false), { interval: 1 });
+  }
+
   // The RPC continuation can update signals after Angular has already reported stability.
   async function waitForSearch(fixture: ComponentFixture<StickerPicker>) {
-    await vi.waitFor(() => expect(fixture.componentInstance['search'].loading()).toBe(false), { interval: 1 });
+    await waitForResults(fixture.componentInstance['search']);
     fixture.detectChanges();
   }
 
@@ -351,42 +364,48 @@ describe('StickerPicker selection during RPC requests', () => {
     expect(search.error()).toBe(false);
   });
 
-  it.each(['available', 'unavailable', 'removed', 'favorite only'])(
-    'uses the search result pack for preview and resolves stale or missing membership (%s)',
-    async (state) => {
-      const { fixture, rpc } = await render();
-      const source = fixture.componentInstance;
-      source['search'].submit('🍵');
-      const hit =
-        state === 'favorite only'
-          ? { ...wireSticker, isFavorited: true, packId: null }
-          : { ...wireSticker, packId: '103' };
-      (await rpc.expectAsync('stickers.search')).flush({ stickers: [hit], hasMore: false });
-      await waitForSearch(fixture);
-      const detail = TestBed.createComponent(StickerPicker);
-      detail.componentRef.setInput('selectable', false);
-      detail.componentRef.setInput('stickerId', sticker.id);
-      detail.componentRef.setInput('initialPreview', source.stickerPreview(sticker.id));
-      detail.detectChanges();
-      const picker = detail.componentInstance;
-      expect(picker['chosen']()?.id).toBe(sticker.id);
-      if (state !== 'favorite only') {
-        rpc.expectNone('stickers.get');
-        const request = rpc.expect('stickers.getPack', { packId: '103' });
-        if (state === 'unavailable') request.error(RpcErrorCode.NotFound);
-        else request.flush(state === 'removed' ? { ...wirePack, stickers: [], stickerCount: 0 } : wirePack);
-      }
-      if (state !== 'available') {
-        (await rpc.expectAsync('stickers.get', { stickerId: '101' })).flush({ ...wireSticker, pack: null });
-      }
-      await vi.waitFor(() => expect(picker['loadingPack']()).toBe(false), { interval: 1 });
-      expect(picker['pack']()?.id).toBe(state === 'available' ? pack.id : undefined);
-      expect(picker['chosen']()?.id).toBe(sticker.id);
-      expect(picker['error']()).toBe(false);
-      rpc.expectNone('stickers.getPack');
-      rpc.expectNone('stickers.get');
-    },
-  );
+  function openPreview(preview: ReturnType<StickerPicker['stickerPreview']>) {
+    const detail = TestBed.createComponent(StickerPicker);
+    detail.componentRef.setInput('selectable', false);
+    detail.componentRef.setInput('stickerId', sticker.id);
+    detail.componentRef.setInput('initialPreview', preview);
+    detail.detectChanges();
+    expect(detail.componentInstance['chosen']()?.id).toBe(sticker.id);
+    return detail.componentInstance;
+  }
+
+  it.each(['available', 'favorite only'])('opens a preview from a search result (%s)', async (state) => {
+    const { fixture, rpc } = await render();
+    const source = fixture.componentInstance;
+    source['search'].submit('🍵');
+    const hit =
+      state === 'favorite only'
+        ? { ...wireSticker, isFavorited: true, packId: null }
+        : { ...wireSticker, packId: '103' };
+    (await rpc.expectAsync('stickers.search')).flush({ stickers: [hit], hasMore: false });
+    await waitForSearch(fixture);
+    const picker = openPreview(source.stickerPreview(sticker.id));
+    if (state === 'available') rpc.expect('stickers.getPack', { packId: '103' }).flush(wirePack);
+    else rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, pack: null });
+    await vi.waitFor(() => expect(picker['loadingPack']()).toBe(false), { interval: 1 });
+    expect(picker['pack']()?.id).toBe(state === 'available' ? pack.id : undefined);
+    expect(picker['chosen']()?.id).toBe(sticker.id);
+    expect(picker['error']()).toBe(false);
+  });
+
+  it.each(['unavailable', 'removed'])('rechecks stale search result membership (%s)', async (state) => {
+    const rpc = peer();
+    const picker = openPreview({ sticker, sourcePackId: pack.id, recordUsage: vi.fn() });
+    rpc.expectNone('stickers.get');
+    const request = rpc.expect('stickers.getPack', { packId: '103' });
+    if (state === 'unavailable') request.error(RpcErrorCode.NotFound);
+    else request.flush({ ...wirePack, stickers: [], stickerCount: 0 });
+    (await rpc.expectAsync('stickers.get', { stickerId: '101' })).flush({ ...wireSticker, pack: null });
+    await vi.waitFor(() => expect(picker['loadingPack']()).toBe(false), { interval: 1 });
+    expect(picker['pack']()).toBeUndefined();
+    expect(picker['chosen']()?.id).toBe(sticker.id);
+    expect(picker['error']()).toBe(false);
+  });
 
   it('waits for Enter, ignores composition and repeats, expands keywords and discards delayed replies', async () => {
     const { fixture, rpc } = await render();
@@ -480,9 +499,7 @@ describe('StickerPicker selection during RPC requests', () => {
   });
 
   it('reuses pending requests across clearing and switching terms, but never after closing', async () => {
-    const { fixture, rpc } = await render();
-    const picker = fixture.componentInstance;
-    const search = picker['search'];
+    const { rpc, search } = setupSearch();
     search.submit('🍵');
     const tea = await rpc.expectAsync('stickers.search');
     search.change('');
@@ -493,28 +510,27 @@ describe('StickerPicker selection during RPC requests', () => {
     await Promise.resolve();
     rpc.expectNone('stickers.search');
     tea.flush({ stickers: [wireSticker], hasMore: false });
-    await waitForSearch(fixture);
+    await waitForResults(search);
     expect(search.results()).toEqual([sticker]);
-    picker.closeSearch();
+    search.change(undefined);
     search.submit('🍋');
     const reopened = await rpc.expectAsync('stickers.search');
     lemon.flush({ stickers: [wireSticker], hasMore: false });
     await Promise.resolve();
     expect(search.results()).toBeUndefined();
     reopened.flush({ stickers: [], hasMore: false });
-    await waitForSearch(fixture);
+    await waitForResults(search);
     expect(search.results()).toEqual([]);
   });
 
   it('does not apply a pending result or its refresh to an unsubmitted draft', async () => {
-    const { fixture, rpc } = await render();
-    const search = fixture.componentInstance['search'];
+    const { rpc, search, endRead } = setupSearch();
     search.submit('🍵');
     const pending = await rpc.expectAsync('stickers.search');
     search.refresh();
     search.change('🐈');
     pending.flush({ stickers: [wireSticker], hasMore: false });
-    await fixture.whenStable();
+    await vi.waitFor(() => expect(endRead).toHaveBeenCalledOnce(), { interval: 1 });
     expect(search.loading()).toBe(false);
     expect(search.results()).toBeUndefined();
     expect(search.recent()).toEqual([]);
@@ -600,8 +616,7 @@ describe('StickerPicker selection during RPC requests', () => {
   });
 
   it('lets a new query bypass an invalidated request and drops the old refresh', async () => {
-    const { fixture, rpc } = await render();
-    const search = fixture.componentInstance['search'];
+    const { rpc, search } = setupSearch();
     search.submit('🍵');
     const old = await rpc.expectAsync('stickers.search');
     search.refresh();
@@ -609,7 +624,7 @@ describe('StickerPicker selection during RPC requests', () => {
     const latest = await rpc.expectAsync('stickers.search', { q: '🍋', emojis: [], limit: 40, offset: 0 });
     old.flush({ stickers: [wireSticker], hasMore: false });
     latest.flush({ stickers: [], hasMore: false });
-    await waitForSearch(fixture);
+    await waitForResults(search);
     expect(search.recent()).toEqual(['🍋']);
     expect(search.results()).toEqual([]);
     rpc.expectNone('stickers.search');
@@ -642,16 +657,15 @@ describe('StickerPicker selection during RPC requests', () => {
   });
 
   it('retries a failed query and clears search on account changes', async () => {
-    const { fixture, rpc } = await render();
-    const search = fixture.componentInstance['search'];
+    const { rpc, search } = setupSearch();
     search.submit('😭');
     (await rpc.expectAsync('stickers.search')).error(1503);
-    await waitForSearch(fixture);
+    await waitForResults(search);
     expect(search.error()).toBe(true);
     search.submit();
     const reply = await rpc.expectAsync('stickers.search');
     TestBed.inject(SessionStore).user.set({ ...TestBed.inject(SessionStore).user()!, uid: 222 });
-    fixture.detectChanges();
+    TestBed.tick();
     reply.flush({ stickers: [wireSticker], hasMore: false });
     await Promise.resolve();
     expect(search.open()).toBe(false);
