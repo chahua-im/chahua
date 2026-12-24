@@ -1102,6 +1102,43 @@ describe('ChatListContent', () => {
       expect(navigate).toHaveBeenCalledExactlyOnceWith(['/profile', 2, 'request', decodeId(incoming.id)]);
     });
 
+    it('groups unresolved history first in server order, including archived outgoing requests from older servers', async () => {
+      const outgoing = {
+        ...incoming,
+        direction: FriendRequestDirection.outgoing,
+        from: incoming.to,
+        to: incoming.from,
+      };
+      const entries = [
+        { ...incoming, id: encodeId('5'), status: FriendRequestStatus.accepted },
+        { ...outgoing, id: encodeId('4'), status: FriendRequestStatus.pending },
+        { ...incoming, id: encodeId('3'), status: FriendRequestStatus.archived },
+        { ...outgoing, id: encodeId('2'), status: FriendRequestStatus.rejected },
+        { ...outgoing, id: encodeId('1'), status: FriendRequestStatus.archived },
+      ];
+      history.items.set(entries);
+      fixture.componentRef.setInput('selection', { ...fixture.componentInstance['list'](), requestHistory: true });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const rows = () => fixture.componentInstance['requestRows']();
+      const ids = () => rows().map((row) => decodeId(row.request.id));
+      expect(ids()).toEqual(['4', '3', '1', '5', '2']);
+      expect(
+        rows()
+          .filter((row) => row.canDecide)
+          .map((row) => decodeId(row.request.id)),
+      ).toEqual(['3']);
+      expect(history.items().map((request) => decodeId(request.id))).toEqual(['5', '4', '3', '2', '1']);
+
+      history.items.set(
+        entries.map((entry) =>
+          entry.id === encodeId('3') ? { ...entry, status: FriendRequestStatus.rejected } : entry,
+        ),
+      );
+      expect(ids()).toEqual(['4', '1', '5', '3', '2']);
+    });
+
     it('uses shared two-line rows with the peer, verification preview and status or actions', async () => {
       history.items.set([
         { ...incoming, status: FriendRequestStatus.archived, question: '你是谁？', message: '同学' },
