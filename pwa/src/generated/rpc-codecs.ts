@@ -152,6 +152,9 @@ import type {
   SessionUnavailableReason,
   SessionsListClientsParams,
   StickerPackDiscoveryQuery,
+  StickerSearchItem,
+  StickerSearchResponse,
+  StickerSearchShortcutsResponse,
   StickersCreateFromMessageParams,
   StickersCreatePackParams,
   StickersDeletePackParams,
@@ -163,6 +166,8 @@ import type {
   StickersListPacksParams,
   StickersListSubscribedPacksParams,
   StickersRemoveFromPackParams,
+  StickersSearchParams,
+  StickersSearchShortcutsParams,
   StickersSubscribeToPackParams,
   StickersUnfavoriteParams,
   StickersUnsubscribeFromPackParams,
@@ -1304,6 +1309,14 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     previewSticker: 'StickerPackPreviewSticker',
     visibility: 'StickerPackVisibility',
   },
+  StickerSearchItem: {
+    id: 1,
+    media: 'StickersStickerMediaResponse',
+    packId: 1,
+  },
+  StickerSearchResponse: {
+    stickers: ['StickerSearchItem'],
+  },
   StickerSummary: {
     id: 1,
     media: 'StickersStickerMediaResponse',
@@ -2084,6 +2097,14 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   'push.unsubscribe': {
     params: 'PushUnsubscribeParams',
   },
+  'stickers.searchShortcuts': {
+    params: 'StickersSearchShortcutsParams',
+    result: 'StickerSearchShortcutsResponse',
+  },
+  'stickers.search': {
+    params: 'StickersSearchParams',
+    result: 'StickerSearchResponse',
+  },
   'stickers.listPacks': {
     params: 'StickersListPacksParams',
     result: 'StickerPackDiscoveryResponse',
@@ -2306,6 +2327,8 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'push.getSubscriptionStatus': 'read',
   'push.subscribe': 'mutation',
   'push.unsubscribe': 'mutation',
+  'stickers.searchShortcuts': 'read',
+  'stickers.search': 'read',
   'stickers.listPacks': 'read',
   'stickers.createFromMessage': 'mutation',
   'stickers.createPack': 'mutation',

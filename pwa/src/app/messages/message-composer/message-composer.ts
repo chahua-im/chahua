@@ -464,6 +464,7 @@ export class MessageComposer {
     }, EscapePriority.Suggestion);
     registerEscape(() => {
       if (!this.stickersVisible()) return false;
+      if (this.stickerPicker()?.closeSearch()) return true;
       this.closeStickers();
       return true;
     }, EscapePriority.Sidebar);

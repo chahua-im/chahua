@@ -42,6 +42,7 @@ export interface AccountData {
   [AccountStore.Usage]: {
     managedGroupIds: readonly string[];
     recentReactions: readonly string[];
+    recentStickerSearches: readonly string[];
     favoriteStickerOrder: readonly Readonly<{ stickerId: string | SnowflakeID; lastUsedOn: number }>[];
     emojiRecents: readonly RecentEmoji[];
   };

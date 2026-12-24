@@ -59,8 +59,10 @@ export class StickerUpdates {
   readonly reconnect = this.connection.resync$.pipe(filter((reason) => reason === ResyncReason.Connected));
   readonly favoriteChanged = new Subject<StickerSummary>();
   readonly added = new Subject<{ pack: StickerPackSummary; sticker: StickerSummary }>();
-  /** A confirmed creation or edit supplies the current pack without another read. */
+  /** Pack creation and metadata edits do not change individual sticker captions. */
   readonly changed = new Subject<StickerPackDetailResponse>();
+  readonly captionEdited = new Subject<StickerPackDetailResponse>();
+  readonly snapshots = merge(this.changed, this.captionEdited);
   /** Discovery already has a summary; load members only when the library needs them. */
   readonly subscribed = new Subject<StickerPackSummary>();
   /** Remove membership from the current pack, without replacing newer content or favorites. */
@@ -106,7 +108,7 @@ export class StickerUpdates {
         if (pack.id === id) additions.push(sticker);
       });
       subscription.add(
-        this.changed.subscribe((pack) => {
+        this.snapshots.subscribe((pack) => {
           if (pack.id !== id) return;
           changed = pack;
           additions.length = 0;
@@ -143,6 +145,17 @@ export class StickerUpdates {
       );
     }).pipe(repeat(), take(1));
   }
+}
+
+export function withFavoriteFlags<T extends StickerSummary>(
+  stickers: T[],
+  overrides: ReadonlyMap<SnowflakeID, StickerSummary>,
+): T[] {
+  if (!overrides.size) return stickers;
+  return stickers.map((item) => {
+    const override = overrides.get(item.id);
+    return override ? { ...item, isFavorited: override.isFavorited } : item;
+  });
 }
 
 export function removePackSticker(pack: StickerPackDetailResponse, stickerId: SnowflakeID): StickerPackDetailResponse {

@@ -72,21 +72,48 @@ Authors set visibility through `POST /stickers/packs` and
 explicit null and unknown enum values are invalid. Pack summaries and details
 include visibility.
 
-Private packs are absent from discovery, search and rankings, including for
-their author. Authors access them through `/stickers/packs/mine/owned`.
-Nonowners receive 404 when requesting private pack details or attempting to
-subscribe. The owner's automatic subscription remains valid.
+Only active public packs appear in pack discovery and rankings. Authors can
+browse their own active private packs. Other subscribers retain their tabs and
+order when a pack becomes private, but lose access to its contents until it
+becomes public again. A deleted public pack remains readable to existing
+subscribers until they unsubscribe. Deleted packs do not accept new subscribers.
 
-Making a pack private atomically removes other users' subscriptions and its
-entries in their sticker pack order. Making it public again does not restore
-those subscriptions. Deleting a pack also cleans subscribers' order entries.
-Unsubscribing after a subscription has already been revoked remains idempotent.
+Each sticker belongs to at most one pack. Removing it from a pack preserves
+favorites and messages. Single-sticker details expose a pack only if the
+caller can still view its contents.
 
-Visibility applies to the pack, not to individual stickers or their media.
-Existing favorites and sent messages remain usable. Anyone with a sticker ID
-can continue to view and favorite that sticker. Single-sticker details only
-include associated packs that are public or owned by the caller; `packs` may
-be empty. A sticker may belong to several packs with different visibility.
+## Individual sticker search
+
+The authenticated read RPC `stickers.searchShortcuts({})` returns `emojis` and
+`maxAgeSeconds`. Each backend instance refreshes its shared in-memory list at
+startup and every 24 hours. A failed refresh retains the previous list and
+retries in five minutes. Until the first successful refresh the list is empty.
+The cache lifetime reflects the remaining time to the next refresh.
+
+The list contains up to 50 whole emoji ranked by the number of distinct
+stickers tagged with each emoji in non-deleted public packs. Presentation
+variants count together. Ties follow Unicode code point order. The list is
+a snapshot. Searches always apply current visibility rules.
+
+The authenticated read RPC `stickers.search` accepts a nonempty trimmed `q`
+(up to 255 Unicode characters), optional `emojis` for localized keyword
+expansion, `limit` (1 through 50, default 40) and nonnegative `offset`
+(default 0). Each expansion must be a single emoji. The expansion list and
+the set of distinct emoji terms including those in `q` are each capped at 64.
+
+Search matches a literal case-insensitive substring anywhere in the sticker
+name or any whole emoji in its caption. Emoji presentation selectors are
+ignored. Pack names and descriptions are excluded. Candidates come from
+readable packs and the caller's favorites, including favorites whose pack
+is no longer accessible. Results use the sticker summary fields plus a
+nullable `packId` that identifies only a readable pack.
+
+Exact names and direct emoji searches rank first, followed by substring
+matches and keyword expansions. Within a rank, favorites come first, then
+subscriptions to readable packs, then descending sticker ID. Permission
+filtering and ranking precede pagination. The response includes `stickers`
+and `hasMore`. The service reads one extra hit and batch-loads media only
+for the requested page in the same read-only database snapshot.
 
 ## Discovery endpoint
 
@@ -112,7 +139,7 @@ The response contains `packs`, `hasMore`, `recentWindowDays` (30), and
 `statsUpdatedAt`. Each entry contains the existing pack summary plus
 `subscriberCount`, `recentSubscriberCount`, and `previewStickers` (up to four).
 The existing `previewSticker` field reuses the first entry of `previewStickers`,
-without a separate preview query. Previews use added time ascending, then
+without a separate preview query. Previews use creation time ascending, then
 sticker ID ascending. `hasMore` comes from fetching one extra
 ranked row; there is no total-count query.
 
@@ -150,9 +177,7 @@ client.
 
 Subscription and visibility writers lock the pack before user order rows.
 Reordering locks requested packs in ID order before locking the user row,
-then checks ownership and subscriptions. Revocation locks affected user rows
-in UID order. Late order requests cannot restore a revoked subscription or
-order entry. WebSocket order updates are sent only after successful commit.
+then checks ownership and subscriptions. WebSocket order updates are sent only after successful commit.
 The existing event carries no revision number; concurrent committed updates
 can still arrive out of order at an existing client. Server reads remain the
 source of truth.
@@ -160,13 +185,13 @@ source of truth.
 Ranking aggregates subscriptions before pagination. Only the selected page
 loads authors, counts, subscription flags and previews, in batches. Preview
 selection uses a bounded lateral lookup on the existing
-`(pack_id, added_at, sticker_id)` index. The subscription
+`(pack_id, created_at, id)` index. The subscription
 `(pack_id, subscribed_at)` index supports filtered ranking and pack-level
 subscription operations; an unfiltered ranking still aggregates qualifying
 subscriptions. Search does not read message history.
 
-The implementation lives in [the pack service](../src/services/stickers.rs),
-[order persistence](../src/services/sticker_order.rs), and
-[discovery queries](../src/services/sticker_discovery.rs).
+The implementation lives in [the pack service](../src/features/stickers/api.rs),
+[order persistence](../src/features/stickers/order.rs), and
+[discovery queries](../src/features/stickers/discovery.rs).
 Query measurements and indexing decisions are recorded in
 [query verification](sticker-pack-query-verification.md).

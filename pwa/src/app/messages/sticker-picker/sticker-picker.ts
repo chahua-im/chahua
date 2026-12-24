@@ -38,6 +38,8 @@ import {
   IonLabel,
   IonList,
   IonPopover,
+  IonProgressBar,
+  IonSearchbar,
   IonRow,
   IonTitle,
   IonToolbar,
@@ -45,7 +47,7 @@ import {
   ModalController,
 } from '@ionic/angular';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
-import { addOutline, cubeOutline, heart, settingsOutline } from 'ionicons/icons';
+import { addOutline, cubeOutline, heart, searchOutline, settingsOutline } from 'ionicons/icons';
 import { filter, firstValueFrom, merge, Subject, takeUntil } from 'rxjs';
 import { CHAHUA_BASE_URL } from '../../../generated/endpoints/chahua.base-url';
 import { RpcApi } from '../../../generated/rpc-api';
@@ -67,6 +69,8 @@ import {
   StickerPreferences,
 } from '../../settings/sticker-preferences';
 import { StickerEditor, type StickerEditorValue } from '../../settings/sticker-editor/sticker-editor';
+import { StickerSearch } from './sticker-search';
+import { StickerShortcuts } from './sticker-shortcuts';
 import { StickerLibraryScroll } from './sticker-library-scroll';
 import { StickerMedia } from '../sticker-media';
 import { StickerPackNotice } from '../sticker-pack-notice';
@@ -78,6 +82,7 @@ import {
   applyPackChange,
   appendSticker,
   removePackSticker,
+  withFavoriteFlags,
   StickerUpdates,
 } from '../sticker-updates';
 import { detectFileMimeType, isHeicLikeMedia, withDetectedMimeType } from '../media-processing/file-type';
@@ -123,6 +128,7 @@ function applyCaptions(content: StickerContent, edits: ReadonlyMap<SnowflakeID, 
 interface StickerPreview {
   sticker: StickerSummary;
   pack?: StickerPackDetailResponse;
+  sourcePackId?: SnowflakeID;
   recordUsage: (sticker: StickerSummary) => void;
 }
 
@@ -159,6 +165,8 @@ interface PackSwipe {
     StickerPackNotice,
     IonIcon,
     IonPopover,
+    IonProgressBar,
+    IonSearchbar,
     TranslocoPipe,
     NgTemplateOutlet,
     IonHeader,
@@ -184,7 +192,7 @@ export class StickerPicker {
   readonly grouped = input(false);
   readonly sendToConversation = input<(sticker: StickerSummary) => boolean>();
   readonly selected = output<StickerSummary>();
-  protected readonly icons = { heart, cubeOutline, addOutline, settingsOutline };
+  protected readonly icons = { heart, cubeOutline, addOutline, searchOutline, settingsOutline };
   protected readonly decodeId = decodeId;
   protected readonly session = inject(SessionStore);
   private readonly preferences = inject(StickerPreferences);
@@ -233,6 +241,7 @@ export class StickerPicker {
   private readonly uploadErrors = signal(new Set<SnowflakeID>());
   private readonly invalidatedReads = new Subject<SnowflakeID>();
   private readonly packRequests = new Map<SnowflakeID, PackRead>();
+  private readonly deferredGroups = new Map<SnowflakeID, 'cached' | 'refresh'>();
   private readonly swipePrefetchExpiresAt = new Map<SnowflakeID, number>();
   private readonly libraryReads = new Set<Map<SnowflakeID, StickerPackSummary>>();
   private libraryVersion = 0;
@@ -368,6 +377,40 @@ export class StickerPicker {
   private readonly editor = viewChild(StickerEditor);
   protected readonly error = signal(false);
   protected readonly favoriteFailed = signal(false);
+  private readonly searchScroll = viewChild<ElementRef<HTMLElement>>('searchScroll');
+  protected readonly shortcuts = inject(StickerShortcuts);
+  protected readonly shortcutEmojis = computed(() =>
+    this.shortcuts.select(this.contents().get(undefined)?.stickers ?? []),
+  );
+  protected readonly search = new StickerSearch(
+    () => {
+      const viewport = this.searchScroll()?.nativeElement;
+      if (viewport) viewport.scrollTop = 0;
+    },
+    () => this.beginFavoriteRead(),
+    (overrides) => this.favoriteReads.delete(overrides),
+  );
+
+  protected openSearch() {
+    this.cancelGesture();
+    this.search.change('');
+    void this.shortcuts.refresh();
+  }
+
+  closeSearch() {
+    if (!this.search.open()) return false;
+    this.cancelHold();
+    this.search.change(undefined);
+    for (const [id, mode] of this.deferredGroups) {
+      if (!this.groupVisible(id)) {
+        if (mode === 'refresh') this.removeContent(id);
+      } else if (!this.grouped() && mode === 'refresh') void this.openPack(id);
+      else void this.loadGroup(id, mode);
+    }
+    this.deferredGroups.clear();
+    return true;
+  }
+
   protected readonly scroll = new StickerLibraryScroll({
     grouped: this.grouped,
     embedded: this.embedded,
@@ -381,7 +424,7 @@ export class StickerPicker {
       if (id !== this.activeId()) this.beginSelection();
       this.activeId.set(id);
     },
-    approach: (id) => void this.loadGroup(id),
+    approach: (id) => this.requestGroup(id),
     resize: () => this.cancelGesture(),
   });
 
@@ -431,6 +474,11 @@ export class StickerPicker {
       const uid = this.session.user()?.uid;
       const detail = this.groupPack(this.contents().get(id));
       const current = detail ?? this.libraryPacks().find((pack) => pack.id === id);
+      if (change.contentChanged || change.deleted || current?.visibility !== change.visibility) {
+        if (change.visibility === StickerPackVisibility.private && (!current || current.ownerUid !== uid))
+          this.search.excludeSource((item) => item.packId === id);
+        this.search.refresh();
+      }
       if (!current) return;
       const owner = current.ownerUid === uid;
       if (change.deleted && owner) {
@@ -441,11 +489,12 @@ export class StickerPicker {
       // Summaries must not retain cached tiles after invalidation or a privacy change.
       if ('stickers' in next) delete next.stickers;
       const hidden = change.visibility === StickerPackVisibility.private && !owner;
-      const visible = this.activeId() === id || (this.grouped() && this.scroll.renders(id));
+      const visible = this.groupVisible(id);
       const stale = change.contentChanged || (!owner && current.visibility !== change.visibility);
       this.updatePackSummary(next);
       if (hidden || (stale && !visible)) this.invalidatedReads.next(id);
       if (hidden) {
+        this.deferredGroups.delete(id);
         this.clearGroupError(id);
         if (this.activeId() === id) this.error.set(false);
         this.menu.set(undefined);
@@ -459,15 +508,18 @@ export class StickerPicker {
         return;
       }
       if (detail) this.contents.update((contents) => new Map(contents).set(id, applyPackChange(detail, change)));
-      if (stale && visible) void this.loadGroup(id, 'refresh');
+      if (stale && visible) this.requestGroup(id, 'refresh');
     });
     this.updates.reconnect.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.search.refresh();
       if (this.stickerId() != null) void this.openSticker(this.stickerId()!);
       else if (this.packId() != null) void this.openPack(this.packId()!);
       else void this.load(true);
     });
     this.updates.favoriteChanged.pipe(takeUntilDestroyed()).subscribe((sticker) => {
       this.setFavorite(sticker, sticker.isFavorited);
+      if (!sticker.isFavorited)
+        this.search.results.update((items) => items?.filter((item) => item.id !== sticker.id || item.packId != null));
       this.menu.update((menu) =>
         menu?.sticker.id === sticker.id
           ? { ...menu, sticker: { ...menu.sticker, isFavorited: sticker.isFavorited } }
@@ -492,6 +544,9 @@ export class StickerPicker {
       );
     });
     this.updates.removed.pipe(takeUntilDestroyed()).subscribe(({ id, deleted }) => {
+      if (deleted || this.packs().find((pack) => pack.id === id)?.deletedAt)
+        this.search.excludeSource((item) => item.packId === id);
+      this.search.refresh();
       // Unsubscribing removes a library entry but keeps an explicitly opened detail available.
       const current = this.groupPack(this.contents().get(id));
       if (!deleted && (this.packId() || this.stickerId())) {
@@ -540,7 +595,7 @@ export class StickerPicker {
         return existing ? packs.map((item) => (item.id === pack.id ? updated : item)) : [...packs, updated];
       });
     });
-    this.updates.changed.pipe(takeUntilDestroyed()).subscribe((pack) => {
+    this.updates.snapshots.pipe(takeUntilDestroyed()).subscribe((pack) => {
       const inLibrary = !this.packId() && !this.stickerId();
       this.contents.update((contents) => {
         const next = new Map(contents);
@@ -561,6 +616,8 @@ export class StickerPicker {
     });
     this.updates.stickerRemoved.pipe(takeUntilDestroyed()).subscribe(({ pack: source, stickerId }) => {
       const packId = source.id;
+      this.search.excludeSource((item) => item.id === stickerId);
+      this.search.refresh();
       const current = this.contents().get(packId);
       if (current && 'id' in current) {
         const updated = removePackSticker(current, stickerId);
@@ -577,13 +634,20 @@ export class StickerPicker {
           });
       }
     });
+    merge(
+      this.updates.captionEdited,
+      this.updates.added,
+      this.updates.subscribed.pipe(filter((pack) => pack.stickerCount > 0)),
+    )
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.search.refresh());
     this.destroyRef.onDestroy(() => this.cancelGesture());
     effect(() => {
       if (!this.swipeable()) {
         untracked(() => this.cancelGesture());
         return;
       }
-      if (!this.hasTouchInput()) return;
+      if (!this.hasTouchInput() || this.search.open()) return;
       const { previous, next } = this.adjacentTabs();
       untracked(() => {
         for (const tab of [previous, next]) if (tab?.id != null) void this.loadGroup(tab.id, 'prefetch');
@@ -598,7 +662,8 @@ export class StickerPicker {
           this.setContent({ stickers: [preview.sticker] });
           if (preview.pack) this.setContent(preview.pack);
         }
-        if (pack) void this.openPack(pack);
+        const source = pack ?? preview?.sourcePackId;
+        if (source != null) void this.openPack(source);
         else if (sticker) void this.openSticker(sticker);
         else void this.load();
       });
@@ -618,7 +683,24 @@ export class StickerPicker {
     this.beginSelection();
     this.activeId.set(id);
     this.scroll.jump(id);
-    if (id != null) void this.loadGroup(id);
+    if (id != null) this.requestGroup(id);
+  }
+
+  private groupVisible(id: SnowflakeID) {
+    return this.grouped() ? this.scroll.renders(id) : this.activeId() === id;
+  }
+
+  // The covered library keeps its scroll position. Only the preview may need fresh tiles now.
+  private requestGroup(id: SnowflakeID, mode: 'cached' | 'refresh' = 'cached') {
+    if (!this.search.open()) {
+      void this.loadGroup(id, mode);
+      return;
+    }
+    if (mode === 'refresh') {
+      this.invalidatedReads.next(id);
+      this.swipePrefetchExpiresAt.delete(id);
+    }
+    if (this.deferredGroups.get(id) !== 'refresh') this.deferredGroups.set(id, mode);
   }
 
   protected selectFavorites() {
@@ -796,7 +878,7 @@ export class StickerPicker {
     subscription.add(this.updates.remote.subscribe((change) => remote.set(change.packId, change)));
     const edits = new Map<SnowflakeID, StickerSummary>();
     subscription.add(
-      this.updates.changed.subscribe((pack) => {
+      this.updates.snapshots.subscribe((pack) => {
         changes.set(pack.id, pack);
         for (const sticker of pack.stickers) edits.set(sticker.id, sticker);
       }),
@@ -872,8 +954,7 @@ export class StickerPicker {
           const summary = merged.get(id);
           if (!summary || (summary.visibility === StickerPackVisibility.private && summary.ownerUid !== uid))
             this.removeContent(id);
-          if (summary && (this.activeId() === id || (this.grouped() && this.scroll.renders(id))))
-            void this.loadGroup(id, 'refresh');
+          if (summary && this.groupVisible(id)) this.requestGroup(id, 'refresh');
           else this.removeContent(id);
         }
       }
@@ -914,11 +995,12 @@ export class StickerPicker {
         await this.openSticker(stickerId, { refreshMembership: false });
         return;
       }
-      if (this.packId() === id) {
+      if (this.packId() === id || this.initialPreview()?.sourcePackId === id) {
         if (result === PackReadResult.Ready) {
           const sticker = this.stickers().find((item) => item.id === stickerId);
           if (!sticker) {
-            await this.openSticker(stickerId, { keepPack: true });
+            // A search hit only hints at membership. An explicit pack route stays on that pack.
+            await this.openSticker(stickerId, { keepPack: this.packId() === id });
             return;
           }
           this.contents.update((contents) => new Map(contents).set(undefined, { stickers: [sticker] }));
@@ -989,6 +1071,7 @@ export class StickerPicker {
   }
 
   private removeContent(id: SnowflakeID | undefined) {
+    if (id != null) this.deferredGroups.delete(id);
     this.contents.update((contents) => {
       const updated = new Map(contents);
       updated.delete(id);
@@ -1015,10 +1098,7 @@ export class StickerPicker {
     overrides: ReadonlyMap<SnowflakeID, StickerSummary>,
     favorites = false,
   ): StickerContent {
-    let stickers = content.stickers.map((item) => {
-      const override = overrides.get(item.id);
-      return override ? { ...item, isFavorited: override.isFavorited } : item;
-    });
+    let stickers = withFavoriteFlags(content.stickers, overrides);
     if (favorites) {
       stickers = stickers.filter((item) => overrides.get(item.id)?.isFavorited !== false);
       const ids = new Set(stickers.map((item) => item.id));
@@ -1032,6 +1112,7 @@ export class StickerPicker {
     const updated = { ...sticker, isFavorited };
     for (const overrides of this.favoriteReads) overrides.set(sticker.id, updated);
     const override = new Map([[sticker.id, updated]]);
+    this.search.results.update((items) => items && withFavoriteFlags(items, override));
     this.contents.update(
       (contents) =>
         new Map(
@@ -1339,6 +1420,15 @@ export class StickerPicker {
     return this.router.navigateByUrl(path, { state: { stickerPreviewPath: path } });
   }
   stickerPreview(stickerId: SnowflakeID, packId?: SnowflakeID): StickerPreview | undefined {
+    const result = this.search.results()?.find((item) => item.id === stickerId);
+    if (result)
+      return {
+        sticker: result,
+        sourcePackId: result.packId,
+        recordUsage: (selected) => {
+          if (!this.destroyRef.destroyed) this.recordUsage(selected, result.packId ?? null);
+        },
+      };
     const content = this.contents().get(packId);
     const sticker = content?.stickers.find((item) => item.id === stickerId);
     if (!content || !sticker) return undefined;

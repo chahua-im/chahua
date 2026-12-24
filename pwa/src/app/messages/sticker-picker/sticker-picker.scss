@@ -1,4 +1,5 @@
 :host(.embedded) {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: var(--sticker-picker-height, 260px);
@@ -178,6 +179,7 @@ ion-title .skeleton-line,
   gap: 4px;
   padding: 0 8px;
 }
+.search-trigger,
 .pack-tab {
   width: 44px;
   height: 44px;
@@ -301,4 +303,73 @@ ion-title .skeleton-line,
   color: var(--ion-color-medium);
   font-size: 0.85rem;
   overflow-wrap: anywhere;
+}
+
+.sticker-search {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: var(--ion-background-color);
+}
+.search-heading,
+.recent-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.search-heading ion-searchbar {
+  min-width: 0;
+  padding-inline: 0;
+}
+.search-heading ion-button {
+  flex: none;
+}
+.search-heading ion-progress-bar {
+  position: absolute;
+  bottom: 0;
+}
+.search-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  padding: 0 8px;
+}
+.search-shortcuts .skeleton-block {
+  place-self: center;
+  width: 26px;
+  height: 26px;
+  margin-block: 9px;
+  border-radius: 50%;
+}
+.search-shortcuts button {
+  height: 44px;
+  font-size: 26px;
+  background: none;
+  border-radius: 8px;
+}
+.search-shortcuts button:active {
+  background: var(--ion-color-light);
+}
+.recent-heading {
+  padding-inline: 12px 4px;
+  justify-content: space-between;
+  color: var(--ion-color-medium);
+  font-size: var(--app-font-caption);
+}
+.recent-searches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 12px 8px;
+}
+.recent-searches button {
+  padding: 8px 12px;
+  border-radius: 20px;
+  font-size: var(--app-font-compact);
+  color: var(--ion-text-color);
+  background: var(--ion-background-color-step-100, var(--ion-color-light));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

@@ -149,7 +149,7 @@ export class StickerPackDetail {
       if (this.destroyRef.destroyed || uid !== this.session.user()?.uid) return;
       const latest = this.pack();
       if (latest?.id === pack.id)
-        this.updates.changed.next({
+        this.updates.captionEdited.next({
           ...latest,
           stickers: latest.stickers.map((s) => (s.id === sticker.id ? sticker : s)),
           previewSticker: latest.previewSticker?.id === sticker.id ? sticker : latest.previewSticker,
@@ -203,7 +203,7 @@ export class StickerPackDetail {
     this.updates.added.pipe(takeUntilDestroyed()).subscribe(({ pack, sticker }) => {
       this.pack.update((current) => (current?.id === pack.id ? appendSticker(current, sticker) : current));
     });
-    this.updates.changed.pipe(takeUntilDestroyed()).subscribe((pack) => {
+    this.updates.snapshots.pipe(takeUntilDestroyed()).subscribe((pack) => {
       this.pack.update((current) => (current?.id === pack.id ? pack : current));
     });
     this.updates.stickerRemoved.pipe(takeUntilDestroyed()).subscribe(({ pack, stickerId }) => {

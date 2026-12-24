@@ -156,6 +156,9 @@ import type {
   SessionUnavailableReason,
   SessionsListClientsParams,
   StickerPackDiscoveryQuery,
+  StickerSearchItem,
+  StickerSearchResponse,
+  StickerSearchShortcutsResponse,
   StickersCreateFromMessageParams,
   StickersCreatePackParams,
   StickersDeletePackParams,
@@ -167,6 +170,8 @@ import type {
   StickersListPacksParams,
   StickersListSubscribedPacksParams,
   StickersRemoveFromPackParams,
+  StickersSearchParams,
+  StickersSearchShortcutsParams,
   StickersSubscribeToPackParams,
   StickersUnfavoriteParams,
   StickersUnsubscribeFromPackParams,
@@ -490,6 +495,9 @@ export class RpcApi {
   } as const;
 
   readonly stickers = {
+    searchShortcuts: (params: StickersSearchShortcutsParams = {}) =>
+      this.#call<StickerSearchShortcutsResponse>('stickers.searchShortcuts', params),
+    search: (params: StickersSearchParams) => this.#call<StickerSearchResponse>('stickers.search', params),
     listPacks: (params: StickersListPacksParams = {}) =>
       this.#call<Shared.StickerPackDiscoveryResponse>('stickers.listPacks', params),
     createFromMessage: (params: StickersCreateFromMessageParams) =>

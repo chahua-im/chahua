@@ -124,6 +124,7 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
     ("MemberSpeakingModeResponse", &["chatId"]),
     ("StickersStickerMediaResponse", &["id"]),
     ("StickerSummary", &["id"]),
+    ("StickerSearchItem", &["id"]),
     ("StickerDetailResponse", &["id"]),
     ("StickerPackPreviewSticker", &["id"]),
     ("StickerPackSummary", &["id"]),

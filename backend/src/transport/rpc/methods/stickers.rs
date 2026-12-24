@@ -6,6 +6,25 @@ use crate::features::stickers::dto::{
 use crate::transport::rpc::dto::stickers::*;
 use crate::transport::rpc::{RpcCallContext, RpcServices};
 
+pub async fn search_shortcuts(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    _: StickersSearchShortcutsParams,
+) -> Result<crate::features::stickers::dto::StickerSearchShortcutsResponse, AppError> {
+    context.actor()?;
+    Ok(services.stickers.search_shortcuts().await)
+}
+
+pub async fn search(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: crate::features::stickers::dto::StickersSearchParams,
+) -> Result<crate::features::stickers::dto::StickerSearchResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services.stickers.search(&actor, params, &mut conn)
+}
+
 pub async fn list_packs(
     context: &RpcCallContext,
     services: &RpcServices,

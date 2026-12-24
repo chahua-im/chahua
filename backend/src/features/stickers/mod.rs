@@ -3,6 +3,8 @@ pub(in crate::features) mod catalog;
 mod discovery;
 pub mod dto;
 pub(in crate::features) mod order;
+mod search;
+mod shortcuts;
 mod summaries;
 
 pub use api::StickersApi;

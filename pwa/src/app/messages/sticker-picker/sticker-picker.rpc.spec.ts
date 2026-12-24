@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { TestBed } from '@angular/core/testing';
+import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { AlertController, ModalController } from '@ionic/angular';
 import { vi } from 'vitest';
 import { provideChahuaBaseUrl } from '../../../generated/endpoints/chahua.base-url';
@@ -15,6 +15,7 @@ import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { SessionStore } from '../../session/session-store';
 import { StickerPreferences } from '../../settings/sticker-preferences';
+import { PickerRecents } from '../emoji-picker/picker-preferences';
 import { StickerUpdates } from '../sticker-updates';
 import { StickerPicker } from './sticker-picker';
 
@@ -144,14 +145,10 @@ describe('StickerPicker selection during RPC requests', () => {
     fixture.componentInstance.selected.subscribe(selected);
     fixture.detectChanges();
     replyLibrary(rpc, favorites);
-    await vi.waitFor(
-      () => {
-        fixture.detectChanges();
-        expect(fixture.nativeElement.querySelector('.sticker-item')).not.toBeNull();
-      },
-      { interval: 1 },
-    );
+    await vi.waitFor(() => expect(fixture.componentInstance['libraryLoading']()).toBe(false), { interval: 1 });
+    fixture.detectChanges();
     const button = fixture.nativeElement.querySelector('.sticker-item') as HTMLButtonElement;
+    expect(button).not.toBeNull();
     const pointer = (type: string) =>
       button.dispatchEvent(
         new PointerEvent(type, {
@@ -166,17 +163,501 @@ describe('StickerPicker selection during RPC requests', () => {
     return { fixture, rpc, button, pointer, selected };
   }
 
-  async function renderDetails(rpc = peer()) {
+  async function waitForDetail(fixture: ComponentFixture<StickerPicker>) {
+    await vi.waitFor(() => expect(fixture.componentInstance['busy']()).toBe(false), { interval: 1 });
+    fixture.detectChanges();
+  }
+
+  async function renderDetails(rpc = peer(), detail = wirePack) {
     const fixture = TestBed.createComponent(StickerPicker);
     fixture.componentRef.setInput('selectable', false);
     fixture.componentRef.setInput('stickerId', sticker.id);
     fixture.detectChanges();
     rpc.expect('stickers.get', { stickerId: '101' }).flush({ ...wireSticker, pack: wireSummary(pack) });
-    (await rpc.expectAsync('stickers.getPack', { packId: '103' })).flush(wirePack);
-    await vi.waitFor(() => expect(fixture.componentInstance['busy']()).toBe(false), { interval: 1 });
-    fixture.detectChanges();
+    (await rpc.expectAsync('stickers.getPack', { packId: '103' })).flush(detail);
+    await waitForDetail(fixture);
     return { fixture, rpc };
   }
+
+  // The RPC continuation can update signals after Angular has already reported stability.
+  async function waitForSearch(fixture: ComponentFixture<StickerPicker>) {
+    await vi.waitFor(() => expect(fixture.componentInstance['search'].loading()).toBe(false), { interval: 1 });
+    fixture.detectChanges();
+  }
+
+  it('combines public shortcuts with local recents and shares the cache through expiry and refresh errors', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const recents = TestBed.inject(PickerRecents);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    for (const [index, char] of ['🐟', '🎉', '🚗', '❤', '🍵', '🐶'].entries()) {
+      clock.mockReturnValue(now - (5 - index) * 1000);
+      recents.addRecent({ char, name: char, category: 'recent', keywords: [], hasSkinTone: false });
+    }
+    const open = () => {
+      picker['openSearch']();
+      fixture.detectChanges();
+    };
+    const items = () => picker['shortcutEmojis']();
+    try {
+      open();
+      const first = rpc.expect('stickers.searchShortcuts', {});
+      expect(items()).toEqual(['🍵']);
+      picker.closeSearch();
+      open();
+      rpc.expectNone('stickers.searchShortcuts');
+      first.flush({
+        emojis: ['😂', '🤣', '😆', '😡', '💀', '🤔', '🙄', '🎈', '🥺', '🐟', '🎉', '🚗', '❤️', '🍵'],
+        maxAgeSeconds: 10,
+      });
+      await fixture.whenStable();
+      expect(items()).toEqual(['🍵', '❤️', '🚗', '🎉', '😂', '😡', '💀', '🤔', '🙄', '🎈', '🥺', '🐟']);
+      picker.closeSearch();
+      clock.mockReturnValue(now + 9999);
+      open();
+      rpc.expectNone('stickers.searchShortcuts');
+      recents.clearRecents();
+      expect(items()[0]).toBe('😂');
+      expect(items().length).toBe(12);
+      picker.closeSearch();
+      clock.mockReturnValue(now + 10001);
+      open();
+      const refresh = rpc.expect('stickers.searchShortcuts');
+      expect(items()[0]).toBe('😂');
+      refresh.error(RpcErrorCode.NotFound);
+      await fixture.whenStable();
+      expect(picker['shortcuts'].loading()).toBe(false);
+      expect(items()[0]).toBe('😂');
+      rpc.expectNone('stickers.search');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('falls back to distinct whole emoji from favorites when public inventory is empty', async () => {
+    const { fixture, rpc } = await render(true, true, [{ ...sticker, emoji: '🍵👩‍💻🍵' }]);
+    const picker = fixture.componentInstance;
+    picker['openSearch']();
+    rpc.expect('stickers.searchShortcuts').flush({ emojis: [], maxAgeSeconds: 86400 });
+    await fixture.whenStable();
+    expect(picker['shortcuts'].loading()).toBe(false);
+    expect(picker['shortcutEmojis']()).toEqual(['🍵', '👩‍💻']);
+    rpc.expectNone('stickers.search');
+  });
+
+  it('searches only the first page, sends a global result, and restores the library', async () => {
+    const { fixture, rpc, selected, button } = await render();
+    const root: HTMLElement = fixture.nativeElement;
+    const picker = fixture.componentInstance;
+    const library = root.querySelector<HTMLElement>('.sticker-library')!;
+    library.scrollTop = 52;
+    root.querySelector<HTMLButtonElement>('.search-trigger')!.click();
+    fixture.detectChanges();
+    rpc.expectNone('stickers.search');
+    rpc.expect('stickers.searchShortcuts').flush({ emojis: ['😂'], maxAgeSeconds: 86400 });
+    await vi.waitFor(() => expect(picker['shortcutEmojis']()).toEqual(['😂']), { interval: 1 });
+    fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>('.search-shortcuts button')!.click();
+    const first = await rpc.expectAsync('stickers.search', { q: '😂', emojis: [], limit: 40, offset: 0 });
+    const result = { ...wireSticker, id: '105', packId: '106', emoji: '😂' };
+    first.flush({ stickers: [result], hasMore: true });
+    await waitForSearch(fixture);
+    const tile = root.querySelector<HTMLButtonElement>('.sticker-search .sticker-item')!;
+    expect(tile).not.toBeNull();
+    tile.click();
+    const decoded = { ...sticker, id: encodeId('105'), packId: encodeId('106'), emoji: '😂' };
+    expect(selected).toHaveBeenCalledExactlyOnceWith(decoded);
+    expect(picker.stickerPreview(decoded.id)?.sticker).toEqual(decoded);
+    expect(picker['search'].recent()).toEqual(['😂']);
+    root.querySelector('.sticker-search .sticker-library')!.dispatchEvent(new Event('scroll'));
+    rpc.expectNone('stickers.search');
+    picker['search'].change('');
+    fixture.detectChanges();
+    const recent = root.querySelector<HTMLButtonElement>('.recent-searches button')!;
+    expect(recent.textContent).toContain('😂');
+    recent.click();
+    (await rpc.expectAsync('stickers.search', { q: '😂', emojis: [], limit: 40, offset: 0 })).flush({
+      stickers: [result],
+      hasMore: false,
+    });
+    await waitForSearch(fixture);
+    picker['search'].clearRecent();
+    expect(picker['search'].recent()).toEqual([]);
+    root.querySelector<HTMLButtonElement>('.sticker-search app-modal-button button')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector('.sticker-search')).toBeNull();
+    expect(root.querySelector('.sticker-item')).toBe(button);
+    expect(library.scrollTop).toBe(52);
+  });
+
+  it('limits pasted emoji to 64 distinct whole terms, including after composition', async () => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    search.change('');
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector('.sticker-search ion-searchbar');
+    const faces = Array.from({ length: 62 }, (_, i) => String.fromCodePoint(0x1f600 + i)).join('');
+    const accepted = faces + '😀❤❤️👩‍💻';
+    input.value = accepted + '🧑‍🚀';
+    input.dispatchEvent(new CustomEvent('ionInput', { detail: { value: input.value } }));
+    expect(input.value).toBe(accepted);
+    input.value = accepted + '🐈';
+    input.dispatchEvent(new CompositionEvent('compositionend'));
+    expect(input.value).toBe(accepted);
+    expect(search.query()).toBe(accepted);
+    rpc.expectNone('stickers.search');
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('.search-heading ion-button').click();
+    (await rpc.expectAsync('stickers.search', { q: accepted, emojis: [], limit: 40, offset: 0 })).flush({
+      stickers: [],
+      hasMore: false,
+    });
+    await waitForSearch(fixture);
+    expect(search.recent()).toEqual([accepted]);
+    expect(search.error()).toBe(false);
+  });
+
+  it('keeps results on refresh errors and removes unrelated results when a new query fails', async () => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    const root: HTMLElement = fixture.nativeElement;
+    search.submit('🍵');
+    (await rpc.expectAsync('stickers.search')).flush({ stickers: [wireSticker], hasMore: false });
+    await waitForSearch(fixture);
+    const tile = root.querySelector('.sticker-search .sticker-item')!;
+    expect(tile).not.toBeNull();
+    search.submit();
+    (await rpc.expectAsync('stickers.search')).error(1503);
+    await waitForSearch(fixture);
+    expect(search.error()).toBe(true);
+    expect(root.querySelector('.sticker-search .sticker-item')).toBe(tile);
+    expect(root.querySelector<HTMLElement>('.sticker-search .sticker-grid')!.inert).toBe(false);
+    search.submit('🐈');
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLElement>('.sticker-search .sticker-grid')!.inert).toBe(true);
+    (await rpc.expectAsync('stickers.search')).error(1503);
+    await waitForSearch(fixture);
+    expect(search.error()).toBe(true);
+    expect(root.querySelector('.sticker-search .sticker-item')).toBeNull();
+    expect(search.recent()).toEqual(['🍵']);
+    search.submit();
+    (await rpc.expectAsync('stickers.search', { q: '🐈', emojis: [], limit: 40, offset: 0 })).flush({
+      stickers: [],
+      hasMore: false,
+    });
+    await waitForSearch(fixture);
+    expect(search.recent()).toEqual(['🐈', '🍵']);
+    expect(search.error()).toBe(false);
+  });
+
+  it.each(['available', 'unavailable', 'removed', 'favorite only'])(
+    'uses the search result pack for preview and resolves stale or missing membership (%s)',
+    async (state) => {
+      const { fixture, rpc } = await render();
+      const source = fixture.componentInstance;
+      source['search'].submit('🍵');
+      const hit =
+        state === 'favorite only'
+          ? { ...wireSticker, isFavorited: true, packId: null }
+          : { ...wireSticker, packId: '103' };
+      (await rpc.expectAsync('stickers.search')).flush({ stickers: [hit], hasMore: false });
+      await waitForSearch(fixture);
+      const detail = TestBed.createComponent(StickerPicker);
+      detail.componentRef.setInput('selectable', false);
+      detail.componentRef.setInput('stickerId', sticker.id);
+      detail.componentRef.setInput('initialPreview', source.stickerPreview(sticker.id));
+      detail.detectChanges();
+      const picker = detail.componentInstance;
+      expect(picker['chosen']()?.id).toBe(sticker.id);
+      if (state !== 'favorite only') {
+        rpc.expectNone('stickers.get');
+        const request = rpc.expect('stickers.getPack', { packId: '103' });
+        if (state === 'unavailable') request.error(RpcErrorCode.NotFound);
+        else request.flush(state === 'removed' ? { ...wirePack, stickers: [], stickerCount: 0 } : wirePack);
+      }
+      if (state !== 'available') {
+        (await rpc.expectAsync('stickers.get', { stickerId: '101' })).flush({ ...wireSticker, pack: null });
+      }
+      await vi.waitFor(() => expect(picker['loadingPack']()).toBe(false), { interval: 1 });
+      expect(picker['pack']()?.id).toBe(state === 'available' ? pack.id : undefined);
+      expect(picker['chosen']()?.id).toBe(sticker.id);
+      expect(picker['error']()).toBe(false);
+      rpc.expectNone('stickers.getPack');
+      rpc.expectNone('stickers.get');
+    },
+  );
+
+  it('waits for Enter, ignores composition and repeats, expands keywords and discards delayed replies', async () => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    search.change('');
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector('.sticker-search ion-searchbar');
+    const event = new InputEvent('input', { isComposing: true });
+    input.dispatchEvent(new CustomEvent('ionInput', { detail: { value: 'xiao', event } }));
+    expect(search.query()).toBe('');
+    input.dispatchEvent(new CustomEvent('ionInput', { detail: { value: '笑' } }));
+    input.value = '笑哭';
+    input.dispatchEvent(new CompositionEvent('compositionend'));
+    rpc.expectNone('stickers.search');
+    const enter = (init: KeyboardEventInit = {}) =>
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }));
+    enter({ isComposing: true });
+    enter({ repeat: true });
+    expect(search.loading()).toBe(false);
+    enter();
+    const delayed = await rpc.expectAsync('stickers.search', { q: '笑哭', emojis: ['😂'], limit: 40, offset: 0 });
+    enter();
+    search.change('笑哭猫');
+    expect(search.canSubmit()).toBe(true);
+    search.change(' 笑哭 ');
+    expect(search.canSubmit()).toBe(false);
+    enter();
+    search.submit('😭');
+    (await rpc.expectAsync('stickers.search')).flush({ stickers: [wireSticker], hasMore: false });
+    await waitForSearch(fixture);
+    expect(search.results()).toEqual([sticker]);
+    delayed.flush({ stickers: [], hasMore: false });
+    await Promise.resolve();
+    expect(search.results()).toEqual([sticker]);
+    expect(search.recent()).toEqual(['😭']);
+    search.change('  ');
+    expect(search.results()).toBeUndefined();
+    rpc.expectNone('stickers.search');
+  });
+
+  it('keeps drafts local across pack updates and only enables results after submission', async () => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    const root: HTMLElement = fixture.nativeElement;
+    search.change('');
+    fixture.detectChanges();
+    const button = root.querySelector<HTMLIonButtonElement>('.search-heading ion-button')!;
+    expect(button.disabled).toBe(true);
+    search.change('🍵');
+    fixture.detectChanges();
+    expect(button.disabled).toBe(false);
+    expect(root.querySelector('.sticker-search .empty')).toBeNull();
+    expect(root.querySelector('.sticker-search .sticker-skeleton')).toBeNull();
+    vi.useFakeTimers();
+    search.refresh();
+    await vi.advanceTimersByTimeAsync(1000);
+    rpc.expectNone('stickers.search');
+    vi.useRealTimers();
+    button.click();
+    const request = await rpc.expectAsync('stickers.search');
+    fixture.detectChanges();
+    expect(button.disabled).toBe(true);
+    request.flush({ stickers: [wireSticker], hasMore: false });
+    await waitForSearch(fixture);
+    const tile = root.querySelector('.sticker-search .sticker-item');
+    expect(tile).not.toBeNull();
+    vi.useFakeTimers();
+    search.refresh();
+    search.change('🍋');
+    search.refresh();
+    await vi.advanceTimersByTimeAsync(1000);
+    rpc.expectNone('stickers.search');
+    vi.useRealTimers();
+    fixture.detectChanges();
+    expect(root.querySelector('.sticker-search .sticker-item')).toBe(tile);
+    const grid = root.querySelector<HTMLElement>('.sticker-search .sticker-grid')!;
+    expect(grid.inert).toBe(true);
+    button.click();
+    (await rpc.expectAsync('stickers.search', { q: '🍋', emojis: [], limit: 40, offset: 0 })).flush({
+      stickers: [],
+      hasMore: false,
+    });
+    await waitForSearch(fixture);
+    expect(grid.inert).toBe(false);
+    expect(grid.querySelector('.empty')).not.toBeNull();
+    search.change('  ');
+    fixture.detectChanges();
+    expect(button.disabled).toBe(true);
+    expect(root.querySelector('.search-shortcuts')).not.toBeNull();
+    expect(root.querySelector('.recent-searches')).not.toBeNull();
+  });
+
+  it('reuses pending requests across clearing and switching terms, but never after closing', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const search = picker['search'];
+    search.submit('🍵');
+    const tea = await rpc.expectAsync('stickers.search');
+    search.change('');
+    search.submit('🍵');
+    search.submit('🍋');
+    const lemon = await rpc.expectAsync('stickers.search', { q: '🍋', emojis: [], limit: 40, offset: 0 });
+    search.submit('🍵');
+    await Promise.resolve();
+    rpc.expectNone('stickers.search');
+    tea.flush({ stickers: [wireSticker], hasMore: false });
+    await waitForSearch(fixture);
+    expect(search.results()).toEqual([sticker]);
+    picker.closeSearch();
+    search.submit('🍋');
+    const reopened = await rpc.expectAsync('stickers.search');
+    lemon.flush({ stickers: [wireSticker], hasMore: false });
+    await Promise.resolve();
+    expect(search.results()).toBeUndefined();
+    reopened.flush({ stickers: [], hasMore: false });
+    await waitForSearch(fixture);
+    expect(search.results()).toEqual([]);
+  });
+
+  it('does not apply a pending result or its refresh to an unsubmitted draft', async () => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    search.submit('🍵');
+    const pending = await rpc.expectAsync('stickers.search');
+    search.refresh();
+    search.change('🐈');
+    pending.flush({ stickers: [wireSticker], hasMore: false });
+    await fixture.whenStable();
+    expect(search.loading()).toBe(false);
+    expect(search.results()).toBeUndefined();
+    expect(search.recent()).toEqual([]);
+    rpc.expectNone('stickers.search');
+  });
+
+  it('retains the grid while refreshing, reconciles favorites, and invalidates private results', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const search = picker['search'];
+    search.submit('🙄');
+    const results = { stickers: [{ ...wireSticker, packId: '103' }], hasMore: false };
+    (await rpc.expectAsync('stickers.search')).flush(results);
+    await waitForSearch(fixture);
+    expect(search.results()).toHaveLength(1);
+    const tile = fixture.nativeElement.querySelector('.sticker-search .sticker-item');
+    expect(tile).not.toBeNull();
+    search.submit();
+    const late = await rpc.expectAsync('stickers.search');
+    TestBed.inject(StickerUpdates).favoriteChanged.next({ ...sticker, isFavorited: true });
+    late.flush(results);
+    await waitForSearch(fixture);
+    expect(fixture.nativeElement.querySelector('.sticker-search .sticker-item')).toBe(tile);
+    expect(search.results()?.[0].isFavorited).toBe(true);
+    TestBed.inject(StickerUpdates).favoriteChanged.next(sticker);
+    search.submit();
+    const stale = await rpc.expectAsync('stickers.search');
+    rpc.notify('events.stickerPackChanged', { ...wireChange, visibility: 'private', contentChanged: false });
+    expect(search.results()).toEqual([]);
+    stale.flush(results);
+    (await rpc.expectAsync('stickers.search')).flush({ stickers: [], hasMore: false });
+    await waitForSearch(fixture);
+    expect(search.results()).toEqual([]);
+  });
+
+  it('skips pack renames and empty pack creation, including the automatic subscription', async () => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    const updates = TestBed.inject(StickerUpdates);
+    search.submit('🍵');
+    (await rpc.expectAsync('stickers.search')).flush({ stickers: [wireSticker], hasMore: false });
+    await waitForSearch(fixture);
+    vi.useFakeTimers();
+    updates.changed.next({ ...pack, name: 'Renamed' });
+    rpc.notify('events.stickerPackChanged', { ...wireChange, name: 'Renamed', contentChanged: false });
+    const created = { ...pack, id: encodeId('104'), stickers: [], stickerCount: 0, isSubscribed: true };
+    updates.changed.next(created);
+    updates.subscribed.next(created);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(search.loading()).toBe(false);
+    rpc.expectNone('stickers.search');
+    updates.captionEdited.next({ ...pack, stickers: [{ ...sticker, emoji: '🍋' }] });
+    await vi.advanceTimersByTimeAsync(250);
+    vi.useRealTimers();
+    rpc.expect('stickers.search').flush({ stickers: [], hasMore: false });
+    await waitForSearch(fixture);
+    expect(search.results()).toEqual([]);
+  });
+
+  it.each(['success', 'error'])('merges updates during a slow search into one follow-up after %s', async (outcome) => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    const updates = TestBed.inject(StickerUpdates);
+    search.submit('🍵');
+    const pending = await rpc.expectAsync('stickers.search');
+    vi.useFakeTimers();
+    for (let i = 0; i < 4; i++) {
+      updates.captionEdited.next(pack);
+      await vi.advanceTimersByTimeAsync(360);
+      rpc.expectNone('stickers.search');
+    }
+    vi.useRealTimers();
+    if (outcome === 'success') pending.flush({ stickers: [wireSticker], hasMore: false });
+    else pending.error(1503);
+    const followUp = await rpc.expectAsync('stickers.search', { q: '🍵', emojis: [], limit: 40, offset: 0 });
+    expect(search.results()).toBeUndefined();
+    expect(search.loading()).toBe(true);
+    expect(search.error()).toBe(false);
+    followUp.flush({ stickers: [], hasMore: false });
+    await waitForSearch(fixture);
+    expect(search.results()).toEqual([]);
+    rpc.expectNone('stickers.search');
+  });
+
+  it('lets a new query bypass an invalidated request and drops the old refresh', async () => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    search.submit('🍵');
+    const old = await rpc.expectAsync('stickers.search');
+    search.refresh();
+    search.submit('🍋');
+    const latest = await rpc.expectAsync('stickers.search', { q: '🍋', emojis: [], limit: 40, offset: 0 });
+    old.flush({ stickers: [wireSticker], hasMore: false });
+    latest.flush({ stickers: [], hasMore: false });
+    await waitForSearch(fixture);
+    expect(search.recent()).toEqual(['🍋']);
+    expect(search.results()).toEqual([]);
+    rpc.expectNone('stickers.search');
+  });
+
+  it('coalesces pack changes and ignores a late response after closing search', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const search = picker['search'];
+    search.submit('😂');
+    (await rpc.expectAsync('stickers.search')).flush({ stickers: [], hasMore: false });
+    await waitForSearch(fixture);
+    const updates = TestBed.inject(StickerUpdates);
+    vi.useFakeTimers();
+    updates.captionEdited.next(pack);
+    await vi.advanceTimersByTimeAsync(200);
+    updates.added.next({ pack, sticker });
+    await vi.advanceTimersByTimeAsync(249);
+    rpc.expectNone('stickers.search');
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    const pending = rpc.expect('stickers.search');
+    updates.captionEdited.next(pack);
+    expect(picker.closeSearch()).toBe(true);
+    pending.flush({ stickers: [wireSticker], hasMore: false });
+    await Promise.resolve();
+    expect(search.results()).toBeUndefined();
+    expect(search.open()).toBe(false);
+    expect(picker.closeSearch()).toBe(false);
+  });
+
+  it('retries a failed query and clears search on account changes', async () => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    search.submit('😭');
+    (await rpc.expectAsync('stickers.search')).error(1503);
+    await waitForSearch(fixture);
+    expect(search.error()).toBe(true);
+    search.submit();
+    const reply = await rpc.expectAsync('stickers.search');
+    TestBed.inject(SessionStore).user.set({ ...TestBed.inject(SessionStore).user()!, uid: 222 });
+    fixture.detectChanges();
+    reply.flush({ stickers: [wireSticker], hasMore: false });
+    await Promise.resolve();
+    expect(search.open()).toBe(false);
+    expect(search.results()).toBeUndefined();
+    expect(search.recent()).toEqual([]);
+  });
 
   it('links owners to pack management and never sends a subscription request', async () => {
     TestBed.overrideProvider(SessionStore, { useValue: { user: () => ({ uid: pack.ownerUid }) } });
@@ -215,9 +696,9 @@ describe('StickerPicker selection during RPC requests', () => {
     const packId = '9007199254740993';
     rpc.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId, isSubscribed: true } });
     (await rpc.expectAsync('stickers.getPack', { packId })).flush({ ...wirePack, id: packId, isSubscribed: true });
-    await vi.waitFor(() => expect(packs()).toContain(encodeId(packId)));
+    await vi.waitFor(() => expect(packs()).toContain(encodeId(packId)), { interval: 1 });
     rpc.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId, isSubscribed: false } });
-    await vi.waitFor(() => expect(packs()).toEqual([pack.id]));
+    expect(packs()).toEqual([pack.id]);
     expect(picker['stickers']()).toEqual([sticker]);
     rpc.expectNone('stickers.listFavorites');
   });
@@ -229,7 +710,7 @@ describe('StickerPicker selection during RPC requests', () => {
     const adding = detail.componentInstance['subscribe']();
     const request = rpc.expect('stickers.subscribeToPack', { packId: '103' });
     rpc.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId: '103', isSubscribed: true } });
-    await vi.waitFor(() => expect(detail.componentInstance['pack']()?.isSubscribed).toBe(true));
+    expect(detail.componentInstance['pack']()?.isSubscribed).toBe(true);
     rpc.expectNone('stickers.getPack');
     request.flush(null);
     await adding;
@@ -243,14 +724,14 @@ describe('StickerPicker selection during RPC requests', () => {
     rpc.notify('events.stickerPackChanged', wireChange);
     const first = await rpc.expectAsync('stickers.getPack');
     for (const name of ['Second', 'Third']) rpc.notify('events.stickerPackChanged', { ...wireChange, name });
-    await vi.waitFor(() => expect(picker['pack']()?.name).toBe('Third'));
+    expect(picker['pack']()?.name).toBe('Third');
     rpc.expectNone('stickers.getPack');
     if (result === 'success') first.flush({ ...wirePack, stickers: [] });
     else first.error(1503);
     const followUp = await rpc.expectAsync('stickers.getPack');
     expect(picker['stickers']()).toEqual([sticker]);
     followUp.flush({ ...wirePack, name: 'Third', stickers: [{ ...wireSticker, name: '茶' }] });
-    await vi.waitFor(() => expect(picker['stickers']()[0].name).toBe('茶'));
+    await vi.waitFor(() => expect(picker['stickers']()[0].name).toBe('茶'), { interval: 1 });
     rpc.expectNone('stickers.getPack');
   });
 
@@ -259,7 +740,7 @@ describe('StickerPicker selection during RPC requests', () => {
     const picker = fixture.componentInstance;
     for (const isSubscribed of [true, false]) {
       rpc.notify('events.stickerPackOrderUpdated', { order: [], subscription: { packId: '103', isSubscribed } });
-      await vi.waitFor(() => expect(picker['pack']()?.isSubscribed).toBe(isSubscribed));
+      expect(picker['pack']()?.isSubscribed).toBe(isSubscribed);
       expect(picker['chosen']()?.id).toBe(sticker.id);
     }
     rpc.expectNone('stickers.getPack');
@@ -284,10 +765,9 @@ describe('StickerPicker selection during RPC requests', () => {
       const tiles = await rpc.expectAsync('stickers.getPack');
       if (stage === 'tiles') unsubscribe();
       const picker = fixture.componentInstance;
-      await vi.waitFor(() => expect(picker['packInfo']()?.isSubscribed).toBe(false));
+      expect(picker['packInfo']()?.isSubscribed).toBe(false);
       tiles.error(1503);
-      await vi.waitFor(() => expect(picker['busy']()).toBe(false));
-      fixture.detectChanges();
+      await waitForDetail(fixture);
       const button = fixture.nativeElement.querySelector('ion-footer ion-button');
       expect(button.textContent.trim()).toBe('订阅贴纸包');
       expect(button.disabled).toBe(true);
@@ -295,12 +775,72 @@ describe('StickerPicker selection during RPC requests', () => {
     },
   );
 
+  it('refreshes only the preview during search and catches up the covered library once on return', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const opening = picker['openPack'](pack.id);
+    rpc.expect('stickers.getPack').flush(wirePack);
+    await opening;
+    picker['search'].change('');
+    rpc.notify('events.stickerPackChanged', wireChange);
+    rpc.notify('events.stickerPackChanged', { ...wireChange, name: 'Updated' });
+    expect(picker['pack']()?.name).toBe('Updated');
+    rpc.expectNone('stickers.getPack');
+    const preview = await renderDetails(rpc);
+    rpc.notify('events.stickerPackChanged', wireChange);
+    const changed = { ...wirePack, stickers: [{ ...wireSticker, emoji: '🍋' }] };
+    rpc.expect('stickers.getPack').flush(changed);
+    await vi.waitFor(() => expect(preview.fixture.componentInstance['stickers']()[0].emoji).toBe('🍋'), {
+      interval: 1,
+    });
+    rpc.expectNone('stickers.getPack');
+    preview.fixture.destroy();
+    picker.closeSearch();
+    expect(picker['stickers']()).toEqual([sticker]);
+    rpc.expect('stickers.getPack').flush(changed);
+    await vi.waitFor(() => expect(picker['stickers']()[0].emoji).toBe('🍋'), { interval: 1 });
+    rpc.expectNone('stickers.getPack');
+  });
+
+  it('ignores a stale in-flight library response under search and restores the selected pack without an error', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const opening = picker['openPack'](pack.id);
+    const stale = rpc.expect('stickers.getPack');
+    picker['search'].change('');
+    rpc.notify('events.stickerPackChanged', wireChange);
+    stale.flush(wirePack);
+    await opening;
+    expect(picker['stickers']()).toEqual([]);
+    rpc.expectNone('stickers.getPack');
+    picker.closeSearch();
+    rpc.expect('stickers.getPack').flush({ ...wirePack, stickers: [{ ...wireSticker, emoji: '🍋' }] });
+    await vi.waitFor(() => expect(picker['stickers']()[0].emoji).toBe('🍋'), { interval: 1 });
+    expect(picker['error']()).toBe(false);
+  });
+
+  it.each(['private', 'removed'])('drops a deferred refresh when the pack becomes %s', async (state) => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    const opening = picker['openPack'](pack.id);
+    rpc.expect('stickers.getPack').flush(wirePack);
+    await opening;
+    picker['search'].change('');
+    rpc.notify('events.stickerPackChanged', wireChange);
+    if (state === 'private')
+      rpc.notify('events.stickerPackChanged', { ...wireChange, visibility: 'private', contentChanged: false });
+    else TestBed.inject(StickerUpdates).removed.next({ id: pack.id, deleted: true });
+    expect(picker['contents']().get(pack.id)?.stickers ?? []).toEqual([]);
+    picker.closeSearch();
+    rpc.expectNone('stickers.getPack');
+  });
+
   it('updates inactive covers and defers invalidated tiles until the next visit', async () => {
     const { fixture, rpc } = await render();
     const picker = fixture.componentInstance;
     const change = { ...wireChange, name: '新版', previewStickers: [wireSticker] };
     rpc.notify('events.stickerPackChanged', change);
-    await vi.waitFor(() => expect(picker['packs']()[0].previewSticker?.id).toBe(sticker.id));
+    expect(picker['packs']()[0].previewSticker?.id).toBe(sticker.id);
     rpc.expectNone('stickers.getPack');
     const opening = picker['openPack'](pack.id);
     rpc.expect('stickers.getPack').flush(wirePack);
@@ -309,7 +849,7 @@ describe('StickerPicker selection during RPC requests', () => {
     picker['hasTouchInput'].set(true);
     fixture.detectChanges();
     rpc.notify('events.stickerPackChanged', change);
-    await vi.waitFor(() => expect(picker['packs']()[0].name).toBe('新版'));
+    expect(picker['packs']()[0].name).toBe('新版');
     fixture.detectChanges();
     rpc.expectNone('stickers.getPack');
     const visit = picker['loadGroup'](pack.id);
@@ -325,7 +865,7 @@ describe('StickerPicker selection during RPC requests', () => {
     const pending = rpc.expect('stickers.getPack');
     for (const name of ['First', 'Second'])
       rpc.notify('events.stickerPackChanged', { ...wireChange, name, contentChanged: false });
-    await vi.waitFor(() => expect(picker['packs']()[0].name).toBe('Second'));
+    expect(picker['packs']()[0].name).toBe('Second');
     rpc.expectNone('stickers.getPack');
     pending.flush(wirePack);
     await opening;
@@ -340,7 +880,7 @@ describe('StickerPicker selection during RPC requests', () => {
     const pending = rpc.expect('stickers.getPack');
     picker['selectFavorites']();
     rpc.notify('events.stickerPackChanged', { ...wireChange, name: 'Updated' });
-    await vi.waitFor(() => expect(picker['packs']()[0].name).toBe('Updated'));
+    expect(picker['packs']()[0].name).toBe('Updated');
     rpc.expectNone('stickers.getPack');
     pending.flush(wirePack);
     await opening;
@@ -367,7 +907,7 @@ describe('StickerPicker selection during RPC requests', () => {
       stickerCount: 0,
       contentChanged: false,
     });
-    await vi.waitFor(() => expect(picker['pack']()?.visibility).toBe(StickerPackVisibility.private));
+    expect(picker['pack']()?.visibility).toBe(StickerPackVisibility.private);
     if (state === 'pending') pending.flush(wirePack);
     await opening;
     fixture.detectChanges();
@@ -386,7 +926,7 @@ describe('StickerPicker selection during RPC requests', () => {
       deleted: true,
       deletedAt: sticker.createdAt,
     });
-    await vi.waitFor(() => expect(fixture.componentInstance['pack']()?.deletedAt).toBe(sticker.createdAt));
+    expect(fixture.componentInstance['pack']()?.deletedAt).toBe(sticker.createdAt);
     expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
     rpc.expectNone('stickers.getPack');
   });
@@ -404,7 +944,7 @@ describe('StickerPicker selection during RPC requests', () => {
       stickerCount: 2,
       stickers: [wireSticker, { ...wireSticker, id: '104' }],
     });
-    await vi.waitFor(() => expect(picker['stickers']()).toHaveLength(2));
+    await vi.waitFor(() => expect(picker['stickers']()).toHaveLength(2), { interval: 1 });
     TestBed.inject(StickerUpdates).added.next({ pack, sticker: added });
     expect(picker['stickers']()).toHaveLength(2);
     expect(picker['packs']()[0].stickerCount).toBe(2);
@@ -422,7 +962,7 @@ describe('StickerPicker selection during RPC requests', () => {
       stickerCount: 0,
       contentChanged: false,
     });
-    await vi.waitFor(() => expect(picker['stickers']()).toEqual([]));
+    expect(picker['stickers']()).toEqual([]);
     rpc.expectNone('stickers.getPack');
     await fixture.whenStable();
     fixture.detectChanges();
@@ -434,7 +974,6 @@ describe('StickerPicker selection during RPC requests', () => {
     (await rpc.expectAsync('stickers.getPack', { packId: '103' })).flush({ ...wirePack, isSubscribed: true });
     await fixture.whenStable();
     expect(picker['stickers']()[0].id).toBe(sticker.id);
-    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-sticker-pack-notice')).toBeNull();
   });
   it('keeps local additions when an older pack RPC response arrives', async () => {
@@ -461,12 +1000,20 @@ describe('StickerPicker selection during RPC requests', () => {
     expect(fixture.componentInstance['packs']().find((item) => item.id === newPack.id)?.stickerCount).toBe(1);
   });
 
-  it('opens the whole pack, selects the message sticker and changes selection without sending', async () => {
+  it('previews the selected sticker, updates favorites and subscriptions, and sends only on confirmation', async () => {
     const rpc = peer();
-    const other = { ...sticker, id: encodeId('104'), isFavorited: true };
-    const { fixture } = await renderDetails(rpc);
-    const picker = fixture.componentInstance;
-    picker['setContent']({ ...pack, stickers: [other, sticker], stickerCount: 2 });
+    const described = { ...wireSticker, name: '喝茶时间' };
+    const other = {
+      ...wireSticker,
+      id: '104',
+      isFavorited: true,
+      emoji: '😼',
+      name: '偷乐',
+      media: { ...wireSticker.media, url: 'https://example.test/other.png' },
+    };
+    const { fixture } = await renderDetails(rpc, { ...wirePack, stickers: [other, described], stickerCount: 2 });
+    const send = vi.fn().mockReturnValue(true);
+    fixture.componentRef.setInput('sendToConversation', send);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('Tea');
     expect(fixture.nativeElement.querySelector('.subtitle').textContent).toContain('2 张贴纸');
@@ -474,38 +1021,53 @@ describe('StickerPicker selection during RPC requests', () => {
     const items = fixture.nativeElement.querySelectorAll('.sticker-item');
     expect(items).toHaveLength(2);
     expect(items[1].classList.contains('selected')).toBe(true);
+    expect(fixture.nativeElement.querySelector('.sticker-hero img').src).toBe(sticker.media.url);
+    const caption = fixture.nativeElement.querySelector('.sticker-hero-caption');
+    expect(caption.textContent).toContain(sticker.emoji);
+    expect(caption.querySelector('.sticker-hero-description').textContent).toBe('喝茶时间');
     items[0].click();
     fixture.detectChanges();
     expect(items[0].classList.contains('selected')).toBe(true);
+    expect(fixture.nativeElement.querySelector('.sticker-hero img').src).toBe(other.media.url);
+    expect(caption.textContent).toContain(other.emoji);
+    expect(caption.querySelector('.sticker-hero-description').textContent).toBe('偷乐');
+    expect(send).not.toHaveBeenCalled();
     expect(modals.dismiss).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('.pack-bar')).toBeNull();
-    const favorite = fixture.nativeElement.querySelector('.sticker-hero-actions ion-button');
+    const [favorite, sendButton] = fixture.nativeElement.querySelectorAll('.sticker-hero-actions ion-button');
+    expect(favorite.fill).toBe('outline');
+    expect(sendButton.fill).toBe('solid');
     expect(favorite.textContent).toContain('取消收藏');
     expect(favorite.color).toBe('danger');
-    const unfavorite = picker['favorite'](other);
+    favorite.click();
     rpc.expect('stickers.unfavorite', { stickerId: '104' }).flush(null);
-    await unfavorite;
-    fixture.detectChanges();
+    await fixture.whenStable();
     expect(favorite.textContent.trim()).toBe('收藏');
     expect(favorite.color).toBe('primary');
-    const refavorite = picker['favorite'](picker['chosen']()!);
+    favorite.click();
     rpc.expect('stickers.favorite', { stickerId: '104' }).flush(null);
-    await refavorite;
-    fixture.detectChanges();
-    const subscribe = fixture.nativeElement.querySelector('ion-footer ion-button');
-    const subscribing = picker['subscribe']();
+    await fixture.whenStable();
+    const footerButtons = fixture.nativeElement.querySelectorAll('ion-footer ion-button');
+    expect(footerButtons).toHaveLength(1);
+    const [subscribe] = footerButtons;
+    subscribe.click();
     rpc.expect('stickers.subscribeToPack', { packId: '103' }).flush(null);
-    await subscribing;
-    fixture.detectChanges();
+    await fixture.whenStable();
     expect(subscribe.textContent).toContain('取消订阅');
     expect(subscribe.color).toBe('danger');
-    expect(picker['chosen']()?.isFavorited).toBe(true);
-    const unsubscribing = picker['subscribe']();
+    expect(fixture.componentInstance['chosen']()?.isFavorited).toBe(true);
+    subscribe.click();
     rpc.expect('stickers.unsubscribeFromPack', { packId: '103' }).flush(null);
-    await unsubscribing;
-    fixture.detectChanges();
+    await fixture.whenStable();
     expect(subscribe.textContent).toContain('订阅贴纸包');
     expect(subscribe.color).toBe('primary');
+
+    const close = vi.spyOn(TestBed.inject(PanelNavigation), 'close').mockResolvedValue(true);
+    sendButton.click();
+    sendButton.click();
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: encodeId(other.id) }));
+    expect(close).toHaveBeenCalledOnce();
+    close.mockRestore();
   });
 
   it('opens a market pack in the sticker detail layout and previews the selected sticker', async () => {
@@ -609,10 +1171,8 @@ describe('StickerPicker selection during RPC requests', () => {
     expect(subscribe.disabled).toBe(true);
 
     request.flush({ ...wirePack, ...metadata, stickers: [wireSticker, { ...wireSticker, id: '104' }] });
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      expect(subscribe.disabled).toBe(false);
-    });
+    await waitForDetail(fixture);
+    expect(subscribe.disabled).toBe(false);
     expect(element.querySelector('.subtitle a')).toBe(creator);
     expect(element.querySelector('ion-footer ion-button')).toBe(subscribe);
     expect(element.querySelector('.sticker-skeleton')).toBeNull();
@@ -632,12 +1192,9 @@ describe('StickerPicker selection during RPC requests', () => {
     const hero = element.querySelector<HTMLImageElement>('.sticker-hero img')!;
     expect(hero.src).toBe(sticker.media.url);
     request.error(1503);
-    const retry = await vi.waitFor(() => {
-      fixture.detectChanges();
-      const button = element.querySelector<HTMLElement>('.sticker-grid app-load-error ion-button');
-      expect(button).not.toBeNull();
-      return button!;
-    });
+    await waitForDetail(fixture);
+    const retry = element.querySelector<HTMLElement>('.sticker-grid app-load-error ion-button')!;
+    expect(retry).not.toBeNull();
     expect(element.querySelector('ion-title')?.textContent).toContain(pack.name);
     expect(element.querySelector('.sticker-skeleton, .skeleton-line, .skeleton-label')).toBeNull();
     expect(retry.textContent).toContain('重试');
@@ -669,6 +1226,9 @@ describe('StickerPicker selection during RPC requests', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance['chosen']()?.id).toBe(sticker.id);
     rpc.expectNone('stickers.getPack');
+    const caption = fixture.nativeElement.querySelector('.sticker-hero-caption');
+    expect(caption.textContent.trim()).toBe(sticker.emoji);
+    expect(caption.querySelector('.sticker-hero-description')).toBeNull();
     const [favorite, send] = fixture.nativeElement.querySelectorAll('.sticker-hero-actions ion-button');
     expect(favorite.disabled).toBe(false);
     expect(send.disabled).toBe(true);
@@ -825,8 +1385,7 @@ describe('StickerPicker selection during RPC requests', () => {
       expect(element.querySelector('.sticker-hero img')).toBe(hero);
       lookup.flush({ ...wireSticker, pack: restored ? wireSummary(pack) : null });
       if (restored) (await rpc.expectAsync('stickers.getPack', { packId: '103' })).flush(wirePack);
-      await vi.waitFor(() => expect(fixture.componentInstance['busy']()).toBe(false), { interval: 1 });
-      fixture.detectChanges();
+      await waitForDetail(fixture);
       expect(element.querySelector('.sticker-hero img')).toBe(hero);
       expect(element.querySelector('app-load-error')).toBeNull();
       if (restored) {
@@ -849,10 +1408,9 @@ describe('StickerPicker selection during RPC requests', () => {
     expect(fixture.nativeElement.querySelectorAll('.sticker-skeleton > .skeleton-block')).toHaveLength(12);
     expect(fixture.nativeElement.querySelector('ion-spinner')).toBeNull();
     favorites.flush({ stickers: [wireSticker] });
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      expect(fixture.nativeElement.querySelectorAll('.sticker-skeleton')).toHaveLength(0);
-    });
+    await vi.waitFor(() => expect(fixture.componentInstance['libraryLoading']()).toBe(false), { interval: 1 });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.sticker-skeleton')).toHaveLength(0);
     expect(fixture.nativeElement.querySelector('.sticker-item img')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('.sticker-item .sticker-media-skeleton')).not.toBeNull();
   });
@@ -878,7 +1436,7 @@ describe('StickerPicker selection during RPC requests', () => {
     const other = { ...favorite, id: encodeId('104') };
     const { fixture, rpc, button, selected } = await render(true, true, [favorite, other]);
     const edited = { ...sticker, emoji: '🍋', name: '柠檬' };
-    TestBed.inject(StickerUpdates).changed.next({ ...pack, stickers: [edited] });
+    TestBed.inject(StickerUpdates).captionEdited.next({ ...pack, stickers: [edited] });
     fixture.detectChanges();
     expect(fixture.componentInstance['stickers']()).toEqual([{ ...edited, isFavorited: true }, other]);
     expect(fixture.nativeElement.querySelector('.sticker-item')).toBe(button);
@@ -895,9 +1453,9 @@ describe('StickerPicker selection during RPC requests', () => {
     fixture.detectChanges();
     const favorite = { ...sticker, name: '茶', isFavorited: true };
     const cleared = { ...favorite, emoji: '', name: '' };
-    TestBed.inject(StickerUpdates).changed.next({ ...pack, stickers: [cleared] });
+    TestBed.inject(StickerUpdates).captionEdited.next({ ...pack, stickers: [cleared] });
     replyLibrary(rpc, [favorite]);
-    await vi.waitFor(() => expect(fixture.componentInstance['stickers']()).toEqual([cleared]));
+    await vi.waitFor(() => expect(fixture.componentInstance['stickers']()).toEqual([cleared]), { interval: 1 });
     rpc.expectNone('stickers.listFavorites');
     rpc.expectNone('stickers.getPack');
   });

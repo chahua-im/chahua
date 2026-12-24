@@ -952,6 +952,13 @@
       "uncertain": "未能确认保存结果，请先查看贴纸包，避免重复添加。",
       "noOwnedPacks": "暂无自有贴纸包，请先创建一个。"
     },
+    "search": {
+      "placeholder": "搜索贴纸名称或表情",
+      "submit": "搜索",
+      "recent": "最近搜索",
+      "clear": "清空",
+      "empty": "没有找到贴纸"
+    },
     "discovery": {
       "search": "搜索贴纸包",
       "trending": "近期热门",

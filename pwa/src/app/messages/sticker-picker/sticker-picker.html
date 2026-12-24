@@ -147,6 +147,7 @@
   }
   <div
     #libraryScroll
+    [inert]="search.open()"
     [appScrollbars]="embedded()"
     class="sticker-library"
     [class.grouped]="grouped()"
@@ -243,7 +244,16 @@
     </div>
   </div>
   @if (selectable()) {
-    <div class="pack-bar">
+    <div class="pack-bar" [inert]="search.open()">
+      @if (embedded()) {
+        <button
+          type="button"
+          class="search-trigger"
+          [title]="'stickers.search.placeholder' | transloco"
+          (click)="openSearch()">
+          <ion-icon [icon]="icons.searchOutline" />
+        </button>
+      }
       <div
         #packTabViewport
         appScrollbars
@@ -308,6 +318,86 @@
     </div>
   }
 </ng-template>
+@if (search.open()) {
+  <div class="sticker-search">
+    <div class="search-heading">
+      <app-modal-button back (pressed)="closeSearch()" />
+      <ion-searchbar
+        #searchBar
+        [placeholder]="'stickers.search.placeholder' | transloco"
+        [value]="search.query()"
+        maxlength="255"
+        enterkeyhint="search"
+        (keydown)="search.key($event)"
+        (compositionend)="search.input(searchBar)"
+        (ionInput)="search.input(searchBar, $event.detail.value ?? '', $event.detail.event)" />
+      <ion-button fill="clear" [disabled]="!search.canSubmit()" (click)="search.submit()">
+        {{ 'stickers.search.submit' | transloco }}
+      </ion-button>
+      @if (search.loading() && search.results()?.length) {
+        <ion-progress-bar type="indeterminate" />
+      }
+    </div>
+    <div
+      #searchScroll
+      class="sticker-library"
+      appScrollbars
+      (pointermove)="move($event)"
+      (pointerup)="cancelHold()"
+      (pointercancel)="cancelHold()">
+      @if (!search.query()?.trim()) {
+        <div class="search-shortcuts">
+          @for (emoji of shortcutEmojis(); track emoji) {
+            <button type="button" (click)="search.submit(emoji)">{{ emoji }}</button>
+          } @empty {
+            @if (shortcuts.loading()) {
+              @for (slot of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; track slot) {
+                <span class="skeleton-block"></span>
+              }
+            }
+          }
+        </div>
+        @if (search.recent().length) {
+          <div class="recent-heading">
+            {{ 'stickers.search.recent' | transloco }}
+            <ion-button size="small" fill="clear" (click)="search.clearRecent()">
+              {{ 'stickers.search.clear' | transloco }}
+            </ion-button>
+          </div>
+          <div class="recent-searches">
+            @for (term of search.recent(); track term) {
+              <button type="button" (click)="search.submit(term)">{{ term }}</button>
+            }
+          </div>
+        }
+      } @else {
+        @if (search.error()) {
+          <app-load-error compact [message]="'stickers.loadFailed' | transloco" (retry)="search.submit()" />
+        }
+        <div class="sticker-grid" [inert]="search.stale()">
+          @for (sticker of search.results(); track sticker.id) {
+            <button
+              type="button"
+              class="sticker-item"
+              (click)="send(sticker, sticker.packId ?? null)"
+              (pointerdown)="press(sticker, $event)"
+              (contextmenu)="showMenu(sticker, $event)">
+              <app-sticker-media [media]="sticker.media" />
+            </button>
+          } @empty {
+            @if (search.loading()) {
+              @for (slot of [0, 1, 2, 3, 4, 5, 6, 7]; track slot) {
+                <span class="sticker-skeleton"><span class="skeleton-block"></span></span>
+              }
+            } @else if (!search.error() && !search.stale()) {
+              <p class="empty">{{ 'stickers.search.empty' | transloco }}</p>
+            }
+          }
+        </div>
+      }
+    </div>
+  </div>
+}
 <ion-popover #stickerMenu [isOpen]="!!menu()" [event]="menu()?.event" (didDismiss)="menu.set(undefined)">
   <ng-template>
     <ion-list>
