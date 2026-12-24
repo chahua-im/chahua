@@ -74,15 +74,18 @@ fn query(
 fn discovery_latest_pages_by_creation_time_then_id_regardless_of_popularity() {
     let Some(mut conn) = fixture() else { return };
     conn.batch_execute(
-        "UPDATE sticker_packs SET created_at = '2026-10-01' WHERE id IN (10, 30, 60);
-         UPDATE sticker_packs SET created_at = '2026-10-02' WHERE id = 20;
-         UPDATE sticker_packs SET deleted_at = now() WHERE id = 30;",
+        "UPDATE sticker_packs SET created_at = '2026-09-26T08:00:00Z';
+         UPDATE sticker_packs SET created_at = '2026-10-26T08:00:00Z' WHERE id = 20;
+         UPDATE sticker_packs SET created_at = '2026-09-26T07:59:59Z' WHERE id = 30;
+         INSERT INTO sticker_packs (id, owner_uid, name, created_at)
+             VALUES (70, 1, 'future', '2026-10-26T08:00:01Z');
+         INSERT INTO stickers (pack_id,id) VALUES (70, 700);",
     )
     .unwrap();
     for (offset, expected, more) in [(0, vec![20, 60], true), (2, vec![10], false)] {
         let page = discover_packs(
             &mut conn,
-            &query(Some("猫"), StickerPackSort::Latest, 2, offset),
+            &query(None, StickerPackSort::Latest, 2, offset),
             as_of(),
         )
         .unwrap();
@@ -92,11 +95,24 @@ fn discovery_latest_pages_by_creation_time_then_id_regardless_of_popularity() {
         );
         assert_eq!(page.has_more, more);
     }
+    let search = discover_packs(
+        &mut conn,
+        &query(Some("猫%"), StickerPackSort::Latest, 20, 0),
+        as_of(),
+    )
+    .unwrap();
+    assert_eq!(search.rows[0].pack_id, 30);
 }
 
 #[test]
 fn discovery_counts_exclude_owner_and_include_both_recent_boundaries() {
     let Some(mut conn) = fixture() else { return };
+    conn.batch_execute(
+        "INSERT INTO user_sticker_pack_subscriptions (uid, pack_id, subscribed_at) VALUES
+            (5, 10, '2026-09-01'), (6, 10, '2026-09-01'),
+            (5, 30, '2026-09-01');",
+    )
+    .unwrap();
     let total = discover_packs(
         &mut conn,
         &query(None, StickerPackSort::Subscribers, 20, 0),
@@ -109,7 +125,7 @@ fn discovery_counts_exclude_owner_and_include_both_recent_boundaries() {
             .iter()
             .map(|p| (p.pack_id, p.subscriber_count, p.recent_subscriber_count))
             .collect::<Vec<_>>(),
-        [(30, 3, 2), (10, 3, 1), (20, 2, 2), (60, 0, 0)]
+        [(10, 5, 1)]
     );
     assert_eq!(total.stats_updated_at, as_of());
     assert!(!total.has_more);
@@ -121,8 +137,16 @@ fn discovery_counts_exclude_owner_and_include_both_recent_boundaries() {
     .unwrap();
     assert_eq!(
         trending.rows.iter().map(|p| p.pack_id).collect::<Vec<_>>(),
-        [30, 20, 10, 60]
+        [30, 20]
     );
+    assert!(!trending.has_more);
+    let search = discover_packs(
+        &mut conn,
+        &query(Some("零订阅"), StickerPackSort::Subscribers, 20, 0),
+        as_of(),
+    )
+    .unwrap();
+    assert_eq!(search.rows[0].subscriber_count, 0);
 }
 
 #[test]
@@ -137,7 +161,7 @@ fn discovery_search_matches_chinese_description_case_and_literal_wildcards() {
         ("私有", vec![]),
         ("空包", vec![]),
         ("不存在", vec![]),
-        ("   ", vec![30, 20, 10, 60]),
+        ("   ", vec![30, 20]),
     ] {
         let result = discover_packs(
             &mut conn,
@@ -156,9 +180,14 @@ fn discovery_search_matches_chinese_description_case_and_literal_wildcards() {
 #[test]
 fn discovery_pagination_and_privacy_filter_happen_before_limit() {
     let Some(mut conn) = fixture() else { return };
+    conn.batch_execute(
+        "INSERT INTO user_sticker_pack_subscriptions (uid, pack_id, subscribed_at) VALUES
+            (5, 10, '2026-10-01'), (3, 40, '2026-10-01'), (3, 50, '2026-10-01');",
+    )
+    .unwrap();
     for (offset, expected, more) in [
-        (0, vec![30, 20], true),
-        (2, vec![10, 60], false),
+        (0, vec![10, 30], true),
+        (2, vec![20], false),
         (4, vec![], false),
     ] {
         let result = discover_packs(
@@ -183,9 +212,9 @@ fn discovery_pagination_and_privacy_filter_happen_before_limit() {
     .unwrap();
     assert_eq!(
         result.rows.iter().map(|p| p.pack_id).collect::<Vec<_>>(),
-        [20, 10]
+        [10, 20]
     );
-    assert!(result.has_more);
+    assert!(!result.has_more);
 }
 
 fn visibility_update(

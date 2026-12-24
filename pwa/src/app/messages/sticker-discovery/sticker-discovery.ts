@@ -18,6 +18,8 @@ import {
   IonButtons,
   IonContent,
   IonHeader,
+  IonInfiniteScroll,
+  IonInfiniteScrollContent,
   IonLabel,
   IonProgressBar,
   IonSearchbar,
@@ -27,6 +29,7 @@ import {
   IonTitle,
   IonToast,
   IonToolbar,
+  type InfiniteScrollCustomEvent,
 } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
@@ -42,6 +45,7 @@ import { decodeId } from '../../api/snowflake-id';
 import { Localization } from '../../i18n/localization';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
+import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
 import { SessionStore } from '../../session/session-store';
 import { StickerPreferences } from '../../settings/sticker-preferences';
 import { StickerEditor, type StickerEditorValue } from '../../settings/sticker-editor/sticker-editor';
@@ -66,6 +70,8 @@ import { applyPackChange, StickerUpdates } from '../sticker-updates';
     IonButtons,
     IonContent,
     IonHeader,
+    IonInfiniteScroll,
+    IonInfiniteScrollContent,
     IonLabel,
     IonProgressBar,
     IonSearchbar,
@@ -87,6 +93,7 @@ export class StickerDiscovery {
   protected readonly loading = signal(false);
   protected readonly loaded = signal(false);
   protected readonly error = signal(false);
+  protected readonly loadingMore = signal(false);
   protected readonly recentWindowDays = signal(30);
   protected readonly adding = signal(new Set<SnowflakeID>());
   protected readonly addFailed = signal(false);
@@ -107,8 +114,13 @@ export class StickerDiscovery {
   private readonly changes = new Map<SnowflakeID, StickerPackChangedPayload>();
   private readonly deleted = new Set<SnowflakeID>();
   private version = 0;
-  private displayedQuery = '';
+  private readonly displayedQuery = signal('');
   protected readonly displayedSort = signal(StickerPackSort.trending);
+  private readonly displayedOffset = signal<number | undefined>(undefined);
+  private readonly matchesDisplayed = computed(
+    () => this.query().trim() === this.displayedQuery() && this.sort() === this.displayedSort(),
+  );
+  protected readonly nextOffset = computed(() => (this.matchesDisplayed() ? this.displayedOffset() : undefined));
   private readonly statsTime = signal(0);
   private readonly locale = inject(Localization).locale;
   private readonly relativeTime = computed(() => new Intl.RelativeTimeFormat(this.locale(), { numeric: 'auto' }));
@@ -128,6 +140,13 @@ export class StickerDiscovery {
   }
 
   constructor() {
+    fillScrollViewport(
+      this.loading,
+      this.error,
+      this.nextOffset,
+      () => this.load(true),
+      computed(() => this.packs().length),
+    );
     this.updates.remote.pipe(takeUntilDestroyed()).subscribe((change) => {
       if (this.loading()) this.changes.set(change.packId, change);
       this.packs.update((packs) =>
@@ -150,6 +169,7 @@ export class StickerDiscovery {
       untracked(() => {
         ++this.version;
         this.packs.set([]);
+        this.displayedOffset.set(undefined);
         this.loaded.set(false);
         this.error.set(false);
         this.adding.set(new Set());
@@ -204,32 +224,47 @@ export class StickerDiscovery {
     }
   }
 
-  protected async load() {
-    const version = ++this.version;
+  protected async more(event: InfiniteScrollCustomEvent) {
+    try {
+      await this.load(true);
+    } finally {
+      await event.target.complete();
+    }
+  }
+
+  protected async load(more = false) {
     const uid = this.uid();
     const q = this.query().trim();
     const sort = this.sort();
-    const changedQuery = q !== this.displayedQuery || sort !== this.displayedSort();
+    const changedQuery = !this.matchesDisplayed();
+    let offset = more ? this.nextOffset() : 0;
+    if (offset == null || (more && this.loading())) return;
+    const version = ++this.version;
+    const refreshing = !more && !changedQuery && this.loaded();
+    // A reconnect refreshes the visible ranking to its previous depth.
+    const refreshDepth = refreshing ? this.packs().length : 0;
     // Only changes overlapping this read override the server's subscription snapshot.
     this.subscriptionOverrides.clear();
     for (const id of this.adding()) this.subscriptionOverrides.set(id, true);
     this.deleted.clear();
     this.changes.clear();
+    this.loadingMore.set(more);
     this.loading.set(true);
     this.error.set(false);
     try {
-      const page = await firstValueFrom(
-        this.api.stickers
-          .listPacks({
-            q: q || undefined,
-            sort,
-            limit: 20,
-            offset: 0,
-          })
-          .pipe(takeUntilDestroyed(this.destroy)),
-      );
-      if (version !== this.version || this.uid() !== uid || this.destroy.destroyed) return;
-      const packs = page.packs
+      const rows: StickerPackDiscoveryItem[] = [];
+      let page;
+      do {
+        page = await firstValueFrom(
+          this.api.stickers
+            .listPacks({ q: q || undefined, sort, limit: 20, offset })
+            .pipe(takeUntilDestroyed(this.destroy)),
+        );
+        if (version !== this.version || this.uid() !== uid || this.destroy.destroyed) return;
+        rows.push(...page.packs);
+        offset += page.packs.length;
+      } while (page.hasMore && offset < refreshDepth);
+      const packs = rows
         .filter((pack) => !this.deleted.has(pack.id))
         .flatMap((pack) => {
           const change = this.changes.get(pack.id);
@@ -239,17 +274,23 @@ export class StickerDiscovery {
           ...pack,
           isSubscribed: this.subscriptionOverrides.get(pack.id) ?? pack.isSubscribed,
         }));
-      this.packs.set(packs);
+      // Rankings can shift between pages. Keep one card per ID and advance by raw rows.
+      const merged = new Map((more ? this.packs() : []).map((pack) => [pack.id, pack]));
+      for (const pack of packs) merged.set(pack.id, pack);
+      this.packs.set([...merged.values()]);
+      this.displayedOffset.set(!q && page.hasMore ? offset : undefined);
       this.recentWindowDays.set(page.recentWindowDays);
       this.loaded.set(true);
-      this.displayedQuery = q;
+      this.displayedQuery.set(q);
       this.displayedSort.set(sort);
       this.statsTime.set(Date.parse(page.statsUpdatedAt));
     } catch {
-      if (version === this.version && this.uid() === uid && !this.destroy.destroyed) this.error.set(true);
+      if (!refreshing && version === this.version && this.uid() === uid && !this.destroy.destroyed)
+        this.error.set(true);
     } finally {
       if (version === this.version && this.uid() === uid && !this.destroy.destroyed) {
         this.loading.set(false);
+        this.loadingMore.set(false);
         if (changedQuery)
           afterNextRender(
             () => {
@@ -257,8 +298,22 @@ export class StickerDiscovery {
             },
             { injector: this.injector },
           );
+        else if (refreshing && this.nextOffset() != null)
+          afterNextRender(() => void this.continueAtBottom(version), { injector: this.injector });
       }
     }
+  }
+
+  panelResume() {
+    // A refresh can finish while the details panel hides the scroll viewport.
+    if (!this.loading() && !this.error() && this.nextOffset() != null) void this.continueAtBottom(this.version);
+  }
+
+  // Ionic may have emitted its last scroll event while the refresh was still loading.
+  private async continueAtBottom(version: number) {
+    const scroll = await this.content()?.getScrollElement();
+    if (version !== this.version || this.destroy.destroyed || !scroll?.clientHeight) return;
+    if (scroll.scrollHeight - scroll.scrollTop <= scroll.clientHeight + 1) await this.load(true);
   }
 
   private setSubscribed(id: SnowflakeID, isSubscribed: boolean) {

@@ -962,7 +962,7 @@
       "recentSubscribers": "{{count}} subscribed in the last {{days}} days",
       "empty": "No sticker packs found",
       "viewPack": "View all",
-      "noPacks": "No public sticker packs available yet",
+      "noPacks": "No sticker packs in this ranking yet",
       "clearSearch": "Clear search",
       "title": "Add sticker packs",
       "subscribe": "Subscribe",

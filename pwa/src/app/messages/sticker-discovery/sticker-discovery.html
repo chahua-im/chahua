@@ -40,13 +40,16 @@
         <ion-label>{{ 'stickers.discovery.latest' | transloco }}</ion-label>
       </ion-segment-button>
     </ion-segment>
-    @if (loading() && loaded()) {
+    @if (loading() && loaded() && !loadingMore()) {
       <ion-progress-bar type="indeterminate" />
     }
   </ion-toolbar>
 </ion-header>
-<ion-content [class.load-error-page]="error() && !loaded()" appScrollbars>
-  @if (error()) {
+<ion-content
+  [class.load-error-page]="error() && !loaded()"
+  [class.infinite-scroll-loading]="loadingMore()"
+  appScrollbars>
+  @if (error() && nextOffset() == null) {
     <app-load-error [compact]="loaded()" [message]="'stickers.packLoadFailed' | transloco" (retry)="load()" />
   }
   @for (pack of loading() && !loaded() ? [null, null, null, null] : packs(); track pack?.id ?? $index) {
@@ -121,7 +124,15 @@
       </button>
     </section>
   }
-  @if (!error() && loaded() && !loading() && !packs().length) {
+  @if (nextOffset() != null) {
+    @if (error()) {
+      <app-load-error [compact]="true" [message]="'stickers.packLoadFailed' | transloco" (retry)="load(true)" />
+    } @else {
+      <ion-infinite-scroll threshold="200px" (ionInfinite)="more($event)">
+        <ion-infinite-scroll-content />
+      </ion-infinite-scroll>
+    }
+  } @else if (!error() && loaded() && !loading() && !packs().length) {
     <div class="ion-padding ion-text-center">
       <p>{{ (query().trim() ? 'stickers.discovery.empty' : 'stickers.discovery.noPacks') | transloco }}</p>
       @if (query().trim()) {
