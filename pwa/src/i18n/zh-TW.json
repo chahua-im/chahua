@@ -652,6 +652,7 @@
     "activeThreads": "活躍話題",
     "noActiveThreads": "暫無活躍話題",
     "activeThreadsFailed": "活躍話題載入失敗",
+    "unknownCount": "?",
     "pinnedLoadFailed": "置頂訊息載入失敗",
     "unreadBelow": "以下為未讀訊息",
     "threadLoadFailed": "話題狀態載入失敗",

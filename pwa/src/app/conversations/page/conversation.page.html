@@ -82,144 +82,156 @@
       </ion-buttons>
     }
   </ion-toolbar>
-  @if (!groupStatus.group()) {
-    @if (pinBar.selectedPin(); as pin) {
-      <ion-toolbar class="pinned-bar">
-        <button
-          type="button"
-          class="pinned-preview"
-          [disabled]="!!positioning.explicitNavigation()"
-          (click)="pinBar.locatePin()">
-          @if (pinBar.pinnedJumpId() === pin.message.id) {
-            <ion-spinner class="pin-loading"></ion-spinner>
-          }
-          <span class="pinned-title">
-            {{ 'conversation.pinned' | transloco }}
-            @if (pinBar.visiblePins().length > 1) {
-              · {{ pinBar.selectedPinIndex() + 1 }}/{{ pinBar.visiblePins().length }}
-            }
-          </span>
-          <app-message-preview [message]="pin.message"></app-message-preview>
-        </button>
-        <ion-buttons slot="end">
-          @if (!threadId() && !pin.message.replyRootId && pin.message.threadInfo) {
-            <ion-button
-              class="pinned-thread"
-              [title]="'conversation.actions.openThread' | transloco"
-              (click)="thread.openThread(pin.message.id)">
-              <ion-icon slot="icon-only" [icon]="header.toolbarIcons.chatbubbles" />
-            </ion-button>
-          }
-          <ion-button [routerLink]="pinBar.pinsHref()">
-            <ion-icon slot="icon-only" [icon]="listIcon"></ion-icon>
-          </ion-button>
-        </ion-buttons>
-      </ion-toolbar>
-    } @else if (scope.accessible() && pinBar.pinsFailed()) {
-      <ion-toolbar class="pinned-bar">
-        <app-load-error
-          compact
-          [busy]="pinBar.pins().loading()"
-          [message]="'conversation.pinnedLoadFailed' | transloco"
-          (retry)="pinBar.loadPins()" />
-      </ion-toolbar>
-    }
-  }
-  <app-voice-bar />
-</ion-header>
-@if (groupStatus.group()) {
-  <div class="group-status" [style.translate]="viewportHeader.offset() ? '0 ' + viewportHeader.offset() + 'px' : null">
-    @if (pinBar.selectedPin(); as pin) {
-      @if (!groupStatus.folded().pins) {
-        <div class="status-row pinned-bar">
+  <!-- Ionic captures direct header children once when the page transition starts. -->
+  <div class="conversation-bars">
+    @if (!groupStatus.group()) {
+      @if (pinBar.selectedPin(); as pin) {
+        <ion-toolbar class="pinned-bar">
           <button
             type="button"
-            class="status-preview pinned-preview"
+            class="pinned-preview"
             [disabled]="!!positioning.explicitNavigation()"
             (click)="pinBar.locatePin()">
-            <ion-icon [icon]="groupStatus.icons.pinOutline" />
-            <app-message-preview [message]="pin.message" />
             @if (pinBar.pinnedJumpId() === pin.message.id) {
-              <ion-spinner />
+              <ion-spinner class="pin-loading"></ion-spinner>
             }
-          </button>
-          @if (!pin.message.replyRootId && pin.message.threadInfo) {
-            <button
-              class="pinned-thread"
-              [title]="'conversation.actions.openThread' | transloco"
-              (click)="thread.openThread(pin.message.id)">
-              <ion-icon [icon]="header.toolbarIcons.chatbubbles" />
-            </button>
-          }
-          <button class="status-list" [title]="'conversation.pinned' | transloco" [routerLink]="pinBar.pinsHref()">
-            {{ pinBar.selectedPinIndex() + 1 }}/{{ pinBar.visiblePins().length }}
-            <ion-icon [icon]="listIcon" />
-          </button>
-          <button class="collapse-pin" (click)="groupStatus.toggle('pins')"><ion-icon [icon]="upIcon" /></button>
-        </div>
-      }
-    } @else if (pinBar.pinsFailed()) {
-      <app-load-error
-        compact
-        [busy]="pinBar.pins().loading()"
-        [message]="'conversation.pinnedLoadFailed' | transloco"
-        (retry)="pinBar.loadPins()" />
-    }
-    @if (groupStatus.rowVisible() && !groupStatus.folded().threads) {
-      <div
-        class="status-row active-bar"
-        (pointerenter)="$event.pointerType === 'mouse' && groupStatus.hovering.set(true)"
-        (pointerleave)="groupStatus.hovering.set(false)">
-        @if (groupStatus.current(); as item) {
-          <button
-            class="status-preview active-preview"
-            (pointerdown)="groupStatus.press($event)"
-            (pointerup)="groupStatus.release($event)"
-            (pointercancel)="groupStatus.release($event)"
-            (click)="groupStatus.canOpen($event, item) && thread.openThread(item.threadRootId)">
-            <ion-icon [icon]="groupStatus.icons.chatbubblesOutline" />
-            @for (topic of [item]; track topic.threadRootId) {
-              <span class="topic-summary">
-                @if (topic.rootPreview; as root) {
-                  @if (blocks.hidesThreadPreview(root)) {
-                    {{ 'conversation.blockedPreview' | transloco }}
-                  } @else {
-                    <app-message-preview [message]="root" />
-                  }
-                } @else {
-                  {{ 'messages.preview.deleted' | transloco }}
-                }
-              </span>
-            }
-            <span class="reply-count">
-              @if (item.heat !== groupStatus.Heat.Normal) {
-                <ion-icon
-                  [icon]="groupStatus.icons.flame"
-                  [color]="item.heat === groupStatus.Heat.Hot ? 'danger' : 'warning'" />
+            <span class="pinned-title">
+              {{ 'conversation.pinned' | transloco }}
+              @if (pinBar.visiblePins().length > 1) {
+                · {{ pinBar.selectedPinIndex() + 1 }}/{{ pinBar.visiblePins().length }}
               }
-              {{ 'chats.threads.replies' | transloco: { count: item.replyCount } }}
             </span>
+            <app-message-preview [message]="pin.message"></app-message-preview>
           </button>
-          <button
-            class="status-list"
-            [title]="'conversation.activeThreads' | transloco"
-            [routerLink]="groupStatus.href()">
-            {{ groupStatus.round().index + 1 }}/{{ groupStatus.items().length }}
-            <ion-icon [icon]="listIcon" />
-          </button>
-          <button class="collapse-threads" (click)="groupStatus.toggle('threads')"><ion-icon [icon]="upIcon" /></button>
+          <ion-buttons slot="end">
+            @if (!threadId() && !pin.message.replyRootId && pin.message.threadInfo) {
+              <ion-button
+                class="pinned-thread"
+                [title]="'conversation.actions.openThread' | transloco"
+                (click)="thread.openThread(pin.message.id)">
+                <ion-icon slot="icon-only" [icon]="header.toolbarIcons.chatbubbles" />
+              </ion-button>
+            }
+            <ion-button [routerLink]="pinBar.pinsHref()">
+              <ion-icon slot="icon-only" [icon]="listIcon"></ion-icon>
+            </ion-button>
+          </ion-buttons>
+        </ion-toolbar>
+      } @else if (scope.accessible() && pinBar.pinsFailed()) {
+        <ion-toolbar class="pinned-bar">
+          <app-load-error
+            compact
+            [busy]="pinBar.pins().loading()"
+            [message]="'conversation.pinnedLoadFailed' | transloco"
+            (retry)="pinBar.loadPins()" />
+        </ion-toolbar>
+      }
+    }
+    <app-voice-bar />
+    @if (groupStatus.group()) {
+      <div class="group-status">
+        @if (!groupStatus.folded().pins && (pinBar.selectedPin() || pinBar.pinsFailed())) {
+          <div class="status-row pinned-bar">
+            @if (pinBar.selectedPin(); as pin) {
+              <button
+                type="button"
+                class="status-preview pinned-preview"
+                [disabled]="!!positioning.explicitNavigation()"
+                (click)="pinBar.locatePin()">
+                <ion-icon [icon]="groupStatus.icons.pinOutline" />
+                <app-message-preview [message]="pin.message" />
+                @if (pinBar.pinnedJumpId() === pin.message.id) {
+                  <ion-spinner />
+                }
+              </button>
+              @if (!pin.message.replyRootId && pin.message.threadInfo) {
+                <button
+                  class="pinned-thread"
+                  [title]="'conversation.actions.openThread' | transloco"
+                  (click)="thread.openThread(pin.message.id)">
+                  <ion-icon [icon]="header.toolbarIcons.chatbubbles" />
+                </button>
+              }
+              <button class="status-list" [title]="'conversation.pinned' | transloco" [routerLink]="pinBar.pinsHref()">
+                {{ pinBar.selectedPinIndex() + 1 }}/{{ pinBar.visiblePins().length }}
+                <ion-icon [icon]="listIcon" />
+              </button>
+            } @else {
+              <app-load-error
+                compact
+                [busy]="pinBar.pins().loading()"
+                [message]="'conversation.pinnedLoadFailed' | transloco"
+                (retry)="pinBar.loadPins()" />
+            }
+            <button class="collapse-pin" (click)="groupStatus.toggle('pins')"><ion-icon [icon]="upIcon" /></button>
+          </div>
+        }
+        @if (groupStatus.rowVisible() && !groupStatus.folded().threads) {
+          <div
+            class="status-row active-bar"
+            (pointerenter)="$event.pointerType === 'mouse' && groupStatus.hovering.set(true)"
+            (pointerleave)="groupStatus.hovering.set(false)">
+            @if (groupStatus.current(); as item) {
+              <button
+                class="status-preview active-preview"
+                (pointerdown)="groupStatus.press($event)"
+                (pointerup)="groupStatus.release($event)"
+                (pointercancel)="groupStatus.release($event)"
+                (click)="groupStatus.canOpen($event, item) && thread.openThread(item.threadRootId)">
+                <ion-icon [icon]="groupStatus.icons.chatbubblesOutline" />
+                @for (topic of [item]; track topic.threadRootId) {
+                  <span class="topic-summary">
+                    @if (topic.rootPreview; as root) {
+                      @if (blocks.hidesThreadPreview(root)) {
+                        {{ 'conversation.blockedPreview' | transloco }}
+                      } @else {
+                        <app-message-preview [message]="root" />
+                      }
+                    } @else {
+                      {{ 'messages.preview.deleted' | transloco }}
+                    }
+                  </span>
+                }
+                <span class="reply-count">
+                  @if (item.heat !== groupStatus.Heat.Normal) {
+                    <ion-icon
+                      [icon]="groupStatus.icons.flame"
+                      [color]="item.heat === groupStatus.Heat.Hot ? 'danger' : 'warning'" />
+                  }
+                  {{ 'chats.threads.replies' | transloco: { count: item.replyCount } }}
+                </span>
+              </button>
+              <button
+                class="status-list"
+                [title]="'conversation.activeThreads' | transloco"
+                [routerLink]="groupStatus.href()">
+                {{ groupStatus.round().index + 1 }}/{{ groupStatus.items().length }}
+                <ion-icon [icon]="listIcon" />
+              </button>
+              <button class="collapse-threads" (click)="groupStatus.toggle('threads')">
+                <ion-icon [icon]="upIcon" />
+              </button>
+            }
+          </div>
+        }
+        @if (!groupStatus.folded().threads && groupStatus.discovery.failed()) {
+          <div class="status-row">
+            <app-load-error
+              compact
+              [busy]="groupStatus.discovery.loading()"
+              [message]="'conversation.activeThreadsFailed' | transloco"
+              (retry)="groupStatus.discovery.retry()" />
+            @if (!groupStatus.rowVisible() || !groupStatus.current()) {
+              <button class="collapse-threads" (click)="groupStatus.toggle('threads')">
+                <ion-icon [icon]="upIcon" />
+              </button>
+            }
+          </div>
         }
       </div>
     }
-    @if (groupStatus.discovery.failed()) {
-      <app-load-error
-        compact
-        [busy]="groupStatus.discovery.loading()"
-        [message]="'conversation.activeThreadsFailed' | transloco"
-        (retry)="groupStatus.discovery.retry()" />
-    }
   </div>
-}
+</ion-header>
 <ion-content
   appScrollbars
   [scrollEvents]="true"
@@ -235,20 +247,20 @@
       class="status-capsules"
       [hidden]="selection.selecting() || menu()?.showing() || !!positioning.explicitNavigation()"
       [style.translate]="viewportHeader.offset() ? '0 ' + viewportHeader.offset() + 'px' : null">
-      @if (groupStatus.folded().pins && pinBar.selectedPin()) {
+      @if (groupStatus.folded().pins && (pinBar.selectedPin() || pinBar.pinsFailed())) {
         <button class="pin-capsule" [title]="'conversation.pinned' | transloco" (click)="groupStatus.toggle('pins')">
           <ion-icon [icon]="groupStatus.icons.pinOutline" />
-          {{ pinBar.visiblePins().length }}
+          {{ pinBar.visiblePins().length || ('conversation.unknownCount' | transloco) }}
         </button>
       }
-      @if (groupStatus.folded().threads && groupStatus.items().length) {
+      @if (groupStatus.folded().threads && (groupStatus.items().length || groupStatus.discovery.failed())) {
         <button
           class="thread-capsule"
           [class.heated]="groupStatus.heated()"
           [title]="'conversation.activeThreads' | transloco"
           (click)="groupStatus.toggle('threads')">
           <ion-icon [icon]="groupStatus.icons.chatbubblesOutline" />
-          {{ groupStatus.items().length }}
+          {{ groupStatus.items().length || ('conversation.unknownCount' | transloco) }}
         </button>
       }
     </div>
