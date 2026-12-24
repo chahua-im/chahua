@@ -157,21 +157,206 @@ describe('StickerDiscovery', () => {
     expect(api.getPacks).toHaveBeenCalledTimes(2);
   });
 
-  it('loads only the top 20 trending packs and uses server filters and ranking for searches', async () => {
-    api.getPacks.mockReturnValueOnce(of({ ...page, hasMore: true }));
+  it('continues beyond 20 packs and preserves the first card when rankings overlap', async () => {
+    const packs = Array.from({ length: 20 }, (_, i) => ({ ...pack, id: encodeId(String(200 + i)) }));
+    api.getPacks.mockReturnValueOnce(of({ ...page, packs, hasMore: true }));
     const { fixture, discovery } = await render();
-    expect(fixture.nativeElement.querySelector('ion-infinite-scroll')).toBeNull();
+    const first = fixture.nativeElement.querySelector('.pack');
+    const infinite = fixture.nativeElement.querySelector('ion-infinite-scroll');
     expect(api.getPacks).toHaveBeenCalledExactlyOnceWith({
       q: undefined,
       sort: StickerPackSort.trending,
       limit: 20,
       offset: 0,
     });
+    api.getPacks.mockReturnValueOnce(of({ ...page, packs: [packs[19], pack] }));
+    infinite.dispatchEvent(new CustomEvent('ionInfinite'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.getPacks).toHaveBeenLastCalledWith({
+      q: undefined,
+      sort: StickerPackSort.trending,
+      limit: 20,
+      offset: 20,
+    });
+    expect(fixture.nativeElement.querySelectorAll('.pack')).toHaveLength(21);
+    expect(fixture.nativeElement.querySelector('.pack')).toBe(first);
+    expect(fixture.nativeElement.querySelector('ion-infinite-scroll')).toBeNull();
+    expect(discovery['packs']().at(-1)).toEqual(pack);
+  });
+
+  it.each([StickerPackSort.latest, StickerPackSort.subscribers])(
+    'keeps both pages visible while refreshing %s after reconnect',
+    async (sort) => {
+      const resync$ = new Subject<ResyncReason>();
+      TestBed.overrideProvider(Connection, { useValue: { events$: new Subject<ServerWsMessage>(), resync$ } });
+      const { fixture, discovery } = await render();
+      const first = { ...page, hasMore: true };
+      const second = { ...page, packs: [createdPack] };
+      api.getPacks.mockReturnValueOnce(of(first)).mockReturnValueOnce(of(second));
+      discovery['sort'].set(sort);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await discovery['load'](true);
+      fixture.detectChanges();
+      const lastCard = fixture.nativeElement.querySelectorAll('.pack')[1];
+      expect(lastCard).toBeDefined();
+
+      const refresh = new Subject<StickerPackDiscoveryResponse>();
+      api.getPacks.mockReturnValueOnce(of(first)).mockReturnValueOnce(refresh);
+      resync$.next(ResyncReason.Connected);
+      await vi.waitFor(() => expect(refresh.observed).toBe(true));
+      fixture.detectChanges();
+      expect(api.getPacks).toHaveBeenLastCalledWith({ sort, q: undefined, limit: 20, offset: 1 });
+      expect(fixture.nativeElement.querySelectorAll('.pack')[1]).toBe(lastCard);
+      refresh.next({ ...second, packs: [{ ...createdPack, name: 'Updated' }] });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelectorAll('.pack')[1]).toBe(lastCard);
+      expect(lastCard.textContent).toContain('Updated');
+    },
+  );
+
+  it('keeps both pages silently after a partial reconnect failure and continues at the original offset', async () => {
+    const resync$ = new Subject<ResyncReason>();
+    TestBed.overrideProvider(Connection, { useValue: { events$: new Subject<ServerWsMessage>(), resync$ } });
+    const packs = Array.from({ length: 40 }, (_, i) => ({ ...pack, id: encodeId(String(200 + i)) }));
+    const first = { ...page, packs: packs.slice(0, 20), hasMore: true };
+    const second = { ...page, packs: packs.slice(20), hasMore: true };
+    api.getPacks.mockReturnValueOnce(of(first)).mockReturnValueOnce(of(second));
+    const { fixture, discovery } = await render();
+    await discovery['load'](true);
+    fixture.detectChanges();
+    const lastCard = fixture.nativeElement.querySelectorAll('.pack')[39];
+    const updated = { ...first, packs: first.packs.map((p) => ({ ...p, name: 'Updated' })) };
+    const refresh = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(of(updated)).mockReturnValueOnce(refresh);
+    resync$.next(ResyncReason.Connected);
+    await vi.waitFor(() => expect(refresh.observed).toBe(true));
+    expect(discovery['nextOffset']()).toBe(40);
+    refresh.error(new Error('offline'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(discovery['packs']()).toEqual(packs);
+    expect(fixture.nativeElement.querySelectorAll('.pack')[39]).toBe(lastCard);
+    expect(fixture.nativeElement.querySelector('app-load-error')).toBeNull();
+    fixture.nativeElement.querySelector('ion-infinite-scroll').dispatchEvent(new CustomEvent('ionInfinite'));
+    await fixture.whenStable();
+    expect(api.getPacks.mock.calls.map(([params]) => params.offset)).toEqual([0, 20, 0, 20, 40]);
+    expect(discovery['packs']()).toEqual([...packs, pack]);
+  });
+
+  it.each(['success', 'failure'])(
+    'continues once at the bottom after reconnect %s and retries only the failed page',
+    async (outcome) => {
+      const resync$ = new Subject<ResyncReason>();
+      TestBed.overrideProvider(Connection, { useValue: { events$: new Subject<ServerWsMessage>(), resync$ } });
+      const first = { ...page, hasMore: true };
+      api.getPacks.mockReturnValueOnce(of(first));
+      const { fixture, discovery } = await render();
+      const scroll = document.createElement('div');
+      Object.defineProperties(scroll, { clientHeight: { value: 600 }, scrollHeight: { value: 1600 } });
+      vi.spyOn(discovery['content']()!, 'getScrollElement').mockResolvedValue(scroll);
+      const refresh = new Subject<StickerPackDiscoveryResponse>();
+      api.getPacks.mockReturnValueOnce(refresh).mockReturnValueOnce(throwError(() => new Error('offline')));
+      resync$.next(ResyncReason.Connected);
+      fixture.detectChanges();
+      scroll.scrollTop = 1000;
+      fixture.nativeElement.querySelector('ion-infinite-scroll').dispatchEvent(new CustomEvent('ionInfinite'));
+      expect(api.getPacks).toHaveBeenCalledTimes(2);
+      if (outcome === 'success') refresh.next(first);
+      else refresh.error(new Error('offline'));
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await vi.waitFor(() => expect(discovery['error']()).toBe(true));
+      fixture.detectChanges();
+      expect(api.getPacks.mock.calls.map(([params]) => params.offset)).toEqual([0, 0, 1]);
+      expect(fixture.nativeElement.querySelector('ion-infinite-scroll')).toBeNull();
+      api.getPacks.mockReturnValueOnce(of({ ...page, packs: [createdPack] }));
+      fixture.nativeElement.querySelector('.pack ~ app-load-error ion-button').click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(api.getPacks.mock.calls.map(([params]) => params.offset)).toEqual([0, 0, 1, 1]);
+      expect(discovery['packs']()).toEqual([pack, createdPack]);
+      expect(fixture.nativeElement.querySelector('app-load-error')).toBeNull();
+    },
+  );
+
+  it('resumes a hidden bottom once, shows the paging spinner and leaves failed pages for manual retry', async () => {
+    const resync$ = new Subject<ResyncReason>();
+    TestBed.overrideProvider(Connection, { useValue: { events$: new Subject<ServerWsMessage>(), resync$ } });
+    const first = { ...page, hasMore: true };
+    const next = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(of(first)).mockReturnValueOnce(of(first)).mockReturnValueOnce(next);
+    const { fixture, discovery } = await render();
+    const scroll = document.createElement('div');
+    let height = 0;
+    Object.defineProperties(scroll, { clientHeight: { get: () => height }, scrollHeight: { value: 1600 } });
+    vi.spyOn(discovery['content']()!, 'getScrollElement').mockResolvedValue(scroll);
+    scroll.scrollTop = 1000;
+    resync$.next(ResyncReason.Connected);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(api.getPacks).toHaveBeenCalledTimes(2);
+
+    height = 600;
+    discovery.panelResume();
+    discovery.panelResume();
+    await vi.waitFor(() => expect(next.observed).toBe(true));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.infinite-scroll-loading ion-infinite-scroll-content')).not.toBeNull();
+    next.error(new Error('offline'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    discovery.panelResume();
+    await fixture.whenStable();
+    expect(api.getPacks.mock.calls.map(([params]) => params.offset)).toEqual([0, 0, 1]);
+    expect(fixture.nativeElement.querySelector('.infinite-scroll-loading')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.pack ~ app-load-error')).not.toBeNull();
+  });
+
+  it('keeps the displayed ranking offset when a switch is reversed before the response', async () => {
+    api.getPacks.mockReturnValueOnce(of({ ...page, hasMore: true }));
+    const { fixture, discovery } = await render();
+    const late = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(late).mockReturnValueOnce(throwError(() => new Error('offline')));
+    discovery['sort'].set(StickerPackSort.latest);
+    fixture.detectChanges();
+    expect(discovery['nextOffset']()).toBeUndefined();
+    discovery['sort'].set(StickerPackSort.trending);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    late.next({ ...page, packs: [] });
+    await fixture.whenStable();
+    expect(discovery['packs']()).toEqual([pack]);
+    expect(discovery['nextOffset']()).toBe(1);
+    expect(discovery['error']()).toBe(false);
+  });
+
+  it('retries a failed page and discards the late result after switching to search', async () => {
+    api.getPacks.mockReturnValueOnce(of({ ...page, hasMore: true }));
+    const { fixture, discovery } = await render();
+    api.getPacks.mockReturnValueOnce(throwError(() => new Error('offline')));
+    await discovery['load'](true);
+    fixture.detectChanges();
+    expect(discovery['error']()).toBe(true);
+    expect(discovery['packs']()).toEqual([pack]);
+    const late = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(late);
+    const retry = discovery['load'](true);
+    expect(api.getPacks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1 }));
+    api.getPacks.mockReturnValueOnce(of({ ...page, packs: [{ ...pack, name: '茶' }], hasMore: true }));
     discovery['query'].set(' 茶 ');
     discovery['sort'].set(StickerPackSort.subscribers);
     fixture.detectChanges();
     await fixture.whenStable();
     expect(api.getPacks).toHaveBeenLastCalledWith({ q: '茶', sort: StickerPackSort.subscribers, limit: 20, offset: 0 });
+    late.next({ ...page, packs: [createdPack] });
+    await retry;
+    fixture.detectChanges();
+    expect(discovery['packs']().map((item) => item.name)).toEqual(['茶']);
+    expect(fixture.nativeElement.querySelector('ion-infinite-scroll')).toBeNull();
   });
 
   it('keeps the previous ranking until latest arrives and shows age from creation time', async () => {
@@ -308,12 +493,14 @@ describe('StickerDiscovery', () => {
     expect(fixture.nativeElement.querySelector('.pack')).toBe(row);
   });
 
-  it('retains known rows on failure and replaces them after retry', async () => {
+  it('retains known rows on search failure and replaces them after retry', async () => {
     api.getPacks.mockReturnValueOnce(of({ ...page, hasMore: true }));
     const { fixture, discovery } = await render();
     const row = fixture.nativeElement.querySelector('.pack');
     api.getPacks.mockReturnValueOnce(throwError(() => new Error('offline')));
-    await discovery['load']();
+    discovery['query'].set('new');
+    fixture.detectChanges();
+    await fixture.whenStable();
     fixture.detectChanges();
     expect(discovery['error']()).toBe(true);
     expect(fixture.nativeElement.querySelector('.pack')).toBe(row);

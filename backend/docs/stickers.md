@@ -95,7 +95,7 @@ be empty. A sticker may belong to several packs with different visibility.
 | Parameter | Default | Contract |
 | --- | --- | --- |
 | `q` | none | Literal substring of name or description, trimmed, at most 255 Unicode characters |
-| `sort` | `trending` | `subscribers` or `trending` |
+| `sort` | `trending` | `subscribers`, `trending` or `latest` |
 | `limit` | 20 | Integer from 1 through 50 |
 | `offset` | 0 | Nonnegative integer, number of matching packs to skip |
 
@@ -104,8 +104,9 @@ one-character Chinese queries work, and `%`, `_`, and backslash in input are
 treated literally. Invalid query parameters return 400. Only public nonempty
 packs qualify. Already subscribed packs remain in the results.
 
-Search filters the candidate packs before applying the requested ranking.
-There is no separate relevance, newest or Meilisearch-backed ranking.
+Without a keyword, the server applies the selected ranking's eligibility
+threshold before pagination. Keyword searches use the same ordering and
+include matching packs even when they fall below the threshold.
 
 The response contains `packs`, `hasMore`, `recentWindowDays` (30), and
 `statsUpdatedAt`. Each entry contains the existing pack summary plus
@@ -122,12 +123,13 @@ ranked row; there is no total-count query.
 within the inclusive interval from `statsUpdatedAt - 30 days` to
 `statsUpdatedAt`, also excluding the owner.
 
-| Sort | Descending keys |
-| --- | --- |
-| `subscribers` | subscriberCount, pack ID |
-| `trending` | recentSubscriberCount, subscriberCount, pack ID |
+| Sort | Eligibility without a keyword | Descending keys |
+| --- | --- | --- |
+| `subscribers` | subscriberCount ≥ 5 | subscriberCount, pack ID |
+| `trending` | recentSubscriberCount ≥ 2 | recentSubscriberCount, subscriberCount, pack ID |
+| `latest` | Created within the same inclusive 30-day window | creation time, pack ID |
 
-Zero-subscription packs remain eligible. Repeating an existing subscription
+Repeating an existing subscription
 does not change its timestamp. Unsubscribing removes the record; subscribing
 again creates a new timestamp and can count toward recent subscriptions.
 These counts are not historical additions, first-time subscribers or net growth.

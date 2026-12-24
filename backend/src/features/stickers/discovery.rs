@@ -74,6 +74,10 @@ const DISCOVERY_SQL: &str = r#"
           AND ($1::text IS NULL OR p.name ILIKE $1 OR p.description ILIKE $1)
         GROUP BY p.id
     ) ranked
+    WHERE $1 IS NOT NULL
+       OR ($4 = 'latest' AND created_at BETWEEN $2 AND $3)
+       OR ($4 = 'subscribers' AND subscriber_count >= 5)
+       OR ($4 = 'trending' AND recent_subscriber_count >= 2)
     ORDER BY CASE WHEN $4 = 'latest' THEN created_at END DESC,
              CASE WHEN $4 = 'trending' THEN recent_subscriber_count END DESC,
              CASE WHEN $4 <> 'latest' THEN subscriber_count END DESC,
