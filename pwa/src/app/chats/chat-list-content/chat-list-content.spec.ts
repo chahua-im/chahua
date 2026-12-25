@@ -54,6 +54,7 @@ const thread: ThreadData = {
   chatAvatar: 'https://example.com/thread-group.jpg',
   lastReplyAt: testMessage.createdAt,
   replyCount: 3,
+  muted: false,
   subscribedAt: testMessage.createdAt,
   threadRootMessage: {
     ...testMessage,
@@ -163,6 +164,7 @@ describe('ChatListContent', () => {
     friendRequests: vi.fn((archived: boolean) => (archived ? history : requests)),
     threads: vi.fn(() => threads),
     markThreadRead: vi.fn().mockResolvedValue(undefined),
+    setThreadMuted: vi.fn().mockResolvedValue(undefined),
     setThreadArchived: vi.fn().mockResolvedValue(undefined),
     decideRequest: vi.fn<(id: SnowflakeID, action: FriendRequestAction) => Promise<void>>().mockResolvedValue(),
   };
@@ -299,6 +301,7 @@ describe('ChatListContent', () => {
             ...metadata,
             ...data,
             markThreadRead: inbox.markThreadRead,
+            setThreadMuted: inbox.setThreadMuted,
             setThreadArchived: inbox.setThreadArchived,
           },
         },
@@ -1381,7 +1384,7 @@ describe('ChatListContent', () => {
     it('offers mark-read only for unread topics and sends the latest reply or root ID', async () => {
       const shared = threadRow().componentInstance as ChatListItem;
       expect(shared.startActions()?.map((action) => action.label)).toEqual(['标为已读']);
-      expect(shared.endActions()?.map((action) => action.label)).toEqual(['归档']);
+      expect(shared.endActions()?.map((action) => action.label)).toEqual(['静音', '归档']);
       await shared['perform'](shared.startActions()![0], new Event('click'));
       expect(inbox.markThreadRead).toHaveBeenCalledWith(testChat.id, testMessage.id, thread.lastReply!.id);
       threads.items.set([{ ...thread, lastReply: undefined }]);
@@ -1392,7 +1395,21 @@ describe('ChatListContent', () => {
       fixture.detectChanges();
       expect(shared.startActions()).toEqual([]);
       expect(fixture.nativeElement.querySelector('ion-item-options[side="start"]')).toBeNull();
-      expect(shared.endActions()?.map((action) => action.label)).toEqual(['归档']);
+      expect(shared.endActions()?.map((action) => action.label)).toEqual(['静音', '归档']);
+    });
+
+    it('toggles topic mute without removing the row or clearing its unread badges', async () => {
+      const shared = threadRow().componentInstance as ChatListItem;
+      await shared['perform'](shared.endActions()[0], new Event('click'));
+      expect(inbox.setThreadMuted).toHaveBeenCalledWith(testChat.id, testMessage.id, true);
+      threads.items.set([{ ...thread, muted: true, unreadMentions: 1 }]);
+      fixture.detectChanges();
+      expect(threadRow().componentInstance).toBe(shared);
+      expect(shared.entry()).toMatchObject({ muted: true, unreadCount: 3, unreadMentions: 1 });
+      expect(shared.endActions().map((action) => action.label)).toEqual(['取消静音', '归档']);
+      await shared['perform'](shared.endActions()[0], new Event('click'));
+      expect(inbox.setThreadMuted).toHaveBeenLastCalledWith(testChat.id, testMessage.id, false);
+      expect(inbox.setThreadArchived).not.toHaveBeenCalled();
     });
 
     it('keeps reselect and archive scoped to this topic while the shared row handles failures', async () => {
@@ -1400,7 +1417,7 @@ describe('ChatListContent', () => {
       const navigate = vi.spyOn(TestBed.inject(ConversationNavigation), 'goTo');
       shared.selected.emit();
       expect(navigate).toHaveBeenCalledWith(testChat.id, { type: ConversationTargetKind.Latest }, testMessage.id);
-      await shared['perform'](shared.endActions()![0], new Event('click'));
+      await shared['perform'](shared.endActions()![1], new Event('click'));
       expect(inbox.setThreadArchived).toHaveBeenCalledWith(testChat.id, testMessage.id, true);
       threads.items.set([{ ...thread, archived: true }]);
       fixture.detectChanges();

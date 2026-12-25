@@ -1,5 +1,5 @@
 import { mentionTokens, mentionsUser } from '../markdown/mentions';
-import { notificationMuted } from '../chats/notification-setting';
+import { notificationMuted, threadMuted } from '../chats/notification-setting';
 import type { NotificationSettingsResponse } from '../../generated/models';
 import { stickerCaption } from '../messages/sticker-name';
 import { placeholderLabel } from '../messages/forward-placeholder';
@@ -25,7 +25,7 @@ export function shouldNotify(
   if (replied && !message.replyRootId) return true;
   if (chat?.archived) return false;
   const mentioned = directed && mentionsUser(message, uid);
-  if (message.replyRootId) return mentioned || replied || !!(thread?.subscribed && !thread.archived);
+  if (message.replyRootId) return mentioned || replied || !!(thread?.subscribed && !threadMuted(thread));
   return mentioned || !notificationMuted(chat?.kind, chat, defaults, now);
 }
 

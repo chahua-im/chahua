@@ -29,6 +29,7 @@ fn database() -> Option<PgConnection> {
              uid INTEGER NOT NULL, chat_id BIGINT NOT NULL, thread_root_id BIGINT NOT NULL,
              subscribed BOOLEAN NOT NULL DEFAULT TRUE, archived BOOLEAN NOT NULL DEFAULT FALSE,
              last_read_message_id BIGINT, last_reactions_read_at TIMESTAMPTZ NOT NULL DEFAULT '2020-01-01',
+             muted BOOLEAN NOT NULL DEFAULT FALSE,
              PRIMARY KEY (chat_id, thread_root_id, uid)
          );
          CREATE TEMP TABLE messages (
@@ -114,6 +115,11 @@ fn badges_respect_mixed_modes_visibility_and_independent_thread_scope() {
     assert_eq!(badges[&4], 1);
     assert_eq!(badges[&5], 2);
     assert_eq!(badges[&6], 1);
+    conn.batch_execute("UPDATE thread_user_states SET muted=true WHERE thread_root_id=200")
+        .unwrap();
+    let muted = app_badges(&mut conn, &[1, 2]).unwrap();
+    assert_eq!(muted[&1], 5);
+    assert_eq!(muted[&2], 3);
 }
 
 #[test]

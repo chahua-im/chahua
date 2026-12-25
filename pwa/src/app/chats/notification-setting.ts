@@ -1,4 +1,12 @@
-import { GroupKind, type NotificationSettingsResponse } from '../../generated/models';
+import {
+  GroupKind,
+  type NotificationSettingsResponse,
+  type ThreadSubscriptionStatusResponse,
+} from '../../generated/models';
+
+export function threadMuted(thread: Pick<ThreadSubscriptionStatusResponse, 'archived' | 'muted'>): boolean {
+  return thread.archived || thread.muted;
+}
 
 /** Temporary mute takes precedence; expiry restores the saved override or account default. */
 export function notificationMuted(

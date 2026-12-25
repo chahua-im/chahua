@@ -34,6 +34,7 @@ const thread: ThreadListItem = {
   unreadMentions: 0,
   unreadReactions: 0,
   lastReplyAt: testMessage.createdAt,
+  muted: false,
   subscribedAt: testMessage.createdAt,
 };
 const request: FriendRequestHistoryEntry = {
@@ -502,6 +503,65 @@ describe('ChatListStore threads and friend requests', () => {
     await readTopic();
   });
 
+  it.each([true, false])(
+    'does not load either list for a mute without a summary (push first: %s)',
+    async (pushFirst) => {
+      const store = scope.get(ChatStore);
+      await showThreads(true);
+      peer.expect('threads.list', listThreadsParams(true)).flush({ threads: [] });
+      await settle();
+      await startThreads();
+      for (const id of ['200', '201', '202']) {
+        const root = encodeId(id);
+        const loading = store.loadSubscription(testChat.id, root);
+        peer.expect('threads.getSubscriptionStatus').flush({ subscribed: true, archived: false, muted: false });
+        await loading;
+        const mute = store.setThreadMuted(testChat.id, root, true);
+        const notify = () =>
+          events.next({
+            type: ServerWsMessageType.threadMembershipChanged,
+            payload: {
+              chatId: testChat.id,
+              threadRootId: root,
+              muteOnly: true,
+              status: { subscribed: true, archived: false, muted: true },
+            },
+          });
+        if (pushFirst) notify();
+        peer.expect('threads.setMuted').flush(null);
+        await mute;
+        if (!pushFirst) notify();
+        await settle();
+        expect(store.subscription(testChat.id, root)?.muted).toBe(true);
+      }
+      peer.expectNone('threads.list');
+      await showThreads(true);
+      peer.expectNone('threads.list');
+    },
+  );
+
+  it('does not let a mute push undo an in-flight archive or a later confirmed archive', async () => {
+    await startThreads();
+    const store = scope.get(ChatStore);
+    const archive = store.setThreadArchived(testChat.id, rootId, true);
+    const notify = () =>
+      events.next({
+        type: ServerWsMessageType.threadMembershipChanged,
+        payload: {
+          chatId: testChat.id,
+          threadRootId: rootId,
+          muteOnly: true,
+          status: { subscribed: true, archived: false, muted: true },
+        },
+      });
+    notify();
+    peer.expect('threads.archive', threadParams()).flush(null);
+    await archive;
+    notify();
+    expect(store.subscription(testChat.id, rootId)).toEqual({ subscribed: true, archived: true, muted: true });
+    expect(threads.items()).toEqual([]);
+  });
+
   it('still calibrates request history on a healthy foreground', async () => {
     await showRequests(true);
     peer.expect('friends.listRequests', { archived: true }).flush({ requests: [wireRequest] });
@@ -773,7 +833,11 @@ describe('ChatListStore threads and friend requests', () => {
     expect(threads.items()).toHaveLength(1);
     expect(threads.items()[0].archived).toBe(true);
     expect(threads.hasMore()).toBe(false);
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: true, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: true,
+      archived: true,
+      muted: false,
+    });
     keepActive();
   });
 
@@ -947,9 +1011,13 @@ describe('ChatListStore threads and friend requests', () => {
     const loading = inbox['chatInfo'].loadSubscription(testChat.id, other);
     peer
       .expect('threads.getSubscriptionStatus', threadParams({ threadRootId: '200' }))
-      .flush({ subscribed: false, archived: false });
+      .flush({ subscribed: false, archived: false, muted: false });
     await loading;
-    expect(inbox['chatInfo'].subscription(testChat.id, other)).toEqual({ subscribed: false, archived: false });
+    expect(inbox['chatInfo'].subscription(testChat.id, other)).toEqual({
+      subscribed: false,
+      archived: false,
+      muted: false,
+    });
     expect(threads.items()).toHaveLength(1);
   });
 
@@ -961,9 +1029,15 @@ describe('ChatListStore threads and friend requests', () => {
     await failed;
     expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toBeUndefined();
     const retry = inbox['chatInfo'].loadSubscription(testChat.id, rootId);
-    peer.expect('threads.getSubscriptionStatus', threadParams()).flush({ subscribed: false, archived: true });
+    peer
+      .expect('threads.getSubscriptionStatus', threadParams())
+      .flush({ subscribed: false, archived: true, muted: false });
     await retry;
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: false, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: false,
+      archived: true,
+      muted: false,
+    });
   });
 
   it('applies explicit subscription snapshots without fetching subscription status', async () => {
@@ -974,19 +1048,29 @@ describe('ChatListStore threads and friend requests', () => {
       payload: {
         chatId: testChat.id,
         threadRootId: rootId,
-        status: { subscribed: false, archived: true },
+        status: { subscribed: false, archived: true, muted: false },
       },
     });
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: false, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: false,
+      archived: true,
+      muted: false,
+    });
     messages.next({ ...testMessage, id: encodeId('203'), replyRootId: rootId });
     await settle();
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: false, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: false,
+      archived: true,
+      muted: false,
+    });
     peer.verify();
   });
 
   it('invalidates subscription state on membership changes and reconnect without hidden reads', async () => {
     const loading = inbox['chatInfo'].loadSubscription(testChat.id, rootId);
-    peer.expect('threads.getSubscriptionStatus', threadParams()).flush({ subscribed: true, archived: false });
+    peer
+      .expect('threads.getSubscriptionStatus', threadParams())
+      .flush({ subscribed: true, archived: false, muted: false });
     await loading;
     membershipChanged();
     expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toBeUndefined();
@@ -995,50 +1079,80 @@ describe('ChatListStore threads and friend requests', () => {
     const stale = peer.expect('threads.getSubscriptionStatus', threadParams());
     resync.next();
     peer.expect('users.getNotificationSettings').flush(testUser);
-    stale.flush({ subscribed: true, archived: false });
+    stale.flush({ subscribed: true, archived: false, muted: false });
     await settle();
-    peer.expect('threads.getSubscriptionStatus', threadParams()).flush({ subscribed: false, archived: true });
+    peer
+      .expect('threads.getSubscriptionStatus', threadParams())
+      .flush({ subscribed: false, archived: true, muted: false });
     await refresh;
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: false, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: false,
+      archived: true,
+      muted: false,
+    });
   });
 
   it('keeps a newer list subscription when an older subscription read completes', async () => {
     const loading = inbox['chatInfo'].loadSubscription(testChat.id, rootId);
     const old = peer.expect('threads.getSubscriptionStatus', threadParams());
     await startThreads();
-    old.flush({ subscribed: false, archived: true });
+    old.flush({ subscribed: false, archived: true, muted: false });
     await loading;
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: true, archived: false });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: true,
+      archived: false,
+      muted: false,
+    });
   });
 
   it('keeps a newer subscription read when an older list response completes', async () => {
     await showThreads();
     const old = peer.expect('threads.list', listThreadsParams());
     const loading = inbox['chatInfo'].loadSubscription(testChat.id, rootId);
-    peer.expect('threads.getSubscriptionStatus', threadParams()).flush({ subscribed: false, archived: true });
+    peer
+      .expect('threads.getSubscriptionStatus', threadParams())
+      .flush({ subscribed: false, archived: true, muted: false });
     await loading;
     old.flush(structuredClone({ threads: [wireThread] }));
     await settle();
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: false, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: false,
+      archived: true,
+      muted: false,
+    });
     expect(threads.items()).toEqual([]);
   });
 
   it('preserves archive state when subscribing and preserves subscription state when archiving', async () => {
     const loading = inbox['chatInfo'].loadSubscription(testChat.id, rootId);
-    peer.expect('threads.getSubscriptionStatus', threadParams()).flush({ subscribed: false, archived: true });
+    peer
+      .expect('threads.getSubscriptionStatus', threadParams())
+      .flush({ subscribed: false, archived: true, muted: false });
     await loading;
     const archiving = inbox['chatInfo'].setThreadArchived(testChat.id, rootId, false);
     peer.expect('threads.unarchive', threadParams()).flush(null);
     await archiving;
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: false, archived: false });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: false,
+      archived: false,
+      muted: false,
+    });
     const archiveAgain = inbox['chatInfo'].setThreadArchived(testChat.id, rootId, true);
     peer.expect('threads.archive', threadParams()).flush(null);
     await archiveAgain;
     const subscribing = inbox['chatInfo'].subscribeThread(testChat.id, rootId);
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: true, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: true,
+      archived: true,
+      muted: false,
+    });
     peer.expect('threads.subscribe', threadParams()).flush(null);
     await subscribing;
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: true, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: true,
+      archived: true,
+      muted: false,
+    });
     expect(refreshCounts).not.toHaveBeenCalled();
     peer.verify();
   });
@@ -1047,9 +1161,15 @@ describe('ChatListStore threads and friend requests', () => {
     const subscribing = inbox['chatInfo'].subscribeThread(testChat.id, rootId);
     peer.expect('threads.subscribe', threadParams()).flush(null);
     await settle();
-    peer.expect('threads.getSubscriptionStatus', threadParams()).flush({ subscribed: true, archived: true });
+    peer
+      .expect('threads.getSubscriptionStatus', threadParams())
+      .flush({ subscribed: true, archived: true, muted: false });
     await subscribing;
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: true, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: true,
+      archived: true,
+      muted: false,
+    });
     peer.expectNone('threads.list');
   });
 
@@ -1099,7 +1219,7 @@ describe('ChatListStore threads and friend requests', () => {
     const mark = advance('102');
     destroy();
     list.flush({ threads: [wireThread] });
-    status.flush({ subscribed: false, archived: false });
+    status.flush({ subscribed: false, archived: false, muted: false });
     mark.flush({ lastReadMessageId: '102', caughtUp: true, personalRevision: '2' });
     updatedThread();
     resync.next();
@@ -1394,15 +1514,226 @@ describe('ChatListStore threads and friend requests', () => {
     await settle();
     expect(threads.items()[0].unreadCount).toBe(1);
   });
+  it('preserves an independent mute through archive and unarchive and rolls back a failed unmute', async () => {
+    await startThreads();
+    const store = inbox['chatInfo'];
+    const mute = store.setThreadMuted(testChat.id, rootId, true);
+    expect(threads.items()[0]).toMatchObject({ archived: false, muted: true, unreadCount: 2 });
+    peer.expect('threads.setMuted', threadParams({ muted: true })).flush(null);
+    await mute;
+    const archive = store.setThreadArchived(testChat.id, rootId, true);
+    peer.expect('threads.archive', threadParams()).flush(null);
+    await archive;
+    expect(threads.items()).toEqual([]);
+    const restore = store.setThreadArchived(testChat.id, rootId, false);
+    peer.expect('threads.unarchive', threadParams()).flush(null);
+    await restore;
+    const unmute = store.setThreadMuted(testChat.id, rootId, false);
+    expect(threads.items()[0].muted).toBe(false);
+    const failed = expect(unmute).rejects.toBeDefined();
+    peer.expect('threads.setMuted', threadParams({ muted: false })).error(RpcErrorCode.Internal);
+    await failed;
+    expect(threads.items()[0]).toMatchObject({ archived: false, muted: true, unreadCount: 2 });
+  });
+
+  it.each([
+    { muted: false, archived: false },
+    { muted: false, archived: true },
+    { muted: true, archived: false },
+    { muted: true, archived: true },
+  ])('serializes overlapping mute and archive writes and keeps only successes %j', async ({ muted, archived }) => {
+    await startThreads();
+    const store = inbox['chatInfo'];
+    const mute = store.setThreadMuted(testChat.id, rootId, true);
+    const archive = store.setThreadArchived(testChat.id, rootId, true);
+    const results = Promise.allSettled([mute, archive]);
+    expect(store.subscription(testChat.id, rootId)).toEqual({ subscribed: true, muted: true, archived: true });
+    expect(store.confirmedSubscription(testChat.id, rootId)).toEqual({
+      subscribed: true,
+      muted: false,
+      archived: false,
+    });
+    peer.expectNone('threads.archive');
+    const first = peer.expect('threads.setMuted', threadParams({ muted: true }));
+    if (muted) first.flush(null);
+    else first.error(RpcErrorCode.Unavailable);
+    const second = await peer.expectAsync('threads.archive', threadParams());
+    expect(store.subscription(testChat.id, rootId)).toEqual({ subscribed: true, muted, archived: true });
+    expect(store.confirmedSubscription(testChat.id, rootId)).toEqual({ subscribed: true, muted, archived: false });
+    if (archived) second.flush(null);
+    else second.error(RpcErrorCode.Unavailable);
+    expect((await results).map((result) => result.status)).toEqual([
+      muted ? 'fulfilled' : 'rejected',
+      archived ? 'fulfilled' : 'rejected',
+    ]);
+    expect(store.confirmedSubscription(testChat.id, rootId)).toEqual({ subscribed: true, muted, archived });
+    expect(store.subscription(testChat.id, rootId)).toEqual({ subscribed: true, muted, archived });
+    expect(threads.items()).toHaveLength(archived ? 0 : 1);
+    peer.expectNone('threads.getSubscriptionStatus');
+  });
+
+  it('sends writes to other topics immediately and discards queued work on an account change', async () => {
+    await startThreads();
+    const store = inbox['chatInfo'];
+    const other = encodeId('200');
+    const results = Promise.allSettled([
+      store.setThreadMuted(testChat.id, rootId, true),
+      store.setThreadArchived(testChat.id, rootId, true),
+      store.setThreadMuted(testChat.id, other, true),
+    ]);
+    const first = peer.expect('threads.setMuted', threadParams({ muted: true }));
+    const parallel = peer.expect('threads.setMuted', threadParams({ threadRootId: '200', muted: true }));
+    peer.expectNone('threads.archive');
+    TestBed.inject(SessionStore).user.set({ ...testUser, uid: testUser.uid + 1 });
+    first.flush(null);
+    parallel.flush(null);
+    await results;
+    peer.expectNone('threads.archive');
+    expect(store.cachedSubscription(testChat.id, rootId)).toBeUndefined();
+  });
+
+  it('preserves newer server state across failures in the same thread queue', async () => {
+    await startThreads();
+    const store = inbox['chatInfo'];
+    const results = Promise.allSettled([
+      store.setThreadMuted(testChat.id, rootId, true),
+      store.setThreadArchived(testChat.id, rootId, true),
+    ]);
+    const status = { subscribed: true, muted: true, archived: false };
+    events.next({
+      type: ServerWsMessageType.threadMembershipChanged,
+      payload: { chatId: testChat.id, threadRootId: rootId, status },
+    });
+    peer.expect('threads.setMuted', threadParams({ muted: true })).error(RpcErrorCode.Unavailable);
+    (await peer.expectAsync('threads.archive', threadParams())).error(RpcErrorCode.Unavailable);
+    await results;
+    expect(store.subscription(testChat.id, rootId)).toEqual(status);
+    expect(threads.items()[0]).toMatchObject({ muted: true, archived: false });
+  });
+
+  it.each([true, false])(
+    'keeps an archived row when a list read overlaps queued writes (page arrives first: %s)',
+    async (pageFirst) => {
+      await startThreads({ ...wireThread, lastReply: { ...wireMessage, id: '102', mentions: [] } });
+      const store = scope.get(ChatStore);
+      const mute = store.setThreadMuted(testChat.id, rootId, true);
+      const archive = store.setThreadArchived(testChat.id, rootId, true);
+      const notify = (archived: boolean) =>
+        events.next({
+          type: ServerWsMessageType.threadMembershipChanged,
+          payload: { chatId: testChat.id, threadRootId: rootId, status: { subscribed: true, muted: true, archived } },
+        });
+      notify(false);
+      await showThreads(true);
+      const older = peer.expect('threads.list', listThreadsParams(true));
+      peer.expect('threads.setMuted', threadParams({ muted: true })).flush(null);
+      await mute;
+      const archiving = await peer.expectAsync('threads.archive', threadParams());
+      if (pageFirst) {
+        older.flush({ threads: [] });
+        await settle();
+      }
+      notify(true);
+      archiving.flush(null);
+      await archive;
+      if (!pageFirst) older.flush({ threads: [] });
+      await settle();
+      expect(threads.items().map((row) => row.threadRootMessage.id)).toEqual([rootId]);
+      expect(inbox.threads(false).items()).toEqual([]);
+      peer.expectNone('threads.list');
+    },
+  );
+
+  it('rechecks a single-row read started before a topic moved into the archive', async () => {
+    await startThreads({ ...wireThread, lastReply: wireMessage });
+    await showThreads(true);
+    peer.expect('threads.list', listThreadsParams(true)).flush({ threads: [] });
+    await settle();
+    events.next({
+      type: ServerWsMessageType.messageDeleted,
+      payload: { ...testMessage, replyRootId: rootId, isDeleted: true, message: undefined, attachments: [] },
+    });
+    const params = listThreadsParams(true, undefined, decodeId(rootId));
+    const older = await peer.expectAsync('threads.list', params);
+    events.next({
+      type: ServerWsMessageType.threadMembershipChanged,
+      payload: {
+        chatId: testChat.id,
+        threadRootId: rootId,
+        status: { subscribed: true, muted: false, archived: true },
+      },
+    });
+    older.flush({ threads: [] });
+    (await peer.expectAsync('threads.list', params)).flush({
+      threads: [{ ...wireThread, archived: true, lastReply: { ...wireMessage, id: '101' } }],
+    });
+    await readTopic(1);
+    expect(threads.items()[0]).toMatchObject({ archived: true, unreadCount: 1, lastReply: { id: encodeId('101') } });
+  });
+
+  it('keeps the refreshed mute preference when a write from a stale row fails during reconnect', async () => {
+    await startThreads();
+    const store = scope.get(ChatStore);
+    resync.next(ResyncReason.Connected);
+    await settle();
+    peer.expect('users.getNotificationSettings').flush(testUser);
+    const list = peer.expect('threads.list', listThreadsParams());
+    const read = store.loadSubscription(testChat.id, rootId);
+    const status = peer.expect('threads.getSubscriptionStatus', threadParams());
+    expect(threads.items()[0].muted).toBe(false);
+    const failed = expect(store.setThreadMuted(testChat.id, rootId, true)).rejects.toBeDefined();
+    const write = peer.expect('threads.setMuted', threadParams({ muted: true }));
+    expect(threads.items()[0].muted).toBe(true);
+    const saved = { subscribed: true, archived: false, muted: true };
+    list.flush({ threads: [{ ...wireThread, muted: true }] });
+    status.flush(saved);
+    await read;
+    await readTopic();
+    write.error(RpcErrorCode.Unavailable);
+    await failed;
+    expect(store.subscription(testChat.id, rootId)).toEqual(saved);
+    expect(threads.items()[0].muted).toBe(true);
+    peer.expectNone('threads.getSubscriptionStatus');
+  });
+
+  it('keeps a newer mute event over a late thread list response', async () => {
+    await startThreads();
+    const loading = threads.loadMore();
+    await settle();
+    const older = peer.expect('threads.list', listThreadsParams(false, 'older'));
+    events.next({
+      type: ServerWsMessageType.threadMembershipChanged,
+      payload: {
+        chatId: testChat.id,
+        threadRootId: rootId,
+        status: { subscribed: true, archived: false, muted: true },
+      },
+    });
+    older.flush(structuredClone({ threads: [wireThread] }));
+    await loading;
+    expect(threads.items()[0]).toMatchObject({ archived: false, muted: true, unreadCount: 2 });
+    peer.expectNone('threads.getSubscriptionStatus');
+  });
+
   it('rolls back a failed optimistic thread archive without changing subscription', async () => {
     const loading = inbox['chatInfo'].loadSubscription(testChat.id, rootId);
-    peer.expect('threads.getSubscriptionStatus', threadParams()).flush({ subscribed: true, archived: false });
+    peer
+      .expect('threads.getSubscriptionStatus', threadParams())
+      .flush({ subscribed: true, archived: false, muted: false });
     await loading;
     const operation = inbox['chatInfo'].setThreadArchived(testChat.id, rootId, true);
     const failed = expect(operation).rejects.toBeDefined();
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: true, archived: true });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: true,
+      archived: true,
+      muted: false,
+    });
     peer.expect('threads.archive', threadParams()).error(RpcErrorCode.Internal);
     await failed;
-    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({ subscribed: true, archived: false });
+    expect(inbox['chatInfo'].subscription(testChat.id, rootId)).toEqual({
+      subscribed: true,
+      archived: false,
+      muted: false,
+    });
   });
 });

@@ -592,6 +592,7 @@ diesel::table! {
         subscribed -> Bool,
         last_reactions_read_at -> Timestamptz,
         last_read_receipt_message_id -> Nullable<Int8>,
+        muted -> Bool,
     }
 }
 

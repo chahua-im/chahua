@@ -1061,6 +1061,7 @@ pub struct ThreadUserState {
     pub archived: bool,
     pub last_read_message_id: Option<i64>,
     pub subscribed: bool,
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Insertable)]
@@ -1073,6 +1074,7 @@ pub struct NewThreadUserState {
     pub archived: bool,
     pub last_read_message_id: Option<i64>,
     pub subscribed: bool,
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable, Serialize, Insertable)]

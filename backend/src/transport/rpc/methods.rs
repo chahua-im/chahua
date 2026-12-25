@@ -174,6 +174,7 @@ register_methods! {
     ("threads.getSubscriptionStatus", crate::transport::rpc::dto::threads::ThreadsGetSubscriptionStatusParams, crate::features::messages::dto::threads::ThreadSubscriptionStatusResponse, Read, threads::get_subscription_status),
     ("threads.subscribe", crate::transport::rpc::dto::threads::ThreadsSubscribeParams, (), Mutation, threads::subscribe),
     ("threads.unsubscribe", crate::transport::rpc::dto::threads::ThreadsUnsubscribeParams, (), Mutation, threads::unsubscribe),
+    ("threads.setMuted", crate::transport::rpc::dto::threads::ThreadsSetMutedParams, (), Mutation, threads::set_muted),
     ("threads.archive", crate::transport::rpc::dto::threads::ThreadsArchiveParams, (), Mutation, threads::archive),
     ("threads.unarchive", crate::transport::rpc::dto::threads::ThreadsUnarchiveParams, (), Mutation, threads::unarchive),
     ("attachments.listForChat", crate::transport::rpc::dto::attachments::AttachmentsListForChatParams, crate::features::media::attachments::dto::ListChatAttachmentsResponse, Read, attachments::list_for_chat),

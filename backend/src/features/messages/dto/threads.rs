@@ -36,6 +36,8 @@ pub struct ThreadListItem {
     pub peer_last_read_message_id: Option<i64>,
     pub subscribed_at: DateTime<Utc>,
     pub archived: bool,
+    /// Saved preference. Archiving also silences ordinary replies.
+    pub muted: bool,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -123,11 +125,13 @@ pub struct UnreadThreadCountResponse {
     pub archived_unread_message_count: i64,
 }
 
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, diesel::Queryable, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSubscriptionStatusResponse {
     pub subscribed: bool,
     pub archived: bool,
+    /// Saved preference. Archiving also silences ordinary replies.
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -152,6 +156,10 @@ pub struct ThreadMembershipChangedPayload {
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub chat_id: i64,
+    /// This write changed only the mute preference, never list membership.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub mute_only: bool,
     /// Absolute subscription state; omitted only by older servers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<ThreadSubscriptionStatusResponse>,

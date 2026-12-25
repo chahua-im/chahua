@@ -36,6 +36,7 @@ struct Subscription {
     chat_id: i64,
     root: i64,
     archived: bool,
+    muted: bool,
     last_read_message_id: Option<i64>,
     reactions_read_at: DateTime<Utc>,
 }
@@ -139,6 +140,7 @@ fn subscriptions(
             ts::chat_id,
             ts::thread_root_id,
             ts::archived,
+            ts::muted,
             ts::last_read_message_id,
             ts::last_reactions_read_at,
         ))
@@ -285,6 +287,7 @@ pub(in crate::features::inbox) fn visit(
             active: true,
             subscribed: Some(true),
             archived: Some(s.archived),
+            muted: Some(s.muted),
             last_read_message_id: s.last_read_message_id,
             reactions_read_at: Some(s.reactions_read_at),
         };

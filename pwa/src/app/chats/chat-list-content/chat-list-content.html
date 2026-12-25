@@ -142,6 +142,17 @@
                     : []
                 "
                 [endActions]="[
+                  ...(row.thread.archived
+                    ? []
+                    : [
+                        {
+                          label: (row.thread.muted ? 'chats.content.unmute' : 'chats.content.mute') | transloco,
+                          icon: row.thread.muted ? unmutedIcon : mutedIcon,
+                          color: 'medium',
+                          showPendingIndicator: false,
+                          run: row.toggleMuted,
+                        },
+                      ]),
                   {
                     label: (row.thread.archived ? 'chats.content.unarchive' : 'chats.content.archive') | transloco,
                     icon: archiveIcon,

@@ -38,6 +38,7 @@ fn database() -> Option<PgConnection> {
              chat_id BIGINT, thread_root_id BIGINT, uid INTEGER DEFAULT 1, subscribed BOOLEAN NOT NULL DEFAULT TRUE,
              archived BOOLEAN NOT NULL DEFAULT FALSE, last_read_message_id BIGINT,
              last_reactions_read_at TIMESTAMPTZ NOT NULL DEFAULT '2020-01-05',
+             muted BOOLEAN NOT NULL DEFAULT FALSE,
              PRIMARY KEY (chat_id, thread_root_id, uid)
          );
          CREATE TEMP TABLE messages (
@@ -227,10 +228,15 @@ fn messages_cap_and_order_positive_scopes_without_losing_visibility_or_mute() {
 
     conn.batch_execute(
         "UPDATE user_extra SET show_membership_messages = FALSE, mute_direct_chats_by_default = TRUE;
-         UPDATE group_membership SET muted_until = '2000-01-01' WHERE chat_id = 2;",
+         UPDATE group_membership SET muted_until = '2000-01-01' WHERE chat_id = 2;
+         UPDATE thread_user_states SET muted = TRUE WHERE chat_id = 1 AND thread_root_id = 10;",
     )
     .unwrap();
     let result = snapshot(&mut conn);
+    let muted = collection(&result, Thread, false, true);
+    assert_eq!(muted.unread_message_count, 2);
+    assert_eq!(muted.unread_conversation_count, 1);
+    assert_eq!(muted.badge_conversation_count, 0);
     let groups = result.entries.iter().filter(|e| e.category == Group);
     assert_eq!(
         groups

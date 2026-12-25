@@ -729,6 +729,7 @@ describe('ConversationStore', () => {
         unreadCount: 0,
         unreadMentions: 0,
         unreadReactions: 0,
+        muted: false,
         subscribedAt: previous.createdAt,
       };
       store.acceptThreads([thread], store.snapshot(), store.subscriptionSnapshot());
@@ -2077,6 +2078,7 @@ describe('ConversationStore with message sync', () => {
         chatKind: GroupKind.group,
         threadRootMessage: { ...wire('20'), mentions: [] },
         lastReply: pin,
+        muted: false,
         subscribedAt: pin.createdAt,
         lastReplyAt: pin.createdAt,
         replyCount: 1,
@@ -2164,6 +2166,7 @@ describe('ConversationStore with message sync', () => {
       unreadMentions: 0,
       unreadReactions: 0,
       lastReplyAt: wireMessage.createdAt,
+      muted: false,
       subscribedAt: wireMessage.createdAt,
     };
     first.flush({ threads: [thread] });

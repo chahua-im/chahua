@@ -270,10 +270,12 @@ fn serializes_absolute_presence_snapshot_and_omits_unknown_last_seen() {
 fn serializes_thread_membership_changed_as_camel_case() {
     let value = serde_json::to_value(ServerWsMessage::ThreadMembershipChanged(
         ThreadMembershipChangedPayload {
+            mute_only: true,
             status: Some(
                 crate::features::messages::dto::threads::ThreadSubscriptionStatusResponse {
                     subscribed: true,
                     archived: false,
+                    muted: true,
                 },
             ),
             thread_root_id: 42,
@@ -283,10 +285,11 @@ fn serializes_thread_membership_changed_as_camel_case() {
     .expect("serialize thread membership event");
 
     assert_eq!(value["type"], json!("threadMembershipChanged"));
+    assert_eq!(value["payload"]["muteOnly"], true);
     assert_eq!(value["payload"]["threadRootId"], json!("42"));
     assert_eq!(
         value["payload"]["status"],
-        json!({"subscribed": true, "archived": false})
+        json!({"subscribed": true, "archived": false, "muted": true})
     );
     assert_eq!(value["payload"]["chatId"], json!("7"));
 }

@@ -772,6 +772,7 @@ export type ThreadsMarkAsReadParams = {
   messageId: Shared.SnowflakeID;
   threadRootId: Shared.SnowflakeID;
 };
+export type ThreadsSetMutedParams = { chatId: Shared.SnowflakeID; muted: boolean; threadRootId: Shared.SnowflakeID };
 export type ThreadsSubscribeParams = { chatId: Shared.SnowflakeID; threadRootId: Shared.SnowflakeID };
 export type ThreadsUnarchiveParams = { chatId: Shared.SnowflakeID; threadRootId: Shared.SnowflakeID };
 export type ThreadsUnsubscribeParams = { chatId: Shared.SnowflakeID; threadRootId: Shared.SnowflakeID };

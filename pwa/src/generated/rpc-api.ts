@@ -196,6 +196,7 @@ import type {
   ThreadsListParams,
   ThreadsListParticipantsParams,
   ThreadsMarkAsReadParams,
+  ThreadsSetMutedParams,
   ThreadsSubscribeParams,
   ThreadsUnarchiveParams,
   ThreadsUnsubscribeParams,
@@ -370,6 +371,7 @@ export class RpcApi {
       this.#call<Shared.ThreadSubscriptionStatusResponse>('threads.getSubscriptionStatus', params),
     subscribe: (params: ThreadsSubscribeParams) => this.#call<null>('threads.subscribe', params),
     unsubscribe: (params: ThreadsUnsubscribeParams) => this.#call<null>('threads.unsubscribe', params),
+    setMuted: (params: ThreadsSetMutedParams) => this.#call<null>('threads.setMuted', params),
     archive: (params: ThreadsArchiveParams) => this.#call<null>('threads.archive', params),
     unarchive: (params: ThreadsUnarchiveParams) => this.#call<null>('threads.unarchive', params),
   } as const;

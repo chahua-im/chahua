@@ -75,6 +75,7 @@ import { ChatStore } from '../chat-store';
 import { chatListTraceEnabled, traceChatList } from '../chat-list-trace';
 import { containsConversation, conversationView, mainCategories, threadCategories } from '../conversation-views';
 import { JoinRequestInbox } from '../join-requests/join-request-inbox';
+import { threadMuted } from '../notification-setting';
 import { ListTab, type ListSelection } from '../list-tabs';
 
 enum ListRowKind {
@@ -319,10 +320,11 @@ export class ChatListContent {
             unreadCount: thread.unreadCount,
             unreadMentions: !isDm ? thread.unreadMentions : 0,
             unreadReactions: thread.unreadReactions,
-            muted: thread.archived,
+            muted: threadMuted(thread),
             link: ['/chats/chat', decodeId(thread.chatId), 'thread', decodeId(root.id)],
           } satisfies ChatListEntry,
           markRead: () => this.metadata.markThreadRead(thread.chatId, root.id, last?.id ?? root.id),
+          toggleMuted: () => this.metadata.setThreadMuted(thread.chatId, root.id, !thread.muted),
           toggleArchived: () => this.metadata.setThreadArchived(thread.chatId, root.id, !thread.archived),
         };
       }),

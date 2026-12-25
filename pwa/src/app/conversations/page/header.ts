@@ -66,6 +66,7 @@ export class ConversationHeader {
       this.chatTitle();
       this.scope.threadId();
       this.thread.threadRoot();
+      this.showMute();
       untracked(() => this.measureToolbar());
     });
   }
@@ -171,14 +172,32 @@ export class ConversationHeader {
   }
 
   readonly muteBusy = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });
-  readonly muted = computed(() => this.chatInfo.isMuted(this.scope.id()));
+  readonly showMute = computed(() => {
+    const status = this.thread.displaySubscription();
+    return !this.scope.threadId() || (status?.subscribed && !status.archived);
+  });
+  readonly muteDisabled = computed(
+    () => this.muteBusy() || this.thread.threadUpdating() || (!!this.scope.threadId() && !this.thread.subscription()),
+  );
+  readonly muted = computed(() =>
+    this.scope.threadId() ? this.thread.displaySubscription()?.muted : this.chatInfo.isMuted(this.scope.id()),
+  );
+  readonly muteLabel = computed(() =>
+    this.muted()
+      ? 'conversation.actions.unmute'
+      : this.scope.threadId()
+        ? 'conversation.actions.mute'
+        : 'notificationPreferences.muteAction',
+  );
 
   async toggleMute() {
-    if (this.muteBusy()) return;
+    if (this.muteDisabled()) return;
     const entry = this.scope.entryKey();
     this.muteBusy.set(true);
     try {
-      await this.view.muteMenu().toggle(this.scope.id());
+      const threadId = this.scope.threadId();
+      if (threadId) await this.chatInfo.setThreadMuted(this.scope.id(), threadId, !this.muted());
+      else await this.view.muteMenu().toggle(this.scope.id());
     } catch {
       if (entry === this.scope.entryKey()) await this.view.muteError().present();
     } finally {

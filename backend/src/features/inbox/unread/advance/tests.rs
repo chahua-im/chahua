@@ -230,7 +230,7 @@ fn thread_root_read_is_read_only_and_reports_the_actual_tail() {
     );
     assert_eq!(
         threads::get_subscription_state(&mut conn, 10, 100, 1).unwrap(),
-        Some((false, false))
+        Some(Default::default())
     );
     assert_eq!(advance(&mut conn, 1, 10, 100, 101).unwrap(), partial);
     assert_eq!(advance(&mut conn, 1, 10, 100, 100).unwrap(), partial);

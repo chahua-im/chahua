@@ -82,7 +82,7 @@ type ChatState = Partial<Pick<ChatListItem, 'archived' | 'mutedUntil' | 'muteOve
 const stateFields = ['archived', 'mutedUntil', 'muteOverride'] as const;
 type ThreadSummary = Omit<
   ThreadListItem,
-  'unreadCount' | 'unreadMentions' | 'unreadReactions' | 'lastReadMessageId' | 'archived'
+  'unreadCount' | 'unreadMentions' | 'unreadReactions' | 'lastReadMessageId' | 'archived' | 'muted'
 >;
 type CachedRead = { state: ReadStateResponse; dirty: boolean };
 
@@ -104,6 +104,7 @@ function sameThreadActivity(left: ThreadActivity, right: ThreadActivity) {
 }
 type PendingRead = { target: SnowflakeID; queued?: SnowflakeID; promise: Promise<void> };
 type Subscription = { chatId: SnowflakeID; status?: ThreadSubscriptionStatusResponse; version: number; dirty: boolean };
+type SubscriptionWrite = { change?: Partial<ThreadSubscriptionStatusResponse>; result: Promise<void> };
 export enum ChatChangeKind {
   Read,
   Membership,
@@ -415,6 +416,10 @@ export class ChatStore {
   });
   private subscriptionVersion = 0;
   private readonly subscriptionRequests = new Map<SnowflakeID, Promise<void>>();
+  private readonly subscriptionWrites = linkedSignal(() => {
+    this.mentionAccount();
+    return new Map<SnowflakeID, SubscriptionWrite[]>();
+  });
   private readonly readRequests = new Map<SnowflakeID, PendingRead>();
   private readonly pinScopes = new Map<SnowflakeID, ChatPins>();
   private readonly changes = new Subject<{
@@ -918,7 +923,12 @@ export class ChatStore {
         }
         case ServerWsMessageType.threadMembershipChanged:
           if (event.payload.status)
-            this.setSubscription(event.payload.chatId, event.payload.threadRootId, event.payload.status);
+            this.receiveSubscription(
+              event.payload.chatId,
+              event.payload.threadRootId,
+              event.payload.status,
+              event.payload.muteOnly,
+            );
           else this.invalidateSubscriptions(event.payload.threadRootId);
           break;
         case ServerWsMessageType.notificationExceptionsCleared: {
@@ -1954,11 +1964,12 @@ export class ChatStore {
   thread(rootId: SnowflakeID): ThreadListItem | undefined {
     const summary = this.threadSummary(rootId);
     if (!summary || summary.replyCount === 0) return undefined;
-    const status = this.subscriptions().get(rootId)?.status;
+    const status = this.cachedSubscription(summary.chatId, rootId);
     if (status && !status.subscribed) return undefined;
     return {
       ...summary,
       archived: status?.archived ?? false,
+      muted: status?.muted ?? false,
       ...(this.threadReads().get(rootId)?.state ?? { unreadCount: 0 }),
       peerLastReadMessageId: this.threadPeerReads().get(rootId),
     };
@@ -1979,7 +1990,7 @@ export class ChatStore {
     });
     const summaries = new Map(this.threadSummaries());
     for (const thread of threads) {
-      const { archived, unreadCount, unreadMentions, unreadReactions, lastReadMessageId, ...summary } = thread;
+      const { archived, muted, unreadCount, unreadMentions, unreadReactions, lastReadMessageId, ...summary } = thread;
       const rootId = summary.threadRootMessage.id;
       const threadRootMessage = this.listPreview(summary.threadRootMessage, version, thread.chatId, rootId);
       const lastReply = this.listPreview(summary.lastReply, version, thread.chatId, rootId);
@@ -2000,7 +2011,7 @@ export class ChatStore {
         summaries.set(rootId, { value: { ...summary, threadRootMessage: root, lastReply }, version: summaryVersion });
       }
       if ((this.subscriptions().get(rootId)?.version ?? 0) <= subscriptionVersion)
-        this.setSubscription(thread.chatId, rootId, { subscribed: true, archived }, subscriptionVersion);
+        this.setSubscription(thread.chatId, rootId, { subscribed: true, archived, muted }, subscriptionVersion);
     }
     this.threadSummaries.set(summaries);
     this.threadPeerReads.update((reads) => {
@@ -2078,13 +2089,43 @@ export class ChatStore {
   subscriptionSnapshot() {
     return ++this.subscriptionVersion;
   }
-  subscription(chatId: SnowflakeID, rootId: SnowflakeID) {
+  // List membership must never depend on an action that has not been committed.
+  confirmedSubscription(chatId: SnowflakeID, rootId: SnowflakeID) {
     const entry = this.subscriptions().get(rootId);
     return entry?.chatId === chatId && !entry.dirty ? entry.status : undefined;
   }
+  subscription(chatId: SnowflakeID, rootId: SnowflakeID) {
+    return this.projectSubscription(rootId, this.confirmedSubscription(chatId, rootId));
+  }
   cachedSubscription(chatId: SnowflakeID, rootId: SnowflakeID) {
     const entry = this.subscriptions().get(rootId);
-    return entry?.chatId === chatId ? entry.status : undefined;
+    return entry?.chatId === chatId ? this.projectSubscription(rootId, entry.status) : undefined;
+  }
+  private projectSubscription(rootId: SnowflakeID, status?: ThreadSubscriptionStatusResponse) {
+    if (!status) return;
+    const writes = this.subscriptionWrites().get(rootId);
+    if (!writes) return status;
+    const display = { ...status };
+    for (const write of writes) Object.assign(display, write.change);
+    return display;
+  }
+  private receiveSubscription(
+    chatId: SnowflakeID,
+    rootId: SnowflakeID,
+    status: ThreadSubscriptionStatusResponse,
+    muteOnly = false,
+  ) {
+    // A delayed mute notification cannot undo a newer archive or unsubscribe.
+    const known = muteOnly && this.confirmedSubscription(chatId, rootId);
+    this.setSubscription(chatId, rootId, known ? { ...known, muted: status.muted } : status);
+    // Supersede only writes covered by this event. Unsent choices still apply in order.
+    const queue = this.subscriptionWrites().get(rootId);
+    if (queue && (!muteOnly || queue[0].change?.muted != null)) {
+      const [active, ...waiting] = queue;
+      this.subscriptionWrites.update((current) =>
+        new Map(current).set(rootId, [{ result: active.result }, ...waiting]),
+      );
+    }
   }
   private setSubscription(
     chatId: SnowflakeID,
@@ -2110,7 +2151,7 @@ export class ChatStore {
     const scope = { chatId, threadId: rootId };
     const uid = this.session.user()?.uid;
     const accessVersion = this.version;
-    if (this.subscription(chatId, rootId) || !this.acceptsReadResponse(scope, uid, accessVersion))
+    if (this.confirmedSubscription(chatId, rootId) || !this.acceptsReadResponse(scope, uid, accessVersion))
       return Promise.resolve();
     const pending = this.subscriptionRequests.get(rootId);
     if (pending) return pending;
@@ -2124,7 +2165,7 @@ export class ChatStore {
           this.setSubscription(chatId, rootId, status, version);
           return;
         }
-        if (this.subscription(chatId, rootId)) return;
+        if (this.confirmedSubscription(chatId, rootId)) return;
       }
     })()
       .catch((error: unknown) => {
@@ -2136,7 +2177,7 @@ export class ChatStore {
     this.subscriptionRequests.set(rootId, request);
     return request;
   }
-  private async updateSubscription(
+  private updateSubscription(
     chatId: SnowflakeID,
     rootId: SnowflakeID,
     change: Partial<ThreadSubscriptionStatusResponse>,
@@ -2145,26 +2186,48 @@ export class ChatStore {
     const scope = { chatId, threadId: rootId };
     const uid = this.session.user()?.uid;
     const accessVersion = this.version;
-    const previous = this.cachedSubscription(chatId, rootId);
-    if (previous) this.setSubscription(chatId, rootId, { ...previous, ...change });
-    const version = this.subscriptions().get(rootId)?.version;
-    try {
+    const writes = this.subscriptionWrites().get(rootId) ?? [];
+    const last = writes.at(-1);
+    const valid = () => this.acceptsReadResponse(scope, uid, accessVersion);
+    const run = async () => {
+      if (!valid()) return;
       await this.response(request);
-      if (!this.acceptsReadResponse(scope, uid, accessVersion)) return;
-      this.changed(ChatChangeKind.Membership, chatId, rootId);
-      if (!previous) {
-        this.setSubscription(chatId, rootId, undefined);
-        await this.loadSubscription(chatId, rootId);
+      if (!valid()) return;
+      const patch = this.subscriptionWrites().get(rootId)?.[0].change;
+      if (patch) {
+        const status = this.confirmedSubscription(chatId, rootId);
+        if (status) this.setSubscription(chatId, rootId, { ...status, ...patch });
+        else {
+          this.setSubscription(chatId, rootId, undefined);
+          await this.loadSubscription(chatId, rootId);
+          if (!valid()) return;
+        }
       }
-    } catch (error) {
-      if (
-        previous &&
-        this.acceptsReadResponse(scope, uid, accessVersion) &&
-        this.subscriptions().get(rootId)?.version === version
-      )
-        this.setSubscription(chatId, rootId, previous);
-      throw error;
-    }
+      if (change.muted == null) this.changed(ChatChangeKind.Membership, chatId, rootId);
+    };
+    const result = last ? last.result.then(run, run) : run();
+    this.subscriptionWrites.update((current) => new Map(current).set(rootId, [...writes, { change, result }]));
+    // On failure only the rejected patch disappears. Reads and pushes remain authoritative.
+    const finish = () => {
+      const queue = this.subscriptionWrites().get(rootId);
+      if (queue?.[0].result !== result) return;
+      this.subscriptionWrites.update((current) => {
+        const next = new Map(current);
+        if (queue.length > 1) next.set(rootId, queue.slice(1));
+        else next.delete(rootId);
+        return next;
+      });
+    };
+    void result.then(finish, finish);
+    return result;
+  }
+  setThreadMuted(chatId: SnowflakeID, rootId: SnowflakeID, muted: boolean) {
+    return this.updateSubscription(
+      chatId,
+      rootId,
+      { muted },
+      this.threadsApi.setMuted({ chatId, threadRootId: rootId, muted }),
+    );
   }
   setThreadArchived(chatId: SnowflakeID, rootId: SnowflakeID, archived: boolean) {
     return this.updateSubscription(

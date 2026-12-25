@@ -192,6 +192,7 @@ import type {
   ThreadsListParams,
   ThreadsListParticipantsParams,
   ThreadsMarkAsReadParams,
+  ThreadsSetMutedParams,
   ThreadsSubscribeParams,
   ThreadsUnarchiveParams,
   ThreadsUnsubscribeParams,
@@ -1505,6 +1506,10 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     messageId: 1,
     threadRootId: 1,
   },
+  ThreadsSetMutedParams: {
+    chatId: 1,
+    threadRootId: 1,
+  },
   ThreadsSubscribeParams: {
     chatId: 1,
     threadRootId: 1,
@@ -1904,6 +1909,9 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   },
   'threads.unsubscribe': {
     params: 'ThreadsUnsubscribeParams',
+  },
+  'threads.setMuted': {
+    params: 'ThreadsSetMutedParams',
   },
   'threads.archive': {
     params: 'ThreadsArchiveParams',
@@ -2348,6 +2356,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'threads.getSubscriptionStatus': 'read',
   'threads.subscribe': 'mutation',
   'threads.unsubscribe': 'mutation',
+  'threads.setMuted': 'mutation',
   'threads.archive': 'mutation',
   'threads.unarchive': 'mutation',
   'attachments.listForChat': 'read',

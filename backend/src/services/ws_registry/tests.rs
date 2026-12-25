@@ -291,6 +291,7 @@ async fn unread_invalidation_survives_a_full_event_queue_and_reaches_every_devic
     let (second, _rx2) = registry.register(7, "b".into());
     let event = Arc::new(ServerWsMessage::ThreadMembershipChanged(
         crate::features::messages::dto::threads::ThreadMembershipChangedPayload {
+            mute_only: false,
             status: None,
             chat_id: 1,
             thread_root_id: 2,

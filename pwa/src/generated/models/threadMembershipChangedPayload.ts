@@ -10,6 +10,8 @@ import type { ThreadSubscriptionStatusResponse } from './threads/threadSubscript
 
 export interface ThreadMembershipChangedPayload {
   chatId: SnowflakeID;
+  /** This write changed only the mute preference, never list membership. */
+  muteOnly?: boolean;
   /** Absolute subscription state; omitted only by older servers. */
   status?: ThreadSubscriptionStatusResponse;
   threadRootId: SnowflakeID;

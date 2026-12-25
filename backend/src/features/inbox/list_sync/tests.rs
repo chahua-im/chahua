@@ -20,7 +20,7 @@ use crate::{
         },
         messages::{
             dto::{threads::ListThreadsQuery, MessagePreview},
-            threads::operations::get_threads,
+            threads::{self, operations::get_threads},
         },
     },
     metrics::Metrics,
@@ -223,7 +223,7 @@ fn assert_legacy_parity(
             item["threadId"] = item["threadRootMessage"]["id"].clone();
             item["category"] = json!("thread");
             item["subscribed"] = json!(true);
-            item["muted"] = item["archived"].clone();
+            item["muted"] = json!(item["archived"] == true || item["muted"] == true);
             expected.insert(item_key(&item), item);
         }
     }
@@ -634,6 +634,7 @@ async fn list_sync_projection_matches_legacy_and_history_with_hidden_tail_and_mi
         UPDATE groups SET last_message_id=111 WHERE id=10;
         INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,subscribed_at,archived)
         VALUES (10,101,4305,true,'2020-01-01',false),(10,102,4305,true,'2020-01-01',true);
+        UPDATE thread_user_states SET muted=true WHERE thread_root_id=101;
         INSERT INTO attachments(id,kind,external_reference,size,created_at)
         VALUES (501,'image/png','test',1,now()),(502,'image/png','reply-test',1,now());
         INSERT INTO message_attachments(message_id,attachment_id,position) VALUES (110,501,0),(103,502,0);
@@ -757,6 +758,30 @@ async fn list_sync_visibility_transitions_and_settings_are_replayed() {
     let mut map = BTreeMap::new();
     apply(&mut map, &baseline);
     let mut token = catch_up(&deps, &mut conn, cursor(&baseline).into(), 100, &mut map);
+    let status = threads::set_thread_muted(&mut conn, 10, 101, UID, true)
+        .unwrap()
+        .unwrap();
+    assert!(status.subscribed && status.muted && !status.archived);
+    assert!(threads::set_thread_muted(&mut conn, 10, 101, UID, true)
+        .unwrap()
+        .is_none());
+    let muted = deps.page(&mut conn, UID, Some(&token), 100);
+    assert_eq!(muted["threads"][0]["muted"], true);
+    assert_eq!(muted["threads"][0]["archived"], false);
+    apply(&mut map, &muted);
+    token = cursor(&muted).into();
+    assert!(threads::archive_thread(&mut conn, 10, 101, UID).unwrap());
+    assert!(threads::unarchive_thread(&mut conn, 10, 101, UID).unwrap());
+    let status = threads::get_subscription_state(&mut conn, 10, 101, UID)
+        .unwrap()
+        .unwrap();
+    assert!(status.subscribed && status.muted && !status.archived);
+    assert!(
+        !threads::set_thread_muted(&mut conn, 10, 101, UID, false)
+            .unwrap()
+            .unwrap()
+            .muted
+    );
     conn.batch_execute(
         "BEGIN; UPDATE messages SET has_thread=false WHERE id=101;
          UPDATE thread_user_states SET archived=true WHERE thread_root_id=101 AND uid=4305;

@@ -17,7 +17,7 @@ fn connection() -> Option<PgConnection> {
             deleted_at TIMESTAMPTZ, is_published BOOLEAN DEFAULT TRUE, has_thread BOOLEAN DEFAULT FALSE,
             system_kind TEXT);
         CREATE TEMP TABLE thread_user_states (chat_id BIGINT, uid INTEGER, thread_root_id BIGINT,
-            subscribed BOOLEAN, archived BOOLEAN, last_read_message_id BIGINT, last_reactions_read_at TIMESTAMPTZ);
+            subscribed BOOLEAN, archived BOOLEAN, last_read_message_id BIGINT, last_reactions_read_at TIMESTAMPTZ, muted BOOLEAN NOT NULL DEFAULT FALSE);
         CREATE TEMP TABLE message_mentions (chat_id BIGINT, mentioned_uid INTEGER, message_id BIGINT, thread_root_id BIGINT);
         CREATE TEMP TABLE message_reactions (chat_id BIGINT, thread_id BIGINT, message_id BIGINT,
             user_uid INTEGER, message_author_uid INTEGER, created_at TIMESTAMPTZ);

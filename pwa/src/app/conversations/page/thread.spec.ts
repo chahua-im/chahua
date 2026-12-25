@@ -24,7 +24,7 @@ describe('ConversationThread', () => {
   let inbox: ChatStore;
 
   beforeEach(() => {
-    subscription.set({ subscribed: false, archived: false });
+    subscription.set({ subscribed: false, archived: false, muted: false });
     TestBed.configureTestingModule({
       providers: [
         ...provideRpcTesting(),
@@ -40,6 +40,7 @@ describe('ConversationThread', () => {
             threadSummary: () => undefined,
             canSpeak: (_id: SnowflakeID, action: SpeakingAction) => allowsSpeaking(SpeakingMode.repliesOnly, action),
             subscription,
+            cachedSubscription: subscription,
             loadSubscription: vi.fn().mockResolvedValue(undefined),
             subscribeThread: vi.fn().mockResolvedValue(undefined),
             setThreadArchived: vi.fn().mockResolvedValue(undefined),
@@ -107,18 +108,18 @@ describe('ConversationThread', () => {
     expect(inbox.subscribeThread).toHaveBeenCalledWith(testChat.id, rootId);
     expect(action()).toBe('conversation.actions.subscribeThread');
 
-    subscription.set({ subscribed: true, archived: false });
+    subscription.set({ subscribed: true, archived: false, muted: false });
     expect(action()).toBe('conversation.actions.archiveThread');
     await thread.updateThread();
     expect(inbox.setThreadArchived).toHaveBeenLastCalledWith(testChat.id, rootId, true);
     expect(action()).toBe('conversation.actions.archiveThread');
 
-    subscription.set({ subscribed: true, archived: true });
+    subscription.set({ subscribed: true, archived: true, muted: false });
     expect(action()).toBe('conversation.actions.unarchiveThread');
     await thread.updateThread();
     expect(inbox.setThreadArchived).toHaveBeenLastCalledWith(testChat.id, rootId, false);
     expect(action()).toBe('conversation.actions.unarchiveThread');
-    subscription.set({ subscribed: true, archived: false });
+    subscription.set({ subscribed: true, archived: false, muted: false });
     expect(action()).toBe('conversation.actions.archiveThread');
   });
 
@@ -127,7 +128,7 @@ describe('ConversationThread', () => {
     expect(thread.threadAction()?.label).toBe('conversation.actions.subscribeThread');
     const updating = thread.updateThread();
     expect(thread.threadUpdating()).toBe(true);
-    subscription.set({ subscribed: true, archived: false });
+    subscription.set({ subscribed: true, archived: false, muted: false });
     await updating;
     expect(inbox.loadSubscription).toHaveBeenCalledWith(testChat.id, rootId);
     expect(inbox.subscribeThread).not.toHaveBeenCalled();

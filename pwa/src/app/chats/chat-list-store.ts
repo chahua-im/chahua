@@ -338,6 +338,7 @@ export class ChatListStore {
           break;
         }
         case ServerWsMessageType.threadMembershipChanged:
+          if (event.payload.muteOnly) break;
           if (event.payload.status) this.membershipChanged(event.payload.chatId, event.payload.threadRootId);
           else void this.invalidateThreads();
           break;
@@ -692,20 +693,18 @@ export class ChatListStore {
   }
 
   private membershipChanged(chatId: SnowflakeID, threadId?: SnowflakeID) {
-    const state = threadId ? this.chatInfo.cachedSubscription(chatId, threadId) : this.chatInfo.chatState(chatId);
-    const key = JSON.stringify(threadId ? state : state && { archived: state.archived });
+    const status = threadId ? this.chatInfo.confirmedSubscription(chatId, threadId) : undefined;
+    const key = threadId ? JSON.stringify(status) : JSON.stringify(this.chatInfo.chatState(chatId)?.archived);
     if (key && this.membershipStates.get(threadId ?? chatId) === key) return;
     if (key) this.membershipStates.set(threadId ?? chatId, key);
     if (threadId) {
-      const status = this.chatInfo.cachedSubscription(chatId, threadId);
-      if (status && (!status.subscribed || this.chatInfo.thread(threadId))) {
+      if (status && (!status.subscribed || this.chatInfo.threadSummary(threadId)?.replyCount)) {
         for (const { state: query } of [this.activeThreads, this.archivedThreads]) {
-          query.ids.update((ids) => [
-            ...new Set([
-              ...ids.filter((id) => id !== threadId),
-              ...(status.subscribed && status.archived === query.archived ? [threadId] : []),
-            ]),
-          ]);
+          const belongs = status.subscribed && status.archived === query.archived;
+          if (query.ids().includes(threadId) === belongs) continue;
+          query.ids.update((ids) => (belongs ? [...ids, threadId] : ids.filter((id) => id !== threadId)));
+          // A single-row read against the previous list cannot settle the new membership.
+          if (query.rowRequests.has(threadId)) query.pendingRows.set(threadId, ++this.rowRevision);
         }
         return;
       }
@@ -854,10 +853,11 @@ export class ChatListStore {
   }
 
   private hasNewThreadReply(query: ThreadQuery, id: SnowflakeID, lastReplyId?: SnowflakeID) {
-    const thread = this.chatInfo.thread(id);
+    const thread = this.chatInfo.threadSummary(id);
+    const status = thread && this.chatInfo.confirmedSubscription(thread.chatId, id);
     const reply = thread?.lastReply;
     return (
-      thread?.archived === query.archived &&
+      (!status || (status.subscribed && status.archived === query.archived)) &&
       reply &&
       !reply.isDeleted &&
       (lastReplyId == null || reply.id > lastReplyId)
@@ -1146,14 +1146,20 @@ export class ChatListStore {
                 )
                 .map((thread) => thread.threadRootMessage.id),
             );
+            // Keep rows added by a membership change since this page was requested.
             const retained = previousReplies
               ? current
                   .ids()
-                  .filter((id) => !returned.has(id) && this.hasNewThreadReply(current, id, previousReplies.get(id)))
+                  .filter(
+                    (id) =>
+                      !returned.has(id) &&
+                      (!previousReplies.has(id) || this.hasNewThreadReply(current, id, previousReplies.get(id))),
+                  )
               : current.ids();
             if (previousReplies)
               for (const id of retained)
-                if (!current.pendingRows.has(id)) current.pendingRows.set(id, ++this.rowRevision);
+                if (previousReplies.has(id) && !current.pendingRows.has(id))
+                  current.pendingRows.set(id, ++this.rowRevision);
             current.ids.set([...new Set([...retained, ...returned])]);
             current.cursor.set(page.nextCursor);
             if (!before && page.threads.length) current.headBoundary = Date.parse(page.threads[0].lastReplyAt);
