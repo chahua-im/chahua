@@ -1,7 +1,7 @@
 <ion-app>
   @if (landingPage() && session.token()) {
     <ion-router-outlet [swipeGesture]="false" />
-  } @else if (session.user()) {
+  } @else if (session.user() && !openingLink()) {
     <ion-split-pane when="md" contentId="main" (ionSplitPaneVisible)="splitPaneVisible.set($event.detail.visible)">
       <ion-menu contentId="main" [swipeGesture]="false">
         @if (splitPaneVisible()) {
@@ -28,14 +28,14 @@
         <div class="entry-status-content">
           <img class="entry-brand" ngSrc="icon/pwa-192x192.png" width="72" height="72" priority />
           <div class="entry-indicator">
-            @if (loading()) {
+            @if (loading() || openingLink()) {
               <ion-spinner />
             }
           </div>
           <h1>{{ 'app.entry.' + entryState() + '.title' | transloco }}</h1>
           <p class="entry-description">{{ 'app.entry.' + entryState() + '.description' | transloco }}</p>
           <div class="entry-actions">
-            @if (!loading() && !needsLogin()) {
+            @if (!loading() && !openingLink() && !needsLogin()) {
               <ion-button (click)="initialize()">{{ 'common.retry' | transloco }}</ion-button>
             } @else if (entryState() === EntryState.Slow) {
               <ion-button (click)="updates.reload()">{{ 'app.entry.reload' | transloco }}</ion-button>

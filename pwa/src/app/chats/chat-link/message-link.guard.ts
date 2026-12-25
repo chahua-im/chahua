@@ -8,8 +8,8 @@ import { RpcApi } from '../../../generated/rpc-api';
 import { encodeId } from '../../api/snowflake-id';
 import { conversationRoute, MessageNavigation } from '../../conversations/conversation-navigation';
 import { SessionStore } from '../../session/session-store';
+import { unavailableChat } from './chat-access';
 
-/** Resolve before leaving the current page so an unavailable message only needs a toast. */
 export const openMessageLink: CanActivateFn = (route) => {
   const router = inject(Router);
   const chats = inject(RpcApi);
@@ -49,6 +49,7 @@ export const openMessageLink: CanActivateFn = (route) => {
       if (error instanceof RpcError) {
         switch (error.code) {
           case RpcErrorCode.Forbidden:
+            if (!router.navigated) return unavailableChat(router);
             messageKey = 'chats.link.notMember';
             break;
           case RpcErrorCode.NotFound:

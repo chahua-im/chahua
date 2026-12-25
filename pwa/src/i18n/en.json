@@ -574,6 +574,11 @@
       "openFailed": "Couldn't open the thread. Try again.",
       "noParticipants": "No participants yet"
     },
+    "unavailable": {
+      "title": "Chat unavailable",
+      "description": "You may not be a member of this chat, or it may no longer exist.",
+      "back": "Back to chats"
+    },
     "link": {
       "notMember": "You're not a member of this chat, so you can't view this message",
       "failed": "This link can't be opened.",
