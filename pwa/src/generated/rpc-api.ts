@@ -125,6 +125,10 @@ import type {
   PrivacyListExceptionsParams,
   PrivacyUpdatePresenceSettingsParams,
   PrivacyUpdateReadReceiptSettingsParams,
+  ProfileGroupMembership,
+  ProfileMedal,
+  ProfileMemberManagement,
+  ProfileMembershipResponse,
   PushGetSubscriptionStatusParams,
   PushGetVapidPublicKeyParams,
   PushSubscribeParams,
@@ -197,7 +201,9 @@ import type {
   ThreadsUnsubscribeParams,
   UnreadMentionsQuery,
   UnreadReactionsQuery,
+  UserProfileResponse,
   UsersClearNotificationExceptionsParams,
+  UsersGetGroupMembershipParams,
   UsersGetMeParams,
   UsersGetNotificationSettingsParams,
   UsersGetParams,
@@ -479,7 +485,9 @@ export class RpcApi {
   } as const;
 
   readonly users = {
-    get: (params: UsersGetParams) => this.#call<Shared.MemberSummary>('users.get', params),
+    getGroupMembership: (params: UsersGetGroupMembershipParams) =>
+      this.#call<ProfileMembershipResponse>('users.getGroupMembership', params),
+    get: (params: UsersGetParams) => this.#call<UserProfileResponse>('users.get', params),
     getMe: (params: UsersGetMeParams = {}) => this.#call<Shared.MeResponse>('users.getMe', params),
     updateStickerPackOrder: (params: UsersUpdateStickerPackOrderParams) =>
       this.#call<null>('users.updateStickerPackOrder', params),

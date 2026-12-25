@@ -29,9 +29,21 @@ class ResumablePage {
   panelResume = vi.fn();
 }
 
+describe('Panel routes', () => {
+  it.each(panelDefinitions)('binds only supported component inputs for $path', (definition) => {
+    const path = definition.path.replace(/:\w+/g, '9007199254740993');
+    const matched = matchPanel(path.split('/'))!;
+    const inputs = { ...matched.definition.props, ...panelInputs(matched.definition, matched.params) };
+    const supported = reflectComponentType(panelComponents[definition.content])!.inputs.map(
+      (input) => input.templateName,
+    );
+    expect(Object.keys(inputs).every((key) => supported.includes(key))).toBe(true);
+  });
+});
+
 describe('Panel preloading', () => {
   let peer: RpcTestPeer;
-  const requests = signal<FriendRequestHistoryEntry[]>([]);
+  const lookup = { requestId: '9007199254740993' };
   const request: FriendRequestHistoryEntry = {
     id: encodeId('9007199254740993'),
     direction: FriendRequestDirection.incoming,
@@ -43,13 +55,7 @@ describe('Panel preloading', () => {
     message: '同学\n一起上过课',
   };
   beforeEach(() => {
-    requests.set([]);
-    TestBed.configureTestingModule({
-      providers: [
-        provideRpcTesting(),
-        { provide: ChatListStore, useValue: { friendRequests: () => ({ items: requests }) } },
-      ],
-    });
+    TestBed.configureTestingModule({ providers: [provideRpcTesting()] });
     TestBed.overrideComponent(PanelPage, { set: { template: '' } });
     peer = TestBed.inject(RpcTestPeer);
     peer.authenticate();
@@ -60,16 +66,6 @@ describe('Panel preloading', () => {
     } finally {
       TestBed.resetTestingModule();
     }
-  });
-
-  it.each(panelDefinitions)('binds only supported component inputs for $path', (definition) => {
-    const path = definition.path.replace(/:\w+/g, '9007199254740993');
-    const matched = matchPanel(path.split('/'))!;
-    const inputs = { ...matched.definition.props, ...panelInputs(matched.definition, matched.params) };
-    const supported = reflectComponentType(panelComponents[definition.content])!.inputs.map(
-      (input) => input.templateName,
-    );
-    expect(Object.keys(inputs).every((key) => supported.includes(key))).toBe(true);
   });
 
   it.each([
@@ -154,11 +150,39 @@ describe('Panel preloading', () => {
     const fixture = TestBed.createComponent(PanelPage);
     fixture.componentRef.setInput('path', '/profile/2/group/9007199254740993');
     fixture.detectChanges();
-    peer.expect('users.get', { uid: 2 }).flush({ uid: 2, username: 'Alice', gender: 0 });
+    peer.expect('users.get', { uid: 2, groupId: '9007199254740993' }).flush({ uid: 2, username: 'Alice', gender: 0 });
     await fixture.whenStable();
     const props = fixture.componentInstance['inputs']();
     expect(props).toMatchObject({ sourceGroupId: encodeId('9007199254740993'), user: { uid: 2 } });
     expect(props?.['chatId']).toBeUndefined();
+  });
+
+  it('defers a covered profile and reuses forum data without carrying group rights to another panel', async () => {
+    const first = TestBed.createComponent(PanelPage);
+    first.componentRef.setInput('path', '/profile/2/group/100');
+    first.componentRef.setInput('active', false);
+    first.detectChanges();
+    peer.expectNone('users.get');
+    first.componentRef.setInput('active', true);
+    first.detectChanges();
+    const user = { uid: 2, username: 'Alice', gender: 0, medals: [] };
+    peer.expect('users.get', { uid: 2, groupId: '100' }).flush({
+      ...user,
+      groupMembership: { name: '群一', joinedAt: '2026-11-07T00:00:00Z' },
+    });
+    await first.whenStable();
+    first.destroy();
+    const second = TestBed.createComponent(PanelPage);
+    second.componentRef.setInput('path', '/profile/2/group/200');
+    second.detectChanges();
+    await second.whenStable();
+    expect(second.componentInstance['inputs']()).toMatchObject({
+      user,
+      membershipPending: true,
+      sourceGroupId: encodeId('200'),
+    });
+    expect(second.componentInstance['inputs']()['user']).not.toHaveProperty('groupMembership');
+    peer.expectNone('users.get');
   });
 
   it('ignores a late profile lookup after its panel is removed', async () => {
@@ -264,14 +288,49 @@ describe('Panel preloading', () => {
     expect(sendSticker).toHaveBeenCalledOnce();
   });
 
-  it('opens an already loaded request with its peer and full verification snapshot', () => {
-    requests.set([request]);
+  async function loadedRequest() {
+    const list = TestBed.inject(ChatListStore).friendRequests(false);
+    const release = list.activate();
+    (await peer.expectAsync('friends.listRequests', { archived: false })).flush({
+      requests: [{ ...request, id: lookup.requestId }],
+    });
+    await list.ensure();
+    return { list, release };
+  }
+
+  it.each([false, true])('shares the pending list when opening a request (refreshing: %s)', async (refreshing) => {
+    const { list, release } = await loadedRequest();
+    const refresh = refreshing ? list.refresh() : undefined;
+    const pending = refreshing ? await peer.expectAsync('friends.listRequests', { archived: false }) : undefined;
     const fixture = TestBed.createComponent(PanelPage);
     fixture.componentRef.setInput('path', '/profile/2/request/9007199254740993');
     fixture.detectChanges();
-    expect(fixture.componentInstance['content']()?.props).toMatchObject({ user: request.from, friendRequest: request });
+    peer.expectNone('friends.listRequests');
+    const current = { ...request, message: refreshing ? '新消息' : request.message };
+    pending?.flush({ requests: [{ ...current, id: lookup.requestId }] });
+    await refresh;
+    await vi.waitFor(() =>
+      expect(fixture.componentInstance['content']()?.props).toMatchObject({
+        user: request.from,
+        friendRequest: current,
+      }),
+    );
     peer.expectNone('friends.listRequests');
     peer.expectNone('users.get');
+    release();
+  });
+
+  it('rechecks an invalidated pending request when reopening its profile', async () => {
+    const { list, release } = await loadedRequest();
+    release();
+    await list.refresh();
+    const fixture = TestBed.createComponent(PanelPage);
+    fixture.componentRef.setInput('path', '/profile/2/request/9007199254740993');
+    fixture.detectChanges();
+    const resolved = { ...request, status: FriendRequestStatus.rejected };
+    peer.expect('friends.listRequests', lookup).flush({ requests: [resolved] });
+    await fixture.whenStable();
+    expect(fixture.componentInstance['content']()?.props['friendRequest']).toEqual(resolved);
   });
 
   it.each([FriendRequestDirection.incoming, FriendRequestDirection.outgoing])(
@@ -284,7 +343,7 @@ describe('Panel preloading', () => {
         direction === FriendRequestDirection.incoming
           ? request
           : { ...request, direction, from: request.to, to: request.from, status: FriendRequestStatus.accepted };
-      peer.expect('friends.listRequests', {}).flush({ requests: [restored] });
+      peer.expect('friends.listRequests', lookup).flush({ requests: [restored] });
       await fixture.whenStable();
       expect(fixture.componentInstance['content']()?.props).toMatchObject({
         user: request.from,
@@ -297,11 +356,11 @@ describe('Panel preloading', () => {
     const fixture = TestBed.createComponent(PanelPage);
     fixture.componentRef.setInput('path', '/profile/2/request/9007199254740993');
     fixture.detectChanges();
-    peer.expect('friends.listRequests', {}).flush({ requests: [] });
+    peer.expect('friends.listRequests', lookup).flush({ requests: [] });
     await fixture.whenStable();
     expect(fixture.componentInstance['failed']()).toBe(true);
     const retry = fixture.componentInstance['load']();
-    peer.expect('friends.listRequests', {}).flush({ requests: [request] });
+    peer.expect('friends.listRequests', lookup).flush({ requests: [request] });
     await retry;
     expect(fixture.componentInstance['failed']()).toBe(false);
     expect(fixture.componentInstance['content']()?.props['friendRequest']).toEqual(request);
@@ -311,7 +370,7 @@ describe('Panel preloading', () => {
     const fixture = TestBed.createComponent(PanelPage);
     fixture.componentRef.setInput('path', '/profile/2/request/9007199254740993');
     fixture.detectChanges();
-    const pending = peer.expect('friends.listRequests', {});
+    const pending = peer.expect('friends.listRequests', lookup);
     fixture.destroy();
     pending.flush({ requests: [request] });
     await Promise.resolve();

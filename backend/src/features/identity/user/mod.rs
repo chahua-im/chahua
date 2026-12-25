@@ -1,3 +1,5 @@
+pub(in crate::features) mod profile;
+
 use crate::features::identity::dto::users::UserGroupTagInfo;
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;

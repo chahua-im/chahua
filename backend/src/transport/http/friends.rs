@@ -165,6 +165,7 @@ async fn count_pending_incoming_requests(
     responses((status = 200, description = "Friend requests in the selected archive view, newest first", body = ListFriendRequestHistoryResponse)),
     security(("bearer_jwt" = []), ("service_token_bearer" = [])),
     params(
+        ("requestId" = Option<String>, Query, description = "Restrict results to one request involving the caller"),
         ("archived" = Option<bool>, Query, description = "False returns active incoming requests; true returns outgoing and archived or resolved incoming requests; omit for all"),
         ("X-On-Behalf-Of" = Option<i32>, Header, description = "Acting user UID; required with a service token, forbidden with user auth")
     )

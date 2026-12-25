@@ -1,0 +1,98 @@
+section {
+  background: var(--ion-item-background, var(--ion-background-color));
+  color: var(--ion-text-color);
+  margin: 14px 16px;
+  padding-inline: 16px;
+  border-radius: 14px;
+  font-size: var(--app-font-body);
+  > * + * {
+    border-top: 1px solid light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 18%));
+  }
+}
+button {
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+.bio {
+  padding-block: 13px;
+}
+.label,
+.forum,
+small {
+  font-size: var(--app-font-caption);
+  color: var(--ion-color-medium);
+}
+.copy {
+  margin-top: 5px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.bio button {
+  color: var(--ion-color-primary);
+  margin-top: 4px;
+}
+.summary,
+.forum {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding-block: 8px;
+  ion-icon {
+    font-size: 17px;
+    flex: none;
+    color: var(--ion-color-medium);
+  }
+}
+.summary {
+  --size: clamp(21px, 7vw, 27px);
+  width: 100%;
+  min-height: 52px;
+  .title {
+    text-align: start;
+    margin-inline-end: auto;
+  }
+}
+.gallery {
+  display: flex;
+  gap: 5px;
+}
+.expanded {
+  flex-wrap: wrap;
+  padding-block: 14px;
+}
+.expanded .gallery {
+  order: 1;
+  flex-basis: 100%;
+  --size: 44px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 8px;
+  padding-block: 6px 16px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: var(--app-font-caption);
+  app-profile-medal {
+    margin: 0 auto 5px;
+  }
+}
+.tag {
+  --group: light-dark(var(--light, var(--ion-color-medium)), var(--dark, var(--light, var(--ion-color-medium))));
+  background: color-mix(in srgb, var(--group) 14%, transparent);
+  color: color-mix(in srgb, var(--group) 78%, light-dark(black, white));
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-weight: 500;
+  margin-inline-start: auto;
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}

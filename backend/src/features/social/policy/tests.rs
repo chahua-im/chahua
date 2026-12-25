@@ -42,6 +42,10 @@ fn friend_request_archive_query_deserializes() {
     let query: ListFriendRequestsQuery =
         serde_json::from_value(serde_json::json!({ "archived": true })).unwrap();
     assert_eq!(query.archived, Some(true));
+    assert_eq!(query.request_id, None);
+    let single: ListFriendRequestsQuery =
+        serde_json::from_value(serde_json::json!({ "requestId": "9007199254740993" })).unwrap();
+    assert_eq!(single.request_id, Some(9_007_199_254_740_993));
 }
 
 #[test]

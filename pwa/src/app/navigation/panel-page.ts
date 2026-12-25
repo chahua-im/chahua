@@ -23,13 +23,14 @@ import { ContentScrollbars } from '../scrolling/content-scrollbars';
 import { encodeId } from '../api/snowflake-id';
 import { ChatDetails, DetailView } from '../chats/chat-details/chat-details';
 import { StartChat } from '../chats/start-chat/start-chat';
+import { ChatStore } from '../chats/chat-store';
 import { ChatListStore } from '../chats/chat-list-store';
 import { ConversationPage } from '../conversations/page/conversation.page';
 import { ModalButton } from '../ui/modal-button';
 import { MediaViewer, type DraftMediaSelection, type ViewerMedia } from '../messages/media-viewer/media-viewer';
 import { StickerPicker } from '../messages/sticker-picker/sticker-picker';
 import { panelComponents } from '../panel-routes';
-import { matchPanel, PanelContent, panelInputs } from './panel-definitions';
+import { hasPanelViews, matchPanel, PanelContent, panelInputs } from './panel-definitions';
 import { PanelNavigation, panelIdentity } from './panel-navigation';
 
 @Component({
@@ -87,6 +88,7 @@ export class PanelPage {
   protected readonly mediaViewer = MediaViewer;
   private readonly router = inject(Router);
   private readonly api = inject(RpcApi);
+  private readonly chats = inject(ChatStore);
   private readonly lists = inject(ChatListStore);
   private readonly destroy = inject(DestroyRef);
   private readonly outlet = viewChild(NgComponentOutlet);
@@ -101,6 +103,7 @@ export class PanelPage {
     let props = this.content()?.props ?? {};
     if (this.content()?.component === ChatDetails || this.content()?.component === StartChat)
       props = { ...props, panelPath: panelIdentity(this.path()) };
+    if (this.content()?.component === ChatDetails) props = { ...props, panelActive: this.active() };
     const source = this.source();
     if (this.content()?.component === ChatDetails && source instanceof ConversationPage) {
       const context = source.detailsContext();
@@ -138,6 +141,8 @@ export class PanelPage {
         if (this.active() && this.panels.state() !== this.loadedMediaState) untracked(() => void this.load());
         return;
       }
+      // A copied panel chain may include a profile the user never visits.
+      if (!this.active() && hasPanelViews(this.path())) return;
       // The wrapper survives internal detail-page changes; the inputs update in place.
       if (!untracked(this.content)) untracked(() => void this.load());
     });
@@ -177,22 +182,17 @@ export class PanelPage {
         if (!uid) throw new Error('User unavailable');
         if (params['requestId']) {
           const id = encodeId(params['requestId']);
-          let request = [false, true]
-            .flatMap((history) => this.lists.friendRequests(history).items())
-            .find((request) => request.id === id);
-          if (!request) {
-            const response = await firstValueFrom(
-              this.api.friends.listRequests().pipe(takeUntilDestroyed(this.destroy)),
-            );
-            request = response.requests.find((request) => request.id === id);
-          }
+          const request = await firstValueFrom(this.lists.friendRequest(id).pipe(takeUntilDestroyed(this.destroy)));
           if (!request) throw new Error('Request unavailable');
           const user = request.direction === FriendRequestDirection.incoming ? request.from : request.to;
           if (user.uid !== uid) throw new Error('Request peer unavailable');
           props['user'] = user;
           props['friendRequest'] = request;
         } else {
-          props['user'] = await firstValueFrom(this.api.users.get({ uid }).pipe(takeUntilDestroyed(this.destroy)));
+          const read = this.chats.getProfile(uid, params['groupId'] ? encodeId(params['groupId']) : undefined);
+          props['user'] = await firstValueFrom(read.result.pipe(takeUntilDestroyed(this.destroy)));
+          props['profileReadVersion'] = read.version;
+          props['membershipPending'] = read.membershipPending;
         }
       } else if (definition.content === PanelContent.ChatDetails) {
         if (params['id'] && params['threadId']) {

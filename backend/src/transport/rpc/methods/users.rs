@@ -3,12 +3,13 @@ use crate::features::chats::dto::groups::{
     NotificationExceptionsCleared, NotificationExceptionsResponse,
 };
 use crate::features::identity::dto::users::{
-    ChatSettings, MeResponse, MemberSummary, NotificationSettingsResponse, SearchUsersResponse,
+    ChatSettings, MeResponse, NotificationSettingsResponse, ProfileMembershipResponse,
+    SearchUsersResponse, UserProfileResponse,
 };
 use crate::transport::rpc::dto::users::{
-    UsersClearNotificationExceptionsParams, UsersGetMeParams, UsersGetNotificationSettingsParams,
-    UsersGetParams, UsersListNotificationExceptionsParams, UsersSearchParams,
-    UsersUpdateChatSettingsParams, UsersUpdateNotificationSettingsParams,
+    UsersClearNotificationExceptionsParams, UsersGetGroupMembershipParams, UsersGetMeParams,
+    UsersGetNotificationSettingsParams, UsersGetParams, UsersListNotificationExceptionsParams,
+    UsersSearchParams, UsersUpdateChatSettingsParams, UsersUpdateNotificationSettingsParams,
     UsersUpdateStickerPackOrderParams,
 };
 use crate::transport::rpc::{RpcCallContext, RpcServices};
@@ -17,10 +18,24 @@ pub async fn get(
     context: &RpcCallContext,
     services: &RpcServices,
     params: UsersGetParams,
-) -> Result<MemberSummary, AppError> {
+) -> Result<UserProfileResponse, AppError> {
     let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.identity.get_user(&mut conn, &actor, params.uid)
+    services
+        .identity
+        .get_user(&mut conn, &actor, params.uid, params.group_id)
+}
+
+pub async fn get_group_membership(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: UsersGetGroupMembershipParams,
+) -> Result<ProfileMembershipResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services
+        .identity
+        .get_group_membership(&mut conn, &actor, params.uid, params.group_id)
 }
 
 pub async fn get_me(

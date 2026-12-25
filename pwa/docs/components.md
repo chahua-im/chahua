@@ -96,7 +96,9 @@ ChatListPage 在 ionViewWillEnter 中先同步检测缓存视图，再激活列�
 
 ChatListContent 的普通会话行和话题行都是共享资料、查询成员、草稿和待发消息的派生结果；本人发送的最后一条非系统、未撤回消息在预览正文后显示待发队列派生的发送中或已发送，私聊另外使用 ChatStore 的对方回执显示已读；待发消息按聊天或话题根区分，在服务器摘要回显前提供预览和排序时间，话题回复不改变父会话行，已确认后由共享摘要替换。分类内容各自保留滚动位置，仅当前分类激活查询和续页。tab、归档范围属于父组件；操作进度属于被点击的行。固定入口与独立角标不参与初次内容等待。隐私首页摘要失败在对应行显示重试文案，其余加载失败使用 LoadError（message、compact、retryable、busy、disabled → retry），内容投影承载诊断复制等次要操作：页面级居中，列表和设置分区使用紧凑行。
 
-ChatDetails 的可选 friendRequest 输入承载请求快照，在资料首页展示验证问题与回答或验证信息；普通用户资料不显示请求区块。
+ChatDetails 的可选 friendRequest 输入承载请求快照，在资料首页展示验证问题与回答或验证信息；普通用户资料不显示请求区块。处理申请复用 ChatListStore.decideRequest。
+
+ChatDetails 负责头像、姓名、头衔、操作菜单及来源群。PanelPage 通过 panelActive 传递面板是否可见，通过 profileReadVersion 标记资料请求发起的顺序。ForumProfile 展示简介、勋章、注册年月和用户组。简介根据实际排版高度决定是否显示展开按钮。ProfileMedalIcon 使用浏览器原生图片懒加载，在图片缺失或加载失败时按勋章 ID 选择固定的本地图案和颜色。
 
 ## 消息页面
 

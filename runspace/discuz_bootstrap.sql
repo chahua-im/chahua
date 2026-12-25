@@ -179,6 +179,12 @@ CREATE TABLE IF NOT EXISTS discuz.forum_medal (
     displayorder integer DEFAULT 0 NOT NULL CHECK (displayorder BETWEEN -128 AND 127)
 );
 
+-- Existing development databases may predate profile cards.
+ALTER TABLE discuz.common_member_field_forum ADD COLUMN IF NOT EXISTS customstatus
+    character varying(30) COLLATE discuz.discuz_unicode_ci DEFAULT '' NOT NULL;
+ALTER TABLE discuz.forum_medal ADD COLUMN IF NOT EXISTS image
+    character varying(255) COLLATE discuz.discuz_unicode_ci DEFAULT '' NOT NULL;
+
 CREATE TABLE IF NOT EXISTS discuz.common_member_profile (
     uid integer DEFAULT 0 NOT NULL,
     realname character varying(255) COLLATE discuz.discuz_unicode_ci DEFAULT ''::character varying NOT NULL,

@@ -501,6 +501,18 @@
       }
     },
     "details": {
+      "bio": "个人简介",
+      "medals": "勋章",
+      "medalCount": "{{ count }} 枚",
+      "registeredAt": "注册时间：{{ date }}",
+      "forumGroup": "论坛用户组",
+      "joinedAt": "{{ date }}加入本群",
+      "sent": "已发送申请",
+      "reviewRequest": "处理申请",
+      "requestHandled": "这条好友申请已处理。",
+      "accept": "接受",
+      "reject": "拒绝",
+      "blocked": "你已拉黑对方",
       "topic": "话题",
       "topicIn": "{{ name }} 中的话题",
       "addDescription": "添加群简介",

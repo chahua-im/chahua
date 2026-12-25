@@ -11,15 +11,39 @@
       }
       <ion-title>{{ 'conversation.actions.info' | transloco }}</ion-title>
       <ion-buttons slot="end">
+        @if (showMore()) {
+          <button
+            type="button"
+            class="panel-icon-button profile-more"
+            [disabled]="busy()"
+            (click)="more.present($event)">
+            <ion-icon [icon]="icons.ellipsisHorizontal" />
+          </button>
+        }
         <app-modal-button [disabled]="busy()" (pressed)="close()" />
       </ion-buttons>
     </ion-toolbar>
   </ion-header>
 }
-<ion-content #overview appScrollbars color="light" [class.overview-covered]="page() !== View.Info">
+<ion-content
+  #overview
+  [class.user-overview]="!!person()"
+  appScrollbars
+  color="light"
+  [class.overview-covered]="page() !== View.Info">
   @if (!chatOverview) {
     @if (hasParentPanel()) {
       <app-modal-button back class="back-button" slot="fixed" [disabled]="busy()" (pressed)="back()" />
+    }
+    @if (showMore()) {
+      <button
+        type="button"
+        class="panel-icon-button profile-more"
+        slot="fixed"
+        [disabled]="busy()"
+        (click)="more.present($event)">
+        <ion-icon [icon]="icons.ellipsisHorizontal" />
+      </button>
     }
     <app-modal-button class="close-button" slot="fixed" [disabled]="busy()" (pressed)="close()" />
   }
@@ -28,8 +52,8 @@
       <div class="profile ion-text-center ion-padding">
         <div class="profile-avatar">
           <app-chat-avatar [entry]="avatarEntry()" [size]="88" />
-          @if (groupAvatar(); as url) {
-            <button type="button" class="avatar-preview" (click)="previewGroupAvatar(url)"></button>
+          @if (groupAvatar() ?? person()?.avatarUrl; as url) {
+            <button type="button" class="avatar-preview" (click)="previewAvatar(url)"></button>
           }
         </div>
         <h2>
@@ -44,27 +68,118 @@
               }
             } @else {
               {{ person()?.username ?? chat()?.name ?? ('common.user' | transloco) }}
+              @if (person(); as user) {
+                <ion-icon
+                  class="gender"
+                  [class.female]="user.gender === 2"
+                  [icon]="user.gender === 2 ? icons.femaleOutline : icons.maleOutline" />
+              }
             }
           </span>
         </h2>
         @if (threadId()) {
           <p>{{ 'chats.details.topicIn' | transloco: { name: chat()?.peer?.username ?? chat()?.name } }}</p>
         } @else if (person(); as user) {
-          @if (user.userGroup; as group) {
-            <p>{{ group.name }}</p>
-          }
           <app-user-presence [uid]="user.uid" />
+          @if (profile()?.customStatus; as status) {
+            <p class="custom-status">{{ status }}</p>
+          }
         } @else {
           @if (chat()?.description) {
             <p>{{ chat()?.description }}</p>
           }
         }
       </div>
+      @if (person() || threadId()) {
+        <div class="quick-actions ion-padding-horizontal" [class.personal]="person()">
+          @if (person(); as user) {
+            <ion-button
+              fill="clear"
+              [href]="'https://www.shireyishunjian.com/main/home.php?mod=space&uid=' + user.uid"
+              target="_blank">
+              <span>
+                <ion-icon [icon]="icons.globeOutline" />
+                {{ 'chats.details.space' | transloco }}
+              </span>
+            </ion-button>
+            @if (otherUser()) {
+              @if (relationship()?.blocking) {
+                <ion-button fill="clear" [disabled]="busy()" (click)="blockUser()">
+                  <span>
+                    <ion-icon [icon]="icons.banOutline" />
+                    {{ 'chats.details.unblock' | transloco }}
+                  </span>
+                </ion-button>
+              } @else if (relationship()?.isFriend) {
+                @if (!currentConversation()) {
+                  <ion-button class="primary" [disabled]="!id()" (click)="messageUser()">
+                    <span>
+                      <ion-icon [icon]="icons.chatbubbleOutline" />
+                      {{ 'chats.details.message' | transloco }}
+                    </span>
+                  </ion-button>
+                }
+              } @else if (incoming()) {
+                <ion-button class="primary" [disabled]="busy() || !relationship()" (click)="reviewRequest()">
+                  <span>
+                    <ion-icon [icon]="icons.checkmarkOutline" />
+                    {{ 'chats.details.reviewRequest' | transloco }}
+                  </span>
+                </ion-button>
+              } @else if (relationship()?.hasPendingOutgoingRequest) {
+                <ion-button fill="clear" disabled>
+                  <span>{{ 'chats.details.sent' | transloco }}</span>
+                </ion-button>
+              } @else if (relationship() && !(requestHandled() && relationshipQuery()?.dirty())) {
+                <ion-button class="primary" [disabled]="busy()" (click)="addFriend()">
+                  <span>
+                    <ion-icon [icon]="icons.personAddOutline" />
+                    {{ 'chats.details.addFriend' | transloco }}
+                  </span>
+                </ion-button>
+              } @else if (!currentConversation()) {
+                <span class="skeleton-block action-placeholder"></span>
+              }
+            }
+          }
+          @if (threadId()) {
+            @let status = cachedSubscription();
+            <ion-button fill="clear" [disabled]="busy() || !subscription()" (click)="updateThread()">
+              <span>
+                <ion-icon
+                  [icon]="
+                    !status?.subscribed
+                      ? icons.notificationsOutline
+                      : status?.archived
+                        ? icons.archive
+                        : icons.archiveOutline
+                  " />
+                {{
+                  (status?.subscribed
+                    ? status?.archived
+                      ? 'chats.details.archived'
+                      : 'chats.details.archive'
+                    : 'chats.details.subscribe'
+                  ) | transloco
+                }}
+              </span>
+            </ion-button>
+          }
+        </div>
+      }
+      @if (otherUser() && relationship()?.blocking) {
+        <p class="blocked-note ion-text-center">{{ 'chats.details.blocked' | transloco }}</p>
+      }
       @if (friendRequest(); as request) {
         <ion-list class="request-details" [inset]="true">
           <ion-list-header>
             <ion-label>{{ 'chats.requestDetails.title' | transloco }}</ion-label>
           </ion-list-header>
+          @if (requestHandled()) {
+            <ion-item>
+              <ion-label>{{ 'chats.details.requestHandled' | transloco }}</ion-label>
+            </ion-item>
+          }
           @if (request.question) {
             <ion-item>
               <ion-label class="ion-text-wrap">
@@ -83,116 +198,40 @@
           </ion-item>
         </ion-list>
       }
-      @if (person() || threadId()) {
-        <div class="quick-actions ion-padding-horizontal">
-          @if (person(); as user) {
-            <ion-button
-              fill="clear"
-              [href]="'https://www.shireyishunjian.com/main/home.php?mod=space&uid=' + user.uid"
-              target="_blank">
-              <span>
-                <ion-icon [icon]="icons.globeOutline" />
-                {{ 'chats.details.space' | transloco }}
-              </span>
-            </ion-button>
-            @if (otherUser()) {
-              @if (relationship()?.isFriend) {
-                @if (!currentConversation()) {
-                  <ion-button fill="clear" [disabled]="!id()" (click)="messageUser()">
-                    <span>
-                      <ion-icon [icon]="icons.chatbubbleOutline" />
-                      {{ 'chats.details.message' | transloco }}
-                    </span>
-                  </ion-button>
+      @if (person(); as user) {
+        @if (sourceMembership(); as source) {
+          <ion-list [inset]="true" class="source-group">
+            <ion-item
+              [button]="source.manage"
+              [detail]="source.manage"
+              lines="none"
+              [disabled]="source.manage && busy()"
+              (click)="source.manage && openPage(View.MemberManagement)">
+              <ion-icon slot="start" [icon]="icons.peopleOutline" color="primary" />
+              <ion-label>
+                {{ source.name }}
+                @if (source.joinedAt) {
+                  <p>{{ 'chats.details.joinedAt' | transloco: { date: (source.joinedAt | localDate) } }}</p>
                 }
-              } @else {
-                <ion-button fill="clear" [disabled]="busy() || !relationship()" (click)="addFriend()">
-                  <span>
-                    @if (pending() === Action.AddFriend) {
-                      <ion-spinner />
-                    } @else {
-                      <ion-icon [icon]="icons.personAddOutline" />
-                    }
-                    {{ 'chats.details.addFriend' | transloco }}
-                  </span>
-                </ion-button>
+              </ion-label>
+              @if (source.manage) {
+                <ion-note slot="end" color="primary">{{ 'chats.members.manage' | transloco }}</ion-note>
               }
-            }
-          }
-          @if (otherUser() && relationship()?.isFriend) {
-            <ion-button fill="clear" class="destructive" [disabled]="busy()" (click)="leave()">
-              <span>
-                @if (pending() === Action.Leave) {
-                  <ion-spinner />
-                } @else {
-                  <ion-icon [icon]="icons.personRemoveOutline" />
-                }
-                {{ 'chats.details.unfriend' | transloco }}
-              </span>
-            </ion-button>
-          }
-          @if (otherUser()) {
-            <ion-button fill="clear" class="destructive" [disabled]="busy() || !relationship()" (click)="blockUser()">
-              <span>
-                @if (pending() === Action.Block) {
-                  <ion-spinner />
-                } @else {
-                  <ion-icon [icon]="icons.banOutline" />
-                }
-                {{ (relationship()?.blocking ? 'chats.details.unblock' : 'chats.details.block') | transloco }}
-              </span>
-            </ion-button>
-          }
-          @if (!person() || otherUser()) {
-            @if (threadId()) {
-              @let status = cachedSubscription();
-              <ion-button fill="clear" [disabled]="busy() || !subscription()" (click)="updateThread()">
-                <span>
-                  <ion-icon
-                    [icon]="
-                      !status?.subscribed
-                        ? icons.notificationsOutline
-                        : status?.archived
-                          ? icons.archive
-                          : icons.archiveOutline
-                    " />
-                  {{
-                    (status?.subscribed
-                      ? status?.archived
-                        ? 'chats.details.archived'
-                        : 'chats.details.archive'
-                      : 'chats.details.subscribe'
-                    ) | transloco
-                  }}
-                </span>
-              </ion-button>
-            }
-          }
-        </div>
-      }
-      @if (membership.member()) {
-        <ion-list [inset]="true">
-          <ion-item
-            [button]="true"
-            [detail]="true"
-            lines="none"
-            [disabled]="busy()"
-            (click)="openPage(View.MemberManagement)">
-            <ion-icon slot="start" [icon]="icons.shieldCheckmarkOutline" color="primary" />
-            <ion-label>{{ 'chats.members.manage' | transloco }}</ion-label>
-            <ion-note slot="end">{{ membership.group()?.name }}</ion-note>
-          </ion-item>
-        </ion-list>
-      }
-      @if (otherUser() && relationship()?.isFriend) {
-        <ion-list [inset]="true">
-          @if (otherUser() && relationship()?.isFriend) {
+            </ion-item>
+          </ion-list>
+        }
+        <app-forum-profile [profile]="profile()" [group]="profile() ? profile()?.userGroup : user.userGroup" />
+        @if (profileError()) {
+          <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="loadProfile()" />
+        }
+        @if (otherUser() && relationship()?.isFriend) {
+          <ion-list [inset]="true">
             <ion-item [button]="true" [detail]="true" lines="none" (click)="openPage(View.Privacy)">
-              <ion-icon slot="start" [icon]="icons.shieldCheckmarkOutline" color="primary" />
+              <ion-icon slot="start" [icon]="icons.lockClosedOutline" color="primary" />
               <ion-label>{{ 'chats.details.privacySettings' | transloco }}</ion-label>
             </ion-item>
-          }
-        </ion-list>
+          </ion-list>
+        }
       }
     } @else if (loading()) {
       <div class="page-loading"><ion-spinner /></div>
@@ -281,6 +320,24 @@
     }
   }
 </ion-content>
+<ion-popover #more class="profile-menu" side="bottom" alignment="end" [arrow]="false" [dismissOnSelect]="true">
+  <ng-template>
+    <ion-list>
+      @if (relationship()?.isFriend) {
+        <ion-item [button]="true" [detail]="false" [disabled]="busy()" (click)="leave()">
+          <ion-icon slot="start" [icon]="icons.personRemoveOutline" color="danger" />
+          <ion-label color="danger">{{ 'chats.details.unfriend' | transloco }}</ion-label>
+        </ion-item>
+      }
+      @if (!relationship()?.blocking) {
+        <ion-item [button]="true" [detail]="false" [disabled]="busy()" lines="none" (click)="blockUser()">
+          <ion-icon slot="start" [icon]="icons.banOutline" color="danger" />
+          <ion-label color="danger">{{ 'chats.details.block' | transloco }}</ion-label>
+        </ion-item>
+      }
+    </ion-list>
+  </ng-template>
+</ion-popover>
 @for (section of [currentSection()]; track section) {
   @if (section !== View.Info) {
     <section
@@ -369,7 +426,7 @@
                 <div class="profile ion-text-center ion-padding">
                   <div class="profile-avatar"><app-chat-avatar [entry]="avatarEntry()" [size]="88" /></div>
                   <h2>{{ member.username || member.uid }}</h2>
-                  <p>{{ 'chats.members.group' | transloco: { name: membership.group()?.name } }}</p>
+                  <p>{{ 'chats.members.group' | transloco: { name: sourceMembership()?.name } }}</p>
                 </div>
                 <ion-list class="group-policies" [inset]="true">
                   <ion-item [lines]="member.role === Role.admin ? 'none' : 'inset'">
@@ -421,8 +478,6 @@
                 @if (pending() === Action.Member) {
                   <div class="ion-text-center"><ion-spinner /></div>
                 }
-              } @else if (membership.member() === undefined) {
-                <div class="page-loading"><ion-spinner /></div>
               }
             }
             @case (View.MemberSpeaking) {

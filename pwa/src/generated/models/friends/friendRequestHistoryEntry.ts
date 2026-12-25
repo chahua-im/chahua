@@ -13,6 +13,7 @@ import type { FriendRequestStatus } from './friendRequestStatus';
 export type FriendRequestHistoryEntry = {
   createdAt: string;
   decidedAt?: string;
+  dmChatId?: SnowflakeID;
   from: MemberSummary;
   id: SnowflakeID;
   /** Verification message (mode 1) or the requester's answer (mode 3); absent for direct. */

@@ -121,6 +121,49 @@ pub struct SearchUsersResponse {
     pub excluded: Vec<MemberSummary>,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileMedal {
+    pub id: i32,
+    pub name: String,
+    pub image_url: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileMemberManagement {
+    pub role: crate::models::GroupRole,
+    pub speaking_mode: crate::models::SpeakingMode,
+    pub group_speaking_mode: crate::models::SpeakingMode,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileGroupMembership {
+    pub name: String,
+    pub joined_at: chrono::DateTime<chrono::Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub management: Option<ProfileMemberManagement>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileMembershipResponse {
+    pub group_membership: Option<ProfileGroupMembership>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfileResponse {
+    #[serde(flatten)]
+    pub user: MemberSummary,
+    pub bio: Option<String>,
+    pub custom_status: Option<String>,
+    pub registered_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub medals: Vec<ProfileMedal>,
+    pub group_membership: Option<ProfileGroupMembership>,
+}
+
 #[cfg(test)]
 #[path = "users_tests.rs"]
 mod tests;

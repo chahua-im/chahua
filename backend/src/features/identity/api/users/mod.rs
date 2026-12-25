@@ -7,13 +7,14 @@ use super::IdentityApi;
 use crate::errors::AppError;
 use crate::features::authorization::{Action, Actor, Resource};
 use crate::features::identity::dto::users::{
-    ChatSettings, MeResponse, MemberSummary, SearchUsersQuery, SearchUsersResponse,
-    StickerPackOrderItem, UpdateChatSettings, UpdateStickerPackOrderRequest,
+    ChatSettings, MeResponse, MemberSummary, ProfileMembershipResponse, SearchUsersQuery,
+    SearchUsersResponse, StickerPackOrderItem, UpdateChatSettings, UpdateStickerPackOrderRequest,
+    UserProfileResponse,
 };
+use crate::features::identity::user::profile::{load_profile, membership};
 use crate::features::identity::user::{
     load_chat_settings, lookup_user_profiles, save_chat_settings, search_users_with_profiles,
 };
-use crate::features::identity::users::build_member_summary_map;
 use crate::features::stickers::order as sticker_order;
 use crate::models::UserExtra;
 use crate::schema::{group_membership, user_extra};
@@ -47,12 +48,32 @@ impl IdentityApi {
     pub fn get_user(
         &self,
         conn: &mut PgConnection,
-        _actor: &Actor,
+        actor: &Actor,
         uid: i32,
-    ) -> Result<MemberSummary, AppError> {
-        build_member_summary_map(conn, &self.avatars, &[uid])?
-            .remove(&uid)
-            .ok_or(AppError::NotFound("User not found"))
+        group_id: Option<i64>,
+    ) -> Result<UserProfileResponse, AppError> {
+        let mut profile = load_profile(
+            conn,
+            actor.uid(),
+            uid,
+            group_id,
+            self.medal_public_url.as_ref(),
+        )?
+        .ok_or(AppError::NotFound("User not found"))?;
+        profile.user.avatar_url = self.avatars.lookup(&[uid]).remove(&uid).flatten();
+        Ok(profile)
+    }
+
+    pub fn get_group_membership(
+        &self,
+        conn: &mut PgConnection,
+        actor: &Actor,
+        uid: i32,
+        group_id: i64,
+    ) -> Result<ProfileMembershipResponse, AppError> {
+        Ok(ProfileMembershipResponse {
+            group_membership: membership(conn, actor.uid(), uid, group_id)?,
+        })
     }
 
     /// Combine the current profile with account preferences and permissions.

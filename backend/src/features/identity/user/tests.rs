@@ -261,6 +261,61 @@ fn queries_read_from_configured_discuz_schema() {
         assert_eq!(bob.username.as_deref(), Some("CustomPrefixBob"));
         assert_eq!(bob.gender, 0);
 
+        conn.batch_execute(&format!(
+            "UPDATE {schema}.common_member SET regdate = 1704067200 WHERE uid = 16665201;
+             UPDATE {schema}.common_member_profile SET bio = 'Hello' WHERE uid = 16665201;
+             INSERT INTO {schema}.common_member_field_forum (uid, customstatus, medals)
+             VALUES (16665201, 'Photographer', E'4\t17\t4\t18|1\t7\t8');
+             INSERT INTO {schema}.forum_medal (medalid, name, available, displayorder, image)
+             VALUES (4, 'Star', 1, 2, 'star.gif'), (17, 'Moon', 1, 1, ''),
+                    (18, 'Expired', 1, 1, ''), (7, 'Disabled', 0, 1, '');
+             INSERT INTO groups (id, name, kind, dm_uid1, dm_uid2)
+             VALUES (987665201, 'Not a group', 'dm', 16665201, 16665202);
+             INSERT INTO group_membership (chat_id, uid)
+             VALUES (987665201, 16665201), (987665201, 16665202);"
+        ))?;
+        let base = url::Url::parse("https://forum.example/medals/").unwrap();
+        let profile = |conn: &mut PgConnection, viewer, target, group| {
+            super::profile::load_profile(conn, viewer, target, group, Some(&base)).map(Option::unwrap)
+        };
+        let group = Some(987665200);
+        let card = profile(conn, 16665202, 16665201, group)?;
+        let wire = serde_json::to_value(card).unwrap();
+        assert_eq!(wire["username"], "CustomPrefixAlice");
+        assert_eq!(wire["userGroup"]["chatGroupColor"], "#112233");
+        assert_eq!(wire["customStatus"], "Photographer");
+        assert_eq!(wire["registeredAt"], "2024-01-01T00:00:00Z");
+        assert_eq!(wire["bio"], "Hello");
+        assert_eq!(wire["medals"].as_array().unwrap().len(), 2);
+        assert_eq!(wire["medals"][0]["id"], 17);
+        assert!(wire["medals"][0]["imageUrl"].is_null());
+        assert_eq!(wire["medals"][1]["imageUrl"], "https://forum.example/medals/star.gif");
+        assert_eq!(wire["groupMembership"]["name"], "Custom Schema Chat");
+        assert!(wire["groupMembership"]["joinedAt"].is_string());
+        assert!(wire["groupMembership"].get("management").is_none());
+        conn.batch_execute(
+            "UPDATE group_membership SET role = 'admin' WHERE chat_id = 987665200 AND uid = 16665202;
+             UPDATE group_membership SET speaking_mode = 'read_only' WHERE chat_id = 987665200 AND uid = 16665201;
+             UPDATE groups SET speaking_mode = 'threads_only' WHERE id = 987665200;"
+        )?;
+        let admin = serde_json::to_value(profile(conn, 16665202, 16665201, group)?).unwrap();
+        assert_eq!(admin["groupMembership"]["management"], serde_json::json!({
+            "role": "member", "speakingMode": "readOnly", "groupSpeakingMode": "threadsOnly"
+        }));
+        let own = profile(conn, 16665202, 16665202, group)?;
+        assert!(own.group_membership.as_ref().unwrap().management.is_none());
+        let refresh = |conn: &mut PgConnection| super::profile::membership(conn, 16665202, 16665201, 987665200);
+        assert_eq!(serde_json::to_value(refresh(conn)?).unwrap(), admin["groupMembership"]);
+        conn.batch_execute("UPDATE group_membership SET role = 'member' WHERE chat_id = 987665200 AND uid = 16665202;")?;
+        assert_eq!(serde_json::to_value(refresh(conn)?).unwrap(), wire["groupMembership"]);
+        assert!(super::profile::membership(conn, 16665202, 999, 987665200)?.is_none());
+        assert!(own.group_membership.is_some());
+        assert!(own.registered_at.is_none() && own.bio.is_none() && own.custom_status.is_none() && own.medals.is_empty());
+        for (viewer, source) in [(16665202, None), (999, group), (16665202, Some(987665201))] {
+            assert!(profile(conn, viewer, 16665201, source)?.group_membership.is_none());
+        }
+        assert!(super::profile::load_profile(conn, 16665201, 16665299, group, None)?.is_none());
+
         let searched = super::search_users_with_profiles(
             conn,
             "customprefix",

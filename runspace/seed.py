@@ -175,6 +175,8 @@ def bootstrap_sql() -> str:
             "(uid, email, username, loginname, adminid, allowadmincp, groupid, regdate, credits) VALUES "
             + ",\n".join(member_values)
             + " ON CONFLICT DO NOTHING;",
+            "INSERT INTO discuz.common_member_field_forum (uid, customstatus, medals) VALUES "
+            "(2, '周末摄影师', E'4\\t17\\t14') ON CONFLICT (uid) DO NOTHING;",
             "INSERT INTO discuz.common_member_field_forum (uid, medals) VALUES "
             "(41, E'\\t4'), (42, E'\\t4\\t17'), (43, '14'), (44, E'\\t4|1\\t17') "
             "ON CONFLICT (uid) DO NOTHING;",

@@ -35,6 +35,7 @@ import {
   IonList,
   IonListHeader,
   IonNote,
+  IonPopover,
   IonRadio,
   IonRadioGroup,
   IonSegment,
@@ -59,6 +60,10 @@ import {
   closeOutline,
   createOutline,
   documentTextOutline,
+  ellipsisHorizontal,
+  femaleOutline,
+  maleOutline,
+  lockClosedOutline,
   exitOutline,
   globeOutline,
   imageOutline,
@@ -78,6 +83,8 @@ import { RpcApi } from '../../../generated/rpc-api';
 import {
   ChatAttachmentKindFilter,
   FriendAddVerificationMode,
+  FriendRequestDirection,
+  FriendRequestStatus,
   FriendPresenceOverride,
   FriendReadReceiptOverride,
   GroupKind,
@@ -91,7 +98,11 @@ import {
   type MessageResponse,
   type SnowflakeID,
 } from '../../../generated/models';
-import { Connection } from '../../api/connection';
+import { ForumProfile } from './forum-profile';
+import { LocalDatePipe } from '../../i18n/local-date.pipe';
+import type { UserProfileResponse } from '../../../generated/rpc-models';
+import { Connection, ResyncReason } from '../../api/connection';
+import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
 import { MediaKind } from '../../messages/message-attachments/media-kind';
@@ -111,7 +122,7 @@ import { ChatAvatar, conversationAvatar } from '../chat-avatar/chat-avatar';
 import { ChatInviteReviews } from '../join-requests/chat-invite-reviews';
 import { JoinRequestInbox } from '../join-requests/join-request-inbox';
 import { ChatInvites } from '../chat-invites/chat-invites';
-import { ChatListStore } from '../chat-list-store';
+import { ChatListStore, FriendRequestAction } from '../chat-list-store';
 import { profileMembership } from '../profile-membership';
 import { confirmMemberRemoval } from '../member-management';
 import { effectiveSpeakingMode } from '../speaking';
@@ -136,6 +147,7 @@ enum DetailAction {
   Avatar,
   Leave,
   AddFriend,
+  ReviewRequest,
   Presence,
   ReadReceipt,
   Block,
@@ -167,7 +179,7 @@ const managementPages = new Set<DetailPage>([
 @Component({
   selector: 'app-chat-details',
   templateUrl: './chat-details.html',
-  styleUrl: './chat-details.scss',
+  styleUrls: ['./chat-details.scss', './profile-actions.scss'],
   // Nested messages and member lists can open these same details again.
   imports: [
     ModalButton,
@@ -184,6 +196,7 @@ const managementPages = new Set<DetailPage>([
     IonTitle,
     IonToolbar,
     IonNote,
+    IonPopover,
     IonContent,
     IonLabel,
     IonIcon,
@@ -198,6 +211,8 @@ const managementPages = new Set<DetailPage>([
     ChatAvatar,
     GroupPresenceDisplay,
     UserPresenceDisplay,
+    ForumProfile,
+    LocalDatePipe,
     UploadProgress,
     MessagePreview,
     ChatMembers,
@@ -216,9 +231,11 @@ export class ChatDetails {
   readonly chatId = input<SnowflakeID>();
   readonly panelPath = input<string>();
   readonly view = input<DetailPage>(DetailView.Info);
-  readonly user = input<MemberSummary>();
+  readonly user = input<MemberSummary | UserProfileResponse>();
   readonly sourceGroupId = input<SnowflakeID>();
-  protected readonly membership = profileMembership(this.sourceGroupId, this.user);
+  readonly panelActive = input(true);
+  readonly profileReadVersion = input<number>();
+  readonly membershipPending = input(false);
   protected readonly Role = GroupRole;
   readonly friendRequest = input<FriendRequestHistoryEntry>();
   readonly currentConversation = input(false);
@@ -251,6 +268,10 @@ export class ChatDetails {
     imageOutline,
     videocamOutline,
     documentTextOutline,
+    ellipsisHorizontal,
+    femaleOutline,
+    maleOutline,
+    lockClosedOutline,
   };
   private readonly api = inject(RpcApi);
   private readonly destroy = inject(DestroyRef);
@@ -261,11 +282,14 @@ export class ChatDetails {
     const chat = this.chatId() ? this.store.get(this.chatId()!) : undefined;
     return this.user() ?? (chat?.kind === GroupKind.dm ? chat.peer : undefined);
   });
+  private releaseRelationship?: () => void;
   protected readonly relationshipQuery = computed(() => {
     const uid = this.peer()?.uid;
     return uid && uid !== this.session.user()?.uid ? this.store.relationship(uid) : undefined;
   });
   protected readonly relationship = computed(() => this.relationshipQuery()?.value());
+  // A cached relationship can still be displayed while its replacement is pending.
+  private readonly relationshipKnown = computed(() => this.person() && !this.relationshipQuery()?.dirty());
   protected readonly id = computed(() => this.chatId() ?? this.relationship()?.dmChatId);
   protected readonly person = computed(() => (!this.threadId() ? this.peer() : undefined));
   protected readonly otherUser = computed(() => this.person() && this.person()!.uid !== this.session.user()?.uid);
@@ -290,7 +314,7 @@ export class ChatDetails {
   protected readonly groupAvatar = computed(() =>
     !this.threadId() && this.chat()?.kind === GroupKind.group ? this.chat()?.avatar : undefined,
   );
-  protected previewGroupAvatar(url: string) {
+  protected previewAvatar(url: string) {
     return openMediaViewer(this.router, [{ kind: MediaKind.Image, url }], 0);
   }
   protected readonly notificationStatus = computed(() => {
@@ -312,7 +336,7 @@ export class ChatDetails {
   }
   protected readonly memberPermissions = computed(() => {
     const member = this.membership.member();
-    const group = this.membership.group()?.speakingMode;
+    const group = this.membership.groupSpeakingMode();
     if (!member || !group) return;
     return { group, effective: effectiveSpeakingMode(member.role, group, member.speakingMode) };
   });
@@ -389,6 +413,39 @@ export class ChatDetails {
     groupId: this.sourceGroupId(),
     account: this.accountId(),
   }));
+  // Ordinary profile routes already loaded users.get. DMs and requests start with a summary.
+  private readonly profileUid = computed(() => this.person()?.uid);
+  protected readonly profile = linkedSignal({
+    source: () => ({ user: this.user(), scope: this.scope(), uid: this.profileUid() }),
+    computation: ({ user }, previous): UserProfileResponse | undefined => {
+      // A snapshot from the last panel cannot describe a new source group or account.
+      if (!user || previous?.source.user === user) return;
+      return 'medals' in user ? user : undefined;
+    },
+  });
+  protected readonly profileError = linkedSignal({ source: this.scope, computation: () => false });
+  private profileRequest?: ReturnType<typeof this.scope>;
+  protected readonly membership = profileMembership(
+    this.sourceGroupId,
+    this.profile,
+    this.profileReadVersion,
+    this.membershipPending,
+    this.panelActive,
+  );
+  protected readonly sourceMembership = this.membership.source;
+  protected readonly showMore = computed(() => {
+    const relation = this.relationship();
+    return this.otherUser() && relation && (relation.isFriend || !relation.blocking);
+  });
+  protected readonly requestHandled = linkedSignal({ source: this.friendRequest, computation: () => false });
+  protected readonly incoming = computed(() => {
+    const request = this.friendRequest();
+    return (
+      !this.requestHandled() &&
+      request?.direction === FriendRequestDirection.incoming &&
+      (request.status === FriendRequestStatus.pending || request.status === FriendRequestStatus.archived)
+    );
+  });
   protected readonly pending = linkedSignal({
     source: this.scope,
     computation: (): DetailAction | undefined => undefined,
@@ -553,28 +610,44 @@ export class ChatDetails {
         this.receiptOverrideError.set(false);
       }
     });
+    effect(() => {
+      if (!this.panelActive() || this.page() !== DetailView.Info || !this.profileUid()) return;
+      if (this.user() && !this.friendRequest()) return;
+      if (!this.profile() && !this.profileError()) untracked(() => void this.loadProfile());
+    });
     inject(Connection)
       .resync$.pipe(takeUntilDestroyed())
-      .subscribe(() => void this.load());
+      .subscribe((reason) => {
+        void this.load();
+        if (
+          reason === ResyncReason.Connected &&
+          this.profileError() &&
+          this.panelActive() &&
+          this.page() === DetailView.Info
+        )
+          void this.loadProfile();
+      });
     effect((onCleanup) => {
       const query = this.relationshipQuery();
-      if (query) onCleanup(query.activate());
+      if (!this.panelActive() || !query) return;
+      const release = query.activate();
+      this.releaseRelationship = release;
+      onCleanup(() => {
+        this.releaseRelationship = undefined;
+        release();
+      });
     });
     effect(() => {
-      const uid = this.presenceSettingsUid();
-      if (uid == null) {
+      if (this.presenceSettingsUid() == null) {
         this.presenceSettingsVersion++;
-        return;
-      }
-      untracked(() => void this.loadFriendPresenceSettings());
-    });
-    effect(() => {
-      const uid = this.presenceSettingsUid();
-      if (uid == null) {
         this.receiptSettingsVersion++;
         return;
       }
-      untracked(() => void this.loadFriendReadReceiptSettings());
+      if (!this.panelActive() || this.page() !== DetailView.Privacy) return;
+      if (this.presenceOverride() == null && !this.presenceOverrideLoading() && !this.presenceOverrideError())
+        untracked(() => void this.loadFriendPresenceSettings());
+      if (this.receiptOverride() == null && !this.receiptOverrideLoading() && !this.receiptOverrideError())
+        untracked(() => void this.loadFriendReadReceiptSettings());
     });
     effect(() => {
       const scope = this.scope();
@@ -592,6 +665,26 @@ export class ChatDetails {
       untracked(() => void this.load());
     });
   }
+  protected async loadProfile() {
+    const uid = this.profileUid();
+    if (uid == null) return;
+    const scope = this.scope();
+    if (this.profileRequest === scope) return;
+    this.profileRequest = scope;
+    const current = () => this.isCurrent(scope) && uid === this.profileUid();
+    this.profileError.set(false);
+    try {
+      const result = await firstValueFrom(
+        this.store.getProfile(uid, scope.groupId).result.pipe(takeUntilDestroyed(this.destroy)),
+      );
+      if (current()) this.profile.set(result);
+    } catch {
+      if (current()) this.profileError.set(true);
+    } finally {
+      if (this.profileRequest === scope) this.profileRequest = undefined;
+    }
+  }
+
   protected async load() {
     const version = ++this.loadVersion;
     const id = this.id();
@@ -613,7 +706,9 @@ export class ChatDetails {
     this.presenceOverrideLoading.set(true);
     this.presenceOverrideError.set(false);
     try {
-      const settings = await firstValueFrom(this.api.friends.getPresenceSettings({ uid }));
+      const settings = await firstValueFrom(
+        this.api.friends.getPresenceSettings({ uid }).pipe(takeUntilDestroyed(this.destroy)),
+      );
       if (version === this.presenceSettingsVersion && uid === this.presenceSettingsUid() && !this.destroy.destroyed)
         this.presenceOverride.set(settings.override);
     } catch {
@@ -632,7 +727,9 @@ export class ChatDetails {
     this.receiptOverrideLoading.set(true);
     this.receiptOverrideError.set(false);
     try {
-      const settings = await firstValueFrom(this.api.friends.getReadReceiptSettings({ uid }));
+      const settings = await firstValueFrom(
+        this.api.friends.getReadReceiptSettings({ uid }).pipe(takeUntilDestroyed(this.destroy)),
+      );
       if (version === this.receiptSettingsVersion && uid === this.presenceSettingsUid() && !this.destroy.destroyed)
         this.receiptOverride.set(settings.override);
     } catch {
@@ -952,6 +1049,44 @@ export class ChatDetails {
   protected close() {
     if (!this.busy()) void this.panels.close();
   }
+  protected async reviewRequest() {
+    const request = this.friendRequest();
+    if (!request || !this.incoming() || this.busy()) return;
+    const scope = this.scope();
+    const alert = await this.alerts.create({
+      header: this.transloco.translate('chats.details.reviewRequest'),
+      message: request.from.username,
+      buttons: [
+        { text: this.transloco.translate('common.cancel'), role: 'cancel' },
+        { text: this.transloco.translate('chats.details.reject'), role: 'reject' },
+        { text: this.transloco.translate('chats.details.accept'), role: 'accept' },
+      ],
+    });
+    await alert.present();
+    const { role } = await alert.onDidDismiss();
+    if ((role !== 'accept' && role !== 'reject') || !this.isCurrent(scope) || request !== this.friendRequest()) return;
+    const action = role === 'accept' ? FriendRequestAction.Accept : FriendRequestAction.Reject;
+    const done = await this.perform(
+      DetailAction.ReviewRequest,
+      async () => {
+        try {
+          await this.lists.decideRequest(request.id, action, this.releaseRelationship);
+        } catch (error) {
+          if (!(error instanceof RpcError && error.code === RpcErrorCode.Conflict)) throw error;
+          if (!this.isCurrent(scope) || request !== this.friendRequest()) return;
+          // The request is final, but another device may have made the opposite decision.
+          this.requestHandled.set(true);
+          await this.store.refreshRelationship(request.from.uid);
+          const relationship = this.relationship();
+          if (this.isCurrent(scope) && this.relationshipKnown() && relationship?.isFriend)
+            this.lists.refreshFriendChat(relationship.dmChatId);
+        }
+      },
+      true,
+    );
+    if (done && request === this.friendRequest() && !this.requestHandled()) this.back();
+  }
+
   protected messageUser() {
     const id = this.id();
     if (id) return this.navigation.open(id);
@@ -999,13 +1134,13 @@ export class ChatDetails {
       await alert.present();
       const result = await alert.onDidDismiss<{ values?: { message?: string } }>();
       if (result.role !== 'confirm' || !this.isCurrent(scope)) return;
-      await firstValueFrom(
+      const request = await firstValueFrom(
         this.api.friends.createRequest({
           toUid: user.uid,
           message: result.data?.values?.message?.trim() || undefined,
         }),
       );
-      this.lists.refreshChats();
+      if (request.status === FriendRequestStatus.accepted) this.lists.refreshFriendChat(request.dmChatId);
       await this.store.relationship(user.uid).refresh();
     });
   }

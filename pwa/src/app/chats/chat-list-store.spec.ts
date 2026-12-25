@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 import {
+  FriendRequestStatus,
   GroupKind,
   MembershipMessageVisibility,
   MessageType,
@@ -336,6 +337,48 @@ describe('ChatListStore', () => {
     expect(query.items()).toEqual([]);
     peer.expectNone('chats.list');
   });
+
+  it.each([true, false])(
+    'coalesces acceptance and its announcement into one DM lookup (message first: %s)',
+    async (messageFirst) => {
+      const chatSettings = { showMembershipMessages: true };
+      TestBed.inject(SessionStore).user.set(testUser);
+      expectChats().flush({ chatSettings, chats: [] });
+      await settle();
+      const announce = () =>
+        events.next({
+          type: ServerWsMessageType.message,
+          payload: {
+            ...testMessage,
+            messageType: MessageType.system,
+            systemKind: SystemMessageKind.friend_request_accepted,
+          },
+        });
+      const resolve = () =>
+        events.next({
+          type: ServerWsMessageType.friendRequestResolved,
+          payload: {
+            requestId: encodeId('123'),
+            status: FriendRequestStatus.accepted,
+            byUid: 2,
+            dmChatId: testChat.id,
+          },
+        });
+      if (messageFirst) announce();
+      else resolve();
+      await settle();
+      const row = expectChats({ limit: 1, chatId: wireChat.id, archived: false });
+      if (messageFirst) resolve();
+      else announce();
+      row.flush({ chatSettings, chats: [{ ...wireChat, kind: GroupKind.dm }] });
+      await settle();
+      expect(query.items().map((chat) => chat.id)).toEqual([testChat.id]);
+      selectQuery(true);
+      expectChats({ limit: 50, archived: true }).flush({ chatSettings, chats: [] });
+      await settle();
+      peer.expectNone('chats.list');
+    },
+  );
 
   it('restarts from the head when another device changes settings during pagination', async () => {
     const session = TestBed.inject(SessionStore);

@@ -4,7 +4,7 @@ import { AlertController } from '@ionic/angular';
 import { EMPTY, firstValueFrom, takeUntil } from 'rxjs';
 import { vi } from 'vitest';
 import { RpcApi } from '../../generated/rpc-api';
-import { FriendPresenceOverride, ServerWsMessageType, type FriendRelationshipResponse } from '../../generated/models';
+import { ServerWsMessageType, type FriendRelationshipResponse } from '../../generated/models';
 import { Connection } from '../api/connection';
 import { RpcErrorCode } from '../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../api/rpc-testing';
@@ -22,6 +22,7 @@ describe('Chat feature requests', () => {
   const lists = { refreshChats: vi.fn() };
   const relationships = new Map<number, ReturnType<typeof activeQuery<FriendRelationshipResponse | undefined>>>();
   const store = {
+    memberChanges$: EMPTY,
     privacyOverrides$: EMPTY,
     publishPrivacyOverride: vi.fn(),
     relationship: (uid: number) => {
@@ -141,6 +142,11 @@ describe('Chat feature requests', () => {
     peer.expectNone('friends.getAddInfo');
     peer.expectNone('friends.createRequest');
     const sending = fixture.componentInstance['addFriend']();
+    fixture.detectChanges();
+    const button = fixture.nativeElement.querySelector('.quick-actions .primary');
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector('ion-spinner')).toBeNull();
+    expect(button.querySelector('ion-icon')).not.toBeNull();
     (await peer.expectAsync('friends.getAddInfo', { uid: 2 })).flush({ mode: 'need_message' });
     (await peer.expectAsync('friends.createRequest', { toUid: 2, message: '我是小明' })).flush({
       id: 1,
@@ -193,10 +199,8 @@ describe('Chat feature requests', () => {
     });
     await fixture.whenStable();
     expect(fixture.componentInstance['relationship']()).toBeTruthy();
-    (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({
-      override: FriendPresenceOverride.inherit,
-    });
-    (await peer.expectAsync('friends.getReadReceiptSettings', { uid: 2 })).flush({ override: 'inherit' });
+    peer.expectNone('friends.getPresenceSettings');
+    peer.expectNone('friends.getReadReceiptSettings');
     const changing = fixture.componentInstance['blockUser']();
     (await peer.expectAsync(blocking ? 'blocks.delete' : 'blocks.create', { uid: 2 })).flush(null);
     (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({
@@ -218,10 +222,8 @@ describe('Chat feature requests', () => {
     const fixture = TestBed.createComponent(ChatDetails);
     fixture.componentRef.setInput('user', { uid: 2, username: '朋友', gender: 0 });
     fixture.detectChanges();
-    (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({
-      override: FriendPresenceOverride.inherit,
-    });
-    (await peer.expectAsync('friends.getReadReceiptSettings', { uid: 2 })).flush({ override: 'inherit' });
+    peer.expectNone('friends.getPresenceSettings');
+    peer.expectNone('friends.getReadReceiptSettings');
     peer.expectNone('friends.getAddInfo');
     peer.expectNone('friends.getRelationship');
     expect(fixture.componentInstance['relationship']()).toBe(query.value());
