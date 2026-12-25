@@ -90,6 +90,7 @@ configuration, and launcher commands. Run `cargo build`, `cargo test`, and
 
 ## Further reading
 
+- [Client API deprecation inventory](docs/api-deprecations.md)
 - [Metrics and operational contracts](docs/metrics.md)
 - [Durable message and native conversation-list sync](docs/message-sync.md)
 - [Authentication and user-provider design](../docs/auth-provider/README.md)
