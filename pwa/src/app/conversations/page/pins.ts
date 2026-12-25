@@ -2,7 +2,6 @@ import { computed, inject, linkedSignal } from '@angular/core';
 import { type PinResponse } from '../../../generated/models';
 import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { ChatStore } from '../../chats/chat-store';
-import { isVisibleMessage } from '../../messages/message-visibility';
 import { ConversationTargetKind } from '../conversation-navigation';
 import { LoadResult } from '../conversation-store';
 import { type ConversationHistory } from './history';
@@ -20,10 +19,7 @@ export class ConversationPins {
       accessible: this.scope.accessible(),
       idle: this.positioning.scrolling.idle(),
       pinPurgeGeneration: this.pins().pinPurgeGeneration(),
-      pins: this.pins()
-        .items()
-        .filter((pin) => isVisibleMessage(pin.message))
-        .sort((a, b) => b.message.id - a.message.id),
+      pins: this.pins().visible(),
     }),
     computation: ({ entry, accessible, idle, pins, pinPurgeGeneration }, previous): PinResponse[] =>
       // An access fence takes precedence over scroll-time visibility deferral.
@@ -40,7 +36,9 @@ export class ConversationPins {
   private readonly selectedPinId = linkedSignal({
     source: this.visiblePins,
     computation: (pins, previous): SnowflakeID | undefined =>
-      pins.find((pin) => pin.id === previous?.value)?.id ?? pins[0]?.id,
+      pins[0]?.id !== previous?.source[0]?.id
+        ? pins[0]?.id
+        : (pins.find((pin) => pin.id === previous?.value)?.id ?? pins[0]?.id),
   });
   readonly selectedPin = computed(() => this.visiblePins().find((pin) => pin.id === this.selectedPinId()));
   readonly selectedPinIndex = computed(() => this.visiblePins().findIndex((pin) => pin.id === this.selectedPinId()));

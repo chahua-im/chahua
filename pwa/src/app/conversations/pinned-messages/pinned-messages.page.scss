@@ -1,0 +1,31 @@
+ion-item {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 600;
+  span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  time {
+    margin-inline-start: auto;
+    white-space: nowrap;
+    font-size: 0.85em;
+    font-weight: normal;
+    color: var(--ion-color-medium);
+  }
+}
+ion-label p {
+  --summary-white-space: normal;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}

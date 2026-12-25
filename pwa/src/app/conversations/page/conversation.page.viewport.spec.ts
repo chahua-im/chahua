@@ -213,6 +213,25 @@ describe('ConversationPage viewport', () => {
     peer.expectNone('pins.list');
   });
 
+  it('keeps reordered pins folded without treating the first pin as a new arrival', async () => {
+    pinMessage('201');
+    pinMessage('202', { ...testMessage, id: encodeId('101') });
+    await fixture.whenStable();
+    fixture.nativeElement.querySelector('.collapse-pin').click();
+    events.next({
+      type: ServerWsMessageType.pinsReordered,
+      payload: {
+        chatId: testChat.id,
+        pinIds: [encodeId('201'), encodeId('202')],
+      },
+    });
+    await fixture.whenStable();
+    expect(component['pinBar'].visiblePins()[0].id).toBe(encodeId('201'));
+    expect(fixture.nativeElement.querySelector('.pinned-bar')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.pin-capsule').textContent).toContain('2');
+    peer.expectNone('pins.list');
+  });
+
   it('waits for scrolling to settle and ignores a new pin removed in the meantime', async () => {
     const root: HTMLElement = fixture.nativeElement;
     const scrolling = component['positioning'].scrolling;
@@ -300,6 +319,15 @@ describe('ConversationPage viewport', () => {
     const message = { ...testMessage, threadInfo: { replyCount: 1 } };
     pinMessage('201', message);
     pinMessage('202', { ...testMessage, id: encodeId('9007199254741002'), threadInfo: undefined });
+    fixture.detectChanges();
+    expect(component['pinBar'].selectedPin()?.id).toBe(encodeId('202'));
+    events.next({
+      type: ServerWsMessageType.pinsReordered,
+      payload: {
+        chatId: testChat.id,
+        pinIds: [encodeId('201'), encodeId('202')],
+      },
+    });
     fixture.detectChanges();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const locate = vi.spyOn(component['pinBar'], 'locatePin');

@@ -5,7 +5,10 @@ use diesel::prelude::*;
 use super::{PinPermission, PinScope};
 use crate::errors::AppError;
 use crate::features::authorization::{Actor, ChatAdmin, ChatMember};
-use crate::features::messages::dto::pins::{CreatePinBody, ListPinsResponse, PinResponse};
+use crate::features::chats::speaking;
+use crate::features::messages::dto::pins::{
+    CreatePinBody, ListPinsResponse, PinOrderPayload, PinResponse, ReorderPinsBody,
+};
 use crate::features::messages::MessagesApi;
 use crate::metrics::Metrics;
 use crate::models::GroupKind;
@@ -36,6 +39,44 @@ fn require_pin_permission<'a>(
 }
 
 impl MessagesApi {
+    pub fn reorder_pins(
+        &self,
+        actor: &Actor,
+        chat_id: i64,
+        thread_root_id: Option<i64>,
+        body: ReorderPinsBody,
+        conn: &mut PgConnection,
+    ) -> Result<PinOrderPayload, AppError> {
+        let scope = thread_root_id.map_or(PinScope::Chat, |thread_root_id| PinScope::Thread {
+            thread_root_id,
+        });
+        // Keep broadcasts in commit order even when two admins save concurrently.
+        // Only the commit and synchronous enqueue need to share this lock.
+        static PUBLISH_ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let (_publication, recipients) = conn.transaction::<_, AppError, _>(|conn| {
+            speaking::lock_chat(conn, chat_id, false)?;
+            require_pin_permission(conn, chat_id, actor)?;
+            super::save_order(conn, chat_id, scope, &body)?;
+            use crate::schema::group_membership as members;
+            let recipients = members::table
+                .filter(members::chat_id.eq(chat_id))
+                .select(members::uid)
+                .load::<i32>(conn)?;
+            let publication = PUBLISH_ORDER.lock().unwrap_or_else(|err| err.into_inner());
+            Ok((publication, recipients))
+        })?;
+        let payload = PinOrderPayload {
+            chat_id: chat_id.to_string(),
+            thread_root_id: thread_root_id.map(|id| id.to_string()),
+            pin_ids: body.pin_ids.iter().map(ToString::to_string).collect(),
+        };
+        self.ws_registry.broadcast_to_uids(
+            &recipients,
+            Arc::new(super::ServerWsMessage::PinsReordered(payload.clone())),
+        );
+        Ok(payload)
+    }
+
     pub async fn list_pins(
         &self,
         actor: &Actor,

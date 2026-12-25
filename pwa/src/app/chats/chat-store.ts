@@ -888,6 +888,12 @@ export class ChatStore {
         case ServerWsMessageType.chatArchiveStateChanged:
           this.applyChatState(event.payload.chatId, event.payload);
           break;
+        case ServerWsMessageType.pinsReordered: {
+          const { chatId, threadRootId } = event.payload;
+          const pins = this.pinScopes.get(threadRootId ?? chatId);
+          if (pins?.chatId === chatId) pins.applyOrder(event.payload);
+          break;
+        }
         case ServerWsMessageType.pinAdded:
         case ServerWsMessageType.pinRemoved:
         case ServerWsMessageType.threadPinAdded:

@@ -111,6 +111,8 @@ import type {
   PinsDeleteParams,
   PinsListForThreadParams,
   PinsListParams,
+  PinsReorderForThreadParams,
+  PinsReorderParams,
   PresenceWatchParams,
   PrivacyClearExceptionsParams,
   PrivacyExceptionsQuery,
@@ -128,6 +130,7 @@ import type {
   ReactionsRemoveParams,
   ReadReceiptQuery,
   RemoveMemberQuery,
+  ReorderPinsBody,
   SavedMessagesDeleteByMessageParams,
   SavedMessagesDeleteParams,
   SavedMessagesListForChatParams,
@@ -1020,6 +1023,11 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   PendingInviteChatsResponse: {
     chats: ['PendingInviteChat'],
   },
+  PinOrderPayload: {
+    chatId: 1,
+    pinIds: [1],
+    threadRootId: 1,
+  },
   PinResponse: {
     chatId: 1,
     id: 1,
@@ -1057,6 +1065,15 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   PinsListParams: {
     chatId: 1,
+  },
+  PinsReorderForThreadParams: {
+    chatId: 1,
+    pinIds: [1],
+    threadRootId: 1,
+  },
+  PinsReorderParams: {
+    chatId: 1,
+    pinIds: [1],
   },
   PresenceSettingsResponse: {
     visibility: 'PresenceVisibility',
@@ -1164,6 +1181,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   RelationshipStatus: {
     dmChatId: 1,
     pendingRequest: 'RelationshipPendingRequest',
+  },
+  ReorderPinsBody: {
+    pinIds: [1],
   },
   RotateServiceTokenResponse: {
     serviceToken: 'ServiceTokenResponse',
@@ -1714,6 +1734,10 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
     params: 'PinsCreateParams',
     result: 'PinResponse',
   },
+  'pins.reorder': {
+    params: 'PinsReorderParams',
+    result: 'PinOrderPayload',
+  },
   'pins.delete': {
     params: 'PinsDeleteParams',
   },
@@ -1724,6 +1748,10 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   'pins.createForThread': {
     params: 'PinsCreateForThreadParams',
     result: 'PinResponse',
+  },
+  'pins.reorderForThread': {
+    params: 'PinsReorderForThreadParams',
+    result: 'PinOrderPayload',
   },
   'pins.deleteForThread': {
     params: 'PinsDeleteForThreadParams',
@@ -2242,9 +2270,11 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'reactions.remove': 'mutation',
   'pins.list': 'read',
   'pins.create': 'mutation',
+  'pins.reorder': 'mutation',
   'pins.delete': 'mutation',
   'pins.listForThread': 'read',
   'pins.createForThread': 'mutation',
+  'pins.reorderForThread': 'mutation',
   'pins.deleteForThread': 'mutation',
   'savedMessages.listForChat': 'read',
   'savedMessages.list': 'read',
@@ -2411,6 +2441,7 @@ export const rpcEvents: Record<string, JsonCodec> = {
   'events.threadPinAdded': 'PinUpdatePayload',
   'events.pinRemoved': 'PinUpdatePayload',
   'events.threadPinRemoved': 'PinUpdatePayload',
+  'events.pinsReordered': 'PinOrderPayload',
   'events.stickerPackChanged': 'StickerPackChangedPayload',
   'events.stickerPackOrderUpdated': 'StickerPackOrderUpdatePayload',
   'events.friendRequestReceived': 'FriendRequestReceivedPayload',
@@ -2459,6 +2490,7 @@ export interface RpcEventMap {
   'events.threadPinAdded': Shared.PinUpdatePayload;
   'events.pinRemoved': Shared.PinUpdatePayload;
   'events.threadPinRemoved': Shared.PinUpdatePayload;
+  'events.pinsReordered': Shared.PinOrderPayload;
   'events.stickerPackChanged': Shared.StickerPackChangedPayload;
   'events.stickerPackOrderUpdated': Shared.StickerPackOrderUpdatePayload;
   'events.friendRequestReceived': Shared.FriendRequestReceivedPayload;

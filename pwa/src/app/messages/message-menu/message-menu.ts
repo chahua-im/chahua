@@ -15,7 +15,6 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import { createAnimation, IonAlert, IonIcon, IonModal, IonToast } from '@ionic/angular';
 import {
@@ -63,6 +62,7 @@ import { MessageNotice } from '../message-notice';
 import { MessageOutbox, type OutgoingMessage } from '../message-outbox';
 import { messageParts } from '../message-text/message-text';
 import { Message, type MessageContent, type MessageMenuSelection } from '../message/message';
+import { pinOffOutline } from '../pin-off-outline';
 import { exceedsReactionLimit, visibleReactions } from '../reaction-state';
 import { SavedMessageStore } from '../saved-message-store';
 import { StickerFavorites } from '../sticker-favorites';
@@ -142,7 +142,6 @@ export class MessageMenu {
   readonly editQueued = output<OutgoingMessage>();
   readonly openThread = output<SnowflakeID>();
   readonly messages = input.required<readonly MessageResponse[]>();
-  readonly pinnedView = input(false);
   protected readonly pins = computed(() => this.chatInfo.pins(this.chatId(), this.threadId()));
   private readonly allName = translateSignal('messages.composer.allMembers');
   private readonly chatInfo = inject(ChatStore);
@@ -239,7 +238,7 @@ export class MessageMenu {
     [MessageAction.Select]: checkboxOutline,
     [MessageAction.Reply]: arrowUndoOutline,
     [MessageAction.Thread]: chatbubblesOutline,
-    [MessageAction.Pin]: pinOutline,
+    [MessageAction.Pin]: this.pinned() ? pinOffOutline : pinOutline,
     [MessageAction.Copy]: copyOutline,
     [MessageAction.Edit]: createOutline,
     [MessageAction.Save]: this.saved() ? bookmark : bookmarkOutline,
@@ -770,54 +769,18 @@ export class MessageMenu {
 
   async reactTo(message: MessageResponse, emoji: string) {
     if (this.queued() || this.busy() || message.isDeleted || this.groupChatWriteDisabled()) return;
-    const needsOwnership = this.pinnedView() && this.needsReactionOwnership(message);
-    if (!needsOwnership && exceedsReactionLimit(message, emoji)) {
+    if (exceedsReactionLimit(message, emoji)) {
       this.notice.set(MessageNotice.ReactionLimit);
       return;
     }
     const version = this.version;
-    const uid = this.session.user()?.uid;
     void this.close();
     // The server refuses reactions in a read-only DM, so the tap only dismisses the menu.
     if (this.readOnly()) return;
-    let limited = false;
-    await this.perform(
-      async () => {
-        const target = needsOwnership ? await this.readPinnedReactionTarget(message.id) : message;
-        if (
-          !target ||
-          target.isDeleted ||
-          version !== this.version ||
-          uid !== this.session.user()?.uid ||
-          this.groupChatWriteDisabled()
-        )
-          return;
-        if (needsOwnership && (!this.pins().get(message.id) || this.readOnly())) return;
-        if (needsOwnership && exceedsReactionLimit(target, emoji)) {
-          limited = true;
-          return;
-        }
-        await this.messageActions.toggleReaction(target, emoji);
-        if (version === this.version) this.preferences.rememberReaction(emoji);
-      },
-      undefined,
-      needsOwnership ? message.id : undefined,
-    );
-    if (limited && version === this.version) this.notice.set(MessageNotice.ReactionLimit);
-  }
-
-  private needsReactionOwnership(message: MessageResponse) {
-    return message.reactions.some((reaction) => reaction.reactedByMe == null);
-  }
-
-  private async readPinnedReactionTarget(messageId: SnowflakeID) {
-    const pins = this.pins();
-    if (pins.loading()) await pins.ensure();
-    const message = pins.get(messageId)?.message;
-    if (!message || message.isDeleted || !this.needsReactionOwnership(message)) return message;
-    return firstValueFrom(
-      this.api.messages.get({ chatId: pins.chatId, messageId }).pipe(takeUntilDestroyed(this.destroyRef)),
-    );
+    await this.perform(async () => {
+      await this.messageActions.toggleReaction(message, emoji);
+      if (version === this.version) this.preferences.rememberReaction(emoji);
+    });
   }
 
   private canRecallMessage(message: MessageResponse) {

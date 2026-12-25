@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { getPlatforms, IonAlert, IonModal } from '@ionic/angular';
-import { timeOutline } from 'ionicons/icons';
+import { pinOutline, timeOutline } from 'ionicons/icons';
 import { vi } from 'vitest';
 import { of, Subject, throwError } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
@@ -21,6 +21,7 @@ import { MessageDelivery } from '../message-delivery';
 import { MessageNotice } from '../message-notice';
 import { MessageOutbox, type OutgoingMessage } from '../message-outbox';
 import { Message, type MessageContent } from '../message/message';
+import { pinOffOutline } from '../pin-off-outline';
 import { SavedMessageStore } from '../saved-message-store';
 import { StickerFavorites } from '../sticker-favorites';
 import { MessageAction, MessageMenu, pageSlots, type MenuSlot } from './message-menu';
@@ -639,9 +640,11 @@ describe('MessageMenu', () => {
     admin.set(true);
     fixture.detectChanges();
     expect(labels()).toEqual(['回复', '话题', '复制', '转发', '收藏', '链接', '置顶', '撤回']);
+    expect(menu['actionIcons']()[MessageAction.Pin]).toBe(pinOutline);
     pinned.set(true);
     fixture.detectChanges();
     expect(labels()).toContain('取消置顶');
+    expect(menu['actionIcons']()[MessageAction.Pin]).toBe(pinOffOutline);
   });
 
   it('lets a DM participant pin without group admin rights and drops the link action', () => {

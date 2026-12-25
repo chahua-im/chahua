@@ -850,6 +850,7 @@ pub struct PinnedMessage {
     pub pinned_at: DateTime<Utc>,
     pub expires_at: Option<DateTime<Utc>>,
     pub thread_root_id: Option<i64>,
+    pub sort_order: i32,
 }
 
 #[derive(Debug, Clone, Insertable)]

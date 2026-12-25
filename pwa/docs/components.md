@@ -24,9 +24,8 @@ flowchart TD
   APP --> LINK[ChatLink]
   LINK --> PANEL[PanelPage]
   PAGE --> MSG[Message]
-  PINS --> MSG
+  PINS --> PREVIEW
   PAGE --> MENU[MessageMenu]
-  PINS --> MENU
   PAGE --> COMPOSER[MessageComposer]
   PANEL --> DETAILS[ChatDetails：侧栏或 modal]
   PAGE --> PRESENCE[UserPresenceDisplay / GroupPresenceDisplay]
@@ -104,7 +103,7 @@ ChatDetails 的可选 friendRequest 输入承载请求快照，在资料首页�
 | 组件               | 输入与局部字段                                             | 数据依赖与传递                                                                                                                                                   |
 | ------------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ConversationPage   | id、threadId、reply，Ionic 生命周期、视图查询和页面级状态  | 提供 ConversationStore 和 MessageActions，分发实时事件，向 Message、MessageMenu、MessageComposer 和在线状态组件传值，通过应用壳向 ChatDetails 提供当前话题上下文 |
-| PinnedMessagesPage | id、threadId；活跃版本、loading/failed、滚动状态与浮动日期 | 从共享 ChatPins 派生消息，复用 Message 和 MessageMenu；无需 ConversationStore                                                                                    |
+| PinnedMessagesPage | id、threadId，加载状态、排序草稿和保存状态                | 从共享 ChatPins 派生可见行，使用 MessagePreview 显示摘要，通过 IonAlert 确认取消置顶，通过 IonReorderGroup 拖动                                                  |
 | SavedMessagesPage  | active                                                     | 路由及 toolbar；阅读转发记录时保留 SavedMessageList，真正离开收藏范围时释放                                                                                      |
 | SavedMessageList   | saved、nextCursor、loading/failed、取消收藏状态            | 全局收藏接口；快照映射给非交互 Message                                                                                                                           |
 
@@ -185,7 +184,7 @@ SelectionRangeButton 在消息区的固定槽内显示范围操作，根据页�
 
 ForwardPanel 复用 Message 展示待发气泡和记录卡片，使用 MessageComposer 的 forwarding 模式提供纯文本附言、空文本发送和现有提及编辑；disabled 输入统一禁用等待期间的输入及发送。附言在转发成功前保存在面板中，成功后交给普通消息队列。允许修改附言时，重试通过 MessageComposer.submit() 重新检查长度。发送结果未知时，重试沿用已确认的原始请求与附言。静态语音预览显示麦克风图标和语音标签，不加载音频。
 
-Message 的 selecting／selected／selectable 与 toggleSelected 输出用于会话多选；多选时内部消息行设为 inert，使禁用按钮、媒体控件及其他内容均不参与点击命中，由外层宿主统一捕获点击并按 selectable 切换选择。record 输入禁用内嵌消息菜单、普通回复及语音源位置跳转，bundleOpened 由详情处理。savedId 指定收藏卡片的读取入口。MessageMenu 持有直接转发的选择器，仅 allowSelect 为真时显示多选并向页面输出 select；置顶列表支持直接转发。
+Message 的 selecting／selected／selectable 与 toggleSelected 输出用于会话多选；多选时内部消息行设为 inert，使禁用按钮、媒体控件及其他内容均不参与点击命中，由外层宿主统一捕获点击并按 selectable 切换选择。record 输入禁用内嵌消息菜单、普通回复及语音源位置跳转，bundleOpened 由详情处理。savedId 指定收藏卡片的读取入口。MessageMenu 持有直接转发的选择器，仅 allowSelect 为真时显示多选并向页面输出 select。
 
 MessageSelection 持有 selecting、selectedMessages 与 forwardSources。输入组件在多选时隐藏而不销毁。转发面板按所选消息的转码和嵌套状态确认占位。正式提交后的重试沿用操作 ID。详情快照不写入活消息缓存。
 

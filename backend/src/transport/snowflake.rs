@@ -171,6 +171,8 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
         "PinUpdatePayload",
         &["chatId", "pinId", "messageId", "threadRootId"],
     ),
+    ("PinOrderPayload", &["chatId", "threadRootId", "pinIds"]),
+    ("ReorderPinsBody", &["pinIds"]),
     ("FriendRequestResolvedPayload", &["requestId"]),
     (
         "NotificationPayload",

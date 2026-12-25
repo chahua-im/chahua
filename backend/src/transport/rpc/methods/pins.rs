@@ -116,3 +116,31 @@ pub async fn delete_for_thread(
         )
         .await
 }
+
+pub async fn reorder(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: crate::transport::rpc::dto::pins::PinsReorderParams,
+) -> Result<crate::features::messages::dto::pins::PinOrderPayload, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services
+        .messages
+        .reorder_pins(&actor, params.chat_id, None, params.body, &mut conn)
+}
+
+pub async fn reorder_for_thread(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: crate::transport::rpc::dto::pins::PinsReorderForThreadParams,
+) -> Result<crate::features::messages::dto::pins::PinOrderPayload, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services.messages.reorder_pins(
+        &actor,
+        params.chat_id,
+        Some(params.thread_root_id),
+        params.body,
+        &mut conn,
+    )
+}

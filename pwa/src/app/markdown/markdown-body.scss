@@ -17,7 +17,7 @@
 }
 
 :host(.summary) {
-  white-space: nowrap;
+  white-space: var(--summary-white-space, nowrap);
   color: inherit;
   pointer-events: none;
 

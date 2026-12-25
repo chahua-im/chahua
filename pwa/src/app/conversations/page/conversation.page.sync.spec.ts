@@ -2196,7 +2196,7 @@ describe('ConversationPage sync', () => {
     pinMessage('301', root);
     pinMessage('302');
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.pinned-bar').textContent).toContain('话题根');
+    expect(fixture.nativeElement.querySelector('.pinned-bar').textContent).toContain(testMessage.message);
     events.next({
       type: ServerWsMessageType.messageDeleted,
       payload: { ...testMessage, isDeleted: true, message: undefined, mentions: [], attachments: [], reactions: [] },

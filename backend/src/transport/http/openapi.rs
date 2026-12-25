@@ -61,6 +61,7 @@ use utoipa::OpenApi;
             ChatArchiveStateChangedPayload,
             ReadReceiptChangedPayload,
             PinUpdatePayload,
+            crate::features::messages::dto::pins::PinOrderPayload,
             FriendRequestReceivedPayload,
             FriendRequestResolvedPayload,
             FriendshipRemovedPayload,

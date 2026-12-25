@@ -4,40 +4,65 @@ import {
   computed,
   DestroyRef,
   effect,
-  ElementRef,
   inject,
   input,
   signal,
   untracked,
-  viewChild,
-  viewChildren,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Router } from '@angular/router';
-import { IonButtons, IonContent, IonHeader, IonSpinner, IonTitle, IonToolbar } from '@ionic/angular';
+import { RouterLink } from '@angular/router';
+import {
+  type ReorderEndEventDetail,
+  IonAlert,
+  IonButton,
+  IonIcon,
+  IonItem,
+  IonLabel,
+  IonList,
+  IonReorder,
+  IonReorderGroup,
+  IonToast,
+  IonButtons,
+  IonContent,
+  IonHeader,
+  IonSpinner,
+  IonTitle,
+  IonToolbar,
+} from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
-import { GroupKind, type MessageResponse } from '../../../generated/models';
+import { GroupKind, GroupRole, type MessageResponse } from '../../../generated/models';
 import { Connection } from '../../api/connection';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
-import { conversationRoute, ConversationNavigation } from '../conversation-navigation';
-import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
+import { ConversationNavigation } from '../conversation-navigation';
+import { RpcError, RpcErrorCode } from '../../api/rpc-error';
+import { byPinTime } from '../../chats/chat-pins';
+import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
+import { profileRoute } from '../../navigation/profile-route';
 import { ChatChangeKind, ChatStore } from '../../chats/chat-store';
 import { MessageDatePipe } from '../../messages/message-date.pipe';
-import { MessageMenu } from '../../messages/message-menu/message-menu';
-import { isVisibleMessage } from '../../messages/message-visibility';
-import { Message } from '../../messages/message/message';
+import { MessagePreview } from '../../messages/message-preview/message-preview';
+import { pinOffOutline } from '../../messages/pin-off-outline';
 import { PageBack } from '../../navigation/page-back';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
-import { scrollActivity } from '../../scrolling/scroll-activity';
 import { SessionStore } from '../../session/session-store';
-import { Preferences } from '../../settings/preferences';
 import { LoadError } from '../../ui/load-error/load-error';
-import { messageRows } from '../message-rows';
 
 @Component({
   selector: 'app-pinned-messages',
   templateUrl: './pinned-messages.page.html',
+  styleUrl: './pinned-messages.page.scss',
   imports: [
+    ChatAvatar,
+    RouterLink,
+    IonAlert,
+    IonButton,
+    IonIcon,
+    IonItem,
+    IonLabel,
+    IonList,
+    IonReorder,
+    IonReorderGroup,
+    IonToast,
     ContentScrollbars,
     MessageDatePipe,
     TranslocoPipe,
@@ -49,48 +74,46 @@ import { messageRows } from '../message-rows';
     IonSpinner,
     IonTitle,
     IonToolbar,
-    Message,
-    MessageMenu,
+    MessagePreview,
   ],
 })
 export class PinnedMessagesPage {
-  protected readonly blocks = inject(BlockedGroupMessages);
-  protected readonly profileGroupId = computed(() =>
-    this.chatInfo.conversationInfo(this.id(), this.threadId())?.kind === GroupKind.group ? this.id() : undefined,
-  );
+  protected readonly profileRoute = profileRoute;
+  protected readonly unpinIcon = pinOffOutline;
+  private readonly chat = computed(() => this.chatInfo.conversationInfo(this.id(), this.threadId()));
+  protected readonly profileGroupId = computed(() => (this.chat()?.kind === GroupKind.group ? this.id() : undefined));
   readonly id = input.required<SnowflakeID, string>({ transform: encodeId });
   readonly threadId = input<SnowflakeID | undefined, string | undefined>(undefined, {
     transform: (id) => (id ? encodeId(id) : undefined),
   });
   private readonly chatInfo = inject(ChatStore);
-  protected readonly groupChatWriteDisabled = computed(() =>
-    this.chatInfo.groupChatWriteDisabled(this.id(), this.chatInfo.conversationInfo(this.id(), this.threadId())?.kind),
-  );
   protected readonly pins = computed(() => this.chatInfo.pins(this.id(), this.threadId()));
-  protected readonly messages = computed(() =>
-    this.pins()
-      .items()
-      .map((pin) => pin.message)
-      .filter((message) => isVisibleMessage(message))
-      .sort((a, b) => a.id - b.id),
-  );
-  protected readonly rows = computed(() => messageRows(this.messages()));
-  protected readonly session = inject(SessionStore);
-  protected readonly preferences = inject(Preferences);
-  private readonly router = inject(Router);
+  protected readonly visible = computed(() => this.pins().visible());
+  private readonly session = inject(SessionStore);
+  private readonly hasPins = computed(() => this.visible().length > 0);
+  protected readonly canManage = computed(() => {
+    const chat = this.chat();
+    if (chat?.kind !== GroupKind.dm) return chat?.myRole === GroupRole.admin;
+    const uid = chat.peer?.uid;
+    return !!uid && (uid === this.session.user()?.uid || !!this.chatInfo.relationship(uid).value()?.canDm);
+  });
+  protected readonly canSort = computed(() => this.visible().length >= 2 && this.canManage());
+  protected readonly pendingUnpin = signal<SnowflakeID | undefined>(undefined);
+  protected readonly removing = signal<SnowflakeID | undefined>(undefined);
+  protected readonly draft = signal<SnowflakeID[] | undefined>(undefined);
+  protected readonly rows = computed(() => {
+    const draft = this.draft();
+    const pins = this.visible();
+    if (!draft) return pins;
+    const byId = new Map(pins.map((pin) => [pin.id, pin]));
+    return draft.flatMap((id) => byId.get(id) ?? []);
+  });
+  protected readonly saving = signal(false);
+  protected readonly notice = signal<string | undefined>(undefined);
   private readonly navigation = inject(ConversationNavigation);
   private readonly destroyRef = inject(DestroyRef);
   private readonly changeDetector = inject(ChangeDetectorRef);
-  protected readonly menu = viewChild(MessageMenu);
-  private readonly content = viewChild.required(IonContent);
-  private readonly floatingDate = viewChild.required<ElementRef<HTMLElement>>('floatingDate');
-  private readonly dateSeparators = viewChildren<ElementRef<HTMLElement>>('dateSeparator');
-  private readonly messageElements = viewChildren(Message, { read: ElementRef<HTMLElement> });
-  protected readonly scrolling = scrollActivity();
-  protected readonly dateColliding = signal(false);
-  protected readonly hiddenDateKey = signal<number | undefined>(undefined);
-  protected readonly visibleDate = signal<string | undefined>(undefined);
-  private active = false;
+  private readonly active = signal(false);
   private version = 0;
   protected readonly loading = signal(false);
   protected readonly failed = signal(false);
@@ -98,6 +121,20 @@ export class PinnedMessagesPage {
     () => `/chats/chat/${decodeId(this.id())}${this.threadId() ? `/thread/${decodeId(this.threadId()!)}` : ''}`,
   );
   constructor() {
+    effect((onCleanup) => {
+      const uid = this.chat()?.peer?.uid;
+      if (this.active() && uid && uid !== this.session.user()?.uid && this.hasPins())
+        onCleanup(this.chatInfo.relationship(uid).activate());
+    });
+    effect(() => {
+      const draft = this.draft();
+      if (!draft || this.saving()) return;
+      const pins = this.visible();
+      if (!this.canSort() || draft.length !== pins.length || pins.some((pin) => !draft.includes(pin.id))) {
+        this.draft.set(undefined);
+        this.notice.set('conversation.pinOrderChanged');
+      }
+    });
     effect(() => {
       this.id();
       this.threadId();
@@ -106,32 +143,31 @@ export class PinnedMessagesPage {
     inject(Connection)
       .resync$.pipe(takeUntilDestroyed())
       .subscribe(() => {
-        if (this.active) void this.load();
+        if (this.active()) void this.load();
       });
     this.chatInfo.changes$.pipe(takeUntilDestroyed()).subscribe(({ kind, chatId }) => {
-      if (this.active && kind === ChatChangeKind.MessagePurge && chatId === this.id()) void this.load();
+      if (this.active() && kind === ChatChangeKind.MessagePurge && chatId === this.id()) void this.load();
     });
     this.destroyRef.onDestroy(() => this.leave());
   }
   private activate() {
-    this.active = true;
+    this.active.set(true);
+    this.resetActions();
     this.version++;
-    this.menu()?.reset();
     void this.load();
   }
   ionViewDidEnter() {
-    if (!this.active) this.activate();
+    if (!this.active()) this.activate();
   }
   ionViewDidLeave() {
     this.leave();
     this.changeDetector.detectChanges();
   }
   private leave() {
-    this.active = false;
+    this.active.set(false);
+    this.resetActions();
     this.version++;
     this.loading.set(false);
-    this.menu()?.reset();
-    this.scrolling.reset();
   }
   protected async load() {
     const version = this.version;
@@ -145,51 +181,72 @@ export class PinnedMessagesPage {
       if (version === this.version) this.loading.set(false);
     }
   }
-  protected async onScroll() {
-    const rows = this.rows();
-    const elements = this.messageElements();
-    const scroll = await this.content().getScrollElement();
-    if (!scroll || !rows.length || elements.length !== rows.length) return;
-    const viewport = scroll.getBoundingClientRect();
-    let first = 0;
-    let last = elements.length - 1;
-    while (first < last) {
-      const middle = (first + last) >>> 1;
-      if (elements[middle].nativeElement.getBoundingClientRect().bottom <= viewport.top) first = middle + 1;
-      else last = middle;
+  private resetActions() {
+    this.pendingUnpin.set(undefined);
+    this.removing.set(undefined);
+    this.draft.set(undefined);
+    this.saving.set(false);
+    this.notice.set(undefined);
+  }
+  protected startSorting() {
+    this.draft.set(this.visible().map((pin) => pin.id));
+  }
+  protected reorder({ detail }: CustomEvent<ReorderEndEventDetail>) {
+    const draft = this.draft();
+    if (!draft || this.saving() || detail.from === detail.to) {
+      detail.complete(false);
+      return;
     }
-    this.visibleDate.set(rows[first]?.message.createdAt);
-    const floating = this.floatingDate().nativeElement;
-    const floatingTop = viewport.top + floating.offsetTop;
-    const floatingBottom = floatingTop + floating.offsetHeight;
-    const overlapMargin = 1;
-    const dates = this.dateSeparators();
-    let dateLow = 0;
-    let dateHigh = dates.length;
-    while (dateLow < dateHigh) {
-      const mid = (dateLow + dateHigh) >>> 1;
-      if (dates[mid].nativeElement.getBoundingClientRect().bottom < floatingTop - overlapMargin) dateLow = mid + 1;
-      else dateHigh = mid;
+    this.draft.set(detail.complete([...draft]));
+  }
+  protected restoreOrder() {
+    const ids = [...this.visible()].sort(byPinTime).map((pin) => pin.id);
+    this.draft.set(ids);
+  }
+  protected async saveOrder() {
+    const draft = this.draft();
+    if (!draft || this.saving() || !this.canSort()) return;
+    if (this.visible().every((pin, i) => pin.id === draft[i]) && draft.length === this.visible().length) {
+      this.draft.set(undefined);
+      return;
     }
-    const nextDate = dates[dateLow]?.nativeElement.getBoundingClientRect();
-    this.dateColliding.set(!!nextDate && nextDate.top <= floatingBottom + overlapMargin);
-    let dateRow = first;
-    while (dateRow > 0 && !rows[dateRow]?.dateBreak) dateRow--;
-    this.hiddenDateKey.set(dateRow);
+    const version = this.version;
+    const pins = this.pins();
+    this.saving.set(true);
+    try {
+      await pins.reorder(draft);
+      if (version === this.version) this.draft.set(undefined);
+    } catch (error) {
+      if (version !== this.version) return;
+      if (error instanceof RpcError && error.code === RpcErrorCode.Conflict) {
+        this.draft.set(undefined);
+        this.notice.set('conversation.pinOrderChanged');
+        pins.invalidate();
+        await this.load();
+      } else this.notice.set('conversation.pinOrderFailed');
+    } finally {
+      if (version === this.version) this.saving.set(false);
+    }
   }
-  protected locateMessage(message: MessageResponse, messageId: SnowflakeID) {
-    void this.navigation.open(message.chatId, this.originalThreadId(message), messageId);
+  protected async confirmUnpin(event: CustomEvent<{ role?: string }>) {
+    const id = this.pendingUnpin();
+    this.pendingUnpin.set(undefined);
+    if (event.detail.role !== 'confirm' || !this.canManage() || this.draft()) return;
+    const pin = this.visible().find((item) => item.id === id);
+    if (!pin) return;
+    const version = this.version;
+    this.removing.set(pin.id);
+    try {
+      await this.pins().remove(pin);
+      if (version === this.version) this.notice.set('messages.menu.notice.unpinned');
+    } catch {
+      if (version === this.version) this.notice.set('messages.menu.notice.failed');
+    } finally {
+      if (version === this.version) this.removing.set(undefined);
+    }
   }
-  protected replyTo(message: MessageResponse) {
-    if (this.groupChatWriteDisabled()) return;
-    void this.router.navigate(conversationRoute(message.chatId, this.originalThreadId(message)), {
-      queryParams: { reply: decodeId(message.id) },
-    });
-  }
-  protected openThread(chatId: SnowflakeID, rootId: SnowflakeID) {
-    void this.router.navigate(['/chats/chat', decodeId(chatId), 'thread', decodeId(rootId)]);
-  }
-  private originalThreadId(message: MessageResponse) {
-    return this.pins().get(message.id)?.threadRootId ?? message.replyRootId ?? undefined;
+  protected locateMessage(message: MessageResponse) {
+    if (this.draft()) return;
+    void this.navigation.open(message.chatId, this.threadId() ?? message.replyRootId ?? undefined, message.id);
   }
 }

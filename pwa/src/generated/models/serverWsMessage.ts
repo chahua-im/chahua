@@ -31,6 +31,7 @@ import type { MessageSyncResumed } from './messageSyncResumed';
 import type { MessageSyncRevoked } from './messageSyncRevoked';
 import type { NotificationPayload } from './notificationPayload';
 import type { NotificationSettingsResponse } from './notificationSettingsResponse';
+import type { PinOrderPayload } from './pinOrderPayload';
 import type { PinUpdatePayload } from './pinUpdatePayload';
 import type { PresenceSnapshotPayload } from './presenceSnapshotPayload';
 import type { PresenceUpdatePayload } from './presenceUpdatePayload';
@@ -200,6 +201,10 @@ export type ServerWsMessage =
       /** Thread-scoped pin event. Old clients ignore this unknown event type. */
       payload: PinUpdatePayload;
       type: 'threadPinRemoved';
+    }
+  | {
+      payload: PinOrderPayload;
+      type: 'pinsReordered';
     }
   | {
       payload: StickerPackChangedPayload;

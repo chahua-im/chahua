@@ -115,6 +115,8 @@ import type {
   PinsDeleteParams,
   PinsListForThreadParams,
   PinsListParams,
+  PinsReorderForThreadParams,
+  PinsReorderParams,
   PresenceWatchParams,
   PrivacyClearExceptionsParams,
   PrivacyExceptionsQuery,
@@ -132,6 +134,7 @@ import type {
   ReactionsRemoveParams,
   ReadReceiptQuery,
   RemoveMemberQuery,
+  ReorderPinsBody,
   SavedMessagesDeleteByMessageParams,
   SavedMessagesDeleteParams,
   SavedMessagesListForChatParams,
@@ -315,11 +318,14 @@ export class RpcApi {
   readonly pins = {
     list: (params: PinsListParams) => this.#call<Shared.ListPinsResponse>('pins.list', params),
     create: (params: PinsCreateParams) => this.#call<Shared.PinResponse>('pins.create', params),
+    reorder: (params: PinsReorderParams) => this.#call<Shared.PinOrderPayload>('pins.reorder', params),
     delete: (params: PinsDeleteParams) => this.#call<null>('pins.delete', params),
     listForThread: (params: PinsListForThreadParams) =>
       this.#call<Shared.ListPinsResponse>('pins.listForThread', params),
     createForThread: (params: PinsCreateForThreadParams) =>
       this.#call<Shared.PinResponse>('pins.createForThread', params),
+    reorderForThread: (params: PinsReorderForThreadParams) =>
+      this.#call<Shared.PinOrderPayload>('pins.reorderForThread', params),
     deleteForThread: (params: PinsDeleteForThreadParams) => this.#call<null>('pins.deleteForThread', params),
   } as const;
 

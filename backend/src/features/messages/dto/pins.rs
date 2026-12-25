@@ -30,6 +30,8 @@ pub struct PinResponse {
     pub pinned_by: i32,
     pub pinned_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort_order: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<DateTime<Utc>>,
 }
 
@@ -59,4 +61,21 @@ pub struct PinUpdatePayload {
     pub thread_root_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pin: Option<PinResponse>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReorderPinsBody {
+    #[serde(deserialize_with = "crate::serde_i64_string::vec::deserialize")]
+    #[schema(value_type = Vec<String>)]
+    pub pin_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PinOrderPayload {
+    pub chat_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_root_id: Option<String>,
+    pub pin_ids: Vec<String>,
 }

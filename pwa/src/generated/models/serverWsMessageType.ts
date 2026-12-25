@@ -45,6 +45,7 @@ export enum ServerWsMessageType {
   threadPinAdded = 'threadPinAdded',
   pinRemoved = 'pinRemoved',
   threadPinRemoved = 'threadPinRemoved',
+  pinsReordered = 'pinsReordered',
   stickerPackChanged = 'stickerPackChanged',
   stickerPackOrderUpdated = 'stickerPackOrderUpdated',
   friendRequestReceived = 'friendRequestReceived',

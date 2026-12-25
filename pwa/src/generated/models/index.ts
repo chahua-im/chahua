@@ -89,6 +89,7 @@ export * from './messageSyncRevoked';
 export * from './notificationType';
 export * from './reactionChange';
 export * from './notificationPayload';
+export * from './pinOrderPayload';
 export * from './pinUpdatePayload';
 export * from './userPresenceResponse';
 export * from './presenceSnapshotPayload';

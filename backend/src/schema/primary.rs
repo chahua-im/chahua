@@ -436,6 +436,7 @@ diesel::table! {
         pinned_at -> Timestamptz,
         expires_at -> Nullable<Timestamptz>,
         thread_root_id -> Nullable<Int8>,
+        sort_order -> Int4,
     }
 }
 

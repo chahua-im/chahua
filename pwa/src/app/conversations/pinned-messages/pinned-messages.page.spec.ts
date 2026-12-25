@@ -1,37 +1,18 @@
-import { By } from '@angular/platform-browser';
-import { Message } from '../../messages/message/message';
 import { MessageNavigation } from '../conversation-navigation';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { provideIonicAngular } from '@ionic/angular';
 import { vi } from 'vitest';
-import { GroupRole, MessageType, ServerWsMessageType, type MessageResponse } from '../../../generated/models';
+import { GroupKind, GroupRole, ServerWsMessageType } from '../../../generated/models';
 import { Connection } from '../../api/connection';
+import { RpcErrorCode } from '../../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../../api/rpc-testing';
 import { encodeId } from '../../api/snowflake-id';
-import { testMessage, testUser, wireChat, wireMessage } from '../../api/testing';
-import { MessageAction } from '../../messages/message-menu/message-menu';
-import { MessageNotice } from '../../messages/message-notice';
+import { testUser, wireChat, wireMessage } from '../../api/testing';
+import { MessageDatePipe } from '../../messages/message-date.pipe';
+import { pinOffOutline } from '../../messages/pin-off-outline';
 import { SessionStore } from '../../session/session-store';
-import { Preferences } from '../../settings/preferences';
 import { PinnedMessagesPage } from './pinned-messages.page';
-
-const savedSnapshot = () => ({
-  id: '500',
-  originalChatId: wireChat.id,
-  originalMessageId: wireMessage.id,
-  originalThreadRootId: '100',
-  originalCreatedAt: '2026-08-01T12:00:00Z',
-  originalSenderUid: 1,
-  savedAt: '2026-09-07T12:00:00Z',
-  canLocateContext: true,
-  chat: { id: wireChat.id, name: '保存时的群名' },
-  sender: { uid: 1, name: '保存时的作者', gender: 0 },
-  message: '收藏快照内容',
-  messageType: MessageType.text,
-  attachments: [],
-  mentions: [],
-});
 
 describe('PinnedMessagesPage', () => {
   let fixture: ComponentFixture<PinnedMessagesPage>;
@@ -47,13 +28,7 @@ describe('PinnedMessagesPage', () => {
     });
     await TestBed.configureTestingModule({
       imports: [PinnedMessagesPage],
-      providers: [
-        provideIonicAngular({ animated: false }),
-        provideRouter([]),
-        provideRpcTesting(),
-        SessionStore,
-        Preferences,
-      ],
+      providers: [provideIonicAngular({ animated: false }), provideRouter([]), provideRpcTesting(), SessionStore],
     }).compileComponents();
     peer = TestBed.inject(RpcTestPeer);
     peer.authenticate();
@@ -95,14 +70,217 @@ describe('PinnedMessagesPage', () => {
     return page['pins']().items()[0];
   }
 
-  function select(message: MessageResponse) {
-    page['menu']()!['selection'].set({
-      messageId: message.id,
-      element: document.createElement('div'),
-      rect: new DOMRect(),
-      own: true,
-    });
+  const pair = [
+    { id: '201', chatId: wireChat.id, pinnedBy: 1, pinnedAt: '2026-09-06T12:00:00Z', message: wireMessage },
+    {
+      id: '200',
+      chatId: wireChat.id,
+      pinnedBy: 1,
+      pinnedAt: '2026-09-07T12:00:00Z',
+      message: {
+        ...wireMessage,
+        id: '151',
+        createdAt: '2026-09-01T12:00:00Z',
+        message: '旧消息',
+        attachments: [{ id: '300', kind: 'image/jpeg', url: '/unused', size: 10 }],
+      },
+    },
+  ];
+  async function loadPair(thread = false, role = GroupRole.admin, dm = false) {
+    fixture.componentRef.setInput('id', wireChat.id);
+    if (thread) fixture.componentRef.setInput('threadId', '100');
+    fixture.detectChanges();
+    peer
+      .expect('groups.get')
+      .flush({ ...wireChat, myRole: role, ...(dm ? { kind: GroupKind.dm, peer: { uid: 2 } } : {}) });
+    peer.expect(thread ? 'pins.listForThread' : 'pins.list').flush({ pins: structuredClone(pair) });
+    await fixture.whenStable();
+    fixture.detectChanges();
   }
+
+  const rowIds = () => page['rows']().map((pin) => pin.id);
+  function moveFirst() {
+    fixture.nativeElement.querySelector('ion-reorder-group').dispatchEvent(
+      new CustomEvent('ionReorderEnd', {
+        detail: { from: 0, to: 1, complete: (ids: number[]) => ids.reverse() },
+      }),
+    );
+    fixture.detectChanges();
+  }
+
+  it.each([false, true])(
+    'orders by pin time, previews media as text and saves one shared order (thread: %s)',
+    async (thread) => {
+      await loadPair(thread);
+      const root: HTMLElement = fixture.nativeElement;
+      expect(root.querySelector('app-message-preview')?.textContent).toContain('[图片] 旧消息');
+      expect(root.querySelector('ion-label img, ion-label video, app-message-attachments')).toBeNull();
+      const original = [encodeId('200'), encodeId('201')];
+      expect(rowIds()).toEqual(original);
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      root.querySelector<HTMLElement>('ion-buttons[slot=end] ion-button')!.click();
+      fixture.detectChanges();
+      expect(root.querySelectorAll('ion-reorder')).toHaveLength(2);
+      expect(root.querySelector('ion-item ion-button')).toBeNull();
+      moveFirst();
+      root.querySelector<HTMLElement>('ion-item')!.click();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(rowIds()).toEqual([...original].reverse());
+      expect(
+        page['pins']()
+          .visible()
+          .map((p) => p.id),
+      ).toEqual(original);
+      root.querySelector<HTMLElement>('ion-buttons[slot=start] ion-button')!.click();
+      fixture.detectChanges();
+      expect(rowIds()).toEqual(original);
+      page['startSorting']();
+      fixture.detectChanges();
+      moveFirst();
+      const params = {
+        chatId: wireChat.id,
+        ...(thread ? { threadRootId: '100' } : {}),
+        pinIds: ['201', '200'],
+      };
+      const saving = page['saveOrder']();
+      const method = thread ? 'pins.reorderForThread' : 'pins.reorder';
+      peer.expect(method, params).flush(params);
+      await saving;
+      expect(rowIds()).toEqual([...original].reverse());
+      page['startSorting']();
+      page['restoreOrder']();
+      expect(rowIds()).toEqual(original);
+      const restoring = page['saveOrder']();
+      const restored = { ...params, pinIds: ['200', '201'] };
+      peer.expect(method, restored).flush(restored);
+      await restoring;
+      expect(rowIds()).toEqual(original);
+      expect(page['rows']()[0].pinnedAt).toBe(pair[1].pinnedAt);
+    },
+  );
+
+  it('keeps the local order for retry when saving fails', async () => {
+    await loadPair();
+    page['startSorting']();
+    fixture.detectChanges();
+    moveFirst();
+    const saving = page['saveOrder']();
+    peer.expect('pins.reorder').error(RpcErrorCode.Unavailable);
+    await saving;
+    expect(page['notice']()).toBe('conversation.pinOrderFailed');
+    expect(rowIds()).toEqual([encodeId('201'), encodeId('200')]);
+    const retry = page['saveOrder']();
+    peer
+      .expect('pins.reorder', { chatId: wireChat.id, pinIds: ['201', '200'] })
+      .flush({ chatId: wireChat.id, pinIds: ['201', '200'] });
+    await retry;
+    expect(page['draft']()).toBeUndefined();
+  });
+
+  it('reloads changed list membership without clearing rows during the request', async () => {
+    await loadPair();
+    page['startSorting']();
+    fixture.detectChanges();
+    moveFirst();
+    const saving = page['saveOrder']();
+    peer.expect('pins.reorder').error(RpcErrorCode.Conflict);
+    const list = await peer.expectAsync('pins.list');
+    expect(page['draft']()).toBeUndefined();
+    expect(page['notice']()).toBe('conversation.pinOrderChanged');
+    expect(rowIds()).toHaveLength(2);
+    list.flush({ pins: [structuredClone(pair[0])] });
+    await saving;
+    expect(rowIds()).toEqual([encodeId('201')]);
+  });
+
+  it('keeps the draft across another admin’s save and lets the final submission win', async () => {
+    await loadPair();
+    page['startSorting']();
+    peer.notify('events.pinsReordered', { chatId: wireChat.id, pinIds: ['201', '200'] });
+    await settle();
+    expect(page['draft']()).toBeDefined();
+    expect(page['notice']()).toBeUndefined();
+    expect(rowIds()).toEqual([encodeId('200'), encodeId('201')]);
+    expect(page['pins']().visible()[0].id).toBe(encodeId('201'));
+    const saving = page['saveOrder']();
+    const params = { chatId: wireChat.id, pinIds: ['200', '201'] };
+    peer.expect('pins.reorder', params).flush(params);
+    await saving;
+    expect(page['draft']()).toBeUndefined();
+    expect(rowIds()).toEqual([encodeId('200'), encodeId('201')]);
+    peer.expectNone('pins.list');
+  });
+
+  it('cancels the draft when a pin is removed', async () => {
+    await loadPair();
+    page['startSorting']();
+    peer.notify('events.pinRemoved', { chatId: wireChat.id, pinId: '200', messageId: '151' });
+    await settle();
+    expect(page['draft']()).toBeUndefined();
+    expect(page['notice']()).toBe('conversation.pinOrderChanged');
+    expect(rowIds()).toEqual([encodeId('201')]);
+    peer.expectNone('pins.reorder');
+  });
+
+  it('drops a recalled root and cancels sorting when the last reply disappears during a refresh', async () => {
+    await loadPair();
+    const pins = page['pins']();
+    const root = pins.visible()[0].message;
+    const connection = TestBed.inject(Connection);
+    const recalled = { isDeleted: true, message: undefined, threadInfo: { replyCount: 1 } };
+    connection.acceptChange({
+      type: ServerWsMessageType.messageUpdated,
+      restoreToTimeline: true,
+      payload: { ...root, ...recalled },
+    });
+    await settle();
+    expect(rowIds()).toEqual([encodeId('200'), encodeId('201')]);
+    page['startSorting']();
+    pins.invalidate();
+    const refreshing = pins.ensure();
+    const held = peer.expect('pins.list');
+    connection.acceptChange({
+      type: ServerWsMessageType.messagesBulkDeleted,
+      removeFromTimeline: true,
+      payload: { chatId: root.chatId, messageIds: [root.id], threadRootIds: [] },
+    });
+    await settle();
+    expect(rowIds()).toEqual([encodeId('201')]);
+    expect(page['draft']()).toBeUndefined();
+    expect(page['notice']()).toBe('conversation.pinOrderChanged');
+    held.flush({ pins: structuredClone([pair[0], { ...pair[1], message: { ...pair[1].message, ...recalled } }]) });
+    await refreshing;
+    expect(rowIds()).toEqual([encodeId('201')]);
+    peer.expectNone('pins.reorder');
+    peer.expectNone('pins.list');
+  });
+
+  it('hides sorting for regular group members', async () => {
+    await loadPair(false, GroupRole.member);
+    expect(page['canSort']()).toBe(false);
+    expect(fixture.nativeElement.querySelector('ion-buttons[slot=end] ion-button')).toBeNull();
+  });
+
+  it.each([true, false])('offers shared DM sorting only while writable (%s)', async (canDm) => {
+    await loadPair(false, GroupRole.member, true);
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ canDm });
+    await settle();
+    expect(page['canSort']()).toBe(canDm);
+    expect(fixture.nativeElement.querySelectorAll('ion-item ion-button')).toHaveLength(canDm ? 2 : 0);
+  });
+
+  it('checks DM write access for unpin even when there is only one pin', async () => {
+    fixture.componentRef.setInput('id', wireChat.id);
+    fixture.detectChanges();
+    peer.expect('groups.get').flush({ ...wireChat, kind: GroupKind.dm, peer: { uid: 2 } });
+    peer.expect('pins.list').flush({ pins: [structuredClone(pair[0])] });
+    const relationship = await peer.expectAsync('friends.getRelationship', { uid: 2 });
+    expect(fixture.nativeElement.querySelector('ion-item ion-button')).toBeNull();
+    relationship.flush({ canDm: true });
+    await settle();
+    expect(fixture.nativeElement.querySelector('ion-item ion-button')).not.toBeNull();
+    expect(page['canSort']()).toBe(false);
+  });
 
   async function settle() {
     for (let step = 0; step < 8; step++) await Promise.resolve();
@@ -113,13 +291,21 @@ describe('PinnedMessagesPage', () => {
     const pin = await pins(GroupRole.admin, true);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('置顶消息');
-    expect(fixture.debugElement.query(By.directive(Message)).injector.get(Message).groupId()).toBe(testMessage.chatId);
+    expect(fixture.nativeElement.querySelector('app-message')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-message-preview')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('time').textContent).toContain(
+      TestBed.runInInjectionContext(() => new MessageDatePipe()).transform(pin.pinnedAt, 'dateTime'),
+    );
     expect(fixture.nativeElement.querySelector('ion-textarea')).toBeNull();
     expect(fixture.nativeElement.querySelector('ion-footer')).toBeNull();
     expect(page['backHref']()).toBe(`/chats/chat/${wireChat.id}/thread/100`);
     expect(fixture.nativeElement.querySelector('.collection-actions')).toBeNull();
-    expect(fixture.nativeElement.querySelector('.message-date')).not.toBeNull();
-    page['locateMessage'](pin.message, pin.message.id);
+    expect(fixture.nativeElement.querySelector('.message-date, .floating-date')).toBeNull();
+    const row = fixture.nativeElement.querySelector('ion-item');
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    expect(fixture.nativeElement.querySelector('app-message-menu')).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+    row.click();
     expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'thread', '100'], {
       info: new MessageNavigation(encodeId(wireChat.id), encodeId('100'), encodeId(wireMessage.id)),
     });
@@ -127,83 +313,18 @@ describe('PinnedMessagesPage', () => {
     peer.expectNone('threads.getReadState');
   });
 
-  it.each([false, true])(
-    'resolves incomplete reaction ownership before acting on a remote pin (list pending: %s)',
-    async (listPending) => {
-      fixture.componentRef.setInput('id', wireChat.id);
-      fixture.detectChanges();
-      peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, myRole: GroupRole.admin });
-      const pending = peer.expect('pins.list', { chatId: wireChat.id });
-      if (!listPending) {
-        pending.flush({ pins: [] });
-        await fixture.whenStable();
-      }
-      const reaction = {
-        emoji: '👍',
-        count: 8,
-        reactors: [{ uid: 2 }, { uid: 3 }, { uid: 4 }, { uid: 5 }, { uid: 6 }],
-      };
-      const pinId = '200';
-      TestBed.inject(Connection).acceptPin({
-        type: ServerWsMessageType.pinAdded,
-        payload: {
-          chatId: testMessage.chatId,
-          messageId: testMessage.id,
-          pinId: encodeId(pinId),
-          pin: {
-            id: encodeId(pinId),
-            chatId: testMessage.chatId,
-            pinnedAt: wireMessage.createdAt,
-            pinnedBy: 2,
-            message: { ...testMessage, reactions: [{ ...reaction, reactedByMe: false }] },
-          },
-        },
+  it.each([false, true])('omits recalled pins from the list, including initial loading: %s', async (deleted) => {
+    const pin = await pins(GroupRole.admin, false, deleted);
+    if (!deleted)
+      TestBed.inject(Connection).acceptChange({
+        type: ServerWsMessageType.messageDeleted,
+        payload: { ...pin.message, isDeleted: true },
       });
-      fixture.detectChanges();
-      const message = page['messages']()[0];
-      expect(message.reactions[0].reactedByMe).toBeUndefined();
-      peer.expectNone('messages.get');
-      const acting = page['menu']()!.reactTo(message, reaction.emoji);
-      const authoritative = { ...wireMessage, reactions: [{ ...reaction, reactedByMe: true }] };
-      if (listPending) {
-        pending.flush({
-          pins: [
-            { id: pinId, chatId: wireChat.id, pinnedAt: wireMessage.createdAt, pinnedBy: 2, message: authoritative },
-          ],
-        });
-      } else {
-        const lookup = await peer.expectAsync('messages.get', { chatId: wireChat.id, messageId: wireMessage.id });
-        lookup.flush(authoritative);
-      }
-      const removing = await peer.expectAsync('reactions.remove', {
-        chatId: wireChat.id,
-        messageId: wireMessage.id,
-        emoji: reaction.emoji,
-      });
-      removing.flush(null);
-      await acting;
-      expect(page['messages']()[0].reactions[0].reactedByMe).toBe(false);
-      peer.expectNone('reactions.add');
-      peer.expectNone('messages.get');
-      peer.expectNone('pins.list');
-    },
-  );
-
-  it.each([false, true])(
-    'omits recalled pins from messages and date groups, including initial loading: %s',
-    async (deleted) => {
-      const pin = await pins(GroupRole.admin, false, deleted);
-      if (!deleted)
-        TestBed.inject(Connection).acceptChange({
-          type: ServerWsMessageType.messageDeleted,
-          payload: { ...pin.message, isDeleted: true },
-        });
-      await settle();
-      expect(page['messages']()).toEqual([]);
-      expect(fixture.nativeElement.querySelector('app-message, .message-date')).toBeNull();
-      expect(fixture.nativeElement.querySelector('.message-list').textContent).toContain('暂无置顶消息');
-    },
-  );
+    await settle();
+    expect(page['visible']()).toEqual([]);
+    expect(fixture.nativeElement.querySelector('app-message, .message-date')).toBeNull();
+    expect(fixture.nativeElement.querySelector('ion-content').textContent).toContain('暂无置顶消息');
+  });
 
   it('keeps a recalled pin while its topic is still reachable', async () => {
     fixture.componentRef.setInput('id', wireChat.id);
@@ -222,80 +343,75 @@ describe('PinnedMessagesPage', () => {
     });
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(page['messages']()).toHaveLength(1);
-    expect(fixture.nativeElement.querySelector('app-message')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('.message-list').textContent).toContain('消息已删除');
-    expect(fixture.nativeElement.querySelector('.message-list').textContent).not.toContain('暂无置顶消息');
+    expect(page['visible']()).toHaveLength(1);
+    expect(fixture.nativeElement.querySelector('app-message-preview')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('ion-content').textContent).toContain('消息已删除');
+    expect(fixture.nativeElement.querySelector('ion-content').textContent).not.toContain('暂无置顶消息');
   });
 
-  it('requires confirmation before deleting a pin from its own thread scope', async () => {
-    const pin = await pins(GroupRole.admin, true);
-    const alert = fixture.nativeElement.querySelector('ion-alert') as HTMLIonAlertElement;
-    const openAlert = vi.spyOn(alert, 'isOpen', 'set').mockImplementation(() => {});
-    select(pin.message);
-    await page['menu']()!['choose'](MessageAction.Pin);
-    fixture.detectChanges();
-    expect(openAlert).toHaveBeenCalledWith(true);
-    peer.expectNone('pins.deleteForThread');
-    await page['menu']()!['confirm'](new CustomEvent('didDismiss', { detail: { role: 'cancel' } }));
-    expect(page['pins']().items()).toHaveLength(1);
-    select(pin.message);
-    await page['menu']()!['choose'](MessageAction.Pin);
-    const removing = page['menu']()!['confirm'](new CustomEvent('didDismiss', { detail: { role: 'confirm' } }));
-    await Promise.resolve();
-    peer.expect('pins.deleteForThread', { chatId: wireChat.id, threadRootId: '100', pinId: '200' }).flush(null);
-    await removing;
-    expect(page['pins']().items()).toEqual([]);
-  });
+  const dismiss = (role: string) => page['confirmUnpin'](new CustomEvent('didDismiss', { detail: { role } }));
 
-  it('does not offer or execute unpin for a regular member', async () => {
-    const pin = await pins(GroupRole.member);
-    expect(
-      [...fixture.nativeElement.querySelectorAll('ion-button')].some((button) =>
-        (button as HTMLElement).textContent?.includes('取消置顶'),
-      ),
-    ).toBe(false);
-    select(pin.message);
-    await page['menu']()!['choose'](MessageAction.Pin);
-    expect(page['menu']()!['confirmation']()).toBeUndefined();
-    await page['menu']()!['confirm'](new CustomEvent('didDismiss', { detail: { role: 'confirm' } }));
+  it.each([false, true])(
+    'confirms unpin without navigating and removes only the selected pin (thread: %s)',
+    async (thread) => {
+      await pins(GroupRole.admin, thread);
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const alert = fixture.nativeElement.querySelector('ion-alert') as HTMLIonAlertElement;
+      const open = vi.spyOn(alert, 'isOpen', 'set').mockImplementation(() => {});
+      const button = fixture.nativeElement.querySelector('ion-item ion-button');
+      expect(button.querySelector('ion-icon').icon).toBe(pinOffOutline);
+      const method = thread ? 'pins.deleteForThread' : 'pins.delete';
+      button.click();
+      fixture.detectChanges();
+      expect(open).toHaveBeenCalledWith(true);
+      await dismiss('cancel');
+      fixture.detectChanges();
+      peer.expectNone(method);
+      expect(rowIds()).toEqual([encodeId('200')]);
+      button.click();
+      const removing = dismiss('confirm');
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('ion-item ion-spinner')).not.toBeNull();
+      peer
+        .expect(method, { chatId: wireChat.id, ...(thread ? { threadRootId: '100' } : {}), pinId: '200' })
+        .flush(null);
+      await removing;
+      expect(navigate).not.toHaveBeenCalled();
+      expect(rowIds()).toEqual([]);
+      expect(page['notice']()).toBe('messages.menu.notice.unpinned');
+    },
+  );
+
+  it('does not remove a replacement pin for the same message while confirmation is open', async () => {
+    await pins();
+    fixture.nativeElement.querySelector('ion-item ion-button').click();
+    peer.notify('events.pinRemoved', { chatId: wireChat.id, messageId: wireMessage.id, pinId: '200' });
+    peer.notify('events.pinAdded', {
+      chatId: wireChat.id,
+      messageId: wireMessage.id,
+      pinId: '201',
+      pin: structuredClone(pair[0]),
+    });
+    await dismiss('confirm');
+    expect(rowIds()).toEqual([encodeId('201')]);
     peer.expectNone('pins.delete');
-    page['menu']()!['selection'].set(undefined);
   });
 
-  it('saves a pinned original message using the saved-messages API', async () => {
-    const pin = await pins();
-    select(pin.message);
-    const saving = page['menu']()!['choose'](MessageAction.Save);
-    await settle();
-    peer.expect('savedMessages.listForChat', { chatId: wireChat.id, limit: 50 }).flush({ savedMessages: [] });
-    await settle();
-    peer.expect('savedMessages.save', { messageId: wireMessage.id }).flush(savedSnapshot());
-    await saving;
-    expect(page['menu']()!['notice']()).toBe(MessageNotice.Saved);
+  it('keeps the row and allows retry when unpin fails', async () => {
+    await pins();
+    fixture.nativeElement.querySelector('ion-item ion-button').click();
+    const removing = dismiss('confirm');
+    peer.expect('pins.delete').error(RpcErrorCode.Unavailable);
+    await removing;
+    fixture.detectChanges();
+    expect(page['notice']()).toBe('messages.menu.notice.failed');
+    expect(rowIds()).toEqual([encodeId('200')]);
+    expect(fixture.nativeElement.querySelector('ion-item ion-button').disabled).toBeFalsy();
   });
 
-  it('opens the original topic for replies and quoted-message jumps', async () => {
-    const pin = await pins(GroupRole.admin, true);
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    select(pin.message);
-    await page['menu']()!['choose'](MessageAction.Reply);
-    expect(navigate).toHaveBeenLastCalledWith(['/chats/chat', wireChat.id, 'thread', '100'], {
-      queryParams: { reply: wireMessage.id },
-    });
-    page['locateMessage'](pin.message, encodeId('101'));
-    expect(navigate).toHaveBeenLastCalledWith(['/chats/chat', wireChat.id, 'thread', '100'], {
-      info: new MessageNavigation(encodeId(wireChat.id), encodeId('100'), encodeId('101')),
-    });
-    peer.expectNone('chats.getUnreadCount');
-    peer.expectNone('threads.getReadState');
-  });
-
-  it('opens a pinned message as a topic from the normal message menu', async () => {
-    const pin = await pins();
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    select(pin.message);
-    await page['menu']()!['choose'](MessageAction.Thread);
-    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'thread', wireMessage.id]);
+  it('does not offer unpin to regular members', async () => {
+    await pins(GroupRole.member);
+    expect(fixture.nativeElement.querySelector('ion-item ion-button')).toBeNull();
+    peer.expectNone('pins.delete');
   });
 });
