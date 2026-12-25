@@ -16,17 +16,44 @@ use crate::config::{LinkPreviewConfig, LinkPreviewHandler};
 
 use super::{
     metadata::{extract_preview, extract_preview_with_image_fallback},
-    sites::{weixin, xiaohongshu, zhihu},
+    sites::{weixin, xiaohongshu, youtube, zhihu},
     validate_url,
 };
 
 const DEFAULT_USER_AGENT: &str = "chahua-link-preview/1.0";
 const HTML_LIMIT: usize = 1024 * 1024;
+const OEMBED_LIMIT: usize = 64 * 1024;
 const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(8);
 const DNS_TIMEOUT: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_REDIRECTS: usize = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resource {
+    Html,
+    OEmbed,
+    Thumbnail,
+    Script,
+}
+
+impl Resource {
+    fn limit(self) -> usize {
+        match self {
+            Self::Html | Self::Script => HTML_LIMIT,
+            Self::OEmbed => OEMBED_LIMIT,
+            Self::Thumbnail => IMAGE_LIMIT,
+        }
+    }
+
+    fn content_types(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Html => Some(&["text/html", "application/xhtml+xml"]),
+            Self::OEmbed => Some(&["application/json"]),
+            Self::Thumbnail | Self::Script => None,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub enum PreviewFetchError {
@@ -142,7 +169,10 @@ impl SecurePreviewFetcher {
 
     pub async fn fetch_page(&self, url: &Url) -> Result<FetchedLinkPreview, PreviewFetchError> {
         tokio::time::timeout(OPERATION_TIMEOUT, async {
-            let (final_url, bytes) = self.fetch_bytes(url, HTML_LIMIT, true).await?;
+            if let Some(preview) = self.youtube_preview(url).await? {
+                return Ok(preview);
+            }
+            let (final_url, bytes) = self.fetch_bytes(url, Resource::Html).await?;
             let handler = final_url
                 .host_str()
                 .and_then(|host| self.config.handler_for(host));
@@ -162,9 +192,32 @@ impl SecurePreviewFetcher {
         .map_err(|_| PreviewFetchError::Timeout)?
     }
 
+    async fn youtube_preview(
+        &self,
+        url: &Url,
+    ) -> Result<Option<FetchedLinkPreview>, PreviewFetchError> {
+        if url
+            .host_str()
+            .and_then(|host| self.config.handler_for(host))
+            != Some(LinkPreviewHandler::Youtube)
+        {
+            return Ok(None);
+        }
+        let page = validate_url(url.as_str()).ok_or(PreviewFetchError::InvalidUrl)?;
+        let Some(endpoint) = youtube::oembed_url(&page) else {
+            return Ok(None);
+        };
+        // Some videos don't allow embedding but still expose HTML metadata.
+        match self.fetch_bytes(&endpoint, Resource::OEmbed).await {
+            Ok((_, bytes)) => Ok(youtube::extract_preview(&bytes)),
+            Err(PreviewFetchError::Http | PreviewFetchError::ContentType) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn fetch_thumbnail(&self, url: &Url) -> Result<Vec<u8>, PreviewFetchError> {
         tokio::time::timeout(OPERATION_TIMEOUT, async {
-            self.fetch_bytes(url, IMAGE_LIMIT, false)
+            self.fetch_bytes(url, Resource::Thumbnail)
                 .await
                 .map(|(_, bytes)| bytes)
         })
@@ -175,9 +228,10 @@ impl SecurePreviewFetcher {
     async fn fetch_bytes(
         &self,
         url: &Url,
-        limit: usize,
-        html: bool,
+        resource: Resource,
     ) -> Result<(Url, Vec<u8>), PreviewFetchError> {
+        let limit = resource.limit();
+        let html = resource == Resource::Html;
         let mut current = url.clone();
         current.set_fragment(None);
         let mut redirects = 0;
@@ -242,7 +296,7 @@ impl SecurePreviewFetcher {
                 .get(&checked, address, headers.as_ref())
                 .await?;
             if response.status.is_redirection() {
-                if redirects == MAX_REDIRECTS {
+                if resource == Resource::OEmbed || redirects == MAX_REDIRECTS {
                     return Err(PreviewFetchError::Redirect);
                 }
                 let location = response
@@ -271,16 +325,14 @@ impl SecurePreviewFetcher {
             if !response.status.is_success() && !challenge {
                 return Err(PreviewFetchError::Http);
             }
-            if html {
+            if let Some(allowed) = resource.content_types() {
                 let content_type = response
                     .headers
                     .get(header::CONTENT_TYPE)
                     .and_then(|value| value.to_str().ok())
                     .and_then(|value| value.parse::<mime::Mime>().ok())
                     .ok_or(PreviewFetchError::ContentType)?;
-                if content_type.essence_str() != "text/html"
-                    && content_type.essence_str() != "application/xhtml+xml"
-                {
+                if !allowed.contains(&content_type.essence_str()) {
                     return Err(PreviewFetchError::ContentType);
                 }
             }
@@ -303,7 +355,7 @@ impl SecurePreviewFetcher {
                 // Reuse the same DNS/IP, redirect, encoding and byte-limit checks.
                 // Boxing bounds the async recursion; script requests cannot solve challenges.
                 let (_, script) =
-                    Box::pin(self.fetch_bytes(&challenge.script, HTML_LIMIT, false)).await?;
+                    Box::pin(self.fetch_bytes(&challenge.script, Resource::Script)).await?;
                 let user_agent = headers
                     .as_ref()
                     .and_then(|h| h.get(header::USER_AGENT))

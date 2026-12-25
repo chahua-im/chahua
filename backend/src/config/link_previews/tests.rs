@@ -216,3 +216,39 @@ fn rejects_unknown_fields() {
                 .contains("secret-value"));
         }
 }
+
+#[test]
+fn youtube_requires_an_explicit_rule_for_each_supported_host() {
+    let defaults = resolve("", |_| None).unwrap();
+    for host in YOUTUBE_HOSTS {
+        assert_eq!(defaults.handler_for(host), None);
+    }
+    let config = resolve(
+        r#"
+[[sites]]
+host = "youtube.com"
+handler = "generic"
+[[sites]]
+hosts = ["youtu.be", "www.youtube.com"]
+handler = "youtube"
+[[sites]]
+host = "m.youtube.com"
+headers = { User-Agent = "mobile" }
+"#,
+        |_| None,
+    )
+    .unwrap();
+    for host in ["www.youtube.com", "youtu.be"] {
+        assert_eq!(config.handler_for(host), Some(LinkPreviewHandler::Youtube));
+    }
+    for host in [
+        "youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "sub.youtube.com",
+        "youtu.be.example",
+    ] {
+        assert_eq!(config.handler_for(host), None);
+    }
+    assert!(resolve("[[sites]]\nhost='example.com'\nhandler='youtube'", |_| None).is_err());
+}

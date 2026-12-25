@@ -561,31 +561,34 @@ async fn link_preview_gzip_body_still_obeys_operation_deadline() {
 
 #[tokio::test]
 async fn link_preview_rejects_bad_responses_and_streamed_overflow() {
-    for (reply, html) in [
+    for (reply, resource) in [
         (
             response(
                 StatusCode::OK,
                 &[("content-type", "text/html"), ("content-encoding", "gzip")],
                 vec![],
             ),
-            true,
+            Resource::Html,
         ),
         (
             response(StatusCode::OK, &[("content-type", "text/plain")], vec![]),
-            true,
+            Resource::Html,
         ),
-        (response(StatusCode::NOT_FOUND, &[], vec![]), false),
+        (
+            response(StatusCode::NOT_FOUND, &[], vec![]),
+            Resource::Thumbnail,
+        ),
         (
             response(
                 StatusCode::OK,
                 &[("content-type", "text/html")],
                 vec![vec![0; HTML_LIMIT], vec![0]],
             ),
-            true,
+            Resource::Html,
         ),
         (
             response(StatusCode::OK, &[], vec![vec![0; IMAGE_LIMIT], vec![0]]),
-            false,
+            Resource::Thumbnail,
         ),
     ] {
         let state = Arc::new(Mutex::new(State {
@@ -595,11 +598,7 @@ async fn link_preview_rejects_bad_responses_and_streamed_overflow() {
         }));
         let fetcher = fetcher(state.clone());
         let result = fetcher
-            .fetch_bytes(
-                &url("https://example.com/"),
-                if html { HTML_LIMIT } else { IMAGE_LIMIT },
-                html,
-            )
+            .fetch_bytes(&url("https://example.com/"), resource)
             .await;
         assert!(result.is_err());
         assert_eq!(state.lock().unwrap().calls.len(), 1);
@@ -629,4 +628,163 @@ async fn link_preview_enforces_dns_and_operation_deadlines() {
             .await,
         Err(PreviewFetchError::Timeout)
     ));
+}
+
+const WATCH: &str = "https://www.youtube.com/watch?v=jlzn0KLOFik";
+const OEMBED: &str = "https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Djlzn0KLOFik&format=json";
+
+fn youtube_fetcher(state: Arc<Mutex<State>>) -> SecurePreviewFetcher {
+    let settings = toml::from_str(
+        r#"
+[[sites]]
+hosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"]
+handler = "youtube"
+"#,
+    )
+    .unwrap();
+    let config = LinkPreviewConfig::from_settings(settings, |_| None).unwrap();
+    SecurePreviewFetcher {
+        transport: Box::new(Fake(state)),
+        config: Arc::new(config),
+    }
+}
+
+#[tokio::test]
+async fn youtube_without_a_site_rule_uses_html() {
+    let state = response_state(vec![ok_html("<title>Page</title>")]);
+    let preview = fetcher(state.clone())
+        .fetch_page(&url(WATCH))
+        .await
+        .unwrap();
+    assert_eq!(preview.title, "Page");
+    assert_eq!(
+        state.lock().unwrap().calls,
+        [(WATCH.to_owned(), addr("93.184.216.34"))]
+    );
+}
+
+fn youtube_response(json: &str) -> Response {
+    let mut reply = gzip_response(gzip(json.as_bytes()));
+    reply.headers.insert(
+        header::CONTENT_TYPE,
+        "application/json; charset=utf-8".parse().unwrap(),
+    );
+    reply
+}
+
+#[tokio::test]
+async fn youtube_video_links_fetch_only_canonical_oembed_metadata() {
+    for link in [
+        WATCH,
+        "https://youtube.com/watch?list=playlist&v=jlzn0KLOFik&t=12#fragment",
+        "https://youtu.be/jlzn0KLOFik?si=private",
+        "https://m.youtube.com/shorts/jlzn0KLOFik/",
+        "https://music.youtube.com/watch?v=jlzn0KLOFik",
+        "https://www.youtube.com/live/jlzn0KLOFik",
+        "https://www.youtube.com/embed/jlzn0KLOFik?start=10",
+    ] {
+        let state = response_state(vec![youtube_response(
+            r#"{
+            "title":"  视频   标题 ", "author_name":" 作者 ",
+            "thumbnail_url":"https://i.ytimg.com/vi/jlzn0KLOFik/hqdefault.jpg",
+            "html":"<iframe></iframe>"
+        }"#,
+        )]);
+        let preview = youtube_fetcher(state.clone())
+            .fetch_page(&url(link))
+            .await
+            .unwrap();
+        assert_eq!(preview.title, "视频 标题");
+        assert_eq!(preview.description.as_deref(), Some("作者"));
+        assert_eq!(
+            preview.image_url.unwrap().as_str(),
+            "https://i.ytimg.com/vi/jlzn0KLOFik/hqdefault.jpg"
+        );
+        assert_eq!(
+            state.lock().unwrap().calls,
+            [(OEMBED.to_owned(), addr("93.184.216.34"))]
+        );
+    }
+}
+
+#[tokio::test]
+async fn youtube_does_not_rewrite_unrelated_or_invalid_links() {
+    for link in [
+        "https://www.youtube.com.evil.test/watch?v=jlzn0KLOFik",
+        "https://www.youtube.com/@channel",
+        "https://www.youtube.com/watch?v=jlzn0KLOFi%26",
+        "https://youtu.be/short",
+        "https://www.youtube.com/embed/jlzn0KLOFik/extra",
+    ] {
+        let state = response_state(vec![ok_html("<title>Page</title>")]);
+        let preview = youtube_fetcher(state.clone())
+            .fetch_page(&url(link))
+            .await
+            .unwrap();
+        assert_eq!(preview.title, "Page");
+        assert_eq!(state.lock().unwrap().calls[0].0, link);
+    }
+    let state = response_state(vec![]);
+    assert!(matches!(
+        youtube_fetcher(state.clone())
+            .fetch_page(&url("http://youtu.be/jlzn0KLOFik"))
+            .await,
+        Err(PreviewFetchError::InvalidUrl)
+    ));
+    assert!(state.lock().unwrap().calls.is_empty());
+}
+
+#[tokio::test]
+async fn youtube_falls_back_to_html_for_unavailable_metadata() {
+    for reply in [
+        response(StatusCode::FORBIDDEN, &[], vec![]),
+        youtube_response("malformed"),
+        youtube_response(r#"{"title":" "}"#),
+        ok_html(r#"{"title":"wrong content type"}"#),
+    ] {
+        let state = response_state(vec![reply, ok_html("<title>Page</title>")]);
+        let preview = youtube_fetcher(state.clone())
+            .fetch_page(&url(WATCH))
+            .await
+            .unwrap();
+        assert_eq!(preview.title, "Page");
+        let state = state.lock().unwrap();
+        assert_eq!(state.calls.len(), 2);
+        assert_eq!(state.calls[0].0, OEMBED);
+        assert_eq!(state.calls[1].0, WATCH);
+    }
+}
+
+#[tokio::test]
+async fn youtube_preserves_fetch_limits_and_rejects_unsafe_images() {
+    let state = response_state(vec![youtube_response(
+        r#"{"title":"Title","thumbnail_url":"http://example.com/cover.jpg"}"#,
+    )]);
+    let preview = youtube_fetcher(state)
+        .fetch_page(&url(WATCH))
+        .await
+        .unwrap();
+    assert_eq!(preview.title, "Title");
+    assert!(preview.image_url.is_none());
+    assert!(preview.description.is_none());
+
+    let state = response_state(vec![youtube_response(&"x".repeat(OEMBED_LIMIT + 1))]);
+    assert!(matches!(
+        youtube_fetcher(state).fetch_page(&url(WATCH)).await,
+        Err(PreviewFetchError::TooLarge)
+    ));
+    let state = response_state(vec![redirect("https://example.com/")]);
+    assert!(matches!(
+        youtube_fetcher(state).fetch_page(&url(WATCH)).await,
+        Err(PreviewFetchError::Redirect)
+    ));
+    let state = Arc::new(Mutex::new(State {
+        answers: VecDeque::from([vec![addr("127.0.0.1")]]),
+        ..State::default()
+    }));
+    assert!(matches!(
+        youtube_fetcher(state.clone()).fetch_page(&url(WATCH)).await,
+        Err(PreviewFetchError::ForbiddenAddress)
+    ));
+    assert!(state.lock().unwrap().calls.is_empty());
 }

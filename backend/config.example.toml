@@ -78,3 +78,8 @@
 # hosts = ["example.net", "www.example.net"]
 # handler = "generic"
 # headers = { User-Agent = "chahua-link-preview/1.0" }
+
+# Use YouTube oEmbed for video links on these exact hosts.
+# [[link_previews.sites]]
+# hosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"]
+# handler = "youtube"

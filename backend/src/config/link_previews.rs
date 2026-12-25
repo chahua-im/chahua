@@ -6,6 +6,13 @@ use url::Host;
 
 // Protocol allowlist shared by startup validation and the runtime challenge handler.
 pub(crate) const ZHIHU_CHALLENGE_HOSTS: [&str; 2] = ["www.zhihu.com", "zhuanlan.zhihu.com"];
+const YOUTUBE_HOSTS: &[&str] = &[
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -13,6 +20,7 @@ pub(crate) enum LinkPreviewHandler {
     Generic,
     Xiaohongshu,
     Weixin,
+    Youtube,
     Zhihu,
 }
 
@@ -86,13 +94,18 @@ impl LinkPreviewConfig {
                         "site #{site_number}: duplicate link preview host {host:?}"
                     ));
                 }
-                if site.handler == Some(LinkPreviewHandler::Zhihu)
-                    && !ZHIHU_CHALLENGE_HOSTS.contains(&host.as_str())
-                {
-                    return Err(format!(
-                        "site #{site_number}, host {host:?}: handler 'zhihu' supports only {}",
-                        ZHIHU_CHALLENGE_HOSTS.join(", ")
-                    ));
+                let restricted = match site.handler {
+                    Some(LinkPreviewHandler::Zhihu) => Some(("zhihu", &ZHIHU_CHALLENGE_HOSTS[..])),
+                    Some(LinkPreviewHandler::Youtube) => Some(("youtube", YOUTUBE_HOSTS)),
+                    _ => None,
+                };
+                if let Some((handler, allowed)) = restricted {
+                    if !allowed.contains(&host.as_str()) {
+                        return Err(format!(
+                            "site #{site_number}, host {host:?}: handler '{handler}' supports only {}",
+                            allowed.join(", ")
+                        ));
+                    }
                 }
                 canonical_hosts.push(host);
             }

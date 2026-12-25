@@ -197,13 +197,25 @@ overridden. HTTPS, TLS validation, DNS/IP restrictions, address pinning, deadlin
 response limits remain enforced.
 
 The file selected by `CHAHUA_CONFIG_PATH` supplies the site rules. Set `handler`
-to `xiaohongshu`, `weixin`, or `zhihu` to enable the corresponding Rust handler
+to `xiaohongshu`, `weixin`, `youtube`, or `zhihu` to enable the corresponding Rust handler
 for a hostname. The `zhihu` handler accepts only `www.zhihu.com` and
 `zhuanlan.zhihu.com`. Assigning it to another hostname fails startup.
 A host uses generic previews when it has no rule, omits `handler`, or sets
 `handler = "generic"`. A rule can configure request headers for generic previews.
 An empty or absent sites list uses generic previews for every host. Restart the
 backend after changing deployment rules.
+
+The `youtube` handler accepts only the hosts below. Enable it on the hosts
+you use, merging any existing rules for those hosts. Video previews use
+the video ID to request the title, channel name and thumbnail URL from
+`https://www.youtube.com/oembed`. Only headers configured for `www.youtube.com`
+apply to that request.
+
+```toml
+[[link_previews.sites]]
+hosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"]
+handler = "youtube"
+```
 
 ## Port overrides and LAN HTTPS
 
