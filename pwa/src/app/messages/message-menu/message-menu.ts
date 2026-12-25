@@ -460,7 +460,7 @@ export class MessageMenu {
         let y: number;
         let fromY = 0;
         if (anchored) {
-          // Keep the original message content in place; only the two panels follow the press.
+          // The panels follow the press independently of the preview.
           const width = Math.min(276, availableWidth);
           stack.style.width = `${width}px`;
           const point = selection.point ?? { x: own ? rect.right : rect.left, y: top + availableHeight / 2 };
@@ -472,7 +472,11 @@ export class MessageMenu {
             previewWidth,
           );
           preview.style.left = `${previewLeft - x}px`;
-          preview.style.top = `${previewTop - y}px`;
+          // An expanded source can start several screens above its folded preview.
+          const previewY = preview.querySelector('.message-text.measured')
+            ? Math.max(previewTop, top + Math.min(0, availableHeight - preview.offsetHeight))
+            : previewTop;
+          preview.style.top = `${previewY - y}px`;
         } else {
           const width = stack.offsetWidth;
           const originX = own ? rect.right + avatarSpace - width : rect.left - avatarSpace;

@@ -169,11 +169,11 @@
               message().messageType !== Type.placeholder &&
               message().messageType !== Type.invite;
             @if (showText) {
-              @let hasToggle = foldable() && longText();
+              @let isLong = foldable() && longText();
               <span
                 class="message-text"
-                [class.measured]="hasToggle"
-                [style.max-height]="hasToggle && !textExpanded() ? textRows + 'lh' : null">
+                [class.measured]="isLong"
+                [style.max-height]="isLong && !textExpanded() ? textRows + 'lh' : null">
                 <app-message-text
                   [groupId]="groupId()"
                   [text]="message().message!"
@@ -182,7 +182,7 @@
                   [interactive]="canInteract()"
                   [profilesEnabled]="!record()" />
               </span>
-              @if (hasToggle) {
+              @if (isLong && !preview()) {
                 <button
                   type="button"
                   class="text-toggle"
