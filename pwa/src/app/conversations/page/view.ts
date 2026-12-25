@@ -1,5 +1,5 @@
 import type { ElementRef, Signal } from '@angular/core';
-import type { IonContent, IonToast } from '@ionic/angular';
+import type { IonContent, IonPopover, IonToast } from '@ionic/angular';
 import type { ChatMute } from '../../chats/chat-mute/chat-mute';
 import type { DraftLinkPreviews } from '../../messages/draft-link-previews';
 import type { MessageComposer } from '../../messages/message-composer/message-composer';
@@ -7,8 +7,8 @@ import type { Message, MessageContent } from '../../messages/message/message';
 
 export interface ConversationView {
   readonly toolbar: Signal<ElementRef<HTMLElement> | undefined>;
-  readonly groupActions: Signal<ElementRef<HTMLElement> | undefined>;
   readonly toolbarActions: Signal<ElementRef<HTMLElement> | undefined>;
+  readonly actionsMenu: Signal<IonPopover>;
   readonly titleText: Signal<ElementRef<HTMLElement> | undefined>;
   readonly muteMenu: Signal<ChatMute>;
   readonly muteError: Signal<IonToast>;
