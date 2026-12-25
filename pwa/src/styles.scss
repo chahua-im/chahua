@@ -381,6 +381,12 @@ ion-content.load-error-page::part(scroll) {
   }
 }
 
+// Keep the query container outside Ionic's shadow scroller. When router slots change,
+// WebKit can temporarily lay out auto-height query containers as empty (bug 308027).
+ion-content.message-viewport {
+  container-type: inline-size;
+}
+
 .message-list {
   padding: 8px 0;
 }

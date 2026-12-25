@@ -1,14 +1,24 @@
+$selection-inset: 30px;
+$wide-breakpoint: 500px;
+
 :host {
   --message-padding-inline: 11px;
   --message-padding-block: 8px;
+}
+
+:host(.selecting) {
+  --selection-inset: #{$selection-inset};
+  padding-inline-start: var(--selection-inset);
+  cursor: pointer;
 }
 
 .chat-row {
   --avatar-column-width: 44px;
   // Share the available width with media before the grid resolves the bubble's actual width.
   --row-padding: 7px;
-  --row-width: calc(100cqi - 2 * var(--row-padding));
-  --bubble-max-width: calc(var(--row-width) - 36px - var(--avatar-column-width));
+  --row-width: calc(100cqi - var(--selection-inset, 0px) - 2 * var(--row-padding));
+  --available-width: calc(var(--row-width) - 36px - var(--avatar-column-width));
+  --bubble-max-width: var(--available-width);
   --bubble-column: fit-content(var(--bubble-max-width));
   position: relative;
   transition: transform 160ms ease-out;
@@ -27,13 +37,16 @@
   }
 }
 
-@container (width > 500px) {
+@container (width > #{$wide-breakpoint}) {
   .chat-row {
-    --bubble-max-width: min(
-      calc(0.85 * var(--row-width) - var(--avatar-column-width)),
-      560px,
-      calc(var(--row-width) - 36px - var(--avatar-column-width))
-    );
+    --bubble-max-width: min(calc(0.85 * var(--row-width) - var(--avatar-column-width)), 560px, var(--available-width));
+  }
+}
+
+// In selection mode the inset is part of the viewport but outside the message row.
+@container (width <= #{$wide-breakpoint + $selection-inset}) {
+  :host(.selecting) .chat-row {
+    --bubble-max-width: var(--available-width);
   }
 }
 

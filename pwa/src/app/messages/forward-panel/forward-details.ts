@@ -87,6 +87,7 @@ interface Frame {
           </ion-toolbar>
         </ion-header>
         <ion-content
+          class="message-viewport"
           appScrollbars
           [scrollEvents]="true"
           (ionScrollStart)="records.onScrollStart()"

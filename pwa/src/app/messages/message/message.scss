@@ -2,13 +2,8 @@
   display: block;
   position: relative;
   touch-action: pan-y pinch-zoom;
-  container-type: inline-size;
+  contain: inline-size style;
   --sender-color: light-dark(var(--sender-light), var(--sender-dark));
-}
-
-:host(.selecting) {
-  cursor: pointer;
-  padding-inline-start: 30px;
 }
 
 :host(.selected) {
@@ -20,9 +15,13 @@
   cursor: default;
 }
 
-:host(.compact-preview) .chat-row {
-  --row-padding: 0px;
-  padding-block: 0;
+:host(.compact-preview) {
+  container-type: inline-size;
+
+  .chat-row {
+    --row-padding: 0px;
+    padding-block: 0;
+  }
 }
 
 :host(.menu-preview) .chat-row {
