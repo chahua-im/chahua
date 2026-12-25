@@ -72,9 +72,9 @@ async function processMedia(
         if (!isImage) onVideoProgress?.(value);
       },
     });
-    return { ...prepared, originalImage: isImage && prepared.file === file };
+    return { ...prepared, originalMedia: prepared.file === file };
   } catch {
     signal.throwIfAborted();
-    return { file, dimensions, originalImage: isImage };
+    return { file, dimensions, originalMedia: true };
   }
 }

@@ -196,13 +196,13 @@ export class AttachmentUpload {
           from(detectFileMimeType(this.file)).pipe(timeout(IDLE_TIMEOUT), takeUntil(aborted)),
         );
         signal.throwIfAborted();
-        this.prepared = { file: withDetectedMimeType(this.file, contentType), originalImage: false };
+        this.prepared = { file: withDetectedMimeType(this.file, contentType), originalMedia: false };
         this.uploadState.update((state) => ({ ...state, contentType }));
       }
-      const { file, dimensions, originalImage } = this.prepared ?? {
+      const { file, dimensions, originalMedia } = this.prepared ?? {
         file: this.file,
         dimensions: undefined,
-        originalImage: false,
+        originalMedia: false,
       };
       changeStage(UploadStage.Signing);
       if (file.size > config.maxFileSizeBytes) {
@@ -232,7 +232,7 @@ export class AttachmentUpload {
         await uploadBlob(response.uploadUrl, file, response.uploadHeaders, signal, progress);
       } catch (error) {
         if (
-          !originalImage ||
+          !originalMedia ||
           !(error instanceof StorageUploadError) ||
           error.status !== 403 ||
           error.storage.code !== 'SignatureDoesNotMatch' ||

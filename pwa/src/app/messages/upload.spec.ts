@@ -428,20 +428,41 @@ describe('Attachment upload tasks', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(task.url);
   });
 
-  it.each(['image/jpeg', ''])(
-    'retries an original JPEG with MIME %j using the same signature and bytes',
-    async (type) => {
+  it.each([
+    { name: 'photo.jpg', type: 'image/jpeg' },
+    { name: 'photo.jpg', type: '' },
+    { name: 'movie.mp4', type: 'video/mp4' },
+  ])(
+    'retries the original $name with MIME $type as a Blob using the same signature and bytes',
+    async ({ name, type }) => {
       const bytes = new Uint8Array(100).fill(42);
-      bytes.set([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
-      const file = new File([bytes], 'photo.jpg', { type });
-      convertToBlob.mockResolvedValue(new Blob([bytes], { type: 'image/webp' }));
+      if (type === 'video/mp4') {
+        bytes.set([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]);
+        vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+        vi.spyOn(HTMLMediaElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLVideoElement) {
+          this.dispatchEvent(new Event('error'));
+        });
+      } else {
+        bytes.set([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
+        convertToBlob.mockResolvedValue(new Blob([bytes], { type: 'image/webp' }));
+      }
+      const file = new File([bytes], name, { type });
       const task = create(AttachmentUploadPurpose.media, file);
       const pending = task.retry();
       config();
-      const first = await sign();
+      const contentType = type || 'image/jpeg';
+      const request = await peer.expectAsync('attachments.createUploadUrl');
+      expect(request.params).toMatchObject({ filename: name, contentType, size: bytes.length });
+      request.flush({
+        attachmentId: '100',
+        uploadHeaders: { 'Content-Type': contentType },
+        uploadUrl: 'https://storage.invalid/upload',
+      });
+      await vi.waitFor(() => expect(FakeUpload.requests).toHaveLength(1));
+      const first = FakeUpload.requests[0];
       const original = first.send.mock.calls[0][0] as File;
       expect(original).toBeInstanceOf(File);
-      expect(original).toMatchObject({ name: 'photo.jpg', type: 'image/jpeg' });
+      expect(original).toMatchObject({ name, type: contentType });
       first.finish(403, signatureMismatch);
       const reader = await expectFileRead();
       expect(reader.readAsArrayBuffer).toHaveBeenCalledExactlyOnceWith(original);
