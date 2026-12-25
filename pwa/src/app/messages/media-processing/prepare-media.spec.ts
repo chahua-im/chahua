@@ -241,8 +241,8 @@ describe('Media processing deadlines', () => {
     expect(media.init).not.toHaveBeenCalled();
   });
 
-  it.each(['error', 'timeout', 'abort'])(
-    'cleans up output metadata on %s and respects cancellation',
+  it.each(['loadedmetadata', 'error', 'timeout', 'abort'])(
+    'cleans up video metadata on %s and distinguishes the original from transcoded output',
     async (reason) => {
       const file = new File(['video'], 'movie.mp4', { type: 'video/mp4' });
       const video = videoElement();
@@ -267,9 +267,11 @@ describe('Media processing deadlines', () => {
         await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
       } else {
         if (reason === 'timeout') timeout.abort(new DOMException('Timed out', 'TimeoutError'));
-        else video.dispatchEvent(new Event('error'));
+        else video.dispatchEvent(new Event(reason));
         const result = await pending;
-        expect(result.file).toBe(file);
+        expect(result.originalMedia).toBe(reason !== 'loadedmetadata');
+        if (reason === 'loadedmetadata') expect(result.file).not.toBe(file);
+        else expect(result.file).toBe(file);
         expect(result.dimensions).toEqual({ width: 800, height: 600 });
       }
       expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
