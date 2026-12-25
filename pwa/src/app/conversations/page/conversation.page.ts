@@ -72,6 +72,7 @@ import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
 import { LoadError } from '../../ui/load-error/load-error';
+import { ParentChatIcon } from '../../ui/parent-chat-icon';
 import { ConversationNavigation, ConversationTargetKind, parseMessageId } from '../conversation-navigation';
 import { ConversationError, ConversationStore, PageDirection } from '../conversation-store';
 import { ConversationViewportHeader } from '../conversation-viewport-header';
@@ -130,6 +131,7 @@ import { SelectionRangeButton } from './selection-range-button';
     SelectionRangeButton,
     VoiceBar,
     LoadError,
+    ParentChatIcon,
     DiagnosticsActions,
     NgTemplateOutlet,
     IonAlert,
@@ -296,6 +298,7 @@ export class ConversationPage implements OnDestroy {
     chatId: this.id(),
     threadId: this.threadId(),
     threadRoot: this.thread.threadRoot(),
+    forwardTopic: this.thread.canForwardTopic() ? () => this.thread.openTopicForward() : undefined,
   }));
 
   protected readonly NavigationOrigin = NavigationOrigin;

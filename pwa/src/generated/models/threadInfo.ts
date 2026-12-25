@@ -13,6 +13,8 @@ export interface ThreadInfo {
   activity?: ThreadActivity;
   /** Latest visible ordinary reply, when requested by the chat thread browser. */
   lastReply?: MessagePreview;
+  /** Creation time of the latest published, non-deleted, non-system reply. */
+  lastReplyAt?: string;
   /** Published, non-deleted replies, excluding system messages. */
   replyCount: number;
 }

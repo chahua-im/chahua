@@ -168,7 +168,7 @@ describe('ConversationPage header', () => {
     const resize = mockToolbar();
     const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateForward').mockResolvedValue(true);
     const button = fixture.nativeElement.querySelector('.toolbar-actions .parent-chat-button') as HTMLElement;
-    expect(button).toBeTruthy();
+    expect(button.querySelector('app-parent-chat-icon')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('ion-buttons[slot="start"] .parent-chat-button')).toBeNull();
     expect(resize(180)).toEqual(['parent-chat-button', 'overflow-action']);
     expect(fixture.nativeElement.querySelector('.toolbar-actions .parent-chat-button')).toBe(button);
@@ -182,7 +182,7 @@ describe('ConversationPage header', () => {
     return Array.from(popover.querySelectorAll('ion-icon'), (icon) => icon.icon);
   }
 
-  function mockToolbar() {
+  function mockToolbar(headingWidth = 200) {
     const title: HTMLElement = fixture.nativeElement.querySelector('.conversation-title');
     const actions: HTMLElement = fixture.nativeElement.querySelector('.toolbar-actions');
     const buttons = () => Array.from(actions.querySelectorAll<HTMLElement>('ion-button'));
@@ -194,7 +194,7 @@ describe('ConversationPage header', () => {
     Object.defineProperty(title.firstElementChild, 'offsetWidth', { value: 32 });
     title.style.columnGap = '8px';
     const range = document.createRange();
-    Object.defineProperty(range, 'getBoundingClientRect', { value: () => new DOMRect(0, 0, 200, 20) });
+    Object.defineProperty(range, 'getBoundingClientRect', { value: () => new DOMRect(0, 0, headingWidth, 20) });
     vi.spyOn(document, 'createRange').mockReturnValue(range);
     return (newWidth: number) => {
       width = newWidth;
@@ -259,6 +259,33 @@ describe('ConversationPage header', () => {
       expect(resize(440)).toEqual(expected);
       expect(resize(440)).toEqual(expected);
     }
+  });
+
+  it('keeps mute and the sidebar toggle when search no longer fits on desktop', () => {
+    component['header'].largeScreen.set(true);
+    fixture.detectChanges();
+    const resize = mockToolbar();
+    expect(resize(372)).toEqual(['mute-action', 'search-action', 'info-action']);
+    expect(resize(371)).toEqual(['mute-action', 'info-action']);
+    expect(resize(200)).toEqual(['mute-action', 'info-action']);
+    component['header'].largeScreen.set(false);
+    fixture.detectChanges();
+    expect(resize(200)).toEqual(['mute-action', 'overflow-action']);
+  });
+
+  it('hides desktop topic shortcuts from right to left while keeping the sidebar toggle last', async () => {
+    await openThread();
+    current().subscriptions.set(new Map([[encodeId('100'), { subscribed: true, archived: false, muted: false }]]));
+    component['header'].largeScreen.set(true);
+    fixture.detectChanges();
+    const resize = mockToolbar(1000);
+    const fixed = ['parent-chat-button', 'mute-action'];
+    const shortcuts = ['thread-action', 'search-action', 'forward-action'];
+    // 320 for the heading, 40 for the avatar and gap, 132 for three fixed buttons.
+    for (const count of [3, 2, 1, 0, 1, 2, 3]) {
+      expect(resize(492 + count * 44)).toEqual([...fixed, ...shortcuts.slice(0, count), 'info-action']);
+    }
+    expect(resize(300)).toEqual([...fixed, 'info-action']);
   });
 
   it('folds topic actions from the right, preserving parent chat and any available mute action', async () => {

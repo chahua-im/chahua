@@ -4,7 +4,8 @@ import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { MediaKind } from '../../messages/message-attachments/media-kind';
 import { IonActionSheet, AlertController, IonToast, ModalController } from '@ionic/angular';
-import { archive, archiveOutline, notificationsOffOutline, notificationsOutline } from 'ionicons/icons';
+import { archiveOffOutline } from '../../ui/archive-off-outline';
+import { archiveOutline, notificationsOffOutline, notificationsOutline } from 'ionicons/icons';
 import { firstValueFrom, Subject } from 'rxjs';
 import { vi } from 'vitest';
 import {
@@ -26,6 +27,8 @@ import { decodeId, encodeId } from '../../api/snowflake-id';
 import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage } from '../../api/testing';
+import { ConversationNavigation } from '../../conversations/conversation-navigation';
+import { BlockedGroupMessages } from '../blocked-group-messages';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { DiscardChanges } from '../../navigation/discard-changes';
 import { Presence } from '../../presence/presence';
@@ -1731,12 +1734,62 @@ describe('ChatDetails', () => {
     expect(close).not.toHaveBeenCalled();
   });
 
+  it.each([GroupRole.member, GroupRole.admin])('shows group sidebar shortcuts for %s', async (myRole) => {
+    const fixture = await open({ ...wireChat, myRole });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    fixture.componentRef.setInput('currentConversation', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.quick-actions')).toBeNull();
+    TestBed.inject(PanelNavigation).largeScreen.set(true);
+    fixture.detectChanges();
+    const buttons = [...fixture.nativeElement.querySelectorAll('.quick-actions ion-button')] as HTMLElement[];
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(
+      myRole === GroupRole.admin ? ['搜索', '邀请'] : ['搜索'],
+    );
+    buttons[0].click();
+    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'search']);
+    if (myRole === GroupRole.admin) {
+      const openPage = vi.mocked(TestBed.inject(PanelNavigation).updatePage).mockResolvedValue(true);
+      buttons[1].click();
+      await fixture.whenStable();
+      expect(openPage).toHaveBeenCalledWith(DetailView.Invites);
+    }
+  });
+
+  it('shows topic forwarding only while the current conversation offers it in the sidebar', async () => {
+    const fixture = await open();
+    const forward = vi.fn();
+    fixture.componentRef.setInput('currentConversation', true);
+    fixture.componentRef.setInput('threadId', testMessage.id);
+    fixture.componentRef.setInput('threadRoot', testMessage);
+    fixture.componentRef.setInput('forwardTopic', forward);
+    TestBed.inject(PanelNavigation).largeScreen.set(true);
+    fixture.detectChanges();
+    peer
+      .expect('threads.getSubscriptionStatus', { chatId: wireChat.id, threadRootId: decodeId(testMessage.id) })
+      .flush({ subscribed: false, archived: false, muted: false });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const buttons = () => [...fixture.nativeElement.querySelectorAll('.quick-actions ion-button')] as HTMLElement[];
+    expect(buttons().map((button) => button.textContent?.trim())).toEqual(['查看原消息', '订阅', '搜索', '转发']);
+    buttons()[3].click();
+    expect(forward).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('forwardTopic', undefined);
+    fixture.detectChanges();
+    expect(buttons().map((button) => button.textContent?.trim())).toEqual(['查看原消息', '订阅', '搜索']);
+  });
+
   it('shows thread details and switches one action from subscription to archive and unarchive', async () => {
     const fixture = await open();
     expect(fixture.nativeElement.querySelector('.quick-actions')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('退群');
     fixture.componentRef.setInput('threadId', testMessage.id);
-    fixture.componentRef.setInput('threadRoot', testMessage);
+    const today = new Date();
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 14, 30);
+    fixture.componentRef.setInput('threadRoot', {
+      ...testMessage,
+      threadInfo: { replyCount: 12, lastReplyAt: yesterday.toISOString() },
+    });
     fixture.detectChanges();
     peer.expectNone('threads.listParticipants');
     await fixture.whenStable();
@@ -1747,9 +1800,8 @@ describe('ChatDetails', () => {
     expect(fixture.nativeElement.querySelector('app-group-presence')).toBeNull();
     await fixture.componentInstance['openPage'](DetailView.Members);
     fixture.detectChanges();
-    peer
-      .expect('threads.listParticipants', { chatId: wireChat.id, threadRootId: decodeId(testMessage.id), limit: 100 })
-      .flush({ participants: [testMessage.sender] });
+    const params = { chatId: wireChat.id, threadRootId: wireMessage.id };
+    peer.expect('threads.listParticipants', { ...params, limit: 100 }).flush({ participants: [testMessage.sender] });
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-thread-participants ion-item').getAttribute('href')).toBe(
@@ -1765,55 +1817,180 @@ describe('ChatDetails', () => {
     peer.expectNone('attachments.listForChat');
     peer.expectNone('savedMessages.listForChat');
     expect(fixture.nativeElement.querySelector('.profile h2').textContent.trim()).toBe(testMessage.message);
-    peer
-      .expect('threads.getSubscriptionStatus', { chatId: wireChat.id, threadRootId: decodeId(testMessage.id) })
-      .flush({ subscribed: false, archived: false, muted: false });
+    peer.expect('threads.getSubscriptionStatus', params).flush({ subscribed: false, archived: false, muted: false });
     await fixture.whenStable();
     fixture.detectChanges();
     const buttons = () => [...fixture.nativeElement.querySelectorAll('.quick-actions ion-button')] as HTMLElement[];
-    expect(buttons().map((button) => button.textContent?.trim())).toEqual(['订阅']);
-    expect(buttons()[0].querySelector('ion-icon')?.icon).toBe(notificationsOutline);
-    expect(fixture.nativeElement.querySelector('.profile p').textContent.trim()).toBe(`${testChat.name} 中的话题`);
-    for (const [method, endpoint, label, icon] of [
-      ['PUT', 'subscribe', '归档', archiveOutline],
-      ['PUT', 'archive', '已归档', archive],
-      ['DELETE', 'archive', '归档', archiveOutline],
-    ]) {
-      buttons()[0].click();
+    expect(buttons().map((button) => button.textContent?.trim())).toEqual(['查看原消息', '订阅']);
+    expect(fixture.nativeElement.querySelector('ion-title').textContent.trim()).toBe('话题信息');
+    const toggle = () => fixture.nativeElement.querySelector('ion-toggle');
+    expect(toggle()).toBeNull();
+    expect(fixture.nativeElement.querySelector('.topic-author').textContent.trim()).toBe(testMessage.sender.name);
+    expect(fixture.nativeElement.querySelector('.topic-stats').textContent).toContain('12 条回复');
+    expect(fixture.nativeElement.querySelector('.topic-stats').textContent).toContain('最后回复于昨天 14:30');
+    const navigate = vi.spyOn(TestBed.inject(ConversationNavigation), 'open').mockResolvedValue(true);
+    const source = fixture.nativeElement.querySelector('.topic-source');
+    expect(source.textContent.trim()).toBe(testChat.name);
+    source.click();
+    expect(buttons()[0].querySelector('app-parent-chat-icon')).not.toBeNull();
+    buttons()[0].click();
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenCalledWith(testChat.id, undefined, testMessage.id);
+    expect(buttons()[1].querySelector('ion-icon')?.icon).toBe(notificationsOutline);
+    const component = fixture.componentInstance;
+    const update = vi.fn(component['updateThread'].bind(component));
+    component['updateThread'] = update;
+    const scope = { chatId: testChat.id, threadRootId: testMessage.id };
+    for (const [method, label, icon] of [
+      ['threads.subscribe', '归档', archiveOutline],
+      ['threads.archive', '取消归档', archiveOffOutline],
+      ['threads.unarchive', '归档', archiveOutline],
+    ] as const) {
+      buttons()[1].click();
       fixture.detectChanges();
-      expect(buttons()[0].querySelector('ion-spinner')).toBeNull();
-      expect(buttons()[0].textContent?.trim()).toBe(label);
-      const write = peer.expect(
-        endpoint === 'subscribe'
-          ? 'threads.subscribe'
-          : endpoint === 'archive' && method === 'PUT'
-            ? 'threads.archive'
-            : 'threads.unarchive',
-        { chatId: wireChat.id, threadRootId: decodeId(testMessage.id) },
-      );
-      // The membership push can arrive before the write response.
+      expect(buttons()[1].querySelector('ion-spinner')).toBeNull();
+      expect(buttons()[1].textContent?.trim()).toBe(label);
+      const write = peer.expect(method, params);
+      const archived = method === 'threads.archive';
+      const status = { subscribed: true, archived, muted: false };
+      // Exercise a legacy push once. Current pushes carry the status before the write resolves.
+      const legacy = method === 'threads.subscribe';
       events.next({
         type: ServerWsMessageType.threadMembershipChanged,
-        payload: { chatId: testChat.id, threadRootId: testMessage.id },
+        payload: legacy ? scope : { ...scope, status },
       });
       await fixture.whenStable();
       fixture.detectChanges();
-      const refresh = peer.expect('threads.getSubscriptionStatus', {
-        chatId: wireChat.id,
-        threadRootId: decodeId(testMessage.id),
-      });
-      const loadingLabel = buttons()[0].textContent?.trim();
-      refresh.flush({ subscribed: true, archived: label === '已归档' });
-      await fixture.whenStable();
+      expect(buttons()[1].textContent?.trim()).toBe(label);
+      expect(toggle().checked).toBe(!archived);
+      expect(toggle().disabled).toBe(true);
+      if (legacy) {
+        peer.expect('threads.getSubscriptionStatus', params).flush(status);
+        await fixture.whenStable();
+      }
       write.flush(null);
-      expect(loadingLabel).toBe(label);
+      await update.mock.results.at(-1)!.value;
       await fixture.whenStable();
       fixture.detectChanges();
-      expect(buttons().map((button) => button.textContent?.trim())).toEqual([label]);
-      await vi.waitFor(() => expect(buttons()[0].querySelector('ion-icon')?.icon).toBe(icon));
+      peer.expectNone('threads.getSubscriptionStatus');
+      expect(buttons().map((button) => button.textContent?.trim())).toEqual(['查看原消息', label]);
+      expect(toggle().checked).toBe(!archived);
+      expect(toggle().disabled).toBe(archived);
+      expect(fixture.nativeElement.textContent.includes('话题归档期间自动静音')).toBe(archived);
+      expect(buttons()[1].querySelector('ion-icon')?.icon).toBe(icon);
     }
     expect(fixture.nativeElement.querySelector('.avatar-badge').textContent.trim()).toBe('测');
     expect(fixture.nativeElement.querySelector('app-chat-avatar').style.getPropertyValue('--avatar-size')).toBe('88px');
+  });
+
+  it('shares the notification toggle with the conversation and restores the latest preference on failure', async () => {
+    const fixture = await open();
+    fixture.componentRef.setInput('threadId', testMessage.id);
+    fixture.componentRef.setInput('threadRoot', testMessage);
+    fixture.detectChanges();
+    const settle = async () => {
+      await Promise.resolve();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const params = { chatId: wireChat.id, threadRootId: wireMessage.id };
+    peer.expect('threads.getSubscriptionStatus', params).flush({ subscribed: true, archived: false, muted: false });
+    await settle();
+    const store = TestBed.inject(ChatStore);
+    const toggle = fixture.nativeElement.querySelector('ion-toggle');
+    const change = (checked: boolean) => {
+      toggle.checked = checked;
+      toggle.dispatchEvent(new CustomEvent('ionChange', { detail: { checked } }));
+      fixture.detectChanges();
+    };
+    expect(toggle.checked).toBe(true);
+    change(false);
+    expect(store.subscription(testChat.id, testMessage.id)?.muted).toBe(true);
+    expect(toggle.disabled).toBe(true);
+    peer.expect('threads.setMuted', { ...params, muted: true }).flush(null);
+    await settle();
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(false);
+    change(true);
+    expect(toggle.checked).toBe(true);
+    peer.expect('threads.setMuted', { ...params, muted: false }).error(RpcErrorCode.Internal);
+    await settle();
+    expect(toggle.checked).toBe(false);
+    expect(IonToast.prototype.present).toHaveBeenCalled();
+    const payload = { chatId: testChat.id, threadRootId: testMessage.id };
+    events.next({ type: ServerWsMessageType.threadMembershipChanged, payload });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('ion-toggle')).toBe(toggle);
+    expect(toggle.checked).toBe(false);
+    expect(toggle.disabled).toBe(true);
+    const refresh = peer.expect('threads.getSubscriptionStatus', params);
+    events.next({
+      type: ServerWsMessageType.threadMembershipChanged,
+      payload: {
+        ...payload,
+        status: { subscribed: true, archived: false, muted: false },
+      },
+    });
+    fixture.detectChanges();
+    expect(toggle.checked).toBe(true);
+    refresh.flush({ subscribed: true, archived: true, muted: true });
+    await settle();
+    expect(toggle.checked).toBe(true);
+    expect(toggle.disabled).toBe(false);
+    peer.expectNone('threads.setMuted');
+  });
+
+  it('uses the last remaining reply after a recall even when group activity is newer', async () => {
+    const fixture = await open();
+    const now = new Date();
+    const activity = { lastReplyAt: now.toISOString(), activeUntil: new Date(+now + 300_000).toISOString() };
+    const lastReplyAt = new Date(+now - 60_000).toISOString();
+    fixture.componentRef.setInput('threadId', testMessage.id);
+    fixture.componentRef.setInput('threadRoot', {
+      ...testMessage,
+      threadInfo: { replyCount: 2, lastReplyAt, activity },
+    });
+    fixture.detectChanges();
+    peer
+      .expect('threads.getSubscriptionStatus', { chatId: wireChat.id, threadRootId: wireMessage.id })
+      .flush({ subscribed: false, archived: false, muted: false });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['threadStats']()).toEqual({ replyCount: 2, lastReplyAt });
+    fixture.componentRef.setInput('threadRoot', testMessage);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.topic-stats').textContent.trim()).toBe('0 条回复');
+  });
+
+  it('does not expose a blocked author or invent a last reply time', async () => {
+    const fixture = await open();
+    const blocked = signal(true);
+    vi.spyOn(TestBed.inject(BlockedGroupMessages), 'hides').mockImplementation(blocked);
+    fixture.componentRef.setInput('threadId', testMessage.id);
+    fixture.componentRef.setInput('threadRoot', {
+      ...testMessage,
+      threadInfo: {
+        replyCount: 2,
+        activity: { lastReplyAt: testMessage.createdAt, activeUntil: testMessage.createdAt },
+      },
+    });
+    fixture.detectChanges();
+    peer
+      .expect('threads.getSubscriptionStatus', { chatId: wireChat.id, threadRootId: wireMessage.id })
+      .flush({ subscribed: false, archived: false, muted: false });
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const profile = fixture.nativeElement.querySelector('.profile');
+    expect(profile.textContent).not.toContain(testMessage.sender.name);
+    expect(profile.textContent).not.toContain(testMessage.message);
+    expect(profile.querySelector('.topic-stats').textContent.trim()).toBe('2 条回复');
+    blocked.set(false);
+    fixture.detectChanges();
+    expect(profile.textContent).toContain(testMessage.sender.name);
+    fixture.componentRef.setInput('threadRoot', { ...testMessage, isDeleted: true });
+    fixture.detectChanges();
+    expect(profile.querySelector('.topic-author')).toBeNull();
   });
 
   it.each([false, true])('uses danger styling only when blocking a user (already blocked: %s)', async (blocking) => {
@@ -1857,6 +2034,16 @@ describe('ChatDetails', () => {
     fixture.componentRef.setInput('currentConversation', true);
     fixture.detectChanges();
     expect(actions()).toEqual(['个人空间']);
+    TestBed.inject(PanelNavigation).largeScreen.set(true);
+    fixture.detectChanges();
+    expect(actions()).toEqual(['个人空间', '搜索']);
+    expect(fixture.nativeElement.querySelector('app-chat-mute')).not.toBeNull();
+    fixture.componentRef.setInput('currentConversation', false);
+    fixture.detectChanges();
+    expect(actions()).toEqual(['个人空间', '发消息']);
+    expect(fixture.nativeElement.querySelector('app-chat-mute')).toBeNull();
+    fixture.componentRef.setInput('currentConversation', true);
+    fixture.detectChanges();
 
     await fixture.componentInstance['openPage'](DetailView.Privacy);
     fixture.detectChanges();

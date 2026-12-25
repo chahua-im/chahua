@@ -191,13 +191,14 @@ pub(super) fn load_thread_info<'a>(
         .filter(t::reply_count.gt(0));
     if !with_activity {
         return Ok(query
-            .select((t::thread_root_id, t::reply_count))
-            .load::<(i64, i64)>(conn)?
+            .select((t::thread_root_id, t::reply_count, t::last_reply_at))
+            .load::<(i64, i64, _)>(conn)?
             .into_iter()
-            .map(|(id, reply_count)| {
+            .map(|(id, reply_count, last_reply_at)| {
                 (
                     id,
                     ThreadInfo {
+                        last_reply_at,
                         last_reply: None,
                         reply_count,
                         activity: None,
@@ -211,23 +212,27 @@ pub(super) fn load_thread_info<'a>(
         .select((
             t::thread_root_id,
             t::reply_count,
+            t::last_reply_at,
             diesel::dsl::lower(t::active_window),
             diesel::dsl::upper(t::active_window),
             t::warm_until,
             t::hot_until,
         ))
-        .load::<(i64, i64, _, _, _, _)>(conn)?
+        .load::<(i64, i64, _, _, _, _, _)>(conn)?
         .into_iter()
-        .map(|(id, reply_count, latest, active, warm, hot)| {
-            (
-                id,
-                ThreadInfo {
-                    last_reply: None,
-                    reply_count,
-                    activity: ThreadActivity::from_deadlines(latest, active, warm, hot, now),
-                },
-            )
-        })
+        .map(
+            |(id, reply_count, last_reply_at, latest, active, warm, hot)| {
+                (
+                    id,
+                    ThreadInfo {
+                        last_reply_at,
+                        last_reply: None,
+                        reply_count,
+                        activity: ThreadActivity::from_deadlines(latest, active, warm, hot, now),
+                    },
+                )
+            },
+        )
         .collect())
 }
 

@@ -108,7 +108,11 @@ export class PanelPage {
     if (this.content()?.component === ChatDetails && source instanceof ConversationPage) {
       const context = source.detailsContext();
       if (props['chatId'] === context.chatId && props['threadId'] === context.threadId) {
-        props = { ...props, threadRoot: context.threadRoot ?? props['threadRoot'] };
+        props = {
+          ...props,
+          threadRoot: context.threadRoot ?? props['threadRoot'],
+          forwardTopic: context.forwardTopic,
+        };
       }
     }
     if (this.content()?.component === StickerPicker && source instanceof ConversationPage) {

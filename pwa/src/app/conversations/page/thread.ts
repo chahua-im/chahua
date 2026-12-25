@@ -1,7 +1,8 @@
 import { computed, DestroyRef, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
-import { archive, archiveOutline, notificationsOutline } from 'ionicons/icons';
+import { archiveOffOutline } from '../../ui/archive-off-outline';
+import { archiveOutline, notificationsOutline } from 'ionicons/icons';
 import { finalize, firstValueFrom, shareReplay, type Observable } from 'rxjs';
 import { type MessageResponse, type ThreadUpdatePayload } from '../../../generated/models';
 import { RpcApi } from '../../../generated/rpc-api';
@@ -9,7 +10,7 @@ import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { ChatStore } from '../../chats/chat-store';
 import { SpeakingAction } from '../../chats/speaking';
-import { redactDeletedMessage, redactDeletedPreview } from '../../messages/message-change';
+import { redactDeletedMessage, redactDeletedPreview, threadInfoFromUpdate } from '../../messages/message-change';
 import { MAX_FORWARD_MESSAGES } from '../../messages/forwarding';
 import { ConversationStore } from '../conversation-store';
 import { type ConversationEntry, type ConversationScope } from './scope';
@@ -114,7 +115,7 @@ export class ConversationThread {
 
   updateRoot(update: ThreadUpdatePayload) {
     this.threadRootUpdate = update;
-    const threadInfo = update.replyCount > 0 ? { replyCount: update.replyCount } : undefined;
+    const threadInfo = threadInfoFromUpdate(update);
     this.loadedThreadRoot.update((root) => root && { ...root, threadInfo });
   }
 
@@ -139,9 +140,7 @@ export class ConversationThread {
       ) {
         const update = this.threadRootUpdate;
         this.loadedThreadRoot.set(
-          update && update !== previousUpdate
-            ? { ...root, threadInfo: update.replyCount > 0 ? { replyCount: update.replyCount } : undefined }
-            : root,
+          update && update !== previousUpdate ? { ...root, threadInfo: threadInfoFromUpdate(update) } : root,
         );
       }
     } catch {
@@ -183,7 +182,7 @@ export class ConversationThread {
         label: 'conversation.actions.subscribeThread',
       };
     return status.archived
-      ? { kind: ThreadActionKind.Unarchive, icon: archive, label: 'conversation.actions.unarchiveThread' }
+      ? { kind: ThreadActionKind.Unarchive, icon: archiveOffOutline, label: 'conversation.actions.unarchiveThread' }
       : { kind: ThreadActionKind.Archive, icon: archiveOutline, label: 'conversation.actions.archiveThread' };
   });
   readonly threadError = linkedSignal({
