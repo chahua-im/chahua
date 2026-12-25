@@ -30,6 +30,7 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
+import { chatbubbles } from 'ionicons/icons';
 import { GroupKind, GroupRole, type MessageResponse } from '../../../generated/models';
 import { Connection } from '../../api/connection';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
@@ -37,9 +38,9 @@ import { ConversationNavigation } from '../conversation-navigation';
 import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { byPinTime } from '../../chats/chat-pins';
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
+import { ChatDatePipe } from '../../chats/chat-date.pipe';
 import { profileRoute } from '../../navigation/profile-route';
 import { ChatChangeKind, ChatStore } from '../../chats/chat-store';
-import { MessageDatePipe } from '../../messages/message-date.pipe';
 import { MessagePreview } from '../../messages/message-preview/message-preview';
 import { pinOffOutline } from '../../messages/pin-off-outline';
 import { PageBack } from '../../navigation/page-back';
@@ -53,6 +54,7 @@ import { LoadError } from '../../ui/load-error/load-error';
   styleUrl: './pinned-messages.page.scss',
   imports: [
     ChatAvatar,
+    ChatDatePipe,
     RouterLink,
     IonAlert,
     IonButton,
@@ -64,7 +66,6 @@ import { LoadError } from '../../ui/load-error/load-error';
     IonReorderGroup,
     IonToast,
     ContentScrollbars,
-    MessageDatePipe,
     TranslocoPipe,
     LoadError,
     PageBack,
@@ -79,6 +80,7 @@ import { LoadError } from '../../ui/load-error/load-error';
 })
 export class PinnedMessagesPage {
   protected readonly profileRoute = profileRoute;
+  protected readonly threadIcon = chatbubbles;
   protected readonly unpinIcon = pinOffOutline;
   private readonly chat = computed(() => this.chatInfo.conversationInfo(this.id(), this.threadId()));
   protected readonly profileGroupId = computed(() => (this.chat()?.kind === GroupKind.group ? this.id() : undefined));
@@ -244,6 +246,10 @@ export class PinnedMessagesPage {
     } finally {
       if (version === this.version) this.removing.set(undefined);
     }
+  }
+  protected openThread(rootId: SnowflakeID) {
+    if (this.draft()) return;
+    void this.navigation.open(this.id(), rootId);
   }
   protected locateMessage(message: MessageResponse) {
     if (this.draft()) return;
