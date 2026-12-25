@@ -115,9 +115,13 @@ export class App {
   protected readonly browserTransition = signal(false);
   protected readonly session = inject(SessionStore);
   protected readonly loading = signal(false);
+  protected readonly openingLink = computed(
+    () => !!this.session.user() && !this.router.lastSuccessfulNavigation() && !!this.router.currentNavigation(),
+  );
   private readonly slow = signal(false);
   private readonly error = signal<EntryState | undefined>(undefined);
   protected readonly entryState = computed(() => {
+    if (this.openingLink()) return EntryState.Loading;
     if (this.loading()) return this.slow() ? EntryState.Slow : EntryState.Loading;
     if (this.session.expired()) return EntryState.Expired;
     return this.error() ?? EntryState.Missing;

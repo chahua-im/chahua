@@ -76,6 +76,10 @@ type CachedRead = { state: ReadStateResponse; dirty: boolean };
 
 const START_OF_HISTORY = encodeId('0');
 
+export function isGroupReadDenial(error: unknown) {
+  return error instanceof RpcError && (error.code === RpcErrorCode.Forbidden || error.code === RpcErrorCode.NotFound);
+}
+
 export function unreadHistoryBoundary(read?: ReadStateResponse, start = START_OF_HISTORY) {
   return read?.unreadCount ? (read.lastReadMessageId ?? start) : undefined;
 }
@@ -685,6 +689,7 @@ export class ChatStore {
       this.revokedChats.clear();
       this.revokedThreads.clear();
       this.rewinds.clear();
+      this.requests.clear();
       this.readRequests.clear();
       this.subscriptionRequests.clear();
       this.peerReadRequests.clear();
@@ -1109,8 +1114,7 @@ export class ChatStore {
 
   // A rejected group read does not establish membership. Access sync owns removal and rejoin.
   acceptGroupReadError(chatId: SnowflakeID, version: number, error: unknown) {
-    if (error instanceof RpcError && (error.code === RpcErrorCode.Forbidden || error.code === RpcErrorCode.NotFound))
-      this.acceptManagementDenial(chatId, version, undefined);
+    if (isGroupReadDenial(error)) this.acceptManagementDenial(chatId, version, undefined);
   }
 
   acceptManagementDenial(chatId: SnowflakeID, version: number, myRole: GroupRole.member | undefined) {

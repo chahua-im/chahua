@@ -574,6 +574,11 @@
       "openFailed": "無法開啟話題，請重試。",
       "noParticipants": "尚無參與者資訊"
     },
+    "unavailable": {
+      "title": "無法開啟聊天",
+      "description": "你可能尚未加入此聊天，或此聊天已不存在。",
+      "back": "返回聊天列表"
+    },
     "link": {
       "notMember": "你不是此聊天的成員，無法查看此訊息",
       "failed": "無法開啟此連結",

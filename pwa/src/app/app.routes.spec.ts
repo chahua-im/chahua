@@ -1,13 +1,16 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { getPlatforms } from '@ionic/angular';
+import { ChatStore } from './chats/chat-store';
 import { routes } from './app.routes';
 import { listSelection, ListTab } from './chats/list-tabs';
 
 describe('App routes', () => {
   let router: Router;
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideRouter(routes)] });
+    TestBed.configureTestingModule({
+      providers: [provideRouter(routes), { provide: ChatStore, useValue: { get: () => ({}) } }],
+    });
     router = TestBed.inject(Router);
   });
 

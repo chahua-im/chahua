@@ -39,6 +39,7 @@ describe('Message permalink navigation', () => {
         provideRouter([
           routes.find((route) => route.path === 'm/:encoded')!,
           { path: 'chats', children: [] },
+          { path: 'chats/unavailable', children: [] },
           { path: 'settings', children: [] },
           { path: 'chats/chat/:id', children: [] },
           { path: 'chats/chat/:id/thread/:threadId', children: [] },
@@ -248,20 +249,22 @@ describe('Message permalink navigation', () => {
     await vi.waitFor(() => expect(router.url).toBe('/chats'));
   });
 
-  it.each([
-    [RpcErrorCode.NotFound, '消息已撤回或不存在'],
-    [RpcErrorCode.Forbidden, '你不是该聊天的成员，无法查看此消息'],
-  ] as const)(
-    'opens the chat list with a toast when an unavailable link is the initial URL (%s)',
-    async (code, message) => {
-      const { navigation, request } = await requestLink();
-      request.error(code);
-      expect(await navigation).toBe(true);
-      expect(router.url).toBe('/chats');
-      expect(create).toHaveBeenCalledExactlyOnceWith({ message, duration: 3000 });
-      expect(toast.present).toHaveBeenCalledOnce();
-    },
-  );
+  it('keeps a membership denial visible on an initial message link', async () => {
+    const { navigation, request } = await requestLink();
+    request.error(RpcErrorCode.Forbidden);
+    expect(await navigation).toBe(true);
+    expect(router.url).toBe('/chats/unavailable');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('opens the chat list with a toast when the initial message no longer exists', async () => {
+    const { navigation, request } = await requestLink();
+    request.error(RpcErrorCode.NotFound);
+    expect(await navigation).toBe(true);
+    expect(router.url).toBe('/chats');
+    expect(create).toHaveBeenCalledExactlyOnceWith({ message: '消息已撤回或不存在', duration: 3000 });
+    expect(toast.present).toHaveBeenCalledOnce();
+  });
 
   it('cancels a pending lookup when the user navigates elsewhere', async () => {
     await router.navigateByUrl(conversation);

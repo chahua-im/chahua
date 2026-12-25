@@ -19,6 +19,7 @@ import { ModalController, type Animation, type AnimationBuilder } from '@ionic/a
 import { filter, firstValueFrom } from 'rxjs';
 import { routes } from '../../app.routes';
 import { PanelNavigation, panelPaths } from '../../navigation/panel-navigation';
+import { ChatStore } from '../chat-store';
 import { ChatLink } from './chat-link';
 import { SidebarFrame } from '../../layout/sidebar-frame';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
@@ -42,6 +43,7 @@ describe('Panel route history', () => {
         provideRouter(testRoutes, withRouterConfig({ canceledNavigationResolution: 'computed' })),
         provideLocationMocks(),
         { provide: UrlSerializer, useClass: PanelUrlSerializer },
+        { provide: ChatStore, useValue: { get: () => ({}) } },
         { provide: DraftStore, useValue: {} },
         { provide: ModalController, useValue: { getTop: async () => undefined } },
       ],

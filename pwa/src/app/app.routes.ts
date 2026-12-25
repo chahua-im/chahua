@@ -2,6 +2,8 @@ import { ActiveThreadsPage } from './conversations/active-threads/active-threads
 import { inject } from '@angular/core';
 import { RedirectCommand, Router, type CanMatchFn, type Routes } from '@angular/router';
 import { isPlatform } from '@ionic/angular';
+import { resolveChatAccess } from './chats/chat-link/chat-access';
+import { ChatUnavailablePage } from './chats/chat-link/chat-unavailable.page';
 import { openMessageLink } from './chats/chat-link/message-link.guard';
 import { ChatListPage } from './chats/chat-list-page/chat-list.page';
 import { DetailView } from './chats/chat-details/detail-view';
@@ -26,6 +28,7 @@ const primaryRoutes: Routes = [
         isPlatform('pwa') ? new RedirectCommand(inject(Router).createUrlTree(['/chats']), { replaceUrl: true }) : true,
     ],
   },
+  { path: 'chats/unavailable', component: ChatUnavailablePage },
   { path: 'm/:encoded', canActivate: [openMessageLink], children: [] },
   {
     path: 'chats/chat/:id/message/:messageId/forwarded',
@@ -108,6 +111,7 @@ export const routes: Routes = [
       ? route
       : {
           ...route,
+          ...(route.path?.startsWith('chats/chat/:id') && { resolve: { chatAccess: resolveChatAccess } }),
           canActivate: [...(route.canActivate ?? []), canNavigatePanels],
           runGuardsAndResolvers: 'always' as const,
         },

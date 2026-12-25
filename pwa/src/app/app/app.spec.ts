@@ -361,6 +361,24 @@ describe('App', () => {
     }
   });
 
+  it('keeps the startup indicator while resolving an initial link after login', async () => {
+    const router = TestBed.inject(Router);
+    let finish!: (value: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => (finish = resolve));
+    router.resetConfig([{ path: 'chat-link', resolve: { access: () => pending }, children: [] }]);
+    const fixture = TestBed.createComponent(App);
+    const navigation = router.navigateByUrl('/chat-link');
+    session.user.set(testUser);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.entry-indicator ion-spinner')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.entry-status').textContent.trim()).toBe('');
+    finish(true);
+    await navigation;
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.entry-status')).toBeNull();
+    expect(fixture.nativeElement.querySelector('ion-split-pane')).not.toBeNull();
+  });
+
   it('owns startup loading and clears a transient error when retrying', async () => {
     session.initialize.mockRejectedValueOnce(new RpcError(RpcErrorCode.Unavailable, 'Unavailable'));
     const fixture = TestBed.createComponent(App);
