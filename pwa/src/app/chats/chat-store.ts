@@ -3,7 +3,19 @@ import { JoinRequestInbox } from './join-requests/join-request-inbox';
 import { mentionsUser } from '../markdown/mentions';
 import { computed, DestroyRef, effect, inject, linkedSignal, Service, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { EmptyError, finalize, firstValueFrom, share, Subject, takeUntil, type Observable } from 'rxjs';
+import {
+  EmptyError,
+  filter,
+  finalize,
+  firstValueFrom,
+  of,
+  share,
+  Subject,
+  takeUntil,
+  tap,
+  type Observable,
+} from 'rxjs';
+import type { UserProfileResponse } from '../../generated/rpc-models';
 import { RpcApi } from '../../generated/rpc-api';
 import { BlockedGroupMessages } from './blocked-group-messages';
 import { notificationMuted } from './notification-setting';
@@ -107,21 +119,61 @@ export enum ChatChangeKind {
 @Service()
 export class ChatStore {
   private readonly rpc = inject(RpcApi);
-  private readonly relationships = new Map<
-    number,
-    ReturnType<typeof activeQuery<FriendRelationshipResponse | undefined>>
-  >();
+  private readonly relationships = computed(() => {
+    this.mentionAccount();
+    return new Map<number, ReturnType<typeof activeQuery<FriendRelationshipResponse | undefined>>>();
+  });
   relationship(uid: number) {
-    let query = this.relationships.get(uid);
+    let query = this.relationships().get(uid);
     if (!query) {
       query = activeQuery<FriendRelationshipResponse | undefined>(
         this.destroyRef,
         (cancel) => firstValueFrom(this.rpc.friends.getRelationship({ uid }).pipe(takeUntil(cancel))),
         undefined,
       );
-      this.relationships.set(uid, query);
+      this.relationships().set(uid, query);
     }
     return query;
+  }
+
+  refreshRelationship(uid: number) {
+    return this.relationships().get(uid)?.refresh();
+  }
+
+  private readonly profiles = computed(() => {
+    this.mentionAccount();
+    return {
+      cached: new Map<number, { profile: UserProfileResponse; expires: number }>(),
+      pending: new Map<
+        string,
+        { version: number; result: Observable<UserProfileResponse>; membershipPending: boolean }
+      >(),
+    };
+  });
+  getProfile(uid: number, groupId?: SnowflakeID) {
+    const { cached, pending } = this.profiles();
+    const key = `${uid}/${groupId}`;
+    const current = pending.get(key);
+    if (current) return current;
+    const version = this.snapshot();
+    const hit = cached.get(uid);
+    if (hit && hit.expires > Date.now())
+      return { version, result: of(hit.profile), membershipPending: groupId != null };
+
+    const result = this.usersApi.get({ uid, groupId }).pipe(
+      filter(() => this.profiles().cached === cached),
+      // Group membership and management rights must be checked for every new panel.
+      tap(({ groupMembership, ...profile }) => {
+        cached.delete(uid);
+        cached.set(uid, { profile, expires: Date.now() + 5 * 60_000 });
+        if (cached.size > 128) cached.delete(cached.keys().next().value!);
+      }),
+      finalize(() => pending.delete(key)),
+      share(),
+    );
+    const read = { version, result, membershipPending: false };
+    pending.set(key, read);
+    return read;
   }
 
   private readonly api = this.rpc.chats;
@@ -795,7 +847,7 @@ export class ChatStore {
         }
       }
       this.muteTime.set(Date.now());
-      for (const query of this.relationships.values()) void query.refresh();
+      for (const query of this.relationships().values()) void query.refresh();
       this.invalidate();
       // Group metadata and relationship policy have no complete change stream.
       // Read, subscription and pin state do; retain them on a healthy foreground.
@@ -843,10 +895,10 @@ export class ChatStore {
             this.applyPeerRead(event.payload);
           break;
         case ServerWsMessageType.friendshipRemoved:
-          void this.relationships.get(event.payload.actorUid)?.refresh();
+          void this.refreshRelationship(event.payload.actorUid);
           break;
         case ServerWsMessageType.friendRequestResolved:
-          void this.relationships.get(event.payload.byUid)?.refresh();
+          void this.refreshRelationship(event.payload.byUid);
           break;
         case ServerWsMessageType.message:
           this.rememberMentions([event.payload]);
@@ -1111,6 +1163,17 @@ export class ChatStore {
       new Map(states).set(chatId, { value, groupVersion, memberVersion, roleVersion }),
     );
   }
+  // Profile links can receive live changes even before the chat itself has been loaded.
+  profileGroupChanges(chatId: SnowflakeID, uid: number, version: number) {
+    const state = this.speakingStates().get(chatId);
+    return {
+      roleChanged: !!state && state.roleVersion > version,
+      role: state?.value.myRole,
+      speakingMode: state && state.groupVersion > version ? state.value.speakingMode : undefined,
+      memberChanged: (this.memberVersions().get(`${chatId}/${uid}`) ?? 0) > version,
+    };
+  }
+
   groupReadDenied(chatId: SnowflakeID) {
     const state = this.speakingStates().get(chatId);
     return (

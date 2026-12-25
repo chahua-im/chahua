@@ -1,0 +1,52 @@
+@if (bio() || medals().length || profile()?.registeredAt || group()?.name) {
+  <section>
+    @if (bio(); as description) {
+      <div class="bio">
+        <div class="label">{{ 'chats.details.bio' | transloco }}</div>
+        <div #text class="copy" [class.collapsed]="!bioOpen()">{{ description }}</div>
+        @if (longBio()) {
+          <button type="button" (click)="bioOpen.set(!bioOpen())">
+            {{ (bioOpen() ? 'messages.message.collapseText' : 'messages.message.expandText') | transloco }}
+          </button>
+        }
+      </div>
+    }
+    @if (medals().length) {
+      <button type="button" class="summary" [class.expanded]="medalsOpen()" (click)="medalsOpen.set(!medalsOpen())">
+        <span class="title">{{ 'chats.details.medals' | transloco }}</span>
+        <span class="gallery">
+          @for (medal of visibleMedals(); track medal.id) {
+            <span>
+              <app-profile-medal [medal]="medal" [title]="medal.name" />
+              @if (medalsOpen()) {
+                {{ medal.name }}
+              }
+            </span>
+          }
+        </span>
+        @if (medalsOpen()) {
+          <small>{{ 'chats.details.medalCount' | transloco: { count: medals().length } }}</small>
+        } @else if (medals().length > 4) {
+          <small>+{{ medals().length - 4 }}</small>
+        }
+        <ion-icon [icon]="medalsOpen() ? icons.chevronDownOutline : icons.chevronForwardOutline" />
+      </button>
+    }
+    @if (profile()?.registeredAt || group()?.name) {
+      <div class="forum">
+        @if (profile()?.registeredAt; as date) {
+          <span>{{ 'chats.details.registeredAt' | transloco: { date: (date | localDate: 'yearMonth') } }}</span>
+        } @else {
+          <span>{{ 'chats.details.forumGroup' | transloco }}</span>
+        }
+        @if (group(); as tag) {
+          @if (tag.name) {
+            <span class="tag" [style.--light]="tag.chatGroupColor" [style.--dark]="tag.chatGroupColorDark">
+              {{ tag.name }}
+            </span>
+          }
+        }
+      </div>
+    }
+  </section>
+}

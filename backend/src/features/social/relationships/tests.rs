@@ -74,3 +74,35 @@ fn presence_override_enum_round_trips_through_nullable_storage() {
         assert_eq!(friend_presence_override_from_db(stored), override_value);
     }
 }
+
+#[test]
+fn request_lookup_respects_participants_and_selected_history() {
+    use diesel::{connection::SimpleConnection, Connection, PgConnection};
+
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
+        return;
+    };
+    let mut conn = PgConnection::establish(&url).unwrap();
+    conn.begin_test_transaction().unwrap();
+    conn.batch_execute(
+        "CREATE TEMP TABLE friend_requests (LIKE public.friend_requests INCLUDING ALL) ON COMMIT DROP;
+         INSERT INTO friend_requests(id, from_uid, to_uid, status)
+         VALUES (11, 1, 2, 'pending'), (12, 3, 2, 'archived');",
+    )
+    .unwrap();
+    let mut visible = |uid, id, archived| {
+        let rows = super::list_friend_request_history(&mut conn, uid, archived, Some(id)).unwrap();
+        assert!(rows.len() <= 1);
+        rows.first().is_some_and(|row| row.id == id)
+    };
+    assert!(visible(2, 11, None));
+    assert!(visible(2, 11, Some(false)));
+    assert!(!visible(2, 11, Some(true)));
+    assert!(visible(1, 11, Some(true)));
+    assert!(!visible(1, 11, Some(false)));
+    assert!(visible(2, 12, Some(true)));
+    assert!(!visible(2, 12, Some(false)));
+    assert!(!visible(3, 11, None));
+    assert!(!visible(1, 12, Some(true)));
+}

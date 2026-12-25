@@ -1019,7 +1019,22 @@ pub fn list_friend_request_history(
     conn: &mut PgConnection,
     uid: i32,
     archived: Option<bool>,
+    request_id: Option<i64>,
 ) -> QueryResult<Vec<FriendRequest>> {
+    if let Some(id) = request_id {
+        use friend_requests as requests;
+        let mut query = requests::table
+            .find(id)
+            .filter(requests::from_uid.eq(uid).or(requests::to_uid.eq(uid)))
+            .into_boxed();
+        if let Some(history) = archived {
+            let pending = requests::to_uid
+                .eq(uid)
+                .and(requests::status.eq(FriendRequestStatus::Pending));
+            query = query.filter(pending.eq(!history));
+        }
+        return query.select(FriendRequest::as_select()).load(conn);
+    }
     let incoming = list_incoming_request_history(conn, uid, archived)?;
     let outgoing = list_outgoing_request_history(conn, uid, archived)?;
     Ok(merge_request_history(incoming, outgoing))

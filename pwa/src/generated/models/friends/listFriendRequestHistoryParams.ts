@@ -8,6 +8,10 @@
 
 export type ListFriendRequestHistoryParams = {
   /**
+   * Restrict results to one request involving the caller
+   */
+  requestId?: string;
+  /**
    * False returns active incoming requests; true returns outgoing and archived or resolved incoming requests; omit for all
    */
   archived?: boolean;

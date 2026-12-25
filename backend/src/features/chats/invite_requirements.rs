@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use crate::features::identity::user::profile::active_medals;
 
 use diesel::prelude::*;
 use diesel::sql_query;
@@ -88,20 +88,7 @@ fn evaluate(rule: &InviteRequirement, membership: bool, facts: &ForumFacts, now:
 }
 
 fn matches_medals(medals: &str, required: &[i32], now: i64) -> bool {
-    // Discuz stores permanent medals as IDs and timed medals as ID|UnixSeconds.
-    let owned: HashSet<i32> = medals
-        .split('\t')
-        .filter_map(|entry| {
-            let (id, expiry) = entry.split_once('|').unwrap_or((entry, ""));
-            let id: i32 = id.parse().ok()?;
-            let expiry: i64 = if expiry.is_empty() {
-                0
-            } else {
-                expiry.parse().ok()?
-            };
-            (id > 0 && (expiry == 0 || expiry > now)).then_some(id)
-        })
-        .collect();
+    let owned = active_medals(medals, now);
     required.iter().any(|id| owned.contains(id))
 }
 

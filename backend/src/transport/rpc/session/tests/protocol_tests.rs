@@ -308,6 +308,14 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
     .await;
     assert_eq!(reply["result"]["uid"], 1);
     assert_eq!(reply["result"]["username"], profile["result"]["username"]);
+    let membership = exchange(
+        &input,
+        &mut output,
+        json!({"jsonrpc":"2.0","id":"profile-membership","method":"users.getGroupMembership",
+            "params":{"uid":1,"groupId":"9007199254740993"}}),
+    )
+    .await;
+    assert_eq!(membership["result"], json!({"groupMembership": null}));
     let reply = exchange(
         &input,
         &mut output,

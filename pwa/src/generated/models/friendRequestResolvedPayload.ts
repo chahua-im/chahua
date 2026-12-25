@@ -11,6 +11,7 @@ import type { SnowflakeID } from './snowflakeID';
 export interface FriendRequestResolvedPayload {
   /** The uid of the user who accepted/rejected the request. */
   byUid: number;
+  dmChatId?: SnowflakeID;
   requestId: SnowflakeID;
   status: FriendRequestStatus;
 }

@@ -10,8 +10,13 @@
 # PostgreSQL schema containing the Discuz tables. Forum invite requirements
 # also need SELECT on common_usergroup_field(groupid, readaccess),
 # common_member_field_forum(uid, medals) and forum_medal(medalid, name, available, displayorder).
+# Profile cards also read common_member.regdate, common_member_profile.bio,
+# common_member_field_forum.customstatus and forum_medal.image.
 # [discuz]
 # schema = "discuz"
+# Base directory for relative medal images (DISCUZ_MEDAL_PUBLIC_URL).
+# Without it, clients draw local badges for relative filenames.
+# medal_public_url = "https://forum.example.com/static/image/common/"
 
 # [database]
 # Maximum connections per backend process (positive u32; default 10).

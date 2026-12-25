@@ -10,7 +10,7 @@ import {
   type WritableSignal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { firstValueFrom, Subject, takeUntil, timer, type Observable } from 'rxjs';
+import { firstValueFrom, from, map, of, Subject, switchMap, takeUntil, timer, type Observable } from 'rxjs';
 import { RpcApi } from '../../generated/rpc-api';
 import { ChatSettingsChanged, SessionStore } from '../session/session-store';
 import { conversationUnread } from './conversation-unread';
@@ -25,6 +25,7 @@ import {
   type ConversationUnreadSummary,
   type ConversationView,
   type FriendRequestHistoryEntry,
+  type FriendRequestResponse,
   type MessageResponse,
   type ThreadListItem,
 } from '../../generated/models';
@@ -324,7 +325,7 @@ export class ChatListStore {
             event.type === ServerWsMessageType.friendRequestResolved &&
             event.payload.status === FriendRequestStatus.accepted
           )
-            this.refreshChats();
+            this.refreshFriendChat(event.payload.dmChatId);
           break;
         case ServerWsMessageType.threadUpdate: {
           const { chatId, threadRootId } = event.payload;
@@ -577,7 +578,7 @@ export class ChatListStore {
         this.chatInfo.acceptsSnapshot(id, version) &&
         !this.chatInfo.chat(id).lastMessage?.isDeleted
       )
-        this.finishRow(query, id);
+        this.finishRow(query, id, true);
   }
 
   /** Applies each page before reading the next, up to the depth already loaded or the tail. */
@@ -646,6 +647,10 @@ export class ChatListStore {
 
   private receiveMessage(message: MessageResponse) {
     if (message.replyRootId) return;
+    if (message.systemKind === SystemMessageKind.friend_request_accepted) {
+      this.refreshFriendChat(message.chatId);
+      return;
+    }
     const uid = this.session.user()?.uid;
     // The dedicated membership event reconciles this row, including hidden announcements.
     if (
@@ -725,10 +730,11 @@ export class ChatListStore {
     const queries = threadId
       ? [this.activeThreads.state, this.archivedThreads.state]
       : [...this.queries.values()].map(({ state }) => state);
+    const revision = ++this.rowRevision;
     for (const query of queries) {
       if (listedOnly && !query.ids().includes(id)) continue;
       if (!supersede && query.pendingRows.has(id)) continue;
-      query.pendingRows.set(id, ++this.rowRevision);
+      query.pendingRows.set(id, revision);
       this.flushRows(query);
     }
   }
@@ -738,7 +744,14 @@ export class ChatListStore {
     await Promise.all(query.rowRequests.values());
   }
 
-  private finishRow(query: QueryState | ThreadQuery, id: SnowflakeID) {
+  private finishRow(query: QueryState | ThreadQuery, id: SnowflakeID, found = false) {
+    if (found && 'generation' in query) {
+      // One successful lookup also settles its twin in the other archive view.
+      // Keep independent invalidations and rows that still need removal.
+      const other = this.queries.get(!query.archived)!.state;
+      if (other.pendingRows.get(id) === query.pendingRows.get(id) && !other.ids().includes(id))
+        this.finishRow(other, id);
+    }
     query.pendingRows.delete(id);
     this.clearRowError(query, id);
   }
@@ -822,7 +835,7 @@ export class ChatListStore {
               ]),
             ]);
           }
-          this.finishRow(query, id);
+          this.finishRow(query, id, query.ids().includes(id));
         }
       })()
         .catch(() => {
@@ -874,6 +887,13 @@ export class ChatListStore {
     return this.threadRefreshPending;
   }
 
+  refreshFriendChat(chatId?: SnowflakeID) {
+    if (chatId == null) return this.refreshChats(); // Older servers omit the canonical DM.
+    // The acceptance, its system message and the resolution can arrive in either order.
+    if ([...this.queries.values()].some(({ state }) => state.ids().includes(chatId))) return;
+    this.queueRow(chatId, undefined, { supersede: false });
+  }
+
   refreshChats() {
     if (this.destroyRef.destroyed) return;
     for (const { state } of this.queries.values()) this.invalidateQuery(state);
@@ -907,6 +927,21 @@ export class ChatListStore {
 
   friendRequests(history: boolean) {
     return history ? this.historicalRequests : this.activeRequests;
+  }
+
+  friendRequest(requestId: SnowflakeID) {
+    const lists = [this.activeRequests, this.historicalRequests];
+    const find = (requests: FriendRequestHistoryEntry[]) => requests.find((item) => item.id === requestId);
+    const lookup = () => {
+      for (const list of lists) {
+        const row = !list.dirty() && find(list.items());
+        if (row) return of(row);
+      }
+      // Older servers may ignore the filter, so verify the ID in the response.
+      return this.friendsApi.listRequests({ requestId }).pipe(map(({ requests }) => find(requests)));
+    };
+    const pending = lists.filter((list) => list.loading()).map((list) => list.ensure());
+    return pending.length ? from(Promise.all(pending)).pipe(switchMap(lookup)) : lookup();
   }
 
   threads(archived: boolean) {
@@ -1002,25 +1037,32 @@ export class ChatListStore {
     await Promise.all([this.activeRequests.refresh(), this.historicalRequests.refresh()]);
   }
 
-  async decideRequest(id: SnowflakeID, action: FriendRequestAction) {
+  async decideRequest(id: SnowflakeID, action: FriendRequestAction, releaseRelationship?: () => void) {
     const revision = this.resolvedRequests.get(id);
+    const current = () => !this.destroyRef.destroyed && revision === this.resolvedRequests.get(id);
+    const params = { requestId: id };
+    let result: FriendRequestResponse | undefined;
     try {
-      await this.response<unknown>(
-        action === FriendRequestAction.Accept
-          ? this.friendsApi.acceptRequest({ requestId: id })
-          : action === FriendRequestAction.Reject
-            ? this.friendsApi.rejectRequest({ requestId: id })
-            : this.friendsApi.archiveRequest({ requestId: id }),
-      );
-      if (
-        !this.destroyRef.destroyed &&
-        action === FriendRequestAction.Accept &&
-        revision === this.resolvedRequests.get(id)
-      )
-        this.refreshChats();
-    } finally {
-      // A conflict can mean another device has already decided the request.
-      if (!this.destroyRef.destroyed && revision === this.resolvedRequests.get(id)) await this.invalidateRequests();
+      if (action === FriendRequestAction.Accept) result = await this.response(this.friendsApi.acceptRequest(params));
+      else if (action === FriendRequestAction.Reject)
+        result = await this.response(this.friendsApi.rejectRequest(params));
+      else await this.response(this.friendsApi.archiveRequest(params));
+    } catch (error) {
+      // A conflict or lost response can mean another device already decided the request.
+      if (current()) void this.invalidateRequests();
+      throw error;
+    }
+    if (!current()) return;
+    this.activeRequests.update((rows) => rows.filter((row) => row.id !== id));
+    if (result && this.historicalRequests.items().some((row) => row.id === id)) {
+      // Archived incoming requests can be decided directly from history.
+      this.historicalRequests.update((rows) => rows.map((row) => (row.id === id ? { ...row, ...result } : row)));
+    } else void this.historicalRequests.refresh();
+    if (action === FriendRequestAction.Accept && result) {
+      // Only the requester receives friendRequestResolved. Skip the closing profile.
+      releaseRelationship?.();
+      this.refreshFriendChat(result.dmChatId);
+      void this.chatInfo.refreshRelationship(result.from.uid);
     }
   }
 

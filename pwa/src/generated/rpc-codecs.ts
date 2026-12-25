@@ -121,6 +121,10 @@ import type {
   PrivacyListExceptionsParams,
   PrivacyUpdatePresenceSettingsParams,
   PrivacyUpdateReadReceiptSettingsParams,
+  ProfileGroupMembership,
+  ProfileMedal,
+  ProfileMemberManagement,
+  ProfileMembershipResponse,
   PushGetSubscriptionStatusParams,
   PushGetVapidPublicKeyParams,
   PushSubscribeParams,
@@ -193,7 +197,9 @@ import type {
   ThreadsUnsubscribeParams,
   UnreadMentionsQuery,
   UnreadReactionsQuery,
+  UserProfileResponse,
   UsersClearNotificationExceptionsParams,
+  UsersGetGroupMembershipParams,
   UsersGetMeParams,
   UsersGetNotificationSettingsParams,
   UsersGetParams,
@@ -494,16 +500,19 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   FriendRequestHistoryEntry: {
     direction: 'FriendRequestDirection',
+    dmChatId: 1,
     from: 'MemberSummary',
     id: 1,
     status: 'FriendRequestStatus',
     to: 'MemberSummary',
   },
   FriendRequestResolvedPayload: {
+    dmChatId: 1,
     requestId: 1,
     status: 'FriendRequestStatus',
   },
   FriendRequestResponse: {
+    dmChatId: 1,
     from: 'MemberSummary',
     id: 1,
     status: 'FriendRequestStatus',
@@ -519,6 +528,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     requestId: 1,
   },
   FriendsArchiveRequestParams: {
+    requestId: 1,
+  },
+  FriendsListRequestsParams: {
     requestId: 1,
   },
   FriendsRejectRequestParams: {
@@ -705,6 +717,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   ListFriendRequestHistoryResponse: {
     requests: ['FriendRequestHistoryEntry'],
+  },
+  ListFriendRequestsQuery: {
+    requestId: 1,
   },
   ListFriendsResponse: {
     friends: ['FriendResponse'],
@@ -1105,6 +1120,17 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   PrivacyUpdateReadReceiptSettingsParams: {
     visibility: 'ReadReceiptVisibility',
+  },
+  ProfileGroupMembership: {
+    management: 'ProfileMemberManagement',
+  },
+  ProfileMemberManagement: {
+    groupSpeakingMode: 'SpeakingMode',
+    role: 'GroupRole',
+    speakingMode: 'SpeakingMode',
+  },
+  ProfileMembershipResponse: {
+    groupMembership: 'ProfileGroupMembership',
   },
   PushGetSubscriptionStatusParams: {
     environment: 'PushEnvironment',
@@ -1586,8 +1612,19 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   UserPresenceResponse: {
     lastSeenBucket: 'LastSeenBucket',
   },
+  UserProfileResponse: {
+    groupMembership: 'ProfileGroupMembership',
+    medals: ['ProfileMedal'],
+    userGroup: 'UserGroupTagInfo',
+  },
   UsersClearNotificationExceptionsParams: {
     kind: 'GroupKind',
+  },
+  UsersGetGroupMembershipParams: {
+    groupId: 1,
+  },
+  UsersGetParams: {
+    groupId: 1,
   },
   UsersListNotificationExceptionsParams: {
     after: 1,
@@ -2096,9 +2133,13 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
   'blocks.delete': {
     params: 'BlocksDeleteParams',
   },
+  'users.getGroupMembership': {
+    params: 'UsersGetGroupMembershipParams',
+    result: 'ProfileMembershipResponse',
+  },
   'users.get': {
     params: 'UsersGetParams',
-    result: 'MemberSummary',
+    result: 'UserProfileResponse',
   },
   'users.getMe': {
     params: 'UsersGetMeParams',
@@ -2365,6 +2406,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'blocks.list': 'read',
   'blocks.create': 'mutation',
   'blocks.delete': 'mutation',
+  'users.getGroupMembership': 'read',
   'users.get': 'read',
   'users.getMe': 'read',
   'users.updateStickerPackOrder': 'mutation',

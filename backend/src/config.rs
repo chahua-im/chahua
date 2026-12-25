@@ -81,6 +81,7 @@ pub struct AppConfig {
     pub server: ServerConfig,
     pub database_url: String,
     pub discuz_schema: String,
+    pub medal_public_url: Option<url::Url>,
     pub database_pool_max_size: u32,
     pub database_slow_query_threshold_ms: u64,
     pub media: Arc<MediaConfig>,
@@ -128,6 +129,7 @@ struct ServerSettings {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct DiscuzSettings {
+    medal_public_url: Option<String>,
     schema: Option<String>,
 }
 #[derive(Default, Deserialize)]
@@ -471,6 +473,20 @@ impl AppConfig {
                 cors_allowed_origins,
             },
             database_url: required(env("DATABASE_URL"), "DATABASE_URL"),
+            medal_public_url: env("DISCUZ_MEDAL_PUBLIC_URL")
+                .or(discuz.medal_public_url)
+                .filter(|raw| !raw.trim().is_empty())
+                .map(|raw| {
+                    let base = format!("{}/", raw.trim().trim_end_matches('/'));
+                    url::Url::parse(&base)
+                        .ok()
+                        .filter(|url| {
+                            matches!(url.scheme(), "http" | "https")
+                                && url.query().is_none()
+                                && url.fragment().is_none()
+                        })
+                        .expect("DISCUZ_MEDAL_PUBLIC_URL must be an HTTP(S) directory URL")
+                }),
             discuz_schema: validate_discuz_schema(
                 discuz.schema.as_deref().unwrap_or(DEFAULT_DISCUZ_SCHEMA),
             )

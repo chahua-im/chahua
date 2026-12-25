@@ -122,7 +122,12 @@ impl SocialApi {
         query: ListFriendRequestsQuery,
     ) -> Result<ListFriendRequestHistoryResponse, AppError> {
         let uid = self.require_read(conn, principal)?;
-        let rows = relationships::list_friend_request_history(conn, uid, query.archived)?;
+        let rows = relationships::list_friend_request_history(
+            conn,
+            uid,
+            query.archived,
+            query.request_id,
+        )?;
         let mut uids = Vec::with_capacity(rows.len() * 2);
         for row in &rows {
             uids.push(row.from_uid);
@@ -180,9 +185,9 @@ impl SocialApi {
             )?;
             self.publish_friendship(conn, &request, [from, to], dm, metrics)
                 .await;
-            self.publish_resolution(&request);
+            self.publish_resolution(&request, Some(dm.0));
             return Ok(CreateFriendRequestResult::AutoAccepted(
-                self.build_request_response(conn, request)?,
+                self.build_request_response(conn, request, Some(dm.0))?,
             ));
         }
         let (mode, target_question) = relationships::get_friend_settings(conn, to)?;
@@ -211,7 +216,7 @@ impl SocialApi {
             )),
         );
         Ok(CreateFriendRequestResult::Created(
-            self.build_request_response(conn, request)?,
+            self.build_request_response(conn, request, None)?,
         ))
     }
 
@@ -230,7 +235,7 @@ impl SocialApi {
             FriendRequestDecision::Accept => Some(self.next_dm_id().await?),
             FriendRequestDecision::Reject => None,
         };
-        let request =
+        let (request, dm_chat_id) =
             match relationships::resolve_friend_request(conn, uid, request_id, dm_group_id)? {
                 Resolution::Accepted {
                     request,
@@ -245,16 +250,16 @@ impl SocialApi {
                         metrics,
                     )
                     .await;
-                    request
+                    (request, Some(chat_id))
                 }
-                Resolution::Rejected(request) => request,
+                Resolution::Rejected(request) => (request, None),
                 Resolution::RejectedWhileFriends(request) => {
-                    self.publish_resolution(&request);
+                    self.publish_resolution(&request, None);
                     return Err(AppError::Conflict("You are already friends with this user"));
                 }
             };
-        self.publish_resolution(&request);
-        self.build_request_response(conn, request)
+        self.publish_resolution(&request, dm_chat_id);
+        self.build_request_response(conn, request, dm_chat_id)
     }
 
     async fn next_dm_id(&self) -> Result<i64, AppError> {
@@ -264,11 +269,12 @@ impl SocialApi {
         })
     }
 
-    fn publish_resolution(&self, request: &FriendRequest) {
+    fn publish_resolution(&self, request: &FriendRequest, dm_chat_id: Option<i64>) {
         self.ws_registry.broadcast_to_uids(
             &[request.from_uid],
             Arc::new(ServerWsMessage::FriendRequestResolved(
                 FriendRequestResolvedPayload {
+                    dm_chat_id,
                     request_id: request.id,
                     status: request.status,
                     by_uid: request.to_uid,
@@ -337,10 +343,11 @@ impl SocialApi {
         &self,
         conn: &mut PgConnection,
         request: FriendRequest,
+        dm_chat_id: Option<i64>,
     ) -> Result<FriendRequestResponse, AppError> {
         let summaries =
             build_member_summary_map(conn, &self.avatars, &[request.from_uid, request.to_uid])?;
-        Ok(request_response(request, &summaries))
+        Ok(request_response(request, &summaries, dm_chat_id))
     }
 
     pub fn archive_friend_request(
@@ -403,7 +410,7 @@ fn request_history_entry(
         FriendRequestDirection::Outgoing
     };
     FriendRequestHistoryEntry {
-        request: request_response(row, summaries),
+        request: request_response(row, summaries, None),
         direction,
     }
 }
@@ -411,8 +418,10 @@ fn request_history_entry(
 fn request_response(
     request: FriendRequest,
     summaries: &HashMap<i32, MemberSummary>,
+    dm_chat_id: Option<i64>,
 ) -> FriendRequestResponse {
     FriendRequestResponse {
+        dm_chat_id,
         id: request.id,
         from: summaries
             .get(&request.from_uid)

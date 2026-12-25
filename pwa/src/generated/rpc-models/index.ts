@@ -380,7 +380,7 @@ export type FriendsGetReadReceiptSettingsParams = { uid: number };
 export type FriendsGetRelationshipParams = { uid: number };
 export type FriendsGetSettingsParams = {};
 export type FriendsListParams = {};
-export type FriendsListRequestsParams = { archived?: boolean };
+export type FriendsListRequestsParams = { archived?: boolean; requestId?: Shared.SnowflakeID };
 export type FriendsRejectRequestParams = { requestId: Shared.SnowflakeID };
 export type FriendsRemoveParams = { uid: number };
 export type FriendsUpdatePresenceSettingsParams = { override: Shared.FriendPresenceOverride; uid: number };
@@ -476,7 +476,7 @@ export type ListChatsQuery = {
   chatId?: Shared.SnowflakeID;
   limit?: number;
 };
-export type ListFriendRequestsQuery = { archived?: boolean };
+export type ListFriendRequestsQuery = { archived?: boolean; requestId?: Shared.SnowflakeID };
 export type ListGroupsQuery = {
   after?: Shared.SnowflakeID;
   limit?: number;
@@ -614,6 +614,14 @@ export type PrivacyGetReadReceiptSettingsParams = {};
 export type PrivacyListExceptionsParams = { kind: Shared.PrivacyExceptionKind };
 export type PrivacyUpdatePresenceSettingsParams = { visibility: Shared.PresenceVisibility };
 export type PrivacyUpdateReadReceiptSettingsParams = { visibility: Shared.ReadReceiptVisibility };
+export type ProfileGroupMembership = { joinedAt: string; management?: ProfileMemberManagement; name: string };
+export type ProfileMedal = { id: number; imageUrl?: string; name: string };
+export type ProfileMemberManagement = {
+  groupSpeakingMode: Shared.SpeakingMode;
+  role: Shared.GroupRole;
+  speakingMode: Shared.SpeakingMode;
+};
+export type ProfileMembershipResponse = { groupMembership?: ProfileGroupMembership };
 export type PushGetSubscriptionStatusParams = {
   deviceToken?: string;
   endpoint?: string;
@@ -767,10 +775,23 @@ export type ThreadsUnarchiveParams = { chatId: Shared.SnowflakeID; threadRootId:
 export type ThreadsUnsubscribeParams = { chatId: Shared.SnowflakeID; threadRootId: Shared.SnowflakeID };
 export type UnreadMentionsQuery = { max?: number; threadId?: Shared.SnowflakeID };
 export type UnreadReactionsQuery = { after?: string; max?: number; threadId?: Shared.SnowflakeID };
+export type UserProfileResponse = {
+  avatarUrl?: string;
+  bio?: string;
+  customStatus?: string;
+  gender: number;
+  groupMembership?: ProfileGroupMembership;
+  medals: Array<ProfileMedal>;
+  registeredAt?: string;
+  uid: number;
+  userGroup?: Shared.UserGroupTagInfo;
+  username?: string;
+};
 export type UsersClearNotificationExceptionsParams = { kind: Shared.GroupKind };
+export type UsersGetGroupMembershipParams = { groupId: Shared.SnowflakeID; uid: number };
 export type UsersGetMeParams = {};
 export type UsersGetNotificationSettingsParams = {};
-export type UsersGetParams = { uid: number };
+export type UsersGetParams = { groupId?: Shared.SnowflakeID; uid: number };
 export type UsersListNotificationExceptionsParams = {
   after?: Shared.SnowflakeID;
   kind: Shared.GroupKind;

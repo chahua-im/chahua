@@ -501,6 +501,18 @@
       }
     },
     "details": {
+      "bio": "Bio",
+      "medals": "Medals",
+      "medalCount": "{{ count }} medals",
+      "registeredAt": "Registered: {{ date }}",
+      "forumGroup": "Forum group",
+      "joinedAt": "Joined this group on {{ date }}",
+      "sent": "Request sent",
+      "reviewRequest": "Review request",
+      "requestHandled": "This friend request has already been handled.",
+      "accept": "Accept",
+      "reject": "Decline",
+      "blocked": "You blocked this user",
       "topic": "Thread",
       "topicIn": "Thread in {{ name }}",
       "addDescription": "Add group description",

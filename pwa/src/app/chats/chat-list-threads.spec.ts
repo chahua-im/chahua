@@ -591,6 +591,71 @@ describe('ChatListStore threads and friend requests', () => {
     expect(inbox.friendRequests(false).items()).toEqual([request]);
   });
 
+  it.each([FriendRequestAction.Accept, FriendRequestAction.Reject, FriendRequestAction.Archive])(
+    'removes a decided request locally and reads history only on demand (%s)',
+    async (action) => {
+      await showRequests(true);
+      peer.expect('friends.listRequests', { archived: true }).flush({ requests: [] });
+      await settle();
+      await showRequests();
+      peer.expect('friends.listRequests', { archived: false }).flush(structuredClone({ requests: [wireRequest] }));
+      await settle();
+      const relationship = scope.get(ChatStore).relationship(request.from.uid);
+      const release = relationship.activate();
+      (await peer.expectAsync('friends.getRelationship')).flush({ peerUid: request.from.uid, isFriend: false });
+      await relationship.ensure();
+      const done = inbox.decideRequest(request.id, action, release);
+      const params = { requestId: wireRequest.id };
+      if (action === FriendRequestAction.Accept)
+        peer
+          .expect('friends.acceptRequest', params)
+          .flush({ ...wireRequest, status: FriendRequestStatus.accepted, dmChatId: wireChat.id });
+      else if (action === FriendRequestAction.Reject)
+        peer.expect('friends.rejectRequest', params).flush({ ...wireRequest, status: FriendRequestStatus.rejected });
+      else peer.expect('friends.archiveRequest', params).flush(null);
+      await done;
+      await settle();
+      expect(requests.items()).toEqual([]);
+      expect(relationship.dirty()).toBe(action === FriendRequestAction.Accept);
+      peer.expectNone('friends.getRelationship');
+      peer.expectNone('friends.listRequests');
+      await showRequests(true);
+      peer.expect('friends.listRequests', { archived: true }).flush({ requests: [] });
+      await settle();
+      release();
+    },
+  );
+
+  it('applies a decision over a delayed list without losing other requests or fetching again', async () => {
+    await showRequests();
+    const delayed = peer.expect('friends.listRequests', { archived: false });
+    const done = inbox.decideRequest(request.id, FriendRequestAction.Reject);
+    peer
+      .expect('friends.rejectRequest', { requestId: wireRequest.id })
+      .flush({ ...wireRequest, status: FriendRequestStatus.rejected });
+    await done;
+    delayed.flush(structuredClone({ requests: [wireRequest, { ...wireRequest, id: '100' }] }));
+    await settle();
+    expect(requests.items().map((row) => row.id)).toEqual([encodeId('100')]);
+    peer.expectNone('friends.listRequests');
+  });
+
+  it('patches an archived request decided from history in place', async () => {
+    await showRequests(true);
+    peer
+      .expect('friends.listRequests', { archived: true })
+      .flush({ requests: [{ ...wireRequest, status: FriendRequestStatus.archived }] });
+    await settle();
+    const done = inbox.decideRequest(request.id, FriendRequestAction.Reject);
+    peer
+      .expect('friends.rejectRequest', { requestId: wireRequest.id })
+      .flush({ ...wireRequest, status: FriendRequestStatus.rejected });
+    await done;
+    await settle();
+    expect(requests.items()).toEqual([{ ...request, status: FriendRequestStatus.rejected }]);
+    peer.expectNone('friends.listRequests');
+  });
+
   it('refreshes after a request conflict while preserving the failed action', async () => {
     await showRequests();
     peer.expect('friends.listRequests', { archived: false }).flush(structuredClone({ requests: [wireRequest] }));
@@ -605,13 +670,43 @@ describe('ChatListStore threads and friend requests', () => {
     peer.expectNone('friends.listRequests');
   });
 
-  it('refreshes chats after acceptance and leaves hidden requests lazy', async () => {
-    const accepted = inbox.decideRequest(request.id, FriendRequestAction.Accept);
-    peer.expect('friends.acceptRequest', { requestId: decodeId(request.id) }).flush(null);
-    await accepted;
-    expect(refreshChats).toHaveBeenCalledOnce();
-    peer.verify();
-  });
+  it.each([true, false])(
+    'refreshes the relationship after accepting a request (profile active: %s)',
+    async (active) => {
+      const relationship = scope.get(ChatStore).relationship(request.from.uid);
+      let release = relationship.activate();
+      const params = { uid: request.from.uid };
+      (await peer.expectAsync('friends.getRelationship', params)).flush({
+        peerUid: params.uid,
+        isFriend: false,
+        canDm: false,
+      });
+      await relationship.ensure();
+      if (!active) release();
+      const accepted = inbox.decideRequest(request.id, FriendRequestAction.Accept);
+      peer.expect('friends.acceptRequest', { requestId: decodeId(request.id) }).flush({
+        ...wireRequest,
+        status: FriendRequestStatus.accepted,
+        dmChatId: wireChat.id,
+      });
+      if (!active) {
+        await accepted;
+        peer.expectNone('friends.getRelationship');
+        release = relationship.activate();
+      }
+      (await peer.expectAsync('friends.getRelationship', params)).flush({
+        peerUid: params.uid,
+        isFriend: true,
+        canDm: true,
+        dmChatId: wireChat.id,
+      });
+      await accepted;
+      await relationship.ensure();
+      expect(relationship.value()).toMatchObject({ isFriend: true, canDm: true, dmChatId: testChat.id });
+      expect(refreshChats).not.toHaveBeenCalled();
+      release();
+    },
+  );
 
   it('stops background thread reads after leaving and refreshes a dirty list on return', async () => {
     await startThreads();

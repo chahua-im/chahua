@@ -67,13 +67,25 @@ pub struct CreateFriendRequestBody {
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct ListFriendRequestsQuery {
     pub archived: Option<bool>,
+    /// Restrict the selected history to one request involving the caller.
+    #[serde(default, with = "crate::serde_i64_string::opt")]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub request_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendRequestResponse {
+    /// Canonical DM returned on acceptance, including an existing DM.
+    #[serde(
+        with = "crate::serde_i64_string::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub dm_chat_id: Option<i64>,
     #[serde(with = "crate::serde_i64_string")]
     #[schema(schema_with = crate::serde_i64_string::schema)]
     pub id: i64,
@@ -241,6 +253,13 @@ pub struct FriendRequestReceivedPayload {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendRequestResolvedPayload {
+    /// Canonical DM returned on acceptance, including an existing DM.
+    #[serde(
+        with = "crate::serde_i64_string::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub dm_chat_id: Option<i64>,
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub request_id: i64,

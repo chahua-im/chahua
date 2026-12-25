@@ -501,6 +501,18 @@
       }
     },
     "details": {
+      "bio": "個人簡介",
+      "medals": "勳章",
+      "medalCount": "{{ count }} 枚",
+      "registeredAt": "註冊時間：{{ date }}",
+      "forumGroup": "論壇使用者組",
+      "joinedAt": "{{ date }}加入本群",
+      "sent": "已送出申請",
+      "reviewRequest": "處理申請",
+      "requestHandled": "這筆好友申請已處理。",
+      "accept": "接受",
+      "reject": "拒絕",
+      "blocked": "你已封鎖對方",
       "topic": "話題",
       "topicIn": "{{ name }} 中的話題",
       "addDescription": "新增群組簡介",

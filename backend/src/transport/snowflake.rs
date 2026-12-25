@@ -32,7 +32,7 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
     ("UnreadState", &["lastReadMessageId"]),
     ("AcknowledgeReactionsBody", &["threadId"]),
     ("FriendRelationshipResponse", &["dmChatId"]),
-    ("FriendRequestResponse", &["id"]),
+    ("FriendRequestResponse", &["id", "dmChatId"]),
     ("RelationshipPendingRequest", &["id"]),
     ("RelationshipStatus", &["dmChatId"]),
     ("CreateChatResponse", &["id"]),
@@ -173,7 +173,7 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
     ),
     ("PinOrderPayload", &["chatId", "threadRootId", "pinIds"]),
     ("ReorderPinsBody", &["pinIds"]),
-    ("FriendRequestResolvedPayload", &["requestId"]),
+    ("FriendRequestResolvedPayload", &["requestId", "dmChatId"]),
     (
         "NotificationPayload",
         &["chatId", "messageId", "threadRootId"],
