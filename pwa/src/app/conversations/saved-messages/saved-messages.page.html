@@ -4,7 +4,7 @@
     <ion-title>{{ 'conversation.savedTitle' | transloco }}</ion-title>
   </ion-toolbar>
 </ion-header>
-<ion-content appScrollbars color="light">
+<ion-content class="message-viewport" appScrollbars color="light">
   @if (active()) {
     <app-saved-message-list />
   }

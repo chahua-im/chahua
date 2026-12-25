@@ -119,9 +119,6 @@
   }
 }
 
-ion-content {
-  container-type: inline-size;
-}
 @container (width < 420px) {
   .status-capsules:has(button) ~ .floating-date {
     left: calc(50% - 42px);
