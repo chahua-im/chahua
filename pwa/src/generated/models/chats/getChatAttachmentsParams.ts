@@ -14,6 +14,10 @@ export type GetChatAttachmentsParams = {
    */
   kind: ChatAttachmentKindFilter;
   /**
+   * Restrict to this thread root message and its replies. Omit for the entire chat.
+   */
+  threadId?: SnowflakeID;
+  /**
    * Target minimum number of attachments to return. The response can exceed this value so attachments from one message are not split across pages.
    */
   limit?: number;

@@ -1078,6 +1078,31 @@ describe('ChatDetails', () => {
     peer.expectNone('messages.list');
   });
 
+  it('limits all three media categories to the current thread', async () => {
+    const fixture = await open();
+    fixture.componentRef.setInput('threadId', testMessage.id);
+    fixture.detectChanges();
+    peer
+      .expect('threads.getSubscriptionStatus', { chatId: wireChat.id, threadRootId: wireMessage.id })
+      .flush({ subscribed: false, archived: false });
+    await fixture.whenStable();
+    peer.expectNone('attachments.listForChat');
+    for (const kind of [
+      ChatAttachmentKindFilter.image,
+      ChatAttachmentKindFilter.video,
+      ChatAttachmentKindFilter.other,
+    ] as const) {
+      await fixture.componentInstance['openPage'](kind);
+      fixture.detectChanges();
+      peer
+        .expect('attachments.listForChat', { ...attachmentParams(kind), threadId: wireMessage.id })
+        .flush({ attachments: [] });
+      await fixture.whenStable();
+      fixture.componentInstance['back']();
+      await fixture.whenStable();
+    }
+  });
+
   it('retries a failed media read and restores the members entry and scroll position', async () => {
     const fixture = await open();
     const component = fixture.componentInstance;

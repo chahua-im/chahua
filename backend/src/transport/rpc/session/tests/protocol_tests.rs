@@ -40,6 +40,14 @@ async fn attachment_access_follows_membership_on_each_call_in_one_session() {
         visible["result"]["attachments"][0]["id"], "78103",
         "{visible}"
     );
+    let mut scoped = request(4);
+    scoped["params"]["threadId"] = json!("78102");
+    let thread = exchange(&input, &mut output, scoped).await;
+    assert_eq!(thread["result"], visible["result"]);
+    let mut missing = request(5);
+    missing["params"]["threadId"] = json!("9223372036854775807");
+    let unknown = exchange(&input, &mut output, missing.clone()).await;
+    assert_eq!(unknown["error"]["code"], 1004, "{unknown}");
 
     services
         .db
@@ -48,6 +56,8 @@ async fn attachment_access_follows_membership_on_each_call_in_one_session() {
         .batch_execute("DELETE FROM group_membership WHERE chat_id = 78101 AND uid = 1")
         .unwrap();
     let denied = exchange(&input, &mut output, request(2)).await;
+    assert_eq!(denied["error"]["code"], 1003, "{denied}");
+    let denied = exchange(&input, &mut output, missing).await;
     assert_eq!(denied["error"]["code"], 1003, "{denied}");
 
     services

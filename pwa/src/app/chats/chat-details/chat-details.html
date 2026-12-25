@@ -532,14 +532,10 @@
                 <app-chat-threads [chatId]="chatId" [group]="chat()?.kind === Kind.group" />
               }
             }
-            @case (AttachmentKind.image) {
-              <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.image" />
-            }
-            @case (AttachmentKind.video) {
-              <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.video" />
-            }
+            @case (AttachmentKind.image)
+            @case (AttachmentKind.video)
             @case (AttachmentKind.other) {
-              <app-chat-attachments [chatId]="chatId" [kind]="AttachmentKind.other" />
+              <app-chat-attachments [chatId]="chatId" [threadId]="threadId()" [kind]="section" />
             }
             @case (View.Privacy) {
               @if (otherUser() && relationship()?.isFriend) {

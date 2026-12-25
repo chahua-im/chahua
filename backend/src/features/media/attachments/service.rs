@@ -96,14 +96,7 @@ impl Attachments {
         query: ListChatAttachmentsQuery,
         limit: i64,
     ) -> Result<ListChatAttachmentsResponse, AppError> {
-        let rows = db::load_attachment_messages(
-            conn,
-            chat_id,
-            query.kind,
-            limit,
-            query.before,
-            query.after,
-        )?;
+        let rows = db::load_attachment_messages(conn, chat_id, &query, limit)?;
         let (messages, has_more) = policy::select_page(rows, limit, query.after.is_some());
         let message_ids: Vec<_> = messages.iter().map(|row| row.message_id).collect();
         let attachments = db::load_matching_attachments(conn, &message_ids, query.kind)?;

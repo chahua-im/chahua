@@ -36,6 +36,7 @@ fn a_page_ends_on_a_whole_message_in_both_directions() {
 fn conflicting_page_directions_are_rejected() {
     let query = ListChatAttachmentsQuery {
         kind: ChatAttachmentKindFilter::All,
+        thread_id: None,
         limit: None,
         before: Some(30),
         after: Some(10),
@@ -55,6 +56,7 @@ fn attachment_pages_preserve_message_groups_and_exclude_cursor_boundaries() {
         "CREATE TEMP TABLE messages (
                 id bigint PRIMARY KEY, chat_id bigint NOT NULL, sender_uid int NOT NULL,
                 created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz,
+                reply_root_id bigint,
                 is_published boolean NOT NULL DEFAULT true,
                 has_attachments boolean NOT NULL DEFAULT true
              ) ON COMMIT DROP;
@@ -64,43 +66,51 @@ fn attachment_pages_preserve_message_groups_and_exclude_cursor_boundaries() {
              CREATE TEMP TABLE message_attachments (
                 message_id bigint NOT NULL, attachment_id bigint NOT NULL, position smallint NOT NULL
              ) ON COMMIT DROP;
-             INSERT INTO messages (id, chat_id, sender_uid)
-                VALUES (10, 1, 1), (20, 1, 1), (30, 1, 1), (40, 1, 1), (50, 1, 1),
-                       (60, 2, 1);
+             INSERT INTO messages (id, chat_id, sender_uid, reply_root_id)
+                VALUES (10, 1, 1, NULL), (20, 1, 1, 10), (30, 1, 1, 10), (40, 1, 1, 10),
+                       (45, 1, 1, 10), (50, 1, 1, NULL), (55, 1, 1, 50), (60, 2, 1, NULL);
              INSERT INTO attachments (id, kind, deleted_at) VALUES
                 (1, 'image/jpeg', NULL), (2, 'image/jpeg', NULL),
                 (3, 'image/png', NULL), (4, 'image/jpeg', now()),
                 (5, 'video/mp4', NULL), (6, 'image/jpeg', NULL),
-                (7, 'image/jpeg', NULL);
+                (7, 'image/jpeg', NULL), (8, 'application/pdf', NULL);
              INSERT INTO message_attachments (message_id, attachment_id, position) VALUES
                 (10, 1, 0), (20, 2, 0), (20, 3, 1), (30, 4, 0),
-                (40, 5, 0), (50, 6, 0), (60, 7, 0);",
+                (40, 5, 0), (45, 8, 0), (50, 6, 0), (55, 5, 0), (55, 8, 1), (60, 7, 0);",
     )
     .unwrap();
 
-    for (before, after, expected_ids, expected_more) in [
-        (None, None, vec![50], true),
-        (Some(50), None, vec![20], true),
-        (Some(20), None, vec![10], false),
-        (None, Some(10), vec![20], true),
-        (None, Some(20), vec![50], false),
-        (None, Some(50), vec![], false),
+    use ChatAttachmentKindFilter::{All, Image, Other, Video};
+    for (thread_id, kind, before, after, expected_ids, expected_more) in [
+        (None, Image, None, None, vec![50], true),
+        (None, Image, Some(50), None, vec![20], true),
+        (None, Image, Some(20), None, vec![10], false),
+        (None, Image, None, Some(10), vec![20], true),
+        (None, Image, None, Some(20), vec![50], false),
+        (None, Image, None, Some(50), vec![], false),
+        (Some(10), Image, None, None, vec![20], true),
+        (Some(10), Image, Some(20), None, vec![10], false),
+        (Some(10), Image, None, Some(10), vec![20], false),
+        (Some(10), Image, None, Some(20), vec![], false),
+        (Some(10), Video, None, None, vec![40], false),
+        (Some(10), Other, None, None, vec![45], false),
+        (Some(10), All, None, None, vec![45], true),
+        (Some(50), Video, None, None, vec![55], false),
     ] {
-        let rows = load_attachment_messages(
-            &mut conn,
-            1,
-            ChatAttachmentKindFilter::Image,
-            1,
+        let params = ListChatAttachmentsQuery {
+            kind,
+            thread_id,
+            limit: Some(1),
             before,
             after,
-        )
-        .unwrap();
+        };
+        let rows = load_attachment_messages(&mut conn, 1, &params, 1).unwrap();
         let (rows, has_more) = select_page(rows, 1, after.is_some());
         let ids: Vec<_> = rows.iter().map(|row| row.message_id).collect();
-        assert_eq!(ids, expected_ids, "before={before:?}, after={after:?}");
         assert_eq!(
-            has_more, expected_more,
-            "before={before:?}, after={after:?}"
+            (ids, has_more),
+            (expected_ids, expected_more),
+            "thread={thread_id:?}, kind={kind:?}, before={before:?}, after={after:?}"
         );
     }
 }

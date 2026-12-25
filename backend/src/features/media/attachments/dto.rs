@@ -37,6 +37,13 @@ pub struct UploadUrlRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ListChatAttachmentsQuery {
     pub kind: ChatAttachmentKindFilter,
+    /// Only include the root message and its replies when a thread is specified.
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_i64_string::opt::deserialize"
+    )]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub thread_id: Option<i64>,
     #[serde(default)]
     pub limit: Option<i64>,
     #[serde(

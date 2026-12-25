@@ -244,6 +244,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     before: 1,
     chatId: 1,
     kind: 'ChatAttachmentKindFilter',
+    threadId: 1,
   },
   AvatarUploadUrlResponse: {
     imageId: 1,
@@ -694,6 +695,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     after: 1,
     before: 1,
     kind: 'ChatAttachmentKindFilter',
+    threadId: 1,
   },
   ListChatAttachmentsResponse: {
     attachments: ['ChatAttachmentResponse'],

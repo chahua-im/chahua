@@ -121,7 +121,7 @@ const queryIds: Record<string, string[]> = {
   '/chats': ['after', 'chatId'],
   '/group': ['after'],
   '/threads': ['rootId'],
-  '/chats/{chat_id}/attachments': ['before', 'after'],
+  '/chats/{chat_id}/attachments': ['before', 'after', 'threadId'],
   '/chats/{chat_id}/messages': ['before', 'after', 'around', 'threadId'],
   '/chats/{chat_id}/read-receipt': ['threadId'],
   '/chats/{chat_id}/mentions': ['threadId'],

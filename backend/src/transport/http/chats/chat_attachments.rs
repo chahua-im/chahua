@@ -24,6 +24,7 @@ use super::ChatIdPath;
     params(
         ("chat_id" = String, Path, description = "Chat ID"),
         ("kind" = ChatAttachmentKindFilter, Query, description = "Required attachment kind filter: image, video, other, or all"),
+        ("threadId" = Option<String>, Query, description = "Restrict to this thread root message and its replies. Omit for the entire chat."),
         ("limit" = Option<i64>, Query, description = "Target minimum number of attachments to return. The response can exceed this value so attachments from one message are not split across pages."),
         ("before" = Option<String>, Query, description = "Fetch older attachments before this message ID cursor. Use olderCursor from the previous response."),
         ("after" = Option<String>, Query, description = "Fetch newer attachments after this message ID cursor. Use newerCursor from the previous response."),

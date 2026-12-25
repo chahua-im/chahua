@@ -11,6 +11,7 @@ use crate::errors::AppError;
 use crate::features::authorization::{Actor, ChatMember};
 use crate::features::identity::avatars::AvatarService;
 use crate::features::media::storage::MediaStore;
+use crate::features::messages::threads::operations::authorize_thread_in_chat;
 use crate::utils::ids::IdGen;
 
 pub struct AttachmentsApi {
@@ -62,7 +63,10 @@ impl AttachmentsApi {
         query: ListChatAttachmentsQuery,
     ) -> Result<ListChatAttachmentsResponse, AppError> {
         let limit = policy::page_limit(&query)?;
-        let member = ChatMember::authorize(conn, actor, chat_id)?;
+        let member = match query.thread_id {
+            Some(root) => authorize_thread_in_chat(conn, chat_id, root, actor)?,
+            None => ChatMember::authorize(conn, actor, chat_id)?,
+        };
         self.service
             .list_for_chat(conn, member.chat_id(), query, limit)
     }

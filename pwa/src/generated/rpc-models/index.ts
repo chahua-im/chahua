@@ -308,6 +308,7 @@ export type AttachmentsListForChatParams = {
   chatId: Shared.SnowflakeID;
   kind: Shared.ChatAttachmentKindFilter;
   limit?: number;
+  threadId?: Shared.SnowflakeID;
 };
 export type AuthCreateDevSessionParams = { clientId?: string; messageSync?: number; uid: number; unreadSync?: number };
 export type AuthCreateDevSessionResult = { messageSync?: number; token: string; unreadSync?: number };
@@ -463,6 +464,7 @@ export type ListChatAttachmentsQuery = {
   before?: Shared.SnowflakeID;
   kind: Shared.ChatAttachmentKindFilter;
   limit?: number;
+  threadId?: Shared.SnowflakeID;
 };
 export type ListChatThreadsQuery = {
   cursor?: string;

@@ -4,7 +4,9 @@ import { provideRouter, Router } from '@angular/router';
 import { ChatAttachmentKindFilter } from '../../../generated/models';
 import { vi } from 'vitest';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
-import { testChat, wireChat, wireMessage } from '../../api/testing';
+import { encodeId } from '../../api/snowflake-id';
+import { testChat, testMessage, wireChat, wireMessage } from '../../api/testing';
+import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { MediaKind } from '../../messages/message-attachments/media-kind';
 import { ChatAttachments } from './chat-attachments';
 
@@ -148,6 +150,61 @@ describe('ChatAttachments media viewer', () => {
     });
     await operation;
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('scopes pagination to the thread and ignores late pages and previews after switching threads', async () => {
+    const fixture = TestBed.createComponent(ChatAttachments);
+    const component = fixture.componentInstance;
+    const params = {
+      chatId: wireChat.id,
+      threadId: '9007199254741001',
+      kind: ChatAttachmentKindFilter.image,
+      limit: 36,
+    };
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.componentRef.setInput('threadId', encodeId(params.threadId));
+    fixture.detectChanges();
+    peer.expect('attachments.listForChat', params).flush({ attachments: [photo], olderCursor: wireMessage.id });
+    await fixture.whenStable();
+    const older = component['load'](true);
+    const page = peer.expect('attachments.listForChat', { ...params, before: wireMessage.id });
+    const preview = component['view'](component['items']()[0]);
+    const message = peer.expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id });
+
+    const next = '9007199254741005';
+    fixture.componentRef.setInput('threadId', encodeId(next));
+    fixture.detectChanges();
+    peer.expect('attachments.listForChat', { ...params, threadId: next }).flush({ attachments: [] });
+    await fixture.whenStable();
+    page.flush({ attachments: [second], olderCursor: params.threadId });
+    message.flush({ ...wireMessage, attachments: [photo] });
+    await Promise.all([older, preview]);
+    expect(component['items']()).toEqual([]);
+    expect(component['cursor']()).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([wireMessage.id, '9007199254741001'])('locates an attachment directly inside thread %s', async (threadId) => {
+    const navigate = vi.spyOn(TestBed.inject(ConversationNavigation), 'open').mockResolvedValue(true);
+    const fixture = TestBed.createComponent(ChatAttachments);
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.componentRef.setInput('threadId', encodeId(threadId));
+    fixture.componentRef.setInput('kind', ChatAttachmentKindFilter.video);
+    fixture.detectChanges();
+    peer
+      .expect('attachments.listForChat', {
+        chatId: wireChat.id,
+        threadId,
+        kind: ChatAttachmentKindFilter.video,
+        limit: 36,
+      })
+      .flush({ attachments: [video] });
+    await fixture.whenStable();
+    const operation = fixture.componentInstance['locate'](fixture.componentInstance['items']()[0]);
+    peer.expectNone('messages.get');
+    await operation;
+    expect(create).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith(testChat.id, encodeId(threadId), testMessage.id);
   });
 
   it('does not navigate from a stale attachment after switching media tabs', async () => {

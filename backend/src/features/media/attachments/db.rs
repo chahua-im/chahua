@@ -1,6 +1,6 @@
 use diesel::{pg::Pg, prelude::*};
 
-use super::dto::ChatAttachmentKindFilter;
+use super::dto::{ChatAttachmentKindFilter, ListChatAttachmentsQuery};
 use super::AttachmentMessageRow;
 use crate::features::messages::core::MAX_ATTACHMENTS_PER_MESSAGE;
 use crate::models::Attachment;
@@ -18,10 +18,8 @@ pub(super) fn insert(conn: &mut PgConnection, attachment: &Attachment) -> QueryR
 pub(super) fn load_attachment_messages(
     conn: &mut PgConnection,
     chat_id: i64,
-    kind: ChatAttachmentKindFilter,
+    params: &ListChatAttachmentsQuery,
     limit: i64,
-    before: Option<i64>,
-    after: Option<i64>,
 ) -> QueryResult<Vec<AttachmentMessageRow>> {
     use crate::schema::attachments::dsl as a_dsl;
     use crate::schema::message_attachments::dsl as ma_dsl;
@@ -37,7 +35,11 @@ pub(super) fn load_attachment_messages(
         .filter(m_dsl::has_attachments.eq(true))
         .filter(a_dsl::deleted_at.is_null());
 
-    query = match kind {
+    if let Some(root) = params.thread_id {
+        query = query.filter(m_dsl::id.eq(root).or(m_dsl::reply_root_id.eq(root)));
+    }
+
+    query = match params.kind {
         ChatAttachmentKindFilter::Image => query.filter(a_dsl::kind.like("image/%")),
         ChatAttachmentKindFilter::Video => query.filter(a_dsl::kind.like("video/%")),
         ChatAttachmentKindFilter::Other => query
@@ -47,18 +49,18 @@ pub(super) fn load_attachment_messages(
     };
 
     // Bound both merge-join inputs so attachments can seek to the cursor too.
-    if let Some(before) = before {
+    if let Some(before) = params.before {
         query = query
             .filter(m_dsl::id.lt(before))
             .filter(ma_dsl::message_id.lt(before));
     }
-    if let Some(after) = after {
+    if let Some(after) = params.after {
         query = query
             .filter(m_dsl::id.gt(after))
             .filter(ma_dsl::message_id.gt(after));
     }
 
-    if after.is_some() {
+    if params.after.is_some() {
         query = query.order(m_dsl::id.asc());
     } else {
         query = query.order(m_dsl::id.desc());
