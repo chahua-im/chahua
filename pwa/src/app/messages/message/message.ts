@@ -130,7 +130,7 @@ export class Message<T extends MessageContent = MessageResponse> {
     return id != null ? decodeId(id) : undefined;
   });
   readonly message = input.required<T>();
-  // Only conversation and thread timelines opt in to folding.
+  // Timelines control expansion. The message menu always passes false.
   readonly textExpanded = input<boolean>();
   readonly toggleText = output<void>();
   protected readonly foldable = computed(

@@ -136,19 +136,6 @@ describe('MessageMenu', () => {
     stickers.listOwnedPacks.mockReset().mockReturnValue(of({ packs: [pack] }));
     savedLoading.set(false);
     authorWidth = 100;
-    const computedStyle = window.getComputedStyle;
-    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
-      const style = computedStyle(element);
-      return new Proxy(style, {
-        get(target, property) {
-          if (element.matches('app-emoji-panel') && String(property).startsWith('padding')) return '0px';
-          if (element.matches('.sender') && property === 'width') return `${authorWidth}px`;
-          if (element.matches('.bubble-surface') && (property === 'paddingLeft' || property === 'paddingRight'))
-            return '11px';
-          return Reflect.get(target, property);
-        },
-      });
-    });
     outbox.items.set([]);
     outbox.cancel.mockReset();
     savedIds.set(new Set());
@@ -219,13 +206,30 @@ describe('MessageMenu', () => {
     fixture.componentRef.setInput('messages', messages());
     fixture.detectChanges();
     menu.open(selection());
+  });
+
+  function mountMenu() {
+    const computedStyle = window.getComputedStyle;
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+      const style = computedStyle(element);
+      return new Proxy(style, {
+        get(target, property) {
+          if (element.matches('app-emoji-panel') && String(property).startsWith('padding')) return '0px';
+          if (element.matches('app-message-text') && property === 'lineHeight') return '20px';
+          if (element.matches('.sender') && property === 'width') return `${authorWidth}px`;
+          if (element.matches('.bubble-surface') && (property === 'paddingLeft' || property === 'paddingRight'))
+            return '11px';
+          return Reflect.get(target, property);
+        },
+      });
+    });
     // Ionic mounts this template when the native overlay presents.
     const modal = fixture.debugElement.query(By.directive(IonModal));
     modal.nativeElement.dispatchEvent(new CustomEvent('ionMount'));
     fixture.detectChanges();
     const surface = fixture.nativeElement.querySelector('.menu-surface') as HTMLElement;
     if (surface) surface.style.padding = '0px';
-  });
+  }
 
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -340,6 +344,7 @@ describe('MessageMenu', () => {
     [1275, 890, 918, 444],
     [5, 2, 12, 12],
   ])('places the desktop picker near (%s, %s) within the overlay', (x, y, left, top) => {
+    mountMenu();
     const platforms = getPlatforms();
     const original = [...platforms];
     platforms.splice(0, platforms.length, 'desktop');
@@ -364,6 +369,7 @@ describe('MessageMenu', () => {
   });
 
   it('retains the same emoji panel when returning to the message menu and reopening it', () => {
+    mountMenu();
     const open = () => {
       fixture.nativeElement.querySelector('.reactions button:last-child').click();
       fixture.detectChanges();
@@ -380,6 +386,7 @@ describe('MessageMenu', () => {
   });
 
   it.each(['ios', 'android'] as const)('keeps the picker centered on %s', (platform) => {
+    mountMenu();
     const platforms = getPlatforms();
     const original = [...platforms];
     platforms.splice(0, platforms.length, platform);
@@ -431,6 +438,7 @@ describe('MessageMenu', () => {
   }
 
   it('offers only local text actions without loading permissions or pins', () => {
+    mountMenu();
     admin.set(true);
     fixture.componentRef.setInput('canReply', false);
     const { content } = openQueued();
@@ -449,6 +457,7 @@ describe('MessageMenu', () => {
     [MessageType.sticker, ['撤回']],
     [MessageType.file, ['复制', '撤回']],
   ])('limits queued %s actions to its supported content', (messageType, expected) => {
+    mountMenu();
     openQueued({
       chatId: testChat.id,
       messageType,
@@ -500,6 +509,7 @@ describe('MessageMenu', () => {
   });
 
   it('copies the current queued preview text synchronously without a server ID', async () => {
+    mountMenu();
     const { content } = openQueued();
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });
@@ -531,6 +541,7 @@ describe('MessageMenu', () => {
   });
 
   it('switches an open queued menu to the server message by client ID after acknowledgement', async () => {
+    mountMenu();
     const { item, content } = openQueued();
     const confirmed: MessageResponse = {
       ...testMessage,
@@ -556,6 +567,7 @@ describe('MessageMenu', () => {
   });
 
   it('hides a cancelled queue item even while it remains in the outbox', () => {
+    mountMenu();
     const { cancelled } = openQueued();
     cancelled.set(true);
     fixture.detectChanges();
@@ -567,6 +579,7 @@ describe('MessageMenu', () => {
   });
 
   it('keeps server actions blocked while a queued edit shadows an existing server message', async () => {
+    mountMenu();
     const { content } = openQueued({ ...testMessage, message: '编辑中的本地内容' });
     admin.set(true);
     fixture.detectChanges();
@@ -613,6 +626,7 @@ describe('MessageMenu', () => {
   });
 
   it('offers selection only when its owner supports it and never edits forwarded text', async () => {
+    mountMenu();
     fixture.componentRef.setInput('allowSelect', true);
     setMessages([
       {
@@ -636,6 +650,7 @@ describe('MessageMenu', () => {
   });
 
   it('shows member actions, then adds admin pin and recall actions in order', () => {
+    mountMenu();
     expect(labels()).toEqual(['回复', '话题', '复制', '转发', '收藏', '链接']);
     admin.set(true);
     fixture.detectChanges();
@@ -648,6 +663,7 @@ describe('MessageMenu', () => {
   });
 
   it('lets a DM participant pin without group admin rights and drops the link action', () => {
+    mountMenu();
     kind.set(GroupKind.dm);
     fixture.detectChanges();
     expect(labels()).toEqual(['回复', '话题', '复制', '转发', '收藏', '置顶']);
@@ -696,6 +712,7 @@ describe('MessageMenu', () => {
   });
 
   it('reduces a DM whose friendship ended to read-only actions', () => {
+    mountMenu();
     kind.set(GroupKind.dm);
     canDm.set(false);
     setMessages([{ ...testMessage, reactions: [{ emoji: '👍', count: 1, reactedByMe: false }] }]);
@@ -704,12 +721,14 @@ describe('MessageMenu', () => {
   });
 
   it('leaves group actions unaffected by the DM relationship', () => {
+    mountMenu();
     canDm.set(false);
     fixture.detectChanges();
     expect(labels()).toEqual(['回复', '话题', '复制', '转发', '收藏', '链接']);
   });
 
   it('dismisses a reaction in a read-only DM without sending it', async () => {
+    mountMenu();
     kind.set(GroupKind.dm);
     canDm.set(false);
     setMessages([{ ...testMessage, reactions: [{ emoji: '👍', count: 1, reactedByMe: true }] }]);
@@ -722,6 +741,7 @@ describe('MessageMenu', () => {
   });
 
   it('keeps topic, deleted and special-message actions within their supported scope', () => {
+    mountMenu();
     fixture.componentRef.setInput('threadId', encodeId('100'));
     fixture.detectChanges();
     expect(labels()).not.toContain('话题');
@@ -739,6 +759,7 @@ describe('MessageMenu', () => {
   });
 
   it('toggles the selected reaction and delegates replying to its page', async () => {
+    mountMenu();
     setMessages([{ ...testMessage, reactions: [{ emoji: '👍', count: 1, reactedByMe: true }] }]);
     fixture.detectChanges();
     const reply = vi.fn();
@@ -776,6 +797,7 @@ describe('MessageMenu', () => {
   });
 
   it('allows an admin to remove a deleted pin but never offers it to members', () => {
+    mountMenu();
     setMessages([{ ...testMessage, isDeleted: true }]);
     pinned.set(true);
     fixture.detectChanges();
@@ -786,6 +808,7 @@ describe('MessageMenu', () => {
   });
 
   it('keeps panels inside a narrow viewport and dismisses only backdrop clicks', async () => {
+    mountMenu();
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(276);
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(100);
     menu['selection'].set({ ...selection(), rect: new DOMRect(-50, -100, 1500, 70), own: true });
@@ -806,7 +829,43 @@ describe('MessageMenu', () => {
     expect(menu['selection']()).toBeUndefined();
   });
 
+  it('keeps the preview folded and visible when opened far down an expanded message, and copies all lines', async () => {
+    mountMenu();
+    menu.reset();
+    fixture.detectChanges();
+    vi.stubGlobal('innerHeight', 768);
+    const message = Array.from({ length: 120 }, (_, index) => '正文 ' + index).join('\n');
+    setMessages([{ ...testMessage, message }]);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, 240, this.matches('app-message-text') ? 2400 : 0);
+    });
+    menu.open(selection());
+    fixture.detectChanges();
+    TestBed.tick();
+    const preview = fixture.nativeElement.querySelector('.preview') as HTMLElement;
+    fixture.nativeElement.querySelector('.menu-surface').style.padding = '0px';
+    expect(preview.querySelector<HTMLElement>('.message-text')!.style.maxHeight).toBe('30lh');
+    expect(preview.querySelector('.text-toggle')).toBeNull();
+
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(276);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this === preview ? 660 : 100;
+    });
+    menu['selection'].set({ ...selection(), rect: new DOMRect(100, -1800, 240, 2400) });
+    fixture.detectChanges();
+    TestBed.tick();
+    const stack = fixture.nativeElement.querySelector('.menu-stack') as HTMLElement;
+    expect(stack.classList.contains('anchored')).toBe(true);
+    expect(parseFloat(stack.style.top) + parseFloat(preview.style.top)).toBe(12);
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await menu['choose'](MessageAction.Copy);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(message);
+  });
+
   it('keeps the original photo height when the menu reuses an already fitted portrait width', () => {
+    mountMenu();
     menu.reset();
     setMessages([imageMessage]);
     const source = selection();
@@ -823,6 +882,7 @@ describe('MessageMenu', () => {
   });
 
   it('widens the preview when the sender row it adds does not fit the original bubble', () => {
+    mountMenu();
     menu.reset();
     authorWidth = 358;
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
@@ -836,6 +896,7 @@ describe('MessageMenu', () => {
   });
 
   it('defers resize placement once per frame and cancels it when the menu closes', () => {
+    mountMenu();
     let resizePreview: (() => void) | undefined;
     vi.stubGlobal(
       'ResizeObserver',
@@ -875,6 +936,7 @@ describe('MessageMenu', () => {
   });
 
   it('includes the complete author row for a short bubble', () => {
+    mountMenu();
     menu.reset();
     authorWidth = 186;
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
@@ -887,6 +949,7 @@ describe('MessageMenu', () => {
   });
 
   it('rounds fractional author widths up so a subpixel deficit cannot produce an ellipsis', () => {
+    mountMenu();
     menu.reset();
     authorWidth = 135.453125;
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
@@ -900,6 +963,7 @@ describe('MessageMenu', () => {
   });
 
   it('keeps the right edge of an own bubble aligned when its anchored preview widens', () => {
+    mountMenu();
     authorWidth = 358;
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
       return this.classList.contains('avatar-slot') ? 44 : 276;
@@ -919,6 +983,7 @@ describe('MessageMenu', () => {
   });
 
   it('keeps the preview avatar on screen when the chat omits avatar details', () => {
+    mountMenu();
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
       return this.classList.contains('avatar-slot') ? 44 : 276;
     });
@@ -933,6 +998,7 @@ describe('MessageMenu', () => {
   });
 
   it('keeps the anchored preview avatar on screen when the chat omits avatar details', () => {
+    mountMenu();
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
       return this.classList.contains('avatar-slot') ? 44 : 276;
     });
@@ -947,6 +1013,7 @@ describe('MessageMenu', () => {
   });
 
   it('shows complete identity in the overlay independently of the message group', () => {
+    mountMenu();
     fixture.detectChanges();
     const preview = fixture.debugElement.query(By.directive(Message)).componentInstance as Message;
     expect(preview.first()).toBe(true);
@@ -1005,6 +1072,7 @@ describe('MessageMenu', () => {
     expect(menu['notice']()).toBe(MessageNotice.Copied);
   });
   it('uses the legacy sticker actions and favorites the sticker instead of saving the message', async () => {
+    mountMenu();
     admin.set(true);
     pinned.set(true);
     const sticker = {
@@ -1032,6 +1100,7 @@ describe('MessageMenu', () => {
   });
 
   it('reverses the saved state of the selected message', async () => {
+    mountMenu();
     savedIds.set(new Set([testMessage.id]));
     menu.reset();
     menu.open(selection());
@@ -1044,6 +1113,7 @@ describe('MessageMenu', () => {
   });
 
   it('accepts save while loading and preserves the clicked intent when the read finds it already saved', async () => {
+    mountMenu();
     let finishLoading!: () => void;
     const loading = new Promise<void>((resolve) => (finishLoading = resolve));
     savedLoading.set(true);
@@ -1110,6 +1180,7 @@ describe('MessageMenu', () => {
   });
 
   it('reverses the favorite state of the selected sticker', async () => {
+    mountMenu();
     const sticker = {
       id: encodeId('123'),
       emoji: '🙂',
