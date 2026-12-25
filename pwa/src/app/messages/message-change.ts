@@ -4,6 +4,7 @@ import {
   type MessagePreview,
   type MessageResponse,
   type ServerWsMessage,
+  type ThreadUpdatePayload,
 } from '../../generated/models';
 import type { SnowflakeID } from '../api/snowflake-id';
 import { isThreadNotice } from './system-message';
@@ -18,6 +19,10 @@ export type MessageChange =
     })
   | (Extract<ServerWsMessage, { type: 'messageDeleted' }> & { fromRecallRpc?: true; recallEcho?: true })
   | Extract<ServerWsMessage, { type: 'reactionUpdated' }>;
+
+export function threadInfoFromUpdate({ replyCount, lastReplyAt }: ThreadUpdatePayload) {
+  return replyCount > 0 ? { replyCount, lastReplyAt } : undefined;
+}
 
 export function isMessageChange(event: ServerWsMessage): event is MessageChange {
   return (

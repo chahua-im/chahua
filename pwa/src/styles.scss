@@ -230,7 +230,7 @@ ion-list-header {
   font-size: var(--app-font-title);
 }
 
-:root:not(.ion-palette-dark) [data-panel^='/settings'] ion-list.list-inset {
+:root:not(.ion-palette-dark) ion-list.list-inset:not(:empty) {
   --ion-item-background: #fff;
   outline: 1px solid rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.1);
 }

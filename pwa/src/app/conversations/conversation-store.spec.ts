@@ -1739,9 +1739,9 @@ describe('ConversationStore', () => {
       newerCursor: '100',
     });
     await opening;
-    expect(timeline.items()[0].threadInfo).toEqual({ replyCount: 3 });
+    expect(timeline.items()[0].threadInfo).toEqual({ replyCount: 3, lastReplyAt: testMessage.createdAt });
     timeline.updateThread({ ...update, chatId: encodeId('999'), replyCount: 0 });
-    expect(timeline.items()[0].threadInfo).toEqual({ replyCount: 3 });
+    expect(timeline.items()[0].threadInfo).toEqual({ replyCount: 3, lastReplyAt: testMessage.createdAt });
     timeline.updateThread({ ...update, replyCount: 0 });
     expect(timeline.items()[0].threadInfo).toBeUndefined();
   });
@@ -1777,7 +1777,7 @@ describe('ConversationStore', () => {
       ],
     });
     await older;
-    expect(timeline.items()[0].threadInfo).toEqual({ replyCount: 2 });
+    expect(timeline.items()[0].threadInfo).toEqual({ replyCount: 2, lastReplyAt: testMessage.createdAt });
     expect(timeline.items()[1].threadInfo).toBeUndefined();
     expect(timeline.page()?.newerCursor).toBe(encodeId('101'));
   });

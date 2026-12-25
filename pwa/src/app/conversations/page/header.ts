@@ -25,6 +25,7 @@ import { decodeId } from '../../api/snowflake-id';
 import { conversationAvatar } from '../../chats/chat-avatar/chat-avatar';
 import { ChatStore } from '../../chats/chat-store';
 import { PanelNavigation } from '../../navigation/panel-navigation';
+import { ConversationNavigation } from '../conversation-navigation';
 import { type ConversationScope } from './scope';
 import { type ConversationThread } from './thread';
 import { type ConversationView } from './view';
@@ -33,6 +34,7 @@ import { type MessageSelection } from './message-selection';
 /** Toolbar layout, chat identity, sidebar controls and mute actions. */
 export class ConversationHeader {
   private readonly panels = inject(PanelNavigation);
+  private readonly navigation = inject(ConversationNavigation);
   private readonly chatInfo = inject(ChatStore);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
@@ -54,6 +56,7 @@ export class ConversationHeader {
     private readonly selection: MessageSelection,
   ) {
     const resize = () => {
+      if (this.wide.matches && this.collapsed().info) void this.view.actionsMenu().dismiss();
       this.largeScreen.set(this.wide.matches);
     };
     effect(() => {
@@ -102,17 +105,18 @@ export class ConversationHeader {
   };
 
   search() {
-    return this.router.navigate(['/chats/chat', decodeId(this.scope.id()), 'search']);
+    return this.navigation.search(this.scope.id());
   }
 
   private readonly collapsedCount = signal(0);
   readonly collapsed = computed(() => {
-    const count = this.collapsedCount();
+    const info = !this.largeScreen() && this.collapsedCount() > 0;
+    const count = this.collapsedCount() - Number(info);
     const canForward = this.thread.canForwardTopic();
-    const searchFromEnd = canForward ? 3 : 2;
+    const searchFromEnd = canForward ? 2 : 1;
     return {
-      info: count >= 1,
-      forward: canForward && count >= 2,
+      info,
+      forward: canForward && count >= 1,
       search: count >= searchFromEnd,
       thread: count > searchFromEnd,
     };
@@ -147,17 +151,22 @@ export class ConversationHeader {
     };
     const avatar = title.firstElementChild as HTMLElement;
     const gap = parseFloat(getComputedStyle(title).columnGap) || 0;
-    const available = title.clientWidth + actions.offsetWidth - avatar.offsetWidth - gap - this.headingWidth(text);
+    const wide = this.largeScreen();
+    const heading = this.headingWidth(text);
+    const available =
+      title.clientWidth + actions.offsetWidth - avatar.offsetWidth - gap - (wide ? Math.min(heading, 320) : heading);
     const widths = Array.from(actions.querySelectorAll<HTMLElement>('ion-button:not(.overflow-action)'), width);
     const fixed = actions.querySelectorAll('.parent-chat-button, .mute-action').length;
     let required = widths.reduce((total, value) => total + value, 0);
-    let visible = widths.length;
+    // The sidebar toggle stays at the far right even when every shortcut is hidden.
+    const end = wide ? widths.length - 1 : widths.length;
+    let visible = end;
     if (required > available) {
-      required += width(actions.querySelector<HTMLElement>('.overflow-action')!);
+      if (!wide) required += width(actions.querySelector<HTMLElement>('.overflow-action')!);
       while (visible > fixed && required > available) required -= widths[--visible];
     }
-    if (visible === widths.length && this.collapsedCount()) void this.view.actionsMenu().dismiss();
-    this.collapsedCount.set(widths.length - visible);
+    if (!wide && visible === end && this.collapsedCount()) void this.view.actionsMenu().dismiss();
+    this.collapsedCount.set(end - visible);
   }
 
   readonly muteBusy = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });

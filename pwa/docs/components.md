@@ -229,7 +229,7 @@ StickerShortcuts 在应用内共享公开表情候选，结合当前账号的 Pi
 | StartChat                            | kind、code；创建/加入表单、搜索词、邀请预览、previewIssue、busy/error                                                                                                                                         | 按入口 code 或表单输入自动预览；卡片及链接入口只展示详情，手动入口保留输入框；点击提交才创建或加入                                                                     |
 | ChatMute                             | 公开 toggle(chatId)、openDetails(chatId) 和 edit(chatId)；根据共享永久偏好筛选临时静音选项，首次展示与菜单打开期间均同步                                                                                      | 调用 ChatStore.setNotificationSetting，原调用按钮持有等待状态                                                                                                          |
 
-ChatDetails 的侧栏、会话信息 modal 和用户资料 modal 共用一个组件，会话信息首页和二级页使用 Ionic header，用户资料首页保留悬浮按钮。基础资料有缓存就直接显示；成员、话题参与者、话题和媒体列表在打开对应二级页时读取，入口顺序见[需求](requirements.md#信息群组好友与搜索)。名称和简介仅在进入编辑时创建各自的 Signal Form 字段草稿，保存只提交对应字段，另一个字段的草稿保持不变；切换会话清空草稿及头像上传进度。资料写操作共用组件内 perform：等待与错误随聊天/话题范围重置，迟到响应仍更新原聊天的共享数据，但不关闭当前表单或触发旧页面导航。
+ChatDetails 的侧栏、会话信息 modal 和用户资料 modal 共用一个组件，会话信息首页和二级页使用 Ionic header，用户资料首页保留悬浮按钮。话题信息页用 MessageDatePipe 的 dateTime 格式显示最后回复时间。基础资料有缓存就直接显示；成员、话题参与者、话题和媒体列表在打开对应二级页时读取，入口顺序见[需求](requirements.md#信息群组好友与搜索)。名称和简介仅在进入编辑时创建各自的 Signal Form 字段草稿，保存只提交对应字段，另一个字段的草稿保持不变；切换会话清空草稿及头像上传进度。资料写操作共用组件内 perform：等待与错误随聊天/话题范围重置，迟到响应仍更新原聊天的共享数据，但不关闭当前表单或触发旧页面导航。
 
 ChatDetails 的成员变动消息与全群发言权限子页使用 IonRadioGroup。成员变动消息的可见范围来自 ChatStore 的群策略，组件仅保存待提交选择；保存复用 perform，成功后重读当前群资料，失败恢复已知选择。权限和设置同步见[数据流](data-flow.md#系统消息链接)。
 
@@ -264,7 +264,7 @@ ChatDetails 和 ConversationPage 激活同一个好友关系查询。用户资�
 
 消息、提及、成员和目录结果通过 Router 打开资料，不直接依赖 ChatDetails；弹窗组件的静态导入集中在路由入口，展示组件之间没有循环依赖。
 
-会话标题栏提供搜索与静音入口：搜索弹窗复用 ChatSearch，主聊天静音复用 ChatMute，话题静音直接调用 ChatStore.setThreadMuted。
+会话标题栏和当前会话的信息侧栏通过 ConversationNavigation.search 打开 ChatSearch。主聊天静音复用 ChatMute，话题静音调用 ChatStore.setThreadMuted。
 
 ChatList 的四个 tab 数字消费集合 `unreadUnmutedConversationCount`，有未静音 mention 时由 `@` 替代数字，两者均为零时隐藏。ChatList 与 PushNotifications 的后台标题共用 ChatListStore.tabBadges，其 `@` 仅消费 `unreadUnmutedAttentionCount`，原始 attention 不驱动这两处提醒。会话内标题改用该会话的共享读状态。ChatListContent 的归档入口只读取原始 `unreadMessageCount`，不消费 mention。上述 PWA 计数不随共享账号角标偏好改变。ChatListContent 使用话题响应的 `chatKind` 决定 mention、作者与头像徽标；父聊天详情仅补充名称和头像，不影响类型判断。ChatListItem 保留静音群聊和静音话题的行内 mention badge，使用 medium 色，选中时仍保持灰色；行内数字始终为消息数。
 

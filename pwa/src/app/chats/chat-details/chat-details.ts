@@ -45,13 +45,15 @@ import {
   IonSpinner,
   IonTitle,
   IonToast,
+  IonToggle,
   IonToolbar,
   ModalController,
+  type ToggleCustomEvent,
 } from '@ionic/angular';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import {
-  archive,
   archiveOutline,
+  arrowRedoOutline,
   banOutline,
   cameraOutline,
   chatbubbleOutline,
@@ -68,12 +70,14 @@ import {
   globeOutline,
   imageOutline,
   linkOutline,
+  chevronForward,
   notificationsOffOutline,
   notificationsOutline,
   peopleOutline,
   personAddOutline,
   personOutline,
   personRemoveOutline,
+  searchOutline,
   settingsOutline,
   shieldCheckmarkOutline,
   videocamOutline,
@@ -98,6 +102,7 @@ import {
   type MessageResponse,
   type SnowflakeID,
 } from '../../../generated/models';
+import { archiveOffOutline } from '../../ui/archive-off-outline';
 import { ForumProfile } from './forum-profile';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import type { UserProfileResponse } from '../../../generated/rpc-models';
@@ -107,6 +112,7 @@ import { ConversationNavigation } from '../../conversations/conversation-navigat
 import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
 import { MediaKind } from '../../messages/message-attachments/media-kind';
 import { mediaDimensions } from '../../messages/media-processing/media-dimensions';
+import { MessageDatePipe } from '../../messages/message-date.pipe';
 import { MessagePreview } from '../../messages/message-preview/message-preview';
 import { uploadBlob } from '../../messages/upload';
 import { UploadProgress } from '../../messages/upload-progress/upload-progress';
@@ -117,6 +123,7 @@ import { GroupPresenceDisplay, UserPresenceDisplay } from '../../presence/presen
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { SessionStore } from '../../session/session-store';
 import { LoadError } from '../../ui/load-error/load-error';
+import { ParentChatIcon } from '../../ui/parent-chat-icon';
 import { ChatAttachments } from '../chat-attachments/chat-attachments';
 import { ChatAvatar, conversationAvatar } from '../chat-avatar/chat-avatar';
 import { ChatInviteReviews } from '../join-requests/chat-invite-reviews';
@@ -127,7 +134,7 @@ import { profileMembership } from '../profile-membership';
 import { confirmMemberRemoval } from '../member-management';
 import { effectiveSpeakingMode } from '../speaking';
 import { ChatMute } from '../chat-mute/chat-mute';
-import { notificationPermanentlyMuted } from '../notification-setting';
+import { notificationPermanentlyMuted, threadMuted } from '../notification-setting';
 import { ChatMembers } from '../chat-members/chat-members';
 import { BlockedGroupMessages } from '../blocked-group-messages';
 import { ChatStore } from '../chat-store';
@@ -186,6 +193,7 @@ const managementPages = new Set<DetailPage>([
     ContentScrollbars,
     FormField,
     LoadError,
+    ParentChatIcon,
     IonBadge,
     IonItem,
     IonButton,
@@ -204,6 +212,7 @@ const managementPages = new Set<DetailPage>([
     IonSelectOption,
     IonSpinner,
     IonToast,
+    IonToggle,
     IonRadio,
     IonRadioGroup,
     IonSegment,
@@ -213,6 +222,7 @@ const managementPages = new Set<DetailPage>([
     UserPresenceDisplay,
     ForumProfile,
     LocalDatePipe,
+    MessageDatePipe,
     UploadProgress,
     MessagePreview,
     ChatMembers,
@@ -245,9 +255,22 @@ export class ChatDetails {
     return root && this.chat()?.kind === GroupKind.group && (this.blocks.waiting() || this.blocks.hides(root));
   });
   readonly threadRoot = input<MessageResponse | MessagePreviewData>();
+  readonly forwardTopic = input<() => void>();
+  protected readonly threadStats = computed(() => {
+    const root = this.threadRoot();
+    if (!root) return;
+    const info = 'chatId' in root ? root.threadInfo : this.store.threadSummary(root.id);
+    if (!info && !('chatId' in root)) return;
+    const replyCount = info?.replyCount ?? 0;
+    return { replyCount, lastReplyAt: replyCount ? (info?.lastReplyAt ?? info?.lastReply?.createdAt) : undefined };
+  });
   protected readonly icons = {
-    archive,
+    archiveOffOutline,
     archiveOutline,
+    arrowRedoOutline,
+    searchOutline,
+    chevronForward,
+    notificationsOffOutline,
     notificationsOutline,
     exitOutline,
     personOutline,
@@ -297,9 +320,12 @@ export class ChatDetails {
     const person = this.person();
     return person && this.otherUser() && this.relationship()?.isFriend ? person.uid : undefined;
   });
-  private readonly navigation = inject(ConversationNavigation);
+  protected readonly navigation = inject(ConversationNavigation);
   protected readonly modals = inject(ModalController);
   private readonly panels = inject(PanelNavigation);
+  protected readonly sidebarChatId = computed(() =>
+    this.currentConversation() && this.panels.largeScreen() ? this.chatId() : undefined,
+  );
   protected readonly hasParentPanel = computed(() => this.panels.paths().length > 1);
   private readonly router = inject(Router);
   private readonly session = inject(SessionStore);
@@ -322,7 +348,7 @@ export class ChatDetails {
     if (id == null) return;
     if (!this.store.isMuted(id)) return { label: 'notificationPreferences.enabled', icon: notificationsOutline };
     const permanent = notificationPermanentlyMuted(
-      GroupKind.group,
+      this.chat()?.kind,
       this.store.chatState(id),
       this.store.notificationDefaults(),
     );
@@ -505,6 +531,7 @@ export class ChatDetails {
     const root = this.threadId();
     return root ? this.store.cachedSubscription(this.id()!, root) : undefined;
   });
+  protected readonly threadMuted = threadMuted;
   protected readonly avatarEntry = computed(() =>
     conversationAvatar(
       this.chat() ?? (this.person() ? { kind: GroupKind.dm, peer: this.person() } : undefined),
@@ -650,15 +677,8 @@ export class ChatDetails {
         untracked(() => void this.loadFriendReadReceiptSettings());
     });
     effect(() => {
-      const scope = this.scope();
-      const root = scope.threadId;
-      if (root && !this.subscription())
-        untracked(
-          () =>
-            void this.store.loadSubscription(scope.chatId!, root).catch(() => {
-              if (this.isCurrent(scope)) this.error.set(true);
-            }),
-        );
+      this.scope();
+      if (this.threadId() && !this.subscription()) untracked(() => this.loadSubscription());
     });
     effect(() => {
       this.id();
@@ -683,6 +703,14 @@ export class ChatDetails {
     } finally {
       if (this.profileRequest === scope) this.profileRequest = undefined;
     }
+  }
+
+  protected loadSubscription() {
+    const scope = this.scope();
+    if (!scope.threadId) return;
+    void this.store.loadSubscription(scope.chatId!, scope.threadId).catch(() => {
+      if (this.isCurrent(scope)) this.error.set(true);
+    });
   }
 
   protected async load() {
@@ -869,6 +897,24 @@ export class ChatDetails {
     } finally {
       if (this.isCurrent(scope)) this.pending.set(undefined);
     }
+  }
+
+  protected openOriginal() {
+    return this.navigation.open(this.chatId()!, undefined, this.threadId());
+  }
+
+  protected async setThreadNotifications(event: ToggleCustomEvent) {
+    const scope = this.scope();
+    const status = this.subscription();
+    if (status?.subscribed && !status.archived)
+      await this.perform(
+        DetailAction.Notifications,
+        () => this.store.setThreadMuted(scope.chatId!, scope.threadId!, !event.detail.checked),
+        true,
+      );
+    // A fast failure can roll back before Angular renders the optimistic value.
+    const current = this.cachedSubscription();
+    if (this.isCurrent(scope) && current) event.target.checked = !threadMuted(current);
   }
 
   protected updateThread() {

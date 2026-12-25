@@ -26,6 +26,7 @@ import {
   replaceMessageCitation,
   replacePinTarget,
   replaceThreadTarget,
+  threadInfoFromUpdate,
   toMessagePreview,
   type MessageChange,
 } from '../messages/message-change';
@@ -905,7 +906,7 @@ export class ConversationStore {
     if (!update.replyCount) this.changedRoots.set(update.threadRootId, undefined);
     this.patch(update.threadRootId, (message) => ({
       ...message,
-      threadInfo: update.replyCount > 0 ? { replyCount: update.replyCount } : undefined,
+      threadInfo: threadInfoFromUpdate(update),
     }));
   }
 

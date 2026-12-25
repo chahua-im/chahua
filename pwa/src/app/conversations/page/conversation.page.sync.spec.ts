@@ -292,6 +292,9 @@ describe('ConversationPage sync', () => {
     expect(component['thread'].threadRoot()?.message).toBe(testMessage.message);
     expect(component['editor'].draft()).toBe('保留草稿');
     update(1);
+    expect(component.detailsContext().threadRoot).toMatchObject({
+      threadInfo: { replyCount: 1, lastReplyAt: testMessage.createdAt },
+    });
     expect(component['thread'].canSendMessage()).toBe(true);
   });
 
@@ -1542,7 +1545,10 @@ describe('ConversationPage sync', () => {
       },
     });
     await fixture.whenStable();
-    expect(component['conversation'].items()[0].threadInfo).toEqual({ replyCount: 2 });
+    expect(component['conversation'].items()[0].threadInfo).toEqual({
+      replyCount: 2,
+      lastReplyAt: testMessage.createdAt,
+    });
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     fixture.detectChanges();
     const button: HTMLElement = fixture.nativeElement.querySelector('app-message .thread-entry');

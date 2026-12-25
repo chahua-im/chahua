@@ -88,6 +88,31 @@ ion-content {
   color: var(--ion-color-medium);
   white-space: pre-wrap;
 }
+.topic-source {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 4px;
+  background: transparent;
+  color: var(--ion-color-primary);
+  font-size: var(--app-font-secondary);
+  line-height: var(--app-line-secondary);
+  ion-icon {
+    flex-shrink: 0;
+  }
+}
+.topic-source span,
+.profile .topic-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile .topic-stats {
+  margin-top: 4px;
+}
 .policy-note {
   display: grid;
   grid-template-columns: 1fr 28px;

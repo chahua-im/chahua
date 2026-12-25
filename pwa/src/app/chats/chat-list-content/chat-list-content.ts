@@ -17,6 +17,7 @@ import {
   viewChild,
   viewChildren,
 } from '@angular/core';
+import { archiveOffOutline } from '../../ui/archive-off-outline';
 import { Router } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
@@ -405,6 +406,7 @@ export class ChatListContent {
         ?.unreadMessageCount ?? 0,
   );
   protected readonly archiveIcon = archiveOutline;
+  protected readonly unarchiveIcon = archiveOffOutline;
   protected readonly requestsIcon = personAddOutline;
   protected readonly acceptIcon = checkmarkOutline;
   protected readonly rejectIcon = closeOutline;

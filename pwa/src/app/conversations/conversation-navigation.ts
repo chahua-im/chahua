@@ -95,6 +95,10 @@ export class ConversationNavigation {
     });
   }
 
+  search(chatId: SnowflakeID) {
+    return this.router.navigate([...conversationRoute(chatId), 'search']);
+  }
+
   async open(chatId: SnowflakeID, threadId?: SnowflakeID, messageId?: SnowflakeID) {
     const opened = await this.navigate(chatId, threadId ?? undefined, messageId);
     if (opened) await dismissChatOverlays(this.modals);

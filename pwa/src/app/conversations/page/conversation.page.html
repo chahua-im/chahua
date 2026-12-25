@@ -50,17 +50,7 @@
           class="parent-chat-button"
           (click)="history.backToChat()"
           [title]="'conversation.actions.parentChat' | transloco">
-          <svg
-            class="parent-chat-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.7"
-            stroke-linecap="round"
-            stroke-linejoin="round">
-            <path d="M20 10V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2v4l4-4h2" />
-            <path d="M21 21v-5a3 3 0 0 0-3-3h-6m3-3-3 3 3 3" />
-          </svg>
+          <app-parent-chat-icon />
         </ion-button>
       }
       @if (header.showMute()) {
@@ -754,7 +744,9 @@
       @if (hidden.info) {
         <ion-item [button]="true" (click)="header.details()">
           <ion-icon slot="start" [icon]="header.infoIcon" />
-          <ion-label>{{ 'conversation.actions.info' | transloco }}</ion-label>
+          <ion-label>
+            {{ (threadId() ? 'chats.details.topicInfo' : 'conversation.actions.info') | transloco }}
+          </ion-label>
         </ion-item>
       }
     </ion-list>

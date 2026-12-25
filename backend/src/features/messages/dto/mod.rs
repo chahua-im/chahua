@@ -85,6 +85,9 @@ pub struct MentionInfo {
 #[derive(Debug, Serialize, Clone, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadInfo {
+    /// Creation time of the latest published, non-deleted, non-system reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_reply_at: Option<DateTime<Utc>>,
     /// Latest visible ordinary reply, when requested by the chat thread browser.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<Box<MessagePreview>>,

@@ -1,6 +1,8 @@
 @let chatId = id()!;
 @let membersLabel = threadId() ? 'chats.details.tabs.participants' : 'chats.details.tabs.members';
+@let status = cachedSubscription();
 @let chatOverview = this.chatId() != null;
+@let sidebarId = sidebarChatId();
 @if (chatOverview) {
   <ion-header [inert]="page() !== View.Info">
     <ion-toolbar>
@@ -9,7 +11,7 @@
           <app-modal-button back [disabled]="busy()" (pressed)="back()" />
         </ion-buttons>
       }
-      <ion-title>{{ 'conversation.actions.info' | transloco }}</ion-title>
+      <ion-title>{{ (threadId() ? 'chats.details.topicInfo' : 'conversation.actions.info') | transloco }}</ion-title>
       <ion-buttons slot="end">
         @if (showMore()) {
           <button
@@ -78,7 +80,23 @@
           </span>
         </h2>
         @if (threadId()) {
-          <p>{{ 'chats.details.topicIn' | transloco: { name: chat()?.peer?.username ?? chat()?.name } }}</p>
+          <button type="button" class="topic-source" [disabled]="busy()" (click)="openOriginal()">
+            <span>{{ chat()?.peer?.username ?? chat()?.name }}</span>
+            <ion-icon [icon]="icons.chevronForward" />
+          </button>
+          @if (threadRoot(); as root) {
+            @if (!blockedRoot() && !root.isDeleted && root.sender.name) {
+              <p class="topic-author">{{ root.sender.name }}</p>
+            }
+            @if (threadStats(); as stats) {
+              <p class="topic-stats">
+                {{ 'chats.threads.replies' | transloco: { count: stats.replyCount } }}
+                @if (stats.lastReplyAt | messageDate: 'dateTime'; as time) {
+                  · {{ 'chats.details.lastReply' | transloco: { time } }}
+                }
+              </p>
+            }
+          }
         } @else if (person(); as user) {
           <app-user-presence [uid]="user.uid" />
           @if (profile()?.customStatus; as status) {
@@ -90,7 +108,7 @@
           }
         }
       </div>
-      @if (person() || threadId()) {
+      @if (person() || threadId() || sidebarId) {
         <div class="quick-actions ion-padding-horizontal" [class.personal]="person()">
           @if (person(); as user) {
             <ion-button
@@ -143,7 +161,12 @@
             }
           }
           @if (threadId()) {
-            @let status = cachedSubscription();
+            <ion-button fill="clear" [disabled]="busy()" (click)="openOriginal()">
+              <span>
+                <app-parent-chat-icon />
+                {{ 'conversation.viewOriginal' | transloco }}
+              </span>
+            </ion-button>
             <ion-button fill="clear" [disabled]="busy() || !subscription()" (click)="updateThread()">
               <span>
                 <ion-icon
@@ -151,19 +174,43 @@
                     !status?.subscribed
                       ? icons.notificationsOutline
                       : status?.archived
-                        ? icons.archive
+                        ? icons.archiveOffOutline
                         : icons.archiveOutline
                   " />
                 {{
                   (status?.subscribed
                     ? status?.archived
-                      ? 'chats.details.archived'
+                      ? 'chats.content.unarchive'
                       : 'chats.details.archive'
                     : 'chats.details.subscribe'
                   ) | transloco
                 }}
               </span>
             </ion-button>
+          }
+          @if (sidebarId) {
+            <ion-button fill="clear" [disabled]="busy()" (click)="navigation.search(sidebarId)">
+              <span>
+                <ion-icon [icon]="icons.searchOutline" />
+                {{ 'conversation.actions.search' | transloco }}
+              </span>
+            </ion-button>
+            @if (forwardTopic(); as forward) {
+              <ion-button fill="clear" [disabled]="busy()" (click)="forward()">
+                <span>
+                  <ion-icon [icon]="icons.arrowRedoOutline" />
+                  {{ 'messages.forward.action' | transloco }}
+                </span>
+              </ion-button>
+            }
+            @if (canManage()) {
+              <ion-button fill="clear" [disabled]="busy()" (click)="openPage(View.Invites)">
+                <span>
+                  <ion-icon [icon]="icons.linkOutline" />
+                  {{ 'chats.details.invite' | transloco }}
+                </span>
+              </ion-button>
+            }
           }
         </div>
       }
@@ -240,7 +287,7 @@
       <app-load-error
         compact
         [message]="'chats.details.loadFailed' | transloco"
-        (retry)="load(); relationshipQuery()?.refresh()" />
+        (retry)="load(); loadSubscription(); relationshipQuery()?.refresh()" />
     }
     @if (id()) {
       <div class="details-content" [class.pending]="loading() && !chat() && !person()">
@@ -268,7 +315,26 @@
             </ion-item>
           </ion-list>
         }
-        @if (!threadId() && chat()?.kind === Kind.group) {
+        @if (status && status.subscribed) {
+          @let muted = threadMuted(status);
+          <ion-list [inset]="true">
+            <ion-item lines="none">
+              <ion-icon
+                slot="start"
+                color="primary"
+                [icon]="muted ? icons.notificationsOffOutline : icons.notificationsOutline" />
+              <ion-toggle
+                [checked]="!muted"
+                [disabled]="busy() || !subscription() || status.archived"
+                (ionChange)="setThreadNotifications($event)">
+                {{ 'settings.menu.notifications' | transloco }}
+              </ion-toggle>
+            </ion-item>
+          </ion-list>
+          @if (status.archived) {
+            <ion-note class="list-note">{{ 'chats.details.archivedNotifications' | transloco }}</ion-note>
+          }
+        } @else if (!threadId() && (chat()?.kind === Kind.group || (sidebarId && chat()?.kind === Kind.dm))) {
           <app-chat-mute #notifications />
           <ion-list [inset]="true">
             <ion-item

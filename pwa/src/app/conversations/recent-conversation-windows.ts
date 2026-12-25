@@ -4,7 +4,7 @@ import { GroupKind, ServerWsMessageType, type MessageResponse } from '../../gene
 import { Connection, ResyncReason } from '../api/connection';
 import type { SnowflakeID } from '../api/snowflake-id';
 import { ChatChangeKind, ChatStore } from '../chats/chat-store';
-import { replaceThreadTarget, messageChangePatch } from '../messages/message-change';
+import { replaceThreadTarget, messageChangePatch, threadInfoFromUpdate } from '../messages/message-change';
 import { mergeMessageArrivals, patchItems } from '../messages/message-merge';
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { isMembershipMessage } from '../messages/system-message';
@@ -91,7 +91,7 @@ export class RecentConversationWindows {
       const { chatId, threadRootId, replyCount } = event.payload;
       this.patch(chatId, (message) =>
         message.id === threadRootId
-          ? { ...message, threadInfo: replyCount > 0 ? { replyCount } : undefined }
+          ? { ...message, threadInfo: threadInfoFromUpdate(event.payload) }
           : replyCount > 0
             ? message
             : replaceThreadTarget(message, threadRootId),

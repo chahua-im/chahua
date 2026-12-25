@@ -114,6 +114,7 @@ describe('Panel preloading', () => {
           chatId: scope === 'other-chat' ? encodeId('999') : testMessage.chatId,
           threadId: scope === 'other-thread' ? encodeId('999') : testMessage.id,
           threadRoot: scope === 'missing' ? undefined : testMessage,
+          forwardTopic: vi.fn(),
         }),
       });
       fixture.componentRef.setInput(
@@ -135,6 +136,9 @@ describe('Panel preloading', () => {
       }
       const inputs = fixture.componentInstance['inputs']();
       expect(inputs['threadRoot']).toEqual(scope === 'known' ? testMessage : fetchedRoot);
+      expect(inputs['forwardTopic']).toBe(
+        scope === 'known' || scope === 'missing' ? source.detailsContext().forwardTopic : undefined,
+      );
       const supported = reflectComponentType(ChatDetails)!.inputs.map((input) => input.templateName);
       expect(Object.keys(inputs).every((key) => supported.includes(key))).toBe(true);
       if (scope === 'known') {
