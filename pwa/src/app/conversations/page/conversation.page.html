@@ -163,7 +163,9 @@
                 [message]="'conversation.pinnedLoadFailed' | transloco"
                 (retry)="pinBar.loadPins()" />
             }
-            <button class="collapse-pin" (click)="groupStatus.toggle('pins')"><ion-icon [icon]="upIcon" /></button>
+            <button class="collapse-pin" (click)="groupStatus.toggle('pins', pinBar.latestPinId())">
+              <ion-icon [icon]="upIcon" />
+            </button>
           </div>
         }
         @if (groupStatus.rowVisible() && !groupStatus.folded().threads) {
@@ -244,6 +246,7 @@
   (touchcancel)="positioning.scrolling.touchEnd()">
   @if (groupStatus.group()) {
     <div
+      #statusCapsules
       slot="fixed"
       class="status-capsules"
       [hidden]="selection.selecting() || menu()?.showing() || !!positioning.explicitNavigation()"

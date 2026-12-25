@@ -72,6 +72,7 @@ import { StickerPicker } from '../sticker-picker/sticker-picker';
 import { AttachmentUploads, AttachmentUpload, UploadStatus } from '../upload';
 import { UploadProgress } from '../upload-progress/upload-progress';
 import { UploadFailure } from '../upload-failure';
+import { VideoPreview } from '../video-preview';
 import { VoicePlayer } from '../voice-player/voice-player';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { VoiceRecorder } from '../voice-recorder/voice-recorder';
@@ -139,6 +140,7 @@ function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
     IonTitle,
     IonToast,
     IonToolbar,
+    VideoPreview,
     VoicePlayer,
     FileAudio,
     OpenPdf,

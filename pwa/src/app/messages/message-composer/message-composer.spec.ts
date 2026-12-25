@@ -302,6 +302,34 @@ describe('Message composer upload ownership', () => {
     return FakeUpload.requests[index];
   }
 
+  it('requests a still frame from a visible draft video before upload completes without playing it', () => {
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+        observe() {
+          this.callback([{ isIntersecting: true }]);
+        }
+        disconnect() {}
+      },
+    );
+    const upload = composer['addFile'](
+      new File(['video'], 'clip.mp4', { type: 'video/mp4' }),
+      AttachmentUploadPurpose.media,
+    )!;
+    fixture.detectChanges();
+    const button: HTMLButtonElement = fixture.nativeElement.querySelector('button.upload-preview');
+    const video = button.querySelector('video')!;
+    expect(button.disabled).toBe(true);
+    expect(video.src).toBe(upload.url);
+    expect(video.autoplay).toBe(false);
+    const play = vi.spyOn(video, 'play');
+    vi.spyOn(video, 'readyState', 'get').mockReturnValue(HTMLMediaElement.HAVE_METADATA);
+    video.dispatchEvent(new Event('loadedmetadata'));
+    expect(video.currentTime).toBeGreaterThan(0);
+    expect(play).not.toHaveBeenCalled();
+  });
+
   it('previews ready media together and ready files individually, keeping the draft in place', async () => {
     const ids = ['100', '101', '102', '103', '104'].map(encodeId);
     const complete = async (upload: AttachmentUpload, id: SnowflakeID) => {

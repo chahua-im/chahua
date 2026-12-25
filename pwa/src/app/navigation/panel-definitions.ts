@@ -153,7 +153,7 @@ export const panelDefinitions: readonly PanelDefinition[] = [
     path: 'settings/chat-open-position',
     kind: PanelKind.Settings,
     content: PanelContent.ChatOpenPosition,
-    settings: { address: 'chat-open-position', parent: '/settings/general', child: 'chat-open-position' },
+    settings: { address: 'chat-open-position', parent: '/settings/advanced', child: 'chat-open-position' },
   },
   {
     path: 'settings/language',

@@ -152,10 +152,6 @@
       "showAllAvatars": "在所有消息旁显示头像",
       "showDmDetails": "在私聊中显示双方头像和用户名",
       "showChatNameInTitle": "在浏览器标题栏显示聊天名称",
-      "chatOpenPosition": "打开聊天时定位到",
-      "chatOpenPositionLastReading": "上次阅读位置",
-      "chatOpenPositionUnread": "未读位置",
-      "pauseFollowingOnBlur": "窗口失焦时暂停跟随",
       "colorMode": "颜色模式",
       "colorModeSystem": "跟随系统",
       "colorModeLight": "浅色",
@@ -274,6 +270,10 @@
     "advanced": {
       "title": "实验室",
       "hideBlocked": "屏蔽已拉黑用户的群消息",
+      "chatOpenPosition": "打开聊天时定位到",
+      "chatOpenPositionLastReading": "上次阅读位置",
+      "chatOpenPositionUnread": "未读位置",
+      "pauseFollowingOnBlur": "窗口失焦时暂停跟随",
       "showDiagnosticsOnError": "出错时显示诊断信息复制入口"
     }
   },

@@ -4,6 +4,8 @@ import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { MessageSync } from '../../messages/message-sync';
 import { Heat, type LiveThread } from '../../messages/thread-discovery';
 import { AccountStorage, AccountStore } from '../../storage/account-storage';
+import { LoadResult } from '../conversation-store';
+import type { ConversationPins } from './pins';
 import type { ConversationScope } from './scope';
 
 interface Round {
@@ -30,12 +32,41 @@ export class GroupStatus {
   readonly href = computed(() => '/chats/chat/' + decodeId(this.scope.id()) + '/active-threads');
   private readonly key = computed(() => `groupStatus:${decodeId(this.scope.id())}` as const);
   readonly folded = computed(() =>
-    this.storage.read(AccountStore.Preferences, this.key(), { pins: false, threads: false }),
+    this.storage.read(AccountStore.Preferences, this.key(), {
+      pins: false,
+      threads: false,
+      foldedThroughPinId: undefined,
+    }),
   );
 
-  toggle(section: 'pins' | 'threads') {
+  toggle(section: 'pins' | 'threads', latestPinId?: SnowflakeID) {
     const value = this.folded();
-    this.storage.set(AccountStore.Preferences, this.key(), { ...value, [section]: !value[section] });
+    this.storage.set(
+      AccountStore.Preferences,
+      this.key(),
+      section === 'pins'
+        ? { ...value, pins: !value.pins, foldedThroughPinId: latestPinId }
+        : { ...value, threads: !value.threads },
+    );
+  }
+
+  watchPins(pins: ConversationPins) {
+    effect(() => {
+      if (!this.scope.active() || !this.group() || !this.idle()) return;
+      const status = this.folded();
+      if (!status.pins) return;
+      const latest = pins.latestPinId();
+      // Without a baseline, only a live addition can be identified as new.
+      if (status.foldedThroughPinId === undefined && (latest == null || latest !== pins.pins().lastAddedId())) {
+        if (pins.loadResult() === LoadResult.Success) {
+          this.storage.set(AccountStore.Preferences, this.key(), { ...status, foldedThroughPinId: latest ?? null });
+        }
+        return;
+      }
+      if (latest == null || (status.foldedThroughPinId != null && latest <= status.foldedThroughPinId)) return;
+      pins.selectPin(latest);
+      this.toggle('pins');
+    });
   }
 
   private readonly live = this.discovery.bind(

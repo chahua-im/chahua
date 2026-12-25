@@ -28,7 +28,7 @@
   @if (kind.startsWith('image/')) {
     <img [src]="url" />
   } @else if (kind.startsWith('video/')) {
-    <video [src]="url" muted playsinline preload="metadata"></video>
+    <video appVideoPreview [src]="url" muted playsinline preload="metadata"></video>
     <ion-icon class="video-icon" [icon]="icons.videocamOutline" />
   } @else if (kind.startsWith('audio/')) {
     <app-voice-player class="compact" [src]="url" />

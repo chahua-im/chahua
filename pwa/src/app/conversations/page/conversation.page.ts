@@ -1,5 +1,6 @@
 import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import {
+  afterRenderEffect,
   ChangeDetectorRef,
   Component,
   computed,
@@ -197,6 +198,7 @@ export class ConversationPage implements OnDestroy {
   private readonly messages = viewChildren(Message);
   private readonly messageElements = viewChildren(Message, { read: ElementRef<HTMLElement> });
   private readonly floatingDate = viewChild.required<ElementRef<HTMLElement>>('floatingDate');
+  private readonly statusCapsules = viewChild<ElementRef<HTMLElement>>('statusCapsules');
   private readonly dateSeparators = viewChildren<ElementRef<HTMLElement>>('dateSeparator');
   protected readonly linkPreviewPanel = viewChild(DraftLinkPreviews);
 
@@ -314,6 +316,19 @@ export class ConversationPage implements OnDestroy {
   );
 
   constructor() {
+    afterRenderEffect((onCleanup) => {
+      const capsules = this.statusCapsules()?.nativeElement;
+      const content = this.contentElement()?.nativeElement;
+      if (!capsules || !content) return;
+      const resize = new ResizeObserver(([entry]) => {
+        content.style.setProperty('--status-capsules-width', `${entry.contentRect.width}px`);
+      });
+      resize.observe(capsules);
+      onCleanup(() => {
+        resize.disconnect();
+        content.style.removeProperty('--status-capsules-width');
+      });
+    });
     this.conversation.replacedWindows$.pipe(takeUntilDestroyed()).subscribe(({ page, recovery }) => {
       if (!this.scope.isCurrent()) return;
       if (this.positioning.visibleScrollAnchor) this.positioning.restorePosition(this.positioning.visibleScrollAnchor);
@@ -347,6 +362,7 @@ export class ConversationPage implements OnDestroy {
     // Register after activation so route targets and data always use the new entry.
     this.history.bindNavigation();
     this.thread.watchSubscription();
+    this.groupStatus.watchPins(this.pinBar);
     this.scope.watchReadStates();
     this.timeline.bindOutbox();
 

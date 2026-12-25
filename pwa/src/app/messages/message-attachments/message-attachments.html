@@ -273,7 +273,7 @@
               } @else if (item.kind === MediaKind.Image) {
                 <img [src]="item.url" />
               } @else {
-                <video [src]="item.url" muted playsinline preload="metadata"></video>
+                <video appVideoPreview [src]="item.url" muted playsinline preload="metadata"></video>
               }
               @if (item.pendingUpload; as state) {
                 <div class="upload-overlay">

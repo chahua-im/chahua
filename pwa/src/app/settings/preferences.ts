@@ -58,12 +58,10 @@ export class Preferences {
     this.storage.read(AccountStore.Preferences, 'showChatNameInTitle', false),
   );
   readonly chatOpenPosition = computed(() =>
-    this.storage.read(AccountStore.Preferences, 'chatOpenPosition', null) === ChatOpenPosition.Unread
-      ? ChatOpenPosition.Unread
-      : ChatOpenPosition.LastReading,
+    this.storage.read(AccountStore.Preferences, 'labsChatOpenPosition', ChatOpenPosition.Unread),
   );
   readonly pauseFollowingOnBlur = computed(() =>
-    this.storage.read(AccountStore.Preferences, 'pauseFollowingOnBlur', false),
+    this.storage.read(AccountStore.Preferences, 'labsPauseFollowingOnBlur', false),
   );
   readonly showMembershipMessages = computed(() => this.session.user()?.showMembershipMessages ?? true);
   readonly showUnreadMessageCount = computed(() => this.session.user()?.showUnreadMessageCount ?? false);
@@ -92,11 +90,11 @@ export class Preferences {
   }
 
   setChatOpenPosition(value: ChatOpenPosition) {
-    this.storage.set(AccountStore.Preferences, 'chatOpenPosition', value);
+    this.storage.set(AccountStore.Preferences, 'labsChatOpenPosition', value);
   }
 
   setPauseFollowingOnBlur(value: boolean) {
-    this.storage.set(AccountStore.Preferences, 'pauseFollowingOnBlur', value);
+    this.storage.set(AccountStore.Preferences, 'labsPauseFollowingOnBlur', value);
   }
 
   setShowMembershipMessages(value: boolean) {

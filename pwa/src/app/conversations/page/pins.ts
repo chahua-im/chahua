@@ -44,7 +44,23 @@ export class ConversationPins {
   });
   readonly selectedPin = computed(() => this.visiblePins().find((pin) => pin.id === this.selectedPinId()));
   readonly selectedPinIndex = computed(() => this.visiblePins().findIndex((pin) => pin.id === this.selectedPinId()));
-  readonly pinsFailed = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });
+  readonly loadResult = linkedSignal({
+    source: () => this.scope.entryKey(),
+    computation: (): LoadResult | undefined => undefined,
+  });
+  readonly pinsFailed = computed(() => this.loadResult() === LoadResult.Failed);
+  // Pin IDs follow creation order even when an old message is pinned.
+  readonly latestPinId = computed(() => {
+    let latest: SnowflakeID | undefined;
+    for (const pin of this.visiblePins()) {
+      if (latest == null || pin.id > latest) latest = pin.id;
+    }
+    return latest;
+  });
+
+  selectPin(id: SnowflakeID) {
+    this.selectedPinId.set(id);
+  }
 
   constructor(
     private readonly scope: ConversationScope,
@@ -56,9 +72,9 @@ export class ConversationPins {
     const entry = this.scope.entryKey();
     try {
       await this.pins().ensure();
-      if (this.scope.isCurrent(entry)) this.pinsFailed.set(false);
+      if (this.scope.isCurrent(entry)) this.loadResult.set(LoadResult.Success);
     } catch {
-      if (this.scope.isCurrent(entry)) this.pinsFailed.set(true);
+      if (this.scope.isCurrent(entry)) this.loadResult.set(LoadResult.Failed);
     }
   }
 

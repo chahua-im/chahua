@@ -27,9 +27,9 @@ export interface RecentEmoji extends Readonly<Omit<Emoji, 'keywords'>> {
 
 export interface AccountData {
   [AccountStore.Preferences]: {
-    [key: `groupStatus:${string}`]: { pins: boolean; threads: boolean };
-    chatOpenPosition: ChatOpenPosition;
-    pauseFollowingOnBlur: boolean;
+    [key: `groupStatus:${string}`]: { pins: boolean; threads: boolean; foldedThroughPinId?: SnowflakeID | null };
+    labsChatOpenPosition: ChatOpenPosition;
+    labsPauseFollowingOnBlur: boolean;
     hideBlockedGroupMessages: boolean;
     showThreadsInMessages: boolean;
     showAllAvatars: boolean;
