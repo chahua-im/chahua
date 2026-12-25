@@ -59,10 +59,21 @@
             <ion-label class="ion-text-wrap">
               <h3>
                 <span>{{ name }}</span>
-                <time>{{ pin.pinnedAt | messageDate: 'dateTime' }}</time>
+                <time>{{ pin.pinnedAt | chatDate }}</time>
               </h3>
               <p><app-message-preview [message]="message" /></p>
             </ion-label>
+            @if (!threadId() && !message.replyRootId && message.threadInfo) {
+              <ion-button
+                class="pinned-thread"
+                slot="end"
+                fill="clear"
+                [title]="'conversation.actions.openThread' | transloco"
+                [disabled]="!!draft()"
+                (click)="$event.stopPropagation(); openThread(message.id)">
+                <ion-icon slot="icon-only" [icon]="threadIcon" />
+              </ion-button>
+            }
             @if (draft()) {
               <ion-reorder slot="end" />
             } @else if (canManage()) {

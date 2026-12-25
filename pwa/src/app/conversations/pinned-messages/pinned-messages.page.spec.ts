@@ -9,7 +9,7 @@ import { RpcErrorCode } from '../../api/rpc-error';
 import { RpcTestPeer, provideRpcTesting } from '../../api/rpc-testing';
 import { encodeId } from '../../api/snowflake-id';
 import { testUser, wireChat, wireMessage } from '../../api/testing';
-import { MessageDatePipe } from '../../messages/message-date.pipe';
+import { ChatDatePipe } from '../../chats/chat-date.pipe';
 import { pinOffOutline } from '../../messages/pin-off-outline';
 import { SessionStore } from '../../session/session-store';
 import { PinnedMessagesPage } from './pinned-messages.page';
@@ -293,8 +293,8 @@ describe('PinnedMessagesPage', () => {
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('置顶消息');
     expect(fixture.nativeElement.querySelector('app-message')).toBeNull();
     expect(fixture.nativeElement.querySelector('app-message-preview')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('time').textContent).toContain(
-      TestBed.runInInjectionContext(() => new MessageDatePipe()).transform(pin.pinnedAt, 'dateTime'),
+    expect(fixture.nativeElement.querySelector('time').textContent).toBe(
+      TestBed.runInInjectionContext(() => new ChatDatePipe()).transform(pin.pinnedAt),
     );
     expect(fixture.nativeElement.querySelector('ion-textarea')).toBeNull();
     expect(fixture.nativeElement.querySelector('ion-footer')).toBeNull();
@@ -311,6 +311,32 @@ describe('PinnedMessagesPage', () => {
     });
     peer.expectNone('chats.getUnreadCount');
     peer.expectNone('threads.getReadState');
+  });
+
+  it('opens a pinned topic separately from locating its root and pauses navigation while sorting', async () => {
+    await loadPair();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('.pinned-thread')).toBeNull();
+    const message = page['rows']()[0].message;
+    TestBed.inject(Connection).acceptChange({
+      type: ServerWsMessageType.messageUpdated,
+      payload: { ...message, threadInfo: { replyCount: 1 } },
+    });
+    await settle();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const button = root.querySelector<HTMLIonButtonElement>('.pinned-thread')!;
+    button.click();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(['/chats/chat', wireChat.id, 'thread', '151']);
+    root.querySelector<HTMLElement>('ion-item')!.click();
+    expect(navigate).toHaveBeenLastCalledWith(['/chats/chat', wireChat.id], {
+      info: new MessageNavigation(message.chatId, undefined, message.id),
+    });
+    page['startSorting']();
+    fixture.detectChanges();
+    expect(root.querySelector('.pinned-thread')).toBe(button);
+    expect(button.disabled).toBe(true);
+    button.click();
+    expect(navigate).toHaveBeenCalledTimes(2);
   });
 
   it.each([false, true])('omits recalled pins from the list, including initial loading: %s', async (deleted) => {
@@ -344,6 +370,7 @@ describe('PinnedMessagesPage', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(page['visible']()).toHaveLength(1);
+    expect(fixture.nativeElement.querySelector('.pinned-thread')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('app-message-preview')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('ion-content').textContent).toContain('消息已删除');
     expect(fixture.nativeElement.querySelector('ion-content').textContent).not.toContain('暂无置顶消息');
