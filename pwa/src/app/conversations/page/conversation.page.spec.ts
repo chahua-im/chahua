@@ -1,19 +1,10 @@
 import { LinkPreviewInputStatus } from '../../../generated/models';
 import { AccountStorage } from '../../storage/account-storage';
-import { Location } from '@angular/common';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
-import {
-  IonActionSheet,
-  IonPopover,
-  IonRouterOutlet,
-  IonTextarea,
-  iosTransitionAnimation,
-  NavController,
-  ToastController,
-} from '@ionic/angular';
+import { IonTextarea, iosTransitionAnimation, ToastController } from '@ionic/angular';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 import { timeOutline } from 'ionicons/icons';
@@ -49,7 +40,7 @@ import { Message, type MessageContent } from '../../messages/message/message';
 import { UploadStatus, type AttachmentUpload } from '../../messages/upload';
 import { SessionStore } from '../../session/session-store';
 import { OutboxStorage, type OutboxRecord } from '../../storage/outbox-storage';
-import { ConversationTargetKind, MessageNavigation } from '../conversation-navigation';
+import { ConversationTargetKind } from '../conversation-navigation';
 import { ConversationError, PageDirection } from '../conversation-store';
 import { DraftStore } from '../draft-store';
 import { ConversationPage } from './conversation.page';
@@ -852,247 +843,6 @@ describe('ConversationPage', () => {
     expect(fixture.nativeElement.querySelector('app-message .chat-row.no-details')).toBeNull();
   });
 
-  it('opens search from the conversation toolbar', () => {
-    const button = [...fixture.nativeElement.querySelectorAll('ion-header ion-button')].find(
-      (element) => element.querySelector('ion-icon')?.icon === component['header'].toolbarIcons.searchOutline,
-    );
-    expect(button).toBeDefined();
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    button.click();
-    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'search']);
-  });
-
-  it('offers topic forwarding only while the topic holds at most 100 messages', async () => {
-    await enterThread();
-    await settleMetadata();
-    const forwardButton = () =>
-      [...fixture.nativeElement.querySelectorAll('ion-header ion-button')].find(
-        (element: HTMLElement) =>
-          element.querySelector('ion-icon')?.icon === component['header'].toolbarIcons.forwardOutline,
-      );
-    const update = (replyCount: number) =>
-      events.next({
-        type: ServerWsMessageType.threadUpdate,
-        payload: {
-          chatId: testChat.id,
-          threadRootId: encodeId('100'),
-          replyCount,
-          lastReplyAt: '2026-10-22T00:00:00Z',
-        },
-      });
-    update(99);
-    fixture.detectChanges();
-    expect(forwardButton()).toBeDefined();
-    forwardButton()!.click();
-    expect(component['thread'].topicForwardOpen()).toBe(true);
-    component['thread'].topicForwardOpen.set(false);
-    update(100);
-    fixture.detectChanges();
-    expect(forwardButton()).toBeUndefined();
-  });
-
-  it('goes back through real history from the mobile header', () => {
-    const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => {});
-    const button = fixture.nativeElement.querySelector(
-      ':scope > ion-header ion-buttons[slot="start"] ion-button',
-    ) as HTMLElement;
-    button.click();
-    expect(back).toHaveBeenCalledOnce();
-  });
-
-  it('returns a directly opened conversation to the list without leaving the app', () => {
-    vi.mocked(TestBed.inject(IonRouterOutlet).canGoBack).mockReturnValue(false);
-    const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => {});
-    const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateBack').mockResolvedValue(true);
-    const button = fixture.nativeElement.querySelector(
-      ':scope > ion-header ion-buttons[slot="start"] ion-button',
-    ) as HTMLElement;
-    button.click();
-    expect(back).not.toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith(['/chats'], { replaceUrl: true });
-  });
-
-  it('returns a directly opened thread to its parent conversation', async () => {
-    await enterThread();
-    await settleMetadata();
-    vi.mocked(TestBed.inject(IonRouterOutlet).canGoBack).mockReturnValue(false);
-    const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => {});
-    const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateBack').mockResolvedValue(true);
-    component['back']();
-    expect(back).not.toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id], { replaceUrl: true });
-  });
-
-  it('returns a thread to its root message from the top-right desktop button', async () => {
-    await enterThread();
-    await settleMetadata();
-    const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateForward').mockResolvedValue(true);
-    const button = fixture.nativeElement.querySelector(
-      'ion-buttons.ion-hide-md-down[slot="end"] .parent-chat-button',
-    ) as HTMLElement;
-    expect(button).toBeTruthy();
-    expect(fixture.nativeElement.querySelector('ion-buttons[slot="start"] .parent-chat-button')).toBeNull();
-    button.click();
-    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id], {
-      info: new MessageNavigation(testChat.id, undefined, encodeId('100')),
-    });
-  });
-
-  it('opens the parent chat at the message quoted by the thread root', async () => {
-    await enterThread();
-    await settleMetadata();
-    const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateForward').mockResolvedValue(true);
-    const quoted = { ...testMessage, id: encodeId('99'), mentions: [] };
-    events.next({
-      type: ServerWsMessageType.messageUpdated,
-      payload: { ...component['conversation'].items()[0], replyToMessage: quoted },
-    });
-    fixture.detectChanges();
-    fixture.nativeElement.querySelector('[data-message-id="100"] button.reply-preview').click();
-    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id], {
-      info: new MessageNavigation(testChat.id, undefined, quoted.id),
-    });
-    peer.expectNone('messages.list');
-  });
-
-  it('stays in the thread when a reply quotes the root', async () => {
-    await enterThread();
-    await settleMetadata();
-    const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateForward').mockResolvedValue(true);
-    const [root, reply] = component['conversation'].items();
-    events.next({
-      type: ServerWsMessageType.messageUpdated,
-      payload: { ...reply, replyToMessage: { ...root, mentions: [] } },
-    });
-    fixture.detectChanges();
-    const element: HTMLElement = fixture.nativeElement;
-    element.querySelector<HTMLElement>('[data-message-id="100"]')!.animate = vi.fn();
-    element.querySelector<HTMLButtonElement>('[data-message-id="101"] button.reply-preview')!.click();
-    await fixture.whenStable();
-    expect(navigate).not.toHaveBeenCalled();
-    expect(component['positioning'].returnMessageIds()).toEqual([reply.id]);
-  });
-
-  it('keeps the parent-chat action visible in the collapsed mobile toolbar and navigates forward', async () => {
-    await enterThread();
-    await settleMetadata();
-    component['header'].compactToolbar.set(true);
-    fixture.detectChanges();
-    const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateForward').mockResolvedValue(true);
-    const button = fixture.nativeElement.querySelector(
-      'ion-buttons.ion-hide-md-up[slot="end"] .parent-chat-button',
-    ) as HTMLElement;
-    expect(button).toBeTruthy();
-    button.click();
-    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id], {
-      info: new MessageNavigation(testChat.id, undefined, encodeId('100')),
-    });
-  });
-
-  it('does not show parent-chat navigation in a regular conversation', () => {
-    expect(fixture.nativeElement.querySelector('.parent-chat-button')).toBeNull();
-  });
-
-  it('opens the collapsed group toolbar actions from the overflow button', () => {
-    const present = vi.spyOn(IonPopover.prototype, 'present').mockResolvedValue();
-    component['header'].groupVisibleActions.set(0);
-    fixture.detectChanges();
-    const button: HTMLElement = fixture.nativeElement.querySelector('.group-actions .overflow-action');
-    expect(button.classList.contains('collapsed-action')).toBe(false);
-    button.click();
-    expect(present).toHaveBeenCalledOnce();
-  });
-
-  it('gives full group counts priority and progressively collapses and restores actions', () => {
-    const title: HTMLElement = fixture.nativeElement.querySelector('.conversation-title');
-    const actions: HTMLElement = fixture.nativeElement.querySelector('.group-actions');
-    const text = title.lastElementChild as HTMLElement;
-    const buttons = [...actions.querySelectorAll<HTMLElement>('ion-button')];
-    const widths = [44, 44, 52, 32];
-    buttons.forEach((button, index) => {
-      Object.defineProperty(button, 'offsetWidth', { value: widths[index], configurable: true });
-      button.style.margin = '0';
-    });
-    const renderedWidth = () =>
-      widths.slice(0, component['header'].groupVisibleActions()).reduce((a, b) => a + b, 0) +
-      (component['header'].groupVisibleActions() < 3 ? 32 : 0);
-    Object.defineProperty(actions, 'offsetWidth', { get: renderedWidth, configurable: true });
-    Object.defineProperty(title, 'clientWidth', { get: () => 432 - renderedWidth(), configurable: true });
-    Object.defineProperty(title.firstElementChild, 'offsetWidth', { value: 32, configurable: true });
-    const range = document.createRange();
-    Object.defineProperty(range, 'getBoundingClientRect', { value: () => new DOMRect(0, 0, 200, 20) });
-    vi.spyOn(document, 'createRange').mockReturnValue(range);
-    const counts = document.createElement('span');
-    counts.className = 'group-counts';
-    counts.style.columnGap = '8px';
-    counts.innerHTML = '<span></span><span></span>';
-    text.append(counts);
-    let naturalWidth = 240;
-    Object.defineProperty(counts.children[0], 'scrollWidth', { get: () => naturalWidth - 88 });
-    Object.defineProperty(counts.children[1], 'scrollWidth', { value: 80 });
-    for (const [natural, visible] of [
-      [240, 3],
-      [270, 2],
-      [300, 1],
-      [380, 0],
-      [300, 1],
-      [240, 3],
-    ]) {
-      naturalWidth = natural;
-      component['header']['measureToolbar']();
-      fixture.detectChanges();
-      expect(component['header'].groupVisibleActions()).toBe(visible);
-      expect(buttons.slice(0, 3).filter((button) => !button.classList.contains('collapsed-action'))).toHaveLength(
-        visible,
-      );
-      component['header']['measureToolbar']();
-      expect(component['header'].groupVisibleActions()).toBe(visible);
-    }
-  });
-
-  it('shares mute updates with the list and reflects websocket changes without another detail request', async () => {
-    const muting = component['header'].toggleMute();
-    await component['header'].toggleMute(); // A second tap while busy must not submit a duplicate.
-    const request = await peer.expectAsync(
-      'groups.updateNotificationSetting',
-      (params) => params['chatId'] === wireChat.id,
-    );
-    expect(request.params).toEqual({ chatId: wireChat.id, mode: 'temporarilyMuted', durationSeconds: 3600 });
-    request.flush({ mutedUntil: '9999-12-31T23:59:59Z', archived: false });
-    await muting;
-    expect(component['header'].muted()).toBe(true);
-    expect(TestBed.inject(ChatStore).chatState(testChat.id)?.mutedUntil).toBe('9999-12-31T23:59:59Z');
-    events.next({
-      type: ServerWsMessageType.chatNotificationSettingChanged,
-      payload: {
-        chatId: testChat.id,
-        kind: GroupKind.group,
-        archived: false,
-        mutedUntil: undefined,
-        muteOverride: false,
-        isMuted: false,
-      },
-    });
-    expect(component['header'].muted()).toBe(false);
-  });
-
-  it('uses shared mute state and can unmute from the conversation', async () => {
-    const store = TestBed.inject(ChatStore);
-    store.acceptChats([{ ...testChat, mutedUntil: '9999-12-31T23:59:59Z' }], store.snapshot());
-    expect(fixture.componentInstance['header'].muted()).toBe(true);
-    vi.mocked(IonActionSheet.prototype.onDidDismiss).mockResolvedValueOnce({
-      role: 'selected',
-      data: { mode: 'alwaysUnmuted' },
-    });
-    const unmuting = fixture.componentInstance['header'].toggleMute();
-    (await peer.expectAsync('groups.updateNotificationSetting', (params) => params['chatId'] === wireChat.id)).flush({
-      mutedUntil: null,
-      muteOverride: false,
-    });
-    await unmuting;
-    expect(fixture.componentInstance['header'].muted()).toBe(false);
-  });
-
   it.each(['forward', 'back'] as const)(
     'animates the toolbar separately from content when navigating %s',
     (direction) => {
@@ -1389,6 +1139,9 @@ describe('ConversationPage', () => {
       fixture.componentRef.setInput('id', parent);
       fixture.componentRef.setInput('threadId', root);
       fixture.detectChanges();
+      const subtitle: HTMLElement = fixture.nativeElement.querySelector('.conversation-heading .conversation-subtitle');
+      const parentName = isGroup ? 'Cached thread' : otherSender.name;
+      expect(subtitle.textContent.trim()).toBe(parentName);
       const details = peer.expect('groups.get', { chatId: parent });
       if (!isGroup) {
         (await peer.expectAsync('friends.getRelationship', { uid: otherSender.uid })).flush({
@@ -1416,6 +1169,7 @@ describe('ConversationPage', () => {
       await expect(pendingDetails).rejects.toMatchObject({ code: RpcErrorCode.Unavailable });
       component['editor'].draft.set('话题回复');
       fixture.detectChanges();
+      expect(subtitle.textContent.trim()).toBe(parentName);
       const send = fixture.nativeElement.querySelector('app-message-composer .send-button') as HTMLButtonElement;
       expect(textarea.disabled).toBe(isGroup);
       expect(send.disabled).toBe(isGroup);

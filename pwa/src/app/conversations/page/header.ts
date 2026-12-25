@@ -47,7 +47,7 @@ export class ConversationHeader {
   constructor(
     private readonly view: Pick<
       ConversationView,
-      'composer' | 'groupActions' | 'muteError' | 'muteMenu' | 'titleText' | 'toolbar' | 'toolbarActions'
+      'actionsMenu' | 'composer' | 'muteError' | 'muteMenu' | 'titleText' | 'toolbar' | 'toolbarActions'
     >,
     private readonly scope: ConversationScope,
     private readonly thread: ConversationThread,
@@ -67,6 +67,8 @@ export class ConversationHeader {
       this.scope.threadId();
       this.thread.threadRoot();
       this.showMute();
+      this.thread.canForwardTopic();
+      this.largeScreen();
       untracked(() => this.measureToolbar());
     });
   }
@@ -103,72 +105,59 @@ export class ConversationHeader {
     return this.router.navigate(['/chats/chat', decodeId(this.scope.id()), 'search']);
   }
 
-  readonly compactToolbar = signal(false);
-  readonly groupToolbar = computed(() => !this.scope.threadId() && !this.chatTitle().isDm);
-  readonly groupVisibleActions = signal(3);
-  private expandedActionsWidth = 0;
+  private readonly collapsedCount = signal(0);
+  readonly collapsed = computed(() => {
+    const count = this.collapsedCount();
+    const canForward = this.thread.canForwardTopic();
+    const searchFromEnd = canForward ? 3 : 2;
+    return {
+      info: count >= 1,
+      forward: canForward && count >= 2,
+      search: count >= searchFromEnd,
+      thread: count > searchFromEnd,
+    };
+  });
 
-  private measureToolbar() {
-    if (this.groupToolbar()) {
-      this.measureGroupToolbar();
-      return;
+  private headingWidth(text: HTMLElement) {
+    const range = document.createRange();
+    const name = text.querySelector('.conversation-name')!;
+    range.selectNodeContents(name.querySelector('app-message-preview') ?? name);
+    const nameWidth = range.getBoundingClientRect().width;
+    const status = text.querySelector('.conversation-subtitle, app-user-presence, app-group-presence');
+    const counts = status?.querySelector<HTMLElement>('.group-counts');
+    if (counts) {
+      // Wrapped member counts still take priority over collapsible buttons.
+      const gap = parseFloat(getComputedStyle(counts).columnGap) || 0;
+      const fullWidth = Array.from(counts.children).reduce((sum, child) => sum + child.scrollWidth, gap);
+      return Math.max(nameWidth, fullWidth);
     }
-    const text = this.view.titleText()?.nativeElement;
-    const actions = this.view.toolbarActions()?.nativeElement;
-    const title = text?.parentElement;
-    const available = title?.clientWidth ?? 0;
-    const actionsWidth = actions?.offsetWidth ?? 0;
-    if (!text || !title || !available || !actionsWidth) return;
-    const preview = text.querySelector('app-message-preview');
-    const naturalText = Math.max(text.offsetWidth, text.scrollWidth, preview?.scrollWidth ?? 0);
-    const avatar = title.firstElementChild as HTMLElement;
-    const gap = parseFloat(getComputedStyle(title).columnGap) || 0;
-    const natural = avatar.offsetWidth + gap + naturalText;
-    const expanded = this.compactToolbar() ? available - this.expandedActionsWidth + actionsWidth : available;
-    if (!this.compactToolbar()) this.expandedActionsWidth = actionsWidth;
-    this.compactToolbar.set(this.compactToolbar() ? natural + 1 > expanded : natural > expanded);
+    if (!status) return nameWidth;
+    range.selectNodeContents(status);
+    return Math.max(nameWidth, range.getBoundingClientRect().width);
   }
 
-  private measureGroupToolbar() {
+  private measureToolbar() {
     const text = this.view.titleText()?.nativeElement;
     const title = text?.parentElement;
-    const actions = this.view.groupActions()?.nativeElement;
-    if (!text || !title?.clientWidth || !actions?.offsetWidth) return;
-    const name = text.querySelector('.conversation-name')!;
-    const range = document.createRange();
-    range.selectNodeContents(name);
-    const nameWidth = range.getBoundingClientRect().width;
-    const status = text.querySelector('.connection-status');
-    if (status) range.selectNodeContents(status);
-    const counts = text.querySelector<HTMLElement>('.group-counts');
-    const countWidths = counts ? Array.from(counts.children, (element) => (element as HTMLElement).scrollWidth) : [];
-    const natural = Math.max(
-      nameWidth,
-      status ? range.getBoundingClientRect().width : 0,
-      countWidths.reduce((sum, width) => sum + width, 0) +
-        (counts ? parseFloat(getComputedStyle(counts).columnGap) || 0 : 0),
-    );
+    const actions = this.view.toolbarActions()?.nativeElement;
+    if (!text || !title || !actions?.offsetWidth) return;
     const width = (element: HTMLElement) => {
       const style = getComputedStyle(element);
       return element.offsetWidth + (parseFloat(style.marginLeft) || 0) + (parseFloat(style.marginRight) || 0);
     };
-    const buttons = Array.from(actions.querySelectorAll<HTMLElement>('ion-button:not(.overflow-action)'));
-    const more = actions.querySelector<HTMLElement>('.overflow-action')!;
     const avatar = title.firstElementChild as HTMLElement;
-    const available =
-      title.clientWidth +
-      actions.offsetWidth -
-      avatar.offsetWidth -
-      (parseFloat(getComputedStyle(title).columnGap) || 0);
-    let visible = buttons.length;
-    while (visible > 0) {
-      const actionsWidth =
-        buttons.slice(0, visible).reduce((sum, button) => sum + width(button), 0) +
-        (visible < buttons.length ? width(more) : 0);
-      if (natural + actionsWidth <= available) break;
-      visible--;
+    const gap = parseFloat(getComputedStyle(title).columnGap) || 0;
+    const available = title.clientWidth + actions.offsetWidth - avatar.offsetWidth - gap - this.headingWidth(text);
+    const widths = Array.from(actions.querySelectorAll<HTMLElement>('ion-button:not(.overflow-action)'), width);
+    const fixed = actions.querySelectorAll('.parent-chat-button, .mute-action').length;
+    let required = widths.reduce((total, value) => total + value, 0);
+    let visible = widths.length;
+    if (required > available) {
+      required += width(actions.querySelector<HTMLElement>('.overflow-action')!);
+      while (visible > fixed && required > available) required -= widths[--visible];
     }
-    this.groupVisibleActions.set(visible);
+    if (visible === widths.length && this.collapsedCount()) void this.view.actionsMenu().dismiss();
+    this.collapsedCount.set(widths.length - visible);
   }
 
   readonly muteBusy = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });
@@ -206,7 +195,7 @@ export class ConversationHeader {
   }
 
   readonly chatTitle = computed(() => {
-    const chat = this.chatInfo.get(this.scope.id());
+    const chat = this.scope.conversationInfo();
     const isDm = chat?.kind === GroupKind.dm;
     return {
       name: isDm ? chat.peer?.username : chat?.name,
@@ -222,10 +211,12 @@ export class ConversationHeader {
   private observeToolbar() {
     const toolbar = this.view.toolbar()?.nativeElement;
     const text = this.view.titleText()?.nativeElement;
-    if (!toolbar || !text) return;
+    const actions = this.view.toolbarActions()?.nativeElement;
+    if (!toolbar || !text || !actions) return;
     const resize = new ResizeObserver(() => this.measureToolbar());
     resize.observe(toolbar);
     resize.observe(text);
+    resize.observe(actions);
     // Presence can change its intrinsic width without resizing the clipped heading.
     const contents = new MutationObserver(() => this.measureToolbar());
     contents.observe(text, { childList: true, characterData: true, subtree: true });

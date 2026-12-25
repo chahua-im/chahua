@@ -263,7 +263,14 @@ app-message-composer[hidden] {
   height: 24px;
 }
 
-.group-actions .collapsed-action {
+// Replacing just the info button with the menu must free some space.
+.toolbar-actions .overflow-action {
+  width: 1.75rem;
+  --padding-start: 2px;
+  --padding-end: 2px;
+}
+
+.toolbar-actions .collapsed-action {
   position: absolute;
   visibility: hidden;
   pointer-events: none;
@@ -312,7 +319,11 @@ app-message-composer[hidden] {
   display: none;
 }
 
-.connection-status {
+.conversation-subtitle {
+  min-height: var(--app-line-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ion-color-medium);
   font-size: var(--app-font-caption);
   line-height: var(--app-line-caption);

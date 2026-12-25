@@ -28,8 +28,10 @@
             }
           </div>
           @let status = connectionStatus();
-          @if (status) {
-            <span class="connection-status">{{ status | transloco }}</span>
+          @if (status || threadId()) {
+            <span class="conversation-subtitle" [class.connection-status]="!!status">
+              {{ status ? (status | transloco) : header.chatTitle().name }}
+            </span>
           }
           @if (!threadId()) {
             @if (header.chatTitle().isDm) {
@@ -41,46 +43,87 @@
         </div>
       </div>
     </ion-title>
-    @if (header.groupToolbar()) {
-      <ion-buttons #groupActions slot="end" class="group-actions">
-        <ng-container [ngTemplateOutlet]="actions" [ngTemplateOutletContext]="{ group: true }" />
+    @let collapsed = header.collapsed();
+    <ion-buttons #toolbarActions slot="end" class="toolbar-actions">
+      @if (showBackToChat()) {
         <ion-button
-          class="overflow-action"
-          [class.collapsed-action]="header.groupVisibleActions() === 3"
-          (click)="actionsMenu.present($event)">
-          <ion-icon slot="icon-only" [icon]="header.toolbarIcons.ellipsisVertical" />
+          class="parent-chat-button"
+          (click)="history.backToChat()"
+          [title]="'conversation.actions.parentChat' | transloco">
+          <svg
+            class="parent-chat-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M20 10V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2v4l4-4h2" />
+            <path d="M21 21v-5a3 3 0 0 0-3-3h-6m3-3-3 3 3 3" />
+          </svg>
         </ion-button>
-      </ion-buttons>
-    } @else {
-      <ion-buttons #toolbarActions slot="end" class="ion-hide-md-up">
-        @if (showBackToChat()) {
-          <ion-button
-            class="parent-chat-button"
-            (click)="history.backToChat()"
-            [title]="'conversation.actions.parentChat' | transloco">
-            <ng-container [ngTemplateOutlet]="parentChatIcon" />
-          </ion-button>
-        }
-        @if (header.compactToolbar()) {
-          <ion-button (click)="actionsMenu.present($event)">
-            <ion-icon slot="icon-only" [icon]="header.toolbarIcons.ellipsisVertical" />
-          </ion-button>
+      }
+      @if (header.showMute()) {
+        <ion-button
+          class="mute-action"
+          [disabled]="header.muteDisabled()"
+          [title]="header.muteLabel() | transloco"
+          (click)="header.toggleMute()">
+          <ion-icon
+            class="action-icon"
+            slot="icon-only"
+            [icon]="
+              header.muted() ? header.toolbarIcons.notificationsOffOutline : header.toolbarIcons.notificationsOutline
+            " />
+        </ion-button>
+      }
+      @if (thread.threadAction(); as action) {
+        <ion-button
+          class="thread-action"
+          [class.collapsed-action]="collapsed.thread"
+          [title]="action.label | transloco"
+          [disabled]="thread.threadUpdating() || header.muteBusy()"
+          (click)="thread.updateThread()">
+          <span class="action-content" [class.busy]="thread.threadUpdating()">
+            <ion-icon class="action-label action-icon" [icon]="action.icon" />
+            @if (thread.threadUpdating()) {
+              <ion-spinner class="action-icon"></ion-spinner>
+            }
+          </span>
+        </ion-button>
+      }
+      <ion-button class="search-action" [class.collapsed-action]="collapsed.search" (click)="header.search()">
+        <ion-icon slot="icon-only" [icon]="header.toolbarIcons.searchOutline" />
+      </ion-button>
+      @if (thread.canForwardTopic()) {
+        <ion-button
+          class="forward-action"
+          [class.collapsed-action]="collapsed.forward"
+          [title]="'messages.forward.action' | transloco"
+          (click)="thread.openTopicForward()">
+          <ion-icon slot="icon-only" [icon]="header.toolbarIcons.forwardOutline" />
+        </ion-button>
+      }
+      <ion-button class="info-action" [class.collapsed-action]="collapsed.info" (click)="header.details()">
+        @if (header.largeScreen()) {
+          <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M15 4v16" />
+            @if (header.sidebarOpen()) {
+              <path d="M17 7h2v10h-2z" fill="currentColor" stroke="none" />
+            }
+          </svg>
         } @else {
-          <ng-container [ngTemplateOutlet]="actions" />
+          <ion-icon slot="icon-only" [icon]="header.infoIcon" />
         }
-      </ion-buttons>
-      <ion-buttons slot="end" class="ion-hide-md-down">
-        @if (showBackToChat()) {
-          <ion-button
-            class="parent-chat-button"
-            (click)="history.backToChat()"
-            [title]="'conversation.actions.parentChat' | transloco">
-            <ng-container [ngTemplateOutlet]="parentChatIcon" />
-          </ion-button>
-        }
-        <ng-container [ngTemplateOutlet]="actions" />
-      </ion-buttons>
-    }
+      </ion-button>
+      <ion-button
+        class="overflow-action"
+        [class.collapsed-action]="!collapsed.info"
+        (click)="actionsMenu.present($event)">
+        <ion-icon slot="icon-only" [icon]="header.toolbarIcons.ellipsisVertical" />
+      </ion-button>
+    </ion-buttons>
   </ion-toolbar>
   <!-- Ionic captures direct header children once when the page transition starts. -->
   <div class="conversation-bars">
@@ -683,78 +726,11 @@
     }
   </app-message-composer>
 </ion-footer>
-<ng-template #actions let-group="group">
-  @if (thread.canForwardTopic()) {
-    <ion-button [title]="'messages.forward.action' | transloco" (click)="thread.openTopicForward()">
-      <ion-icon slot="icon-only" [icon]="header.toolbarIcons.forwardOutline" />
-    </ion-button>
-  }
-  <ion-button
-    class="search-action"
-    [class.collapsed-action]="group && header.groupVisibleActions() < 1"
-    (click)="header.search()">
-    <ion-icon slot="icon-only" [icon]="header.toolbarIcons.searchOutline" />
-  </ion-button>
-  @if (thread.threadAction(); as action) {
-    <ion-button [disabled]="thread.threadUpdating() || header.muteBusy()" (click)="thread.updateThread()">
-      <span class="action-content" [class.busy]="thread.threadUpdating()">
-        <ion-icon class="action-label action-icon" [icon]="action.icon" />
-        @if (thread.threadUpdating()) {
-          <ion-spinner class="action-icon"></ion-spinner>
-        }
-      </span>
-    </ion-button>
-  }
-  @if (header.showMute()) {
-    <ion-button
-      class="mute-action"
-      [class.collapsed-action]="group && header.groupVisibleActions() < 2"
-      [disabled]="header.muteDisabled()"
-      [title]="header.muteLabel() | transloco"
-      (click)="header.toggleMute()">
-      <ion-icon
-        class="action-icon"
-        slot="icon-only"
-        [icon]="
-          header.muted() ? header.toolbarIcons.notificationsOffOutline : header.toolbarIcons.notificationsOutline
-        " />
-    </ion-button>
-  }
-  <ion-button
-    class="info-action"
-    [class.collapsed-action]="group && header.groupVisibleActions() < 3"
-    (click)="header.details()">
-    @if (header.largeScreen()) {
-      <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <path d="M15 4v16" />
-        @if (header.sidebarOpen()) {
-          <path d="M17 7h2v10h-2z" fill="currentColor" stroke="none" />
-        }
-      </svg>
-    } @else {
-      <ion-icon slot="icon-only" [icon]="header.infoIcon" />
-    }
-  </ion-button>
-</ng-template>
-
 <ion-popover #actionsMenu side="bottom" alignment="end" [arrow]="false" [dismissOnSelect]="true">
   <ng-template>
+    @let hidden = header.collapsed();
     <ion-list class="actions-menu" lines="none">
-      @if (thread.canForwardTopic()) {
-        <ion-item [button]="true" (click)="thread.openTopicForward()">
-          <ion-icon slot="start" [icon]="header.toolbarIcons.forwardOutline" />
-          <ion-label>{{ 'messages.forward.action' | transloco }}</ion-label>
-        </ion-item>
-      }
-      <ion-item
-        [class.ion-display-none]="header.groupToolbar() && header.groupVisibleActions() >= 1"
-        [button]="true"
-        (click)="header.search()">
-        <ion-icon slot="start" [icon]="header.toolbarIcons.searchOutline" />
-        <ion-label>{{ 'conversation.actions.search' | transloco }}</ion-label>
-      </ion-item>
-      @if (thread.threadAction(); as action) {
+      @if (hidden.thread && thread.threadAction(); as action) {
         <ion-item
           [button]="true"
           [disabled]="thread.threadUpdating() || header.muteBusy()"
@@ -763,29 +739,24 @@
           <ion-label>{{ action.label | transloco }}</ion-label>
         </ion-item>
       }
-      @if (header.showMute()) {
-        <ion-item
-          [class.ion-display-none]="header.groupToolbar() && header.groupVisibleActions() >= 2"
-          [button]="true"
-          [disabled]="header.muteDisabled()"
-          (click)="header.toggleMute()">
-          <ion-icon
-            slot="start"
-            [icon]="
-              header.muted() ? header.toolbarIcons.notificationsOffOutline : header.toolbarIcons.notificationsOutline
-            " />
-          <ion-label>
-            {{ header.muteLabel() | transloco }}
-          </ion-label>
+      @if (hidden.search) {
+        <ion-item [button]="true" (click)="header.search()">
+          <ion-icon slot="start" [icon]="header.toolbarIcons.searchOutline" />
+          <ion-label>{{ 'conversation.actions.search' | transloco }}</ion-label>
         </ion-item>
       }
-      <ion-item
-        [class.ion-display-none]="header.groupToolbar() && header.groupVisibleActions() >= 3"
-        [button]="true"
-        (click)="header.details()">
-        <ion-icon slot="start" [icon]="header.infoIcon" />
-        <ion-label>{{ 'conversation.actions.info' | transloco }}</ion-label>
-      </ion-item>
+      @if (hidden.forward) {
+        <ion-item [button]="true" (click)="thread.openTopicForward()">
+          <ion-icon slot="start" [icon]="header.toolbarIcons.forwardOutline" />
+          <ion-label>{{ 'messages.forward.action' | transloco }}</ion-label>
+        </ion-item>
+      }
+      @if (hidden.info) {
+        <ion-item [button]="true" (click)="header.details()">
+          <ion-icon slot="start" [icon]="header.infoIcon" />
+          <ion-label>{{ 'conversation.actions.info' | transloco }}</ion-label>
+        </ion-item>
+      }
     </ion-list>
   </ng-template>
 </ion-popover>
@@ -847,17 +818,3 @@
   [message]="selection.forwardError() ? (selection.forwardError()! | transloco) : ''"
   [duration]="3000"
   (didDismiss)="selection.forwardError.set(undefined)" />
-
-<ng-template #parentChatIcon>
-  <svg
-    class="parent-chat-icon"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.7"
-    stroke-linecap="round"
-    stroke-linejoin="round">
-    <path d="M20 10V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2v4l4-4h2" />
-    <path d="M21 21v-5a3 3 0 0 0-3-3h-6m3-3-3 3 3 3" />
-  </svg>
-</ng-template>

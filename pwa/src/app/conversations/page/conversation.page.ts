@@ -178,13 +178,11 @@ export class ConversationPage implements OnDestroy {
   private readonly outlet = inject(IonRouterOutlet, { optional: true });
   private readonly playback = inject(VoicePlayback);
 
-  private readonly groupActions = viewChild('groupActions', { read: ElementRef }) as Signal<
-    ElementRef<HTMLElement> | undefined
-  >;
   private readonly toolbar = viewChild('toolbar', { read: ElementRef }) as Signal<ElementRef<HTMLElement> | undefined>;
   private readonly toolbarActions = viewChild('toolbarActions', { read: ElementRef }) as Signal<
     ElementRef<HTMLElement> | undefined
   >;
+  private readonly actionsMenu = viewChild.required<IonPopover>('actionsMenu');
   private readonly titleText = viewChild<ElementRef<HTMLElement>>('titleText');
   private readonly muteMenu = viewChild.required(ChatMute);
   private readonly muteError = viewChild.required<IonToast>('muteError');
@@ -212,8 +210,8 @@ export class ConversationPage implements OnDestroy {
 
   private readonly view: ConversationView = {
     toolbar: this.toolbar,
-    groupActions: this.groupActions,
     toolbarActions: this.toolbarActions,
+    actionsMenu: this.actionsMenu,
     titleText: this.titleText,
     muteMenu: this.muteMenu,
     muteError: this.muteError,
