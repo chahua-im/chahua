@@ -119,12 +119,15 @@
   }
 }
 
-@container (width < 420px) {
-  .status-capsules:has(button) ~ .floating-date {
-    left: calc(50% - 42px);
+.status-capsules:not([hidden]):has(button) {
+  // Leave the 10px end inset and a 6px gap. Translate only the overlap.
+  ~ .floating-date,
+  ~ div .message-date:first-child > span {
+    translate: min(0px, 50cqw - 50% - var(--status-capsules-width) - 16px);
   }
-  .status-capsules:has(button) ~ div .message-date:first-child {
-    padding-inline-end: 84px;
+  ~ div .message-date:first-child > span {
+    display: inline-block;
+    margin-block: -4px;
   }
 }
 

@@ -102,28 +102,6 @@
     </ion-item>
   </ion-list>
   <ion-list [inset]="true">
-    <ion-item [button]="true" [detail]="true" routerLink="/settings/chat-open-position">
-      <ion-label class="settings-value-row ion-text-wrap">
-        <span>{{ 'settings.general.chatOpenPosition' | transloco }}</span>
-        <ion-note class="ion-text-wrap">
-          {{
-            (preferences.chatOpenPosition() === ChatOpenPosition.Unread
-              ? 'settings.general.chatOpenPositionUnread'
-              : 'settings.general.chatOpenPositionLastReading'
-            ) | transloco
-          }}
-        </ion-note>
-      </ion-label>
-    </ion-item>
-    <ion-item lines="none">
-      <ion-toggle
-        [checked]="preferences.pauseFollowingOnBlur()"
-        (ionChange)="preferences.setPauseFollowingOnBlur($event.detail.checked)">
-        <span class="ion-text-wrap">{{ 'settings.general.pauseFollowingOnBlur' | transloco }}</span>
-      </ion-toggle>
-    </ion-item>
-  </ion-list>
-  <ion-list [inset]="true">
     <ion-list-header>
       <ion-label>{{ 'settings.general.fontSize' | transloco }}</ion-label>
       <ion-note class="font-value">

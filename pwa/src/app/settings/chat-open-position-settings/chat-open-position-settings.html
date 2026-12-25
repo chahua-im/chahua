@@ -3,7 +3,7 @@
     <ion-buttons slot="start">
       <app-modal-button back (pressed)="panels.back()" />
     </ion-buttons>
-    <ion-title>{{ 'settings.general.chatOpenPosition' | transloco }}</ion-title>
+    <ion-title>{{ 'settings.advanced.chatOpenPosition' | transloco }}</ion-title>
     <ion-buttons slot="end">
       <app-modal-button (pressed)="panels.close()" />
     </ion-buttons>
@@ -16,12 +16,12 @@
       (ionChange)="preferences.setChatOpenPosition($event.detail.value)">
       <ion-item>
         <ion-radio [value]="ChatOpenPosition.LastReading" justify="space-between">
-          {{ 'settings.general.chatOpenPositionLastReading' | transloco }}
+          {{ 'settings.advanced.chatOpenPositionLastReading' | transloco }}
         </ion-radio>
       </ion-item>
       <ion-item lines="none">
         <ion-radio [value]="ChatOpenPosition.Unread" justify="space-between">
-          {{ 'settings.general.chatOpenPositionUnread' | transloco }}
+          {{ 'settings.advanced.chatOpenPositionUnread' | transloco }}
         </ion-radio>
       </ion-item>
     </ion-radio-group>

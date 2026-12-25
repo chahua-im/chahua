@@ -187,7 +187,7 @@ describe('Settings', () => {
   it('keeps manual copy and download together in Labs when error shortcuts are off', async () => {
     await mount(AdvancedSettings);
     expect(page.querySelector('ion-title')!.textContent).toBe('实验室');
-    const [hideBlocked, toggle] = page.querySelectorAll('ion-toggle');
+    const [hideBlocked, , toggle] = page.querySelectorAll('ion-toggle');
     expect(hideBlocked.checked).toBe(false);
     expect(toggle.checked).toBe(true);
     toggle.dispatchEvent(new CustomEvent('ionChange', { detail: { checked: false } }));
@@ -216,7 +216,7 @@ describe('Settings', () => {
     toast.mockRestore();
     fixture.destroy();
     await mount(AdvancedSettings);
-    expect(page.querySelectorAll('ion-toggle')[1].checked).toBe(false);
+    expect(page.querySelectorAll('ion-toggle')[2].checked).toBe(false);
   });
 
   it('orders the settings menu and keeps secondary controls off the home page', async () => {
@@ -264,24 +264,22 @@ describe('Settings', () => {
     expect(preview.style.getPropertyValue('--preview-line-height')).toBe('');
     const toggles = Array.from(page.querySelectorAll('ion-toggle'));
     expect(toggles[2].checked).toBe(true);
-    expect(toggles).toHaveLength(7);
+    expect(toggles).toHaveLength(6);
     expect(toggles[3].textContent).toContain('显示群成员进出群消息');
     expect(toggles[4].textContent).toContain('显示未读消息数量');
     expect(toggles[4].checked).toBe(false);
     expect(toggles[5].textContent).toContain('在浏览器标题栏显示聊天名称');
     expect(toggles[5].checked).toBe(false);
-    expect(toggles[6].textContent).toContain('窗口失焦时暂停跟随');
-    expect(toggles[6].checked).toBe(false);
+    expect(page.textContent).not.toContain('窗口失焦时暂停跟随');
+    expect(page.querySelector('ion-item[href="/settings/chat-open-position"]')).toBeNull();
     toggles[0].dispatchEvent(new CustomEvent('ionChange', { detail: { checked: false } }));
     toggles[1].dispatchEvent(new CustomEvent('ionChange', { detail: { checked: true } }));
     toggles[2].dispatchEvent(new CustomEvent('ionChange', { detail: { checked: false } }));
     toggles[5].dispatchEvent(new CustomEvent('ionChange', { detail: { checked: true } }));
-    toggles[6].dispatchEvent(new CustomEvent('ionChange', { detail: { checked: true } }));
     expect(TestBed.inject(Preferences).showChatNameInTitle()).toBe(true);
     expect(TestBed.inject(Preferences).showThreadsInMessages()).toBe(false);
     expect(TestBed.inject(Preferences).showAllAvatars()).toBe(true);
     expect(TestBed.inject(Preferences).showDmDetails()).toBe(false);
-    expect(TestBed.inject(Preferences).pauseFollowingOnBlur()).toBe(true);
     expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'showThreadsInMessages', null)).toBe(false);
     expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'showAllAvatars', null)).toBe(true);
     expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'showDmDetails', null)).toBe(false);
@@ -293,7 +291,6 @@ describe('Settings', () => {
     expect(restored[1].checked).toBe(true);
     expect(restored[2].checked).toBe(false);
     expect(restored[5].checked).toBe(true);
-    expect(restored[6].checked).toBe(true);
     const done = page.querySelector<HTMLButtonElement>('ion-buttons[slot="end"] app-modal-button button')!;
     done.click();
     expect(close).toHaveBeenCalledOnce();
@@ -301,7 +298,7 @@ describe('Settings', () => {
     TestBed.inject(SessionStore).user.update((user) => user && { ...user, showMembershipMessages: false });
     await mount(GeneralSettings);
     expect(page.querySelector('ion-title')!.textContent).toBe('聊天设置');
-    expect(page.querySelectorAll('ion-toggle')).toHaveLength(7);
+    expect(page.querySelectorAll('ion-toggle')).toHaveLength(6);
     const membership = page.querySelectorAll('ion-toggle')[3];
     expect(membership.textContent).toContain('显示群成员进出群消息');
     expect(membership.checked).toBe(false);
@@ -394,31 +391,34 @@ describe('Settings', () => {
     expect(localStorage.getItem('chahua.preferences.colorMode')).toBe('dark');
   });
 
-  it('shows the chat opening position in general settings and changes it on its own page', async () => {
-    await mount(GeneralSettings);
+  it('groups chat positioning and focus behavior in Labs and saves changes immediately', async () => {
+    await mount(AdvancedSettings);
     const row = 'ion-item[href="/settings/chat-open-position"]';
-    expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('上次阅读位置');
-    expect(page.querySelectorAll('ion-radio-group')).toHaveLength(1);
+    expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('未读位置');
+    const toggle = page.querySelector(row)!.closest('ion-list')!.querySelector('ion-toggle')!;
+    expect(toggle.textContent).toContain('窗口失焦时暂停跟随');
+    expect(toggle.checked).toBe(false);
+    toggle.dispatchEvent(new CustomEvent('ionChange', { detail: { checked: true } }));
+    expect(TestBed.inject(Preferences).pauseFollowingOnBlur()).toBe(true);
 
     const position = TestBed.createComponent(ChatOpenPositionSettings);
     position.detectChanges();
     const child: HTMLElement = position.nativeElement;
     expect(child.querySelector('ion-title')!.textContent?.trim()).toBe('打开聊天时定位到');
     const radios = child.querySelector('ion-radio-group')!;
-    expect(radios.value).toBe(ChatOpenPosition.LastReading);
+    expect(radios.value).toBe(ChatOpenPosition.Unread);
     expect(Array.from(radios.querySelectorAll('ion-radio'), (radio) => radio.textContent?.trim())).toEqual([
       '上次阅读位置',
       '未读位置',
     ]);
-    radios.value = ChatOpenPosition.Unread;
-    radios.dispatchEvent(new CustomEvent('ionChange', { detail: { value: ChatOpenPosition.Unread } }));
-    expect(TestBed.inject(AccountStorage).read(AccountStore.Preferences, 'chatOpenPosition', null)).toBe(
-      ChatOpenPosition.Unread,
-    );
+    radios.value = ChatOpenPosition.LastReading;
+    radios.dispatchEvent(new CustomEvent('ionChange', { detail: { value: ChatOpenPosition.LastReading } }));
+    expect(TestBed.inject(Preferences).chatOpenPosition()).toBe(ChatOpenPosition.LastReading);
 
     back(position);
     await fixture.whenStable();
-    expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('未读位置');
+    expect(page.querySelector(`${row} ion-note`)!.textContent?.trim()).toBe('上次阅读位置');
+    expect(toggle.checked).toBe(true);
   });
 
   it('saves the question from the toolbar and closes only after success', async () => {

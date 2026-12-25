@@ -32,6 +32,7 @@ import { Message } from '../../messages/message/message';
 import { scrollActivity } from '../../scrolling/scroll-activity';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
+import { AccountStorage, AccountStore } from '../../storage/account-storage';
 import {
   ConversationNavigation,
   ConversationTargetKind,
@@ -181,12 +182,92 @@ describe('ConversationPage viewport', () => {
     expect(root.querySelector('.pin-capsule')).not.toBeNull();
   });
 
+  it('opens folded pins once for a new pin, even on an older message, without opening topics', async () => {
+    const root: HTMLElement = fixture.nativeElement;
+    const fold = () => root.querySelector<HTMLButtonElement>('.collapse-pin')!.click();
+    const older = { ...testMessage, id: encodeId('100'), message: '刚置顶的历史消息' };
+    pinMessage('201');
+    component['groupStatus'].toggle('threads');
+    await fixture.whenStable();
+    fold();
+    await fixture.whenStable();
+    expect(root.querySelector('.pin-capsule')?.textContent).toContain('1');
+    pinMessage('202', older);
+    await fixture.whenStable();
+    expect(root.querySelector('.pinned-bar')?.textContent).toContain(older.message);
+    expect(component['groupStatus'].folded().threads).toBe(true);
+    fold();
+    pinMessage('202', older);
+    await fixture.whenStable();
+    expect(root.querySelector('.pin-capsule')?.textContent).toContain('2');
+    unpinMessage('202');
+    await fixture.whenStable();
+    expect(root.querySelector('.pin-capsule')?.textContent).toContain('1');
+    events.next({ type: ServerWsMessageType.messageDeleted, payload: { ...testMessage, isDeleted: true } });
+    await fixture.whenStable();
+    expect(root.querySelector('.pin-capsule')).toBeNull();
+    expect(component['groupStatus'].folded().pins).toBe(true);
+    pinMessage('203', older);
+    await fixture.whenStable();
+    expect(root.querySelector('.pinned-bar')?.textContent).toContain(older.message);
+    peer.expectNone('pins.list');
+  });
+
+  it('waits for scrolling to settle and ignores a new pin removed in the meantime', async () => {
+    const root: HTMLElement = fixture.nativeElement;
+    const scrolling = component['positioning'].scrolling;
+    pinMessage('201');
+    await fixture.whenStable();
+    root.querySelector<HTMLButtonElement>('.collapse-pin')!.click();
+    scrolling.scrollStart();
+    pinMessage('202', { ...testMessage, id: encodeId('101') });
+    await fixture.whenStable();
+    expect(root.querySelector('.pin-capsule')?.textContent).toContain('2');
+    unpinMessage('202');
+    scrolling.scrollEnd();
+    await fixture.whenStable();
+    expect(root.querySelector('.pin-capsule')?.textContent).toContain('1');
+    scrolling.scrollStart();
+    unpinMessage('201');
+    pinMessage('203');
+    await fixture.whenStable();
+    expect(root.querySelector('.pinned-bar')).toBeNull();
+    scrolling.scrollEnd();
+    await fixture.whenStable();
+    expect(root.querySelector('.pinned-bar')).not.toBeNull();
+  });
+
+  it('keeps existing folds on the initial list and reveals only newer pins on refresh', async () => {
+    const root: HTMLElement = fixture.nativeElement;
+    const storage = TestBed.inject(AccountStorage);
+    const key = `groupStatus:${wireChat.id}` as const;
+    const pins = component['pinBar'];
+    const refresh = async (id: string) => {
+      pins.pins().invalidate();
+      const loading = pins.loadPins();
+      peer.expect('pins.list', { chatId: wireChat.id }).flush({
+        pins: [{ id, chatId: wireChat.id, message: wireMessage, pinnedBy: 1, pinnedAt: wireMessage.createdAt }],
+      });
+      await loading;
+      await fixture.whenStable();
+    };
+    await refresh('201');
+    storage.set(AccountStore.Preferences, key, { pins: true, threads: false });
+    await fixture.whenStable();
+    expect(root.querySelector('.pin-capsule')?.textContent).toContain('1');
+    await refresh('201');
+    expect(root.querySelector('.pinned-bar')).toBeNull();
+    await refresh('202');
+    expect(root.querySelector('.pinned-bar')).not.toBeNull();
+    expect(storage.read(AccountStore.Preferences, key, null)?.pins).toBe(false);
+  });
+
   it('folds and reopens failed group controls independently without retrying', () => {
     const pins = component['pinBar'];
     const discovery = component['groupStatus'].discovery;
     const loadPins = vi.spyOn(pins, 'loadPins');
     const retryThreads = vi.spyOn(discovery, 'retry');
-    pins.pinsFailed.set(true);
+    pins.loadResult.set(LoadResult.Failed);
     discovery.failed.set(true);
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
@@ -208,6 +289,11 @@ describe('ConversationPage viewport', () => {
     expect(root.querySelectorAll('.group-status app-load-error ion-button')).toHaveLength(2);
     expect(loadPins).not.toHaveBeenCalled();
     expect(retryThreads).not.toHaveBeenCalled();
+    click('.collapse-pin');
+    pinMessage('201');
+    fixture.detectChanges();
+    expect(root.querySelector('.pinned-bar')).not.toBeNull();
+    expect(loadPins).not.toHaveBeenCalled();
   });
 
   it('opens a pinned topic without cycling and hides the shortcut on an ordinary pin', () => {

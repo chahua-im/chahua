@@ -1,6 +1,8 @@
 import { stubIndexedDB } from '../storage/testing';
+import { ACCOUNT_DATABASE, type AccountDatabaseSchema } from '../storage/account-database';
 import { AccountStorage } from '../storage/account-storage';
 import { TestBed } from '@angular/core/testing';
+import { openDB } from 'idb';
 import { vi } from 'vitest';
 import { ChatFontSize } from './chat-font-size';
 import { ChatOpenPosition } from './chat-open-position';
@@ -84,14 +86,41 @@ describe('Preferences', () => {
     expect(TestBed.inject(Preferences).showDiagnosticsOnError()).toBe(true);
   });
 
+  it('starts Labs with fresh defaults even for accounts with previous chat preferences', async () => {
+    const storage = TestBed.inject(AccountStorage);
+    const preferences = TestBed.inject(Preferences);
+    const db = await openDB<AccountDatabaseSchema>(ACCOUNT_DATABASE);
+    const scope = { environment: new URL('/_api', location.origin).href, uid: 2 };
+    try {
+      await db.put('preferences', { ...scope, key: 'chatOpenPosition', value: ChatOpenPosition.LastReading });
+      await db.put('preferences', { ...scope, key: 'pauseFollowingOnBlur', value: true });
+      await db.put('preferences', { ...scope, key: 'showAllAvatars', value: true });
+    } finally {
+      db.close();
+    }
+
+    await storage.activate(2);
+    expect(preferences.showAllAvatars()).toBe(true);
+    expect(preferences.chatOpenPosition()).toBe(ChatOpenPosition.Unread);
+    expect(preferences.pauseFollowingOnBlur()).toBe(false);
+    preferences.setChatOpenPosition(ChatOpenPosition.LastReading);
+    preferences.setPauseFollowingOnBlur(true);
+    await storage.activate(1);
+    expect(preferences.chatOpenPosition()).toBe(ChatOpenPosition.Unread);
+    expect(preferences.pauseFollowingOnBlur()).toBe(false);
+    await storage.activate(2);
+    expect(preferences.chatOpenPosition()).toBe(ChatOpenPosition.LastReading);
+    expect(preferences.pauseFollowingOnBlur()).toBe(true);
+  });
+
   it('persists display settings and restores them in a fresh service', async () => {
     const preferences = TestBed.inject(Preferences);
-    expect(preferences.chatOpenPosition()).toBe(ChatOpenPosition.LastReading);
+    expect(preferences.chatOpenPosition()).toBe(ChatOpenPosition.Unread);
     expect(preferences.pauseFollowingOnBlur()).toBe(false);
     preferences.setShowThreadsInMessages(false);
     preferences.setShowAllAvatars(true);
     preferences.setShowDmDetails(false);
-    preferences.setChatOpenPosition(ChatOpenPosition.Unread);
+    preferences.setChatOpenPosition(ChatOpenPosition.LastReading);
     preferences.setPauseFollowingOnBlur(true);
     expect(preferences.showThreadsInMessages()).toBe(false);
     expect(preferences.showAllAvatars()).toBe(true);
@@ -100,7 +129,7 @@ describe('Preferences', () => {
     TestBed.resetTestingModule();
     await TestBed.inject(AccountStorage).activate(1);
     const restored = TestBed.inject(Preferences);
-    expect(restored.chatOpenPosition()).toBe(ChatOpenPosition.Unread);
+    expect(restored.chatOpenPosition()).toBe(ChatOpenPosition.LastReading);
     expect(restored.pauseFollowingOnBlur()).toBe(true);
     expect(restored.showThreadsInMessages()).toBe(false);
     expect(restored.showAllAvatars()).toBe(true);

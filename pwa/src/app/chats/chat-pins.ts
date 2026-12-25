@@ -49,6 +49,7 @@ export class ChatPins {
   private readonly pinItems = signal<PinResponse[]>([]);
   private readonly pendingPins = signal<Promise<void> | undefined>(undefined);
   readonly items = this.pinItems.asReadonly();
+  readonly lastAddedId = signal<SnowflakeID | undefined>(undefined);
   readonly pinPurgeGeneration = this.pinEpoch.asReadonly();
   readonly loading = computed(() => !!this.pendingPins());
   constructor(
@@ -71,6 +72,7 @@ export class ChatPins {
     this.listRead = undefined;
     this.removedPins.clear();
     this.pendingPins.set(undefined);
+    this.lastAddedId.set(undefined);
     this.pinItems.set([]);
   }
   get(messageId: SnowflakeID) {
@@ -138,7 +140,12 @@ export class ChatPins {
     const next = this.reconcile(this.pinForViewer(pin));
     const update: PinPatch = (pins) => (pins.some((existing) => existing.id === id) ? pins : [next, ...pins]);
     this.listRead?.patches.push(update);
-    this.pinItems.update(update);
+    const current = this.items();
+    const updated = update(current);
+    if (updated !== current) {
+      this.lastAddedId.set(id);
+      this.pinItems.set(updated);
+    }
   }
   receiveChange(event: MessageChange) {
     if (!this.accessible()) return;
