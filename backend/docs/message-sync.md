@@ -347,7 +347,13 @@ Message counts saturate at 1,000.
 `muted` is the effective state at the snapshot. Main chat states also supply
 `mutedUntil` and `muteOverride` when set so an offscreen mute can expire
 without another fetch. A replacement state without those fields has no timer
-or override. A thread uses its own archive flag, not its parent's settings.
+or override. A thread is effectively muted when it is archived or its own
+mute preference is enabled, independently of the parent chat. The `muted`
+field in `threads.list`, `threads.getSubscriptionStatus` and
+`threadMembershipChanged.status` carries the saved preference.
+`threads.setMuted` changes only that preference for a subscribed thread.
+Its event sets `muteOnly: true`. Clients with a current subscription can apply
+just the preference without reloading list membership or unread counts.
 
 Each response reports `sharedRevision` and `personalRevision` as decimal
 strings from that page's database snapshot. Pages are ordered by chat ID,

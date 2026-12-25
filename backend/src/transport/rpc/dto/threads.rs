@@ -53,7 +53,7 @@ pub struct ThreadsMarkAsReadParams {
 }
 
 macro_rules! chat_thread_params {
-    ($name:ident) => {
+    ($name:ident $(, $field:ident: $ty:ty)*) => {
         #[derive(Deserialize, ToSchema)]
         #[serde(rename_all = "camelCase")]
         pub struct $name {
@@ -63,6 +63,7 @@ macro_rules! chat_thread_params {
             #[serde(deserialize_with = "crate::serde_i64_string::deserialize_str")]
             #[schema(schema_with = crate::serde_i64_string::schema)]
             pub thread_root_id: i64,
+            $(pub $field: $ty,)*
         }
     };
 }
@@ -71,6 +72,7 @@ chat_thread_params!(ThreadsGetReadStateParams);
 chat_thread_params!(ThreadsGetSubscriptionStatusParams);
 chat_thread_params!(ThreadsSubscribeParams);
 chat_thread_params!(ThreadsUnsubscribeParams);
+chat_thread_params!(ThreadsSetMutedParams, muted: bool);
 chat_thread_params!(ThreadsArchiveParams);
 chat_thread_params!(ThreadsUnarchiveParams);
 

@@ -31,7 +31,7 @@ fn dm_web_push_uses_ordinary_rules_without_changing_native_or_group_push() {
     for thread_state in [
         ThreadPushState::NotThreadMessage,
         ThreadPushState::ActiveSubscription,
-        ThreadPushState::ArchivedSubscription,
+        ThreadPushState::MutedSubscription,
         ThreadPushState::NoSubscription,
     ] {
         for archived in [false, true] {
@@ -172,7 +172,7 @@ fn chat_archive_blocks_top_level_and_thread_pushes() {
     for thread_state in [
         ThreadPushState::NotThreadMessage,
         ThreadPushState::ActiveSubscription,
-        ThreadPushState::ArchivedSubscription,
+        ThreadPushState::MutedSubscription,
         ThreadPushState::NoSubscription,
     ] {
         let (now, mut recipient) = base(thread_state);
@@ -201,17 +201,17 @@ fn root_author_active_thread_subscription_ignores_group_mute() {
 }
 
 #[test]
-fn archived_thread_subscription_skips_when_not_mentioned() {
-    let (now, recipient) = base(ThreadPushState::ArchivedSubscription);
+fn muted_thread_subscription_skips_when_not_mentioned() {
+    let (now, recipient) = base(ThreadPushState::MutedSubscription);
     assert_eq!(
         should_send_push(&recipient, now),
-        PushDecision::Skip(PushSkipReason::ThreadArchived)
+        PushDecision::Skip(PushSkipReason::ThreadMuted)
     );
 }
 
 #[test]
-fn archived_thread_subscription_mention_gets_one_off_push() {
-    let (now, mut recipient) = base(ThreadPushState::ArchivedSubscription);
+fn muted_thread_subscription_mention_gets_one_off_push() {
+    let (now, mut recipient) = base(ThreadPushState::MutedSubscription);
     recipient.is_mentioned = true;
     assert_eq!(
         should_send_push(&recipient, now),
@@ -230,8 +230,8 @@ fn no_thread_subscription_mention_gets_one_off_push() {
 }
 
 #[test]
-fn archived_thread_subscription_reply_target_gets_one_off_push() {
-    let (now, mut recipient) = base(ThreadPushState::ArchivedSubscription);
+fn muted_thread_subscription_reply_target_gets_one_off_push() {
+    let (now, mut recipient) = base(ThreadPushState::MutedSubscription);
     recipient.is_reply_target = true;
     assert_eq!(
         should_send_push(&recipient, now),

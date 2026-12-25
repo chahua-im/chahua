@@ -60,12 +60,24 @@ describe('notification policy', () => {
       expect(shouldNotify(incoming, 1, { ...muted, kind: GroupKind.dm }, undefined)).toBe(false);
       expect(shouldNotify(incoming, 1, { archived: true, kind: GroupKind.dm }, undefined)).toBe(false);
       const inThread = { ...incoming, replyRootId: topic.replyRootId };
-      for (const state of [undefined, { subscribed: false, archived: false }, { subscribed: true, archived: true }]) {
+      for (const state of [
+        undefined,
+        { subscribed: true, archived: false, muted: true },
+        { subscribed: false, archived: false, muted: false },
+        { subscribed: true, archived: true, muted: false },
+      ]) {
         expect(shouldNotify(inThread, 1, { kind: GroupKind.dm }, state)).toBe(false);
       }
-      expect(shouldNotify(inThread, 1, { kind: GroupKind.dm }, { subscribed: true, archived: false })).toBe(true);
       expect(
-        shouldNotify(inThread, 1, { kind: GroupKind.dm, archived: true }, { subscribed: true, archived: false }),
+        shouldNotify(inThread, 1, { kind: GroupKind.dm }, { subscribed: true, archived: false, muted: false }),
+      ).toBe(true);
+      expect(
+        shouldNotify(
+          inThread,
+          1,
+          { kind: GroupKind.dm, archived: true },
+          { subscribed: true, archived: false, muted: false },
+        ),
       ).toBe(false);
     }
   });
@@ -86,7 +98,11 @@ describe('notification policy', () => {
     };
     expect(shouldNotify(forwarded, 1, muted, undefined)).toBe(false);
     expect(
-      shouldNotify({ ...forwarded, replyRootId: topic.replyRootId }, 1, muted, { subscribed: false, archived: false }),
+      shouldNotify({ ...forwarded, replyRootId: topic.replyRootId }, 1, muted, {
+        subscribed: false,
+        archived: false,
+        muted: false,
+      }),
     ).toBe(false);
     expect(shouldNotify(forwarded, 1, { kind: GroupKind.group, muteOverride: false }, undefined)).toBe(true);
     expect(
@@ -130,13 +146,18 @@ describe('notification policy', () => {
         { ...topic, replyToMessage: { ...testMessage, mentions: [] } },
         1,
         { archived: true },
-        { subscribed: true, archived: false },
+        { subscribed: true, archived: false, muted: false },
       ),
     ).toBe(false);
   });
   it('lets subscribed topics bypass parent mute, while archived or unsubscribed topics need a mention or reply', () => {
-    expect(shouldNotify(topic, 1, muted, { subscribed: true, archived: false })).toBe(true);
-    for (const state of [undefined, { subscribed: false, archived: false }, { subscribed: true, archived: true }]) {
+    expect(shouldNotify(topic, 1, muted, { subscribed: true, archived: false, muted: false })).toBe(true);
+    for (const state of [
+      undefined,
+      { subscribed: true, archived: false, muted: true },
+      { subscribed: false, archived: false, muted: false },
+      { subscribed: true, archived: true, muted: false },
+    ]) {
       expect(shouldNotify(topic, 1, muted, state)).toBe(false);
       expect(shouldNotify({ ...topic, mentions: mention.mentions }, 1, muted, state)).toBe(true);
       expect(shouldNotify({ ...topic, replyToMessage: reply.replyToMessage }, 1, muted, state)).toBe(true);

@@ -316,7 +316,7 @@ fn load_recipient_candidates(
             .filter(ts_dsl::subscribed.eq(true))
             .select((
                 ts_dsl::uid,
-                ts_dsl::archived,
+                ts_dsl::archived.or(ts_dsl::muted),
                 (
                     group_membership::muted_until,
                     group_membership::mute_override,
@@ -326,15 +326,15 @@ fn load_recipient_candidates(
             .load(conn)
             .map_err(|e| format!("Failed to load thread subscriber candidates: {:?}", e))?;
 
-        for (uid, thread_archived, notification_setting, chat_archived) in rows {
+        for (uid, thread_muted, notification_setting, chat_archived) in rows {
             candidates.insert(
                 uid,
                 RecipientCandidate {
                     uid,
                     notification_setting,
                     chat_archived,
-                    thread_state: if thread_archived {
-                        ThreadPushState::ArchivedSubscription
+                    thread_state: if thread_muted {
+                        ThreadPushState::MutedSubscription
                     } else {
                         ThreadPushState::ActiveSubscription
                     },

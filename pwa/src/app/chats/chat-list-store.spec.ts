@@ -592,6 +592,7 @@ describe('ChatListStore', () => {
           threadRootMessage: { ...wireMessage, id: rootId, mentions: [] },
           replyCount: 1,
           lastReplyAt: wireMessage.createdAt,
+          muted: false,
           subscribedAt: wireMessage.createdAt,
           archived: false,
           unreadCount: 0,

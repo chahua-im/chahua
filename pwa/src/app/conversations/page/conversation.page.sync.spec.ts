@@ -222,6 +222,7 @@ describe('ConversationPage sync', () => {
       chatName: '测试群',
       threadRootMessage: { ...testMessage, id: rootId, mentions: [] },
       replyCount: 100,
+      muted: false,
       subscribedAt: testMessage.createdAt,
       lastReplyAt: testMessage.createdAt,
       archived: false,
@@ -241,7 +242,11 @@ describe('ConversationPage sync', () => {
     const root = component['thread'].threadRoot();
     events.next({
       type: ServerWsMessageType.threadMembershipChanged,
-      payload: { chatId: testChat.id, threadRootId: rootId, status: { subscribed: false, archived: false } },
+      payload: {
+        chatId: testChat.id,
+        threadRootId: rootId,
+        status: { subscribed: false, archived: false, muted: false },
+      },
     });
     expect(store.thread(rootId)).toBeUndefined();
     expect(component['thread'].threadRoot()).toBe(root);
@@ -1436,6 +1441,37 @@ describe('ConversationPage sync', () => {
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('重连后的群名称');
   });
 
+  it('shows the independent mute button only for an active thread subscription', async () => {
+    await enterThread();
+    await settleMetadata();
+    const mute = vi.spyOn(TestBed.inject(ChatStore), 'setThreadMuted').mockResolvedValue();
+    const button = () => fixture.nativeElement.querySelector('ion-button.mute-action');
+    expect(button()).toBeNull();
+    const root = encodeId('100');
+    subscriptions.set(new Map([[root, { subscribed: true, archived: false, muted: false }]]));
+    fixture.detectChanges();
+    expect(button().title).toBe('静音');
+    button().click();
+    await fixture.whenStable();
+    expect(mute).toHaveBeenCalledWith(testChat.id, root, true);
+    subscriptions.set(new Map([[root, { subscribed: true, archived: false, muted: true }]]));
+    fixture.detectChanges();
+    const mutedButton = button();
+    expect(mutedButton.title).toBe('取消静音');
+    mutedButton.click();
+    await fixture.whenStable();
+    expect(mute).toHaveBeenLastCalledWith(testChat.id, root, false);
+    vi.spyOn(TestBed.inject(ChatStore), 'cachedSubscription').mockReturnValue(subscriptions().get(root));
+    subscriptions.set(new Map());
+    fixture.detectChanges();
+    expect(button()).toBe(mutedButton);
+    expect(button().title).toBe('取消静音');
+    expect(button().disabled).toBe(true);
+    subscriptions.set(new Map([[root, { subscribed: true, archived: true, muted: true }]]));
+    fixture.detectChanges();
+    expect(button()).toBeNull();
+  });
+
   it('refreshes deep-linked topic subscription state on resync without reloading the topic list', async () => {
     await enterThread();
     await settleMetadata();
@@ -1449,9 +1485,11 @@ describe('ConversationPage sync', () => {
     });
     peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat });
     await settleMetadata();
-    subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: false }));
+    subscriptions.update((statuses) =>
+      new Map(statuses).set(encodeId('100'), { subscribed: true, archived: false, muted: false }),
+    );
     await fixture.whenStable();
-    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: false });
+    expect(component['thread']['subscription']()).toEqual({ subscribed: true, archived: false, muted: false });
     expect(loadSubscription).toHaveBeenCalledWith(testChat.id, encodeId('100'));
     expect(TestBed.inject(ChatStore).getReadState).not.toHaveBeenCalled();
   });
@@ -1583,6 +1621,7 @@ describe('ConversationPage sync', () => {
       threadRootMessage: { ...wireMessage, id: '100', mentions: [] },
       archived: false,
       replyCount: 2,
+      muted: false,
       subscribedAt: wireMessage.createdAt,
       lastReplyAt: wireMessage.createdAt,
       unreadCount: 2,
@@ -1845,7 +1884,9 @@ describe('ConversationPage sync', () => {
     await enterThread();
     await settleMetadata();
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('测试消息');
-    subscriptions.update((statuses) => new Map(statuses).set(encodeId('100'), { subscribed: true, archived: true }));
+    subscriptions.update((statuses) =>
+      new Map(statuses).set(encodeId('100'), { subscribed: true, archived: true, muted: false }),
+    );
     await component['thread'].updateThread();
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('测试消息');
@@ -2421,6 +2462,7 @@ describe('ConversationPage sync', () => {
           threadRootMessage: { ...testMessage, id: encodeId('100'), mentions: [] },
           replyCount: 1,
           lastReplyAt: testMessage.createdAt,
+          muted: false,
           subscribedAt: testMessage.createdAt,
           archived: false,
           unreadCount: 0,

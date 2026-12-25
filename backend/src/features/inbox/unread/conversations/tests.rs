@@ -193,7 +193,7 @@ fn database_collections_preserve_permissions_cursors_and_scope_boundaries() {
         CREATE TEMP TABLE groups (id BIGINT PRIMARY KEY, kind TEXT NOT NULL);
         CREATE TEMP TABLE group_membership (chat_id BIGINT, uid INTEGER, archived BOOLEAN, last_read_message_id BIGINT, muted_until TIMESTAMPTZ, PRIMARY KEY(chat_id, uid));
         CREATE TEMP TABLE messages (id BIGINT PRIMARY KEY, chat_id BIGINT, reply_root_id BIGINT, has_thread BOOLEAN DEFAULT FALSE, is_published BOOLEAN DEFAULT TRUE, deleted_at TIMESTAMPTZ, system_kind TEXT);
-        CREATE TEMP TABLE thread_user_states (chat_id BIGINT, thread_root_id BIGINT, uid INTEGER, subscribed BOOLEAN, archived BOOLEAN, last_read_message_id BIGINT, PRIMARY KEY(chat_id, thread_root_id, uid));
+        CREATE TEMP TABLE thread_user_states (chat_id BIGINT, thread_root_id BIGINT, uid INTEGER, subscribed BOOLEAN, archived BOOLEAN, last_read_message_id BIGINT, muted BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY(chat_id, thread_root_id, uid));
         CREATE TEMP TABLE message_mentions (chat_id BIGINT, thread_root_id BIGINT, message_id BIGINT, mentioned_uid INTEGER, PRIMARY KEY(message_id, mentioned_uid));
         INSERT INTO groups VALUES (1,'group'),(2,'dm'),(3,'group'),(4,'group');
         INSERT INTO group_membership VALUES (1,1,FALSE,12,'9999-01-01'),(2,1,FALSE,20,NULL),(4,1,TRUE,0,NULL);
@@ -284,6 +284,17 @@ fn database_collections_preserve_permissions_cursors_and_scope_boundaries() {
     assert!(empty_views.is_empty());
     assert_eq!(badge, Some(3));
     assert_eq!(main_unread, expected_main);
+    conn.batch_execute("UPDATE thread_user_states SET muted=true WHERE thread_root_id=10")
+        .unwrap();
+    let (muted, badge, _) = service
+        .conversation_summaries_and_badge(&mut conn, 1, &views, true)
+        .unwrap();
+    assert_eq!(badge, Some(2));
+    assert_eq!(muted[2].unread_message_count, 3);
+    assert_eq!(muted[2].unread_unmuted_message_count, 1);
+    assert_eq!(muted[2].unread_unmuted_attention_count, 0);
+    conn.batch_execute("UPDATE thread_user_states SET muted=false WHERE thread_root_id=10")
+        .unwrap();
     // Legacy watch badges count unread messages, not attention-only scopes.
     conn.batch_execute(
         "UPDATE group_membership SET last_read_message_id=21 WHERE chat_id=2;

@@ -276,7 +276,9 @@ export class PushNotifications {
       return;
     const chat = this.chats.get(message.chatId);
     const state = this.chats.chatState(message.chatId) ?? chat;
-    const thread = message.replyRootId ? this.chats.subscription(message.chatId, message.replyRootId) : undefined;
+    const thread = message.replyRootId
+      ? this.chats.confirmedSubscription(message.chatId, message.replyRootId)
+      : undefined;
     if (!shouldNotify(message, uid, { ...state, kind: chat?.kind }, thread, Date.now(), this.session.user())) return;
     const title =
       (chat?.kind === GroupKind.dm ? chat.peer?.username : chat?.name) ??

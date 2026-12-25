@@ -264,9 +264,9 @@ ChatDetails 和 ConversationPage 激活同一个好友关系查询。用户资�
 
 消息、提及、成员和目录结果通过 Router 打开资料，不直接依赖 ChatDetails；弹窗组件的静态导入集中在路由入口，展示组件之间没有循环依赖。
 
-会话标题栏提供搜索与静音入口：搜索弹窗复用 ChatSearch，静音复用 ChatMute，读取 ChatStore 的共享静音状态。
+会话标题栏提供搜索与静音入口：搜索弹窗复用 ChatSearch，主聊天静音复用 ChatMute，话题静音直接调用 ChatStore.setThreadMuted。
 
-ChatList 的四个 tab 数字消费集合 `unreadUnmutedConversationCount`，有未静音 mention 时由 `@` 替代数字，两者均为零时隐藏。ChatList 与 PushNotifications 的后台标题共用 ChatListStore.tabBadges，其 `@` 仅消费 `unreadUnmutedAttentionCount`，原始 attention 不驱动这两处提醒。会话内标题改用该会话的共享读状态。ChatListContent 的归档入口只读取原始 `unreadMessageCount`，不消费 mention。上述 PWA 计数不随共享账号角标偏好改变。ChatListContent 使用话题响应的 `chatKind` 决定 mention、作者与头像徽标；父聊天详情仅补充名称和头像，不影响类型判断。ChatListItem 保留静音群聊和归档话题的行内 mention badge，使用 medium 色，选中时仍保持灰色；行内数字始终为消息数。
+ChatList 的四个 tab 数字消费集合 `unreadUnmutedConversationCount`，有未静音 mention 时由 `@` 替代数字，两者均为零时隐藏。ChatList 与 PushNotifications 的后台标题共用 ChatListStore.tabBadges，其 `@` 仅消费 `unreadUnmutedAttentionCount`，原始 attention 不驱动这两处提醒。会话内标题改用该会话的共享读状态。ChatListContent 的归档入口只读取原始 `unreadMessageCount`，不消费 mention。上述 PWA 计数不随共享账号角标偏好改变。ChatListContent 使用话题响应的 `chatKind` 决定 mention、作者与头像徽标；父聊天详情仅补充名称和头像，不影响类型判断。ChatListItem 保留静音群聊和静音话题的行内 mention badge，使用 medium 色，选中时仍保持灰色；行内数字始终为消息数。
 
 `UnreadSync` 维护账号未读快照和会话读状态，`conversationUnread` 将共享汇总转换为各列表集合和系统角标。列表和系统角标不会各发一份汇总请求；需要单会话状态时合并校准。请求与一致性规则见[数据流](data-flow.md#通知与静音)。
 

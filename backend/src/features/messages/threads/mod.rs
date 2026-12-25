@@ -30,7 +30,7 @@ use crate::{
         messages::dto::{
             threads::{
                 ListThreadsResponse, ThreadListItem, ThreadMembershipChangedPayload,
-                ThreadUpdatePayload,
+                ThreadSubscriptionStatusResponse, ThreadUpdatePayload,
             },
             MessagePreview,
         },
@@ -134,8 +134,8 @@ pub fn ensure_thread_subscription(
 ) -> Result<bool, diesel::result::Error> {
     let existing = get_subscription_state(conn, chat_id, thread_root_id, uid)?;
 
-    if let Some((_, subscribed)) = existing {
-        if subscribed {
+    if let Some(state) = existing {
+        if state.subscribed {
             return Ok(false);
         }
 
@@ -208,13 +208,13 @@ pub fn unsubscribe_user_from_chat(
     .set(thread_user_states::subscribed.eq(false))
     .execute(conn)
 }
-/// Returns `(archived, subscribed)` for the given user/thread, or `None` if no row exists.
+/// A read-only visitor can have a state row without a subscription.
 pub fn get_subscription_state(
     conn: &mut PgConnection,
     chat_id: i64,
     thread_root_id: i64,
     uid: i32,
-) -> Result<Option<(bool, bool)>, diesel::result::Error> {
+) -> Result<Option<ThreadSubscriptionStatusResponse>, diesel::result::Error> {
     thread_user_states::table
         .filter(
             thread_user_states::chat_id
@@ -222,7 +222,11 @@ pub fn get_subscription_state(
                 .and(thread_user_states::thread_root_id.eq(thread_root_id))
                 .and(thread_user_states::uid.eq(uid)),
         )
-        .select((thread_user_states::archived, thread_user_states::subscribed))
+        .select((
+            thread_user_states::subscribed,
+            thread_user_states::archived,
+            thread_user_states::muted,
+        ))
         .first(conn)
         .optional()
 }
@@ -552,22 +556,28 @@ pub fn broadcast_thread_membership_changed_to_user(
     chat_id: i64,
     thread_root_id: i64,
 ) -> Result<(), diesel::result::Error> {
-    let (archived, subscribed) =
-        get_subscription_state(conn, chat_id, thread_root_id, uid)?.unwrap_or((false, false));
+    let status = get_subscription_state(conn, chat_id, thread_root_id, uid)?.unwrap_or_default();
+    broadcast_subscription(ws_registry, uid, chat_id, thread_root_id, status, false);
+    Ok(())
+}
+
+fn broadcast_subscription(
+    ws_registry: &ConnectionRegistry,
+    uid: i32,
+    chat_id: i64,
+    thread_root_id: i64,
+    status: ThreadSubscriptionStatusResponse,
+    mute_only: bool,
+) {
     let msg = Arc::new(ServerWsMessage::ThreadMembershipChanged(
         ThreadMembershipChangedPayload {
-            status: Some(
-                crate::features::messages::dto::threads::ThreadSubscriptionStatusResponse {
-                    subscribed,
-                    archived,
-                },
-            ),
+            status: Some(status),
+            mute_only,
             thread_root_id,
             chat_id,
         },
     ));
     ws_registry.broadcast_to_uids(&[uid], msg);
-    Ok(())
 }
 
 #[derive(QueryableByName)]
@@ -595,6 +605,8 @@ pub struct ThreadListRow {
     pub subscribed_at: DateTime<Utc>,
     #[diesel(sql_type = diesel::sql_types::Bool)]
     pub archived: bool,
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    pub muted: bool,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
     pub last_read_message_id: Option<i64>,
     #[diesel(sql_type = diesel::sql_types::Timestamptz)]
@@ -615,6 +627,7 @@ const THREAD_LIST_SELECT: &str = "SELECT
     COALESCE(tm.last_reply_at, ts.subscribed_at) AS last_reply_at,
     ts.subscribed_at,
     ts.archived,
+    ts.muted,
     ts.last_read_message_id,
     ts.last_reactions_read_at
     FROM thread_user_states ts
@@ -1143,6 +1156,7 @@ pub fn enrich_thread_list(
                 peer_last_read_message_id: peer_receipts.get(&row.thread_root_id).copied(),
                 subscribed_at: row.subscribed_at,
                 archived: row.archived,
+                muted: row.muted,
             })
         })
         .collect();
@@ -1151,6 +1165,26 @@ pub fn enrich_thread_list(
         threads,
         next_cursor,
     })
+}
+
+pub fn set_thread_muted(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    thread_root_id: i64,
+    uid: i32,
+    muted: bool,
+) -> QueryResult<Option<ThreadSubscriptionStatusResponse>> {
+    use thread_user_states as ts;
+    diesel::update(
+        ts::table
+            .find((chat_id, thread_root_id, uid))
+            .filter(ts::subscribed)
+            .filter(ts::muted.ne(muted)),
+    )
+    .set(ts::muted.eq(muted))
+    .returning((ts::subscribed, ts::archived, ts::muted))
+    .get_result(conn)
+    .optional()
 }
 
 pub fn archive_thread(

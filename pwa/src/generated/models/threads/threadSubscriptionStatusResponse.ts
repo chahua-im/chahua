@@ -8,5 +8,7 @@
 
 export interface ThreadSubscriptionStatusResponse {
   archived: boolean;
+  /** Saved preference. Archiving also silences ordinary replies. */
+  muted: boolean;
   subscribed: boolean;
 }

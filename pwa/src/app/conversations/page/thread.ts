@@ -162,16 +162,20 @@ export class ConversationThread {
     return request;
   }
 
-  private readonly subscription = computed(() => {
+  readonly subscription = computed(() => {
     const threadId = this.scope.threadId();
     return threadId ? this.chatInfo.subscription(this.scope.id(), threadId) : undefined;
+  });
+  readonly displaySubscription = computed(() => {
+    const threadId = this.scope.threadId();
+    return threadId ? (this.subscription() ?? this.chatInfo.cachedSubscription(this.scope.id(), threadId)) : undefined;
   });
   private readonly threadLoading = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });
   readonly threadUpdating = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });
   /** The button renders before the subscription status arrives, assuming an unsubscribed thread. */
   readonly threadAction = computed(() => {
     if (!this.scope.threadId()) return undefined;
-    const status = this.subscription();
+    const status = this.displaySubscription();
     if (!status?.subscribed)
       return {
         kind: ThreadActionKind.Subscribe,

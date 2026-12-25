@@ -355,10 +355,28 @@ describe('negotiated unread events', () => {
     expect(f.state(thread)?.unreadMessageCount).toBe(0);
     f.receive({
       type: ServerWsMessageType.threadMembershipChanged,
-      payload: { ...chat, threadRootId: thread.threadId, status: { subscribed: true, archived: true } },
+      payload: { ...chat, threadRootId: thread.threadId, status: { subscribed: true, archived: true, muted: false } },
     });
     expect(f.state(thread)).toMatchObject({ subscribed: true, archived: true, muted: true, unreadMessageCount: 0 });
     expect(f.invalidate).toHaveBeenLastCalledWith(thread);
+  });
+
+  it('reclassifies a muted topic without losing unread messages or mentions', () => {
+    const f = fixture();
+    f.install(thread, { subscribed: true, unreadMessageCount: 3, hasUnreadMention: true });
+    for (const muted of [true, false]) {
+      f.receive({
+        type: ServerWsMessageType.threadMembershipChanged,
+        payload: {
+          ...chat,
+          threadRootId: thread.threadId,
+          muteOnly: true,
+          status: { subscribed: true, archived: false, muted },
+        },
+      });
+      expect(f.state(thread)).toMatchObject({ archived: false, muted, unreadMessageCount: 3, hasUnreadMention: true });
+    }
+    expect(f.invalidate).not.toHaveBeenCalled();
   });
 
   it('does not select untracked threads on group-wide replies, edits, recalls or mentions', () => {

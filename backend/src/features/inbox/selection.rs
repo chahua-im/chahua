@@ -158,6 +158,7 @@ struct Thread {
     active: bool,
     subscribed: Option<bool>,
     archived: Option<bool>,
+    muted: Option<bool>,
     last_read_message_id: Option<i64>,
     reactions_read_at: Option<DateTime<Utc>>,
 }
@@ -173,7 +174,7 @@ impl Thread {
             conversation,
             category: UnreadCategory::Thread,
             archived,
-            muted: archived,
+            muted: archived || self.muted.unwrap_or(false),
             muted_until: None,
             mute_override: None,
             subscribed: Some(self.subscribed.unwrap_or(false)),
@@ -204,6 +205,7 @@ pub(super) fn list_thread(uid: i32, row: &ThreadListRow) -> Prepared {
         active: true,
         subscribed: Some(true),
         archived: Some(row.archived),
+        muted: Some(row.muted),
         last_read_message_id: row.last_read_message_id,
         reactions_read_at: Some(row.last_reactions_read_at),
     }
@@ -226,6 +228,7 @@ macro_rules! thread_columns {
             messages::has_thread,
             ts::subscribed.nullable(),
             ts::archived.nullable(),
+            ts::muted.nullable(),
             ts::last_read_message_id.nullable(),
             ts::last_reactions_read_at.nullable(),
         )

@@ -76,6 +76,13 @@ impl SyncFixture {
             "../../migrations/2026-12-16-072348-0000_drop_sticker_list_sync_trigger/up.sql"
         ))
         .unwrap();
+        // LIKE already copied the new column. Replay the migration to install its trigger.
+        conn.batch_execute("ALTER TABLE thread_user_states DROP COLUMN muted")
+            .unwrap();
+        conn.batch_execute(include_str!(
+            "../../migrations/2026-12-25-095911-0000_add_thread_mute/up.sql"
+        ))
+        .unwrap();
         Some(fixture)
     }
 

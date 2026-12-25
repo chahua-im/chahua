@@ -138,7 +138,7 @@ describe('PushNotifications', () => {
       ensureDetails: vi.fn().mockResolvedValue(undefined),
       get: () => ({ kind: GroupKind.group }),
       chatState: () => ({ archived: false }),
-      subscription: () => ({ subscribed: true, archived: false }),
+      confirmedSubscription: () => ({ subscribed: true, archived: false, muted: false }),
       loadSubscription: load,
     });
     const service = TestBed.inject(PushNotifications);

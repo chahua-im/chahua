@@ -319,7 +319,7 @@ fn database_push_candidates_keep_preferences_and_thread_membership_boundaries() 
     let mut conn = PgConnection::establish(&url).unwrap();
     conn.batch_execute("
         CREATE TEMP TABLE group_membership (chat_id BIGINT, uid INTEGER, muted_until TIMESTAMPTZ, mute_override BOOLEAN, archived BOOLEAN);
-        CREATE TEMP TABLE thread_user_states (chat_id BIGINT, uid INTEGER, thread_root_id BIGINT, subscribed BOOLEAN, archived BOOLEAN);
+        CREATE TEMP TABLE thread_user_states (chat_id BIGINT, uid INTEGER, thread_root_id BIGINT, subscribed BOOLEAN, archived BOOLEAN, muted BOOLEAN NOT NULL DEFAULT FALSE);
         INSERT INTO group_membership VALUES (1,7,NULL,NULL,FALSE),(1,8,NULL,FALSE,FALSE),(1,9,NULL,TRUE,TRUE),(2,10,NULL,FALSE,FALSE);
         INSERT INTO thread_user_states VALUES (1,7,100,TRUE,FALSE),(1,8,100,FALSE,FALSE);
     ").unwrap();
@@ -363,6 +363,17 @@ fn database_push_candidates_keep_preferences_and_thread_membership_boundaries() 
         ThreadPushState::NoSubscription
     );
     assert!(candidates.iter().all(|c| c.uid != 10));
+    for flags in ["muted=true", "muted=false, archived=true"] {
+        conn.batch_execute(&format!(
+            "UPDATE thread_user_states SET {flags} WHERE uid=7"
+        ))
+        .unwrap();
+        let candidates = load_recipient_candidates(&mut conn, &job).unwrap();
+        assert_eq!(
+            candidates.iter().find(|c| c.uid == 7).unwrap().thread_state,
+            ThreadPushState::MutedSubscription
+        );
+    }
 }
 
 #[test]

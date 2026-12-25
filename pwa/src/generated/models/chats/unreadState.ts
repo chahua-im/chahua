@@ -18,7 +18,7 @@ export type UnreadState = ConversationRef & {
   /** Chat-only override. Absence means inherit the account default. */
   muteOverride?: boolean;
   muted: boolean;
-  /** Chat-only expiry. Threads use their own archive state. */
+  /** Chat-only expiry. Threads use their own mute and archive flags. */
   mutedUntil?: string;
   /** @nullable */
   reactionsReadAt: string | null;

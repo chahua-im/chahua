@@ -19,6 +19,8 @@ export interface ThreadListItem {
   lastReadMessageId?: SnowflakeID;
   lastReply?: MessagePreview;
   lastReplyAt: string;
+  /** Saved preference. Archiving also silences ordinary replies. */
+  muted: boolean;
   /** The other participant, for DM chats; `None` for regular groups. */
   peer?: MemberSummary;
   /** The DM peer's authorized read receipt for this thread scope. */

@@ -128,6 +128,22 @@ pub async fn unsubscribe(
         .unsubscribe_thread(&actor, params.chat_id, params.thread_root_id, &mut conn)
 }
 
+pub async fn set_muted(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: ThreadsSetMutedParams,
+) -> Result<(), AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services.messages.set_thread_muted(
+        &actor,
+        params.chat_id,
+        params.thread_root_id,
+        params.muted,
+        &mut conn,
+    )
+}
+
 pub async fn archive(
     context: &RpcCallContext,
     services: &RpcServices,

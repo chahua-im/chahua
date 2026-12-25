@@ -16,7 +16,7 @@ import type { SnowflakeID } from '../api/snowflake-id';
 import { mentionsUser } from '../markdown/mentions';
 import type { MessageChange } from '../messages/message-change';
 import { isMembershipMessage, isThreadNotice } from '../messages/system-message';
-import { notificationPermanentlyMuted } from './notification-setting';
+import { notificationPermanentlyMuted, threadMuted } from './notification-setting';
 
 interface Callbacks {
   get(scope: ConversationRef, allowStale?: boolean): UnreadState | undefined;
@@ -511,8 +511,11 @@ export function createUnreadEvents(callbacks: Callbacks) {
         const { chatId, threadRootId: threadId, status } = event.payload;
         const scope = { chatId, threadId };
         const state = callbacks.get(scope);
-        if (state && status) {
-          callbacks.patch(scope, { ...status, muted: status.archived });
+        if (event.payload.muteOnly && status) {
+          // Patch also marks overlapping reads stale. A mute cannot create unread activity.
+          callbacks.patch(scope, { muted: (state?.archived ?? status.archived) || status.muted });
+        } else if (state && status) {
+          callbacks.patch(scope, { ...status, muted: threadMuted(status) });
           if (status.subscribed && !state.subscribed) callbacks.invalidate(scope);
         } else if (status?.subscribed !== false || callbacks.tracks(scope)) callbacks.invalidate(scope);
         break;

@@ -1084,7 +1084,7 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     peer
       .expect('threads.getSubscriptionStatus', { chatId: wireChat.id, threadRootId: wireMessage.id })
-      .flush({ subscribed: false, archived: false });
+      .flush({ subscribed: false, archived: false, muted: false });
     await fixture.whenStable();
     peer.expectNone('attachments.listForChat');
     for (const kind of [
@@ -1648,7 +1648,7 @@ describe('ChatDetails', () => {
       peer.expectNone('threads.listParticipants');
       peer
         .expect('threads.getSubscriptionStatus', { chatId: wireChat.id, threadRootId: decodeId(testMessage.id) })
-        .flush({ subscribed: false, archived: false });
+        .flush({ subscribed: false, archived: false, muted: false });
     }
     fixture.detectChanges();
     component['edit'](component['Field'].Name);
@@ -1767,7 +1767,7 @@ describe('ChatDetails', () => {
     expect(fixture.nativeElement.querySelector('.profile h2').textContent.trim()).toBe(testMessage.message);
     peer
       .expect('threads.getSubscriptionStatus', { chatId: wireChat.id, threadRootId: decodeId(testMessage.id) })
-      .flush({ subscribed: false, archived: false });
+      .flush({ subscribed: false, archived: false, muted: false });
     await fixture.whenStable();
     fixture.detectChanges();
     const buttons = () => [...fixture.nativeElement.querySelectorAll('.quick-actions ion-button')] as HTMLElement[];

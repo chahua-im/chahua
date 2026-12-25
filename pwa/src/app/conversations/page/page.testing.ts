@@ -400,7 +400,9 @@ export function setupConversationPage({ renderComposer = false } = {}) {
       clientGeneratedId: `root-${rootId}`,
     });
     expect(TestBed.inject(ChatStore).loadSubscription).toHaveBeenCalledWith(testChat.id, encodeId(rootId));
-    subscriptions.update((statuses) => new Map(statuses).set(encodeId(rootId), { subscribed: false, archived: false }));
+    subscriptions.update((statuses) =>
+      new Map(statuses).set(encodeId(rootId), { subscribed: false, archived: false, muted: false }),
+    );
     flushRead(await threadRead(rootId), read.lastReadMessageId);
     await new Promise((resolve) => setTimeout(resolve, 0));
     peer

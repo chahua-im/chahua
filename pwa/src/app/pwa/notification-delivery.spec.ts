@@ -81,7 +81,7 @@ describe('online notifications', () => {
     window.localStorage.setItem('chahua.notifications.enabled', 'true');
     commands.length = 0;
     state = { archived: false, muteOverride: false };
-    subscription = { subscribed: true, archived: false };
+    subscription = { subscribed: true, archived: false, muted: false };
     canNotify.mockReset().mockReturnValue(true);
     events = new Subject();
     reads = new Subject();
@@ -142,7 +142,7 @@ describe('online notifications', () => {
             changes$: reads,
             ensureDetails: async () => {},
             loadSubscription: async () => {},
-            subscription: () => subscription,
+            confirmedSubscription: () => subscription,
             unreadCount,
             unreadMentions,
             watchReadStates,
@@ -432,8 +432,9 @@ describe('online notifications', () => {
   });
 
   it.each([
-    { subscribed: true, archived: true },
-    { subscribed: false, archived: false },
+    { subscribed: true, archived: false, muted: true },
+    { subscribed: true, archived: true, muted: false },
+    { subscribed: false, archived: false, muted: false },
   ])('delivers replies to the user in inactive group topics: %o', async (threadState) => {
     subscription = threadState;
     state = { mutedUntil: '9999-12-31T23:59:59Z' };

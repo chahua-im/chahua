@@ -170,7 +170,7 @@ impl UnreadService {
             });
         // This UNION reads the user's indexed memberships/subscriptions and joins roots by PK.
         // It never scans message history to discover the collection or trusts caller-supplied IDs.
-        // Match list-row mute semantics: main chats use notification preferences, threads use their own archive state.
+        // Match list-row mute semantics: main chats use notification preferences, threads use their own archive and mute settings.
         let scopes = sql_query(
             "SELECT gm.chat_id, NULL::BIGINT AS thread_id, g.kind = 'dm' AS is_dm,
                     gm.archived, (COALESCE(gm.muted_until > transaction_timestamp(), FALSE)
@@ -181,7 +181,7 @@ impl UnreadService {
              WHERE gm.uid = $1
              UNION ALL
              SELECT ts.chat_id, ts.thread_root_id AS thread_id, g.kind = 'dm' AS is_dm,
-                    ts.archived, ts.archived AS muted, ts.last_read_message_id, TRUE AS membership_allowed
+                    ts.archived, (ts.archived OR ts.muted) AS muted, ts.last_read_message_id, TRUE AS membership_allowed
              FROM thread_user_states ts
              JOIN group_membership gm ON gm.chat_id = ts.chat_id AND gm.uid = ts.uid
              JOIN groups g ON g.id = ts.chat_id

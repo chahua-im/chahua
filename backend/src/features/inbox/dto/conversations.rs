@@ -259,7 +259,7 @@ pub struct UnreadState {
     pub category: UnreadCategory,
     pub archived: bool,
     pub muted: bool,
-    /// Chat-only expiry. Threads use their own archive state.
+    /// Chat-only expiry. Threads use their own mute and archive flags.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub muted_until: Option<DateTime<Utc>>,
     /// Chat-only override. Absence means inherit the account default.

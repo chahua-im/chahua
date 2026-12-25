@@ -284,16 +284,35 @@ impl MessagesApi {
         let uid = member.uid();
         let chat_id = member.chat_id();
 
-        let state = thread_svc::get_subscription_state(conn, chat_id, thread_root_id, uid)?;
-        let (subscribed, archived) = match state {
-            Some((archived, subscribed)) => (subscribed, archived),
-            None => (false, false),
-        };
+        Ok(
+            thread_svc::get_subscription_state(conn, chat_id, thread_root_id, uid)?
+                .unwrap_or_default(),
+        )
+    }
 
-        Ok(ThreadSubscriptionStatusResponse {
-            subscribed,
-            archived,
-        })
+    pub fn set_thread_muted(
+        &self,
+        actor: &Actor,
+        chat_id: i64,
+        thread_root_id: i64,
+        muted: bool,
+        conn: &mut PgConnection,
+    ) -> Result<(), AppError> {
+        let member = ChatMember::authorize(conn, actor, chat_id)?;
+        let uid = member.uid();
+        if let Some(status) =
+            thread_svc::set_thread_muted(conn, chat_id, thread_root_id, uid, muted)?
+        {
+            thread_svc::broadcast_subscription(
+                &self.ws_registry,
+                uid,
+                chat_id,
+                thread_root_id,
+                status,
+                true,
+            );
+        }
+        Ok(())
     }
 
     pub fn archive_thread(

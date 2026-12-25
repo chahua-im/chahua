@@ -696,7 +696,7 @@
     <ion-icon slot="icon-only" [icon]="header.toolbarIcons.searchOutline" />
   </ion-button>
   @if (thread.threadAction(); as action) {
-    <ion-button [disabled]="thread.threadUpdating()" (click)="thread.updateThread()">
+    <ion-button [disabled]="thread.threadUpdating() || header.muteBusy()" (click)="thread.updateThread()">
       <span class="action-content" [class.busy]="thread.threadUpdating()">
         <ion-icon class="action-label action-icon" [icon]="action.icon" />
         @if (thread.threadUpdating()) {
@@ -704,12 +704,13 @@
         }
       </span>
     </ion-button>
-  } @else {
+  }
+  @if (header.showMute()) {
     <ion-button
       class="mute-action"
       [class.collapsed-action]="group && header.groupVisibleActions() < 2"
-      [disabled]="header.muteBusy()"
-      [title]="(header.muted() ? 'conversation.actions.unmute' : 'notificationPreferences.muteAction') | transloco"
+      [disabled]="header.muteDisabled()"
+      [title]="header.muteLabel() | transloco"
       (click)="header.toggleMute()">
       <ion-icon
         class="action-icon"
@@ -754,15 +755,19 @@
         <ion-label>{{ 'conversation.actions.search' | transloco }}</ion-label>
       </ion-item>
       @if (thread.threadAction(); as action) {
-        <ion-item [button]="true" [disabled]="thread.threadUpdating()" (click)="thread.updateThread()">
+        <ion-item
+          [button]="true"
+          [disabled]="thread.threadUpdating() || header.muteBusy()"
+          (click)="thread.updateThread()">
           <ion-icon slot="start" [icon]="action.icon" />
           <ion-label>{{ action.label | transloco }}</ion-label>
         </ion-item>
-      } @else if (!threadId()) {
+      }
+      @if (header.showMute()) {
         <ion-item
           [class.ion-display-none]="header.groupToolbar() && header.groupVisibleActions() >= 2"
           [button]="true"
-          [disabled]="header.muteBusy()"
+          [disabled]="header.muteDisabled()"
           (click)="header.toggleMute()">
           <ion-icon
             slot="start"
@@ -770,7 +775,7 @@
               header.muted() ? header.toolbarIcons.notificationsOffOutline : header.toolbarIcons.notificationsOutline
             " />
           <ion-label>
-            {{ (header.muted() ? 'conversation.actions.unmute' : 'notificationPreferences.muteAction') | transloco }}
+            {{ header.muteLabel() | transloco }}
           </ion-label>
         </ion-item>
       }

@@ -10,7 +10,7 @@ The native Apple client applies this preference to its app icon, active top-tab 
 
 “Main” means non-archived main group chats and direct chats. The app icon includes Main and non-archived subscribed threads. Each thread counts independently of its parent chat’s mute and archive settings and the “show threads in Messages” preference. The native back badge remains limited to unmuted Main chats.
 
-In message-count mode the app icon counts unread messages in unmuted conversations, including unread thread replies. Mutes include account defaults, per-chat overrides and active timed mutes. In conversation-count mode each unmuted conversation with unread messages counts once. The PWA and push also count unread mentions and reactions, even in muted chats, without counting a conversation twice. Archived conversations never contribute.
+In message-count mode the app icon counts unread messages in unmuted conversations, including unread thread replies. Mutes include account defaults, per-chat overrides, active timed mutes and independent thread mutes. In conversation-count mode each unmuted conversation with unread messages counts once. The PWA and push also count unread mentions and reactions, even in muted chats, without counting a conversation twice. Archived conversations never contribute.
 
 Folders are a future feature, not part of the current scope model; category tabs are filters, not folders.
 
@@ -24,7 +24,7 @@ Folders are a future feature, not part of the current scope model; category tabs
 | PWA archive entry | Unread messages | Unread messages | Existing PWA policy; always numeric, never replaced by `@` |
 | Apple chat back button | Unread Main chats excluding current parent chat | Unread Main messages excluding current parent chat | Always Main, regardless of navigation history |
 
-Top-tab scope retains the existing categories: Groups, DMs/Friends, Threads, and Messages. Messages includes threads only when “show threads in Messages” is enabled. Threads remain distinct conversations, using their own archive state rather than inheriting parent-chat mute state. Top tabs overlap and their counts must not be added together. Archive entry scope follows the corresponding category and thread-display choice.
+Top-tab scope retains the existing categories: Groups, DMs/Friends, Threads, and Messages. Messages includes threads only when “show threads in Messages” is enabled. Threads use their own mute and archive settings independently of their parent chat. Top tabs overlap and their counts must not be added together. Archive entry scope follows the corresponding category and thread-display choice.
 
 ## Apple back badge
 

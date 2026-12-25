@@ -146,6 +146,28 @@ describe('negotiated unread sync', () => {
     );
   });
 
+  it('ignores a mute for an unseen topic, but protects an overlapping unread scan', async () => {
+    const mute = () =>
+      events$.next({
+        type: ServerWsMessageType.threadMembershipChanged,
+        payload: {
+          chatId: a.chatId,
+          threadRootId: aThread.threadId,
+          muteOnly: true,
+          status: { subscribed: true, archived: false, muted: true },
+        },
+      });
+    sync.activate();
+    mute();
+    page(0, [state(aThread, 1, { subscribed: true })]);
+    await tick();
+    expect(selections[0].params.conversations).toEqual([aThread]);
+    selected(0, []);
+    mute();
+    await tick();
+    expect(selections).toHaveLength(1);
+  });
+
   it('batches distinct watched scopes and reuses zero and omitted selections without an account snapshot', async () => {
     const scopes = Array.from({ length: 101 }, (_, i) => ({ chatId: encodeId(String(100 + i)) }));
     const accept = vi.fn<(states: ConversationState[]) => void>();

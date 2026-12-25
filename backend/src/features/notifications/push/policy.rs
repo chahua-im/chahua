@@ -7,7 +7,7 @@ pub enum ThreadPushState {
     NotThreadMessage,
     NoSubscription,
     ActiveSubscription,
-    ArchivedSubscription,
+    MutedSubscription,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub enum PushSkipReason {
     ChatArchived,
     ActivePresence,
     GroupMuted,
-    ThreadArchived,
+    ThreadMuted,
     NoThreadSubscription,
 }
 
@@ -97,11 +97,11 @@ pub fn should_send_push(recipient: &PushRecipientContext, now: DateTime<Utc>) ->
             }
         }
         ThreadPushState::ActiveSubscription => PushDecision::Send,
-        ThreadPushState::ArchivedSubscription => {
+        ThreadPushState::MutedSubscription => {
             if recipient.is_mentioned || recipient.is_reply_target {
                 PushDecision::SendOneOffMention
             } else {
-                PushDecision::Skip(PushSkipReason::ThreadArchived)
+                PushDecision::Skip(PushSkipReason::ThreadMuted)
             }
         }
         ThreadPushState::NoSubscription => {
