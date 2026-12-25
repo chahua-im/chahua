@@ -657,6 +657,7 @@ export const jsonOperations: JsonOperationCodec[] = [
     path: '/chats/{chat_id}/attachments',
     response: 'ListChatAttachmentsResponse',
     query: {
+      threadId: 1,
       before: 1,
       after: 1,
     },

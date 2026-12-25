@@ -1,5 +1,5 @@
 import { Router } from '@angular/router';
-import { Component, DestroyRef, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
@@ -43,6 +43,7 @@ import { LoadError } from '../../ui/load-error/load-error';
 })
 export class ChatAttachments {
   readonly chatId = input.required<SnowflakeID>();
+  readonly threadId = input<SnowflakeID>();
   protected readonly Kind = ChatAttachmentKindFilter;
   readonly kind = input(ChatAttachmentKindFilter.image);
   protected readonly items = signal<ChatAttachmentResponse[]>([]);
@@ -57,12 +58,19 @@ export class ChatAttachments {
   private readonly navigation = inject(ConversationNavigation);
   private readonly router = inject(Router);
   private readonly destroy = inject(DestroyRef);
+  private readonly scope = computed(() => ({
+    chatId: this.chatId(),
+    threadId: this.threadId(),
+    kind: this.kind(),
+  }));
   private version = 0;
   constructor() {
     fillScrollViewport(this.loading, this.error, this.cursor, () => this.load(true));
     effect(() => {
-      this.chatId();
-      this.kind();
+      this.opening.set(undefined);
+      this.locating.set(undefined);
+      this.openFailed.set(false);
+      this.locateFailed.set(false);
       void this.load();
     });
   }
@@ -86,8 +94,7 @@ export class ChatAttachments {
       const page = await firstValueFrom(
         this.api.attachments
           .listForChat({
-            chatId: this.chatId(),
-            kind: this.kind(),
+            ...this.scope(),
             limit: 36,
             before: more ? this.cursor() : undefined,
           })
@@ -105,15 +112,16 @@ export class ChatAttachments {
   protected async view(item: ChatAttachmentResponse, event?: Event) {
     event?.preventDefault();
     if (this.opening()) return;
-    const chatId = this.chatId();
-    const kind = this.kind();
+    const scope = this.scope();
     this.opening.set(item.id);
     this.openFailed.set(false);
     try {
       const message = await firstValueFrom(
-        this.api.messages.get({ chatId, messageId: item.messageId }).pipe(takeUntilDestroyed(this.destroy)),
+        this.api.messages
+          .get({ chatId: scope.chatId, messageId: item.messageId })
+          .pipe(takeUntilDestroyed(this.destroy)),
       );
-      if (this.destroy.destroyed || this.chatId() !== chatId || this.kind() !== kind) return;
+      if (this.destroy.destroyed || this.scope() !== scope) return;
       const media = message.attachments
         .map((attachment) => ({ ...attachment, kind: mediaKind(attachment.kind) }))
         .filter((attachment) => attachment.kind === MediaKind.Image || attachment.kind === MediaKind.Video);
@@ -132,27 +140,32 @@ export class ChatAttachments {
         await openMediaViewer(this.router, media, initial);
       }
     } catch {
-      if (!this.destroy.destroyed && this.chatId() === chatId && this.kind() === kind) this.openFailed.set(true);
+      if (!this.destroy.destroyed && this.scope() === scope) this.openFailed.set(true);
     } finally {
-      this.opening.set(undefined);
+      if (this.scope() === scope) this.opening.set(undefined);
     }
   }
   protected async locate(item: ChatAttachmentResponse) {
     if (this.locating()) return;
-    const chatId = this.chatId();
-    const kind = this.kind();
+    const scope = this.scope();
     this.locating.set(item.id);
     this.locateFailed.set(false);
     try {
-      const message = await firstValueFrom(
-        this.api.messages.get({ chatId, messageId: item.messageId }).pipe(takeUntilDestroyed(this.destroy)),
-      );
-      if (this.destroy.destroyed || this.chatId() !== chatId || this.kind() !== kind) return;
-      await this.navigation.open(message.chatId, message.replyRootId, item.messageId);
+      let threadId = scope.threadId;
+      if (threadId == null) {
+        const message = await firstValueFrom(
+          this.api.messages
+            .get({ chatId: scope.chatId, messageId: item.messageId })
+            .pipe(takeUntilDestroyed(this.destroy)),
+        );
+        if (this.destroy.destroyed || this.scope() !== scope) return;
+        threadId = message.replyRootId;
+      }
+      await this.navigation.open(scope.chatId, threadId, item.messageId);
     } catch {
-      if (!this.destroy.destroyed && this.chatId() === chatId && this.kind() === kind) this.locateFailed.set(true);
+      if (!this.destroy.destroyed && this.scope() === scope) this.locateFailed.set(true);
     } finally {
-      this.locating.set(undefined);
+      if (this.scope() === scope) this.locating.set(undefined);
     }
   }
 }
