@@ -1,81 +1,109 @@
 <ion-header>
   <ion-toolbar>
     <ion-buttons slot="start">
-      <app-page-back [fallback]="backHref()" />
+      @if (draft()) {
+        <ion-button [disabled]="saving()" (click)="draft.set(undefined)">{{ 'common.cancel' | transloco }}</ion-button>
+      } @else {
+        <app-page-back [fallback]="backHref()" />
+      }
     </ion-buttons>
-    <ion-title>{{ 'conversation.pinned' | transloco }}</ion-title>
+    <ion-title>
+      @if (draft()) {
+        {{ 'conversation.adjustPins' | transloco }}
+      } @else {
+        {{ 'conversation.pinned' | transloco }}
+        @if (visible().length) {
+          ({{ visible().length }})
+        }
+      }
+    </ion-title>
+    <ion-buttons slot="end">
+      @if (draft()) {
+        <ion-button [disabled]="saving()" (click)="saveOrder()">
+          @if (saving()) {
+            <ion-spinner />
+          } @else {
+            {{ 'common.done' | transloco }}
+          }
+        </ion-button>
+      } @else if (canSort()) {
+        <ion-button [disabled]="loading() || failed() || removing() != null" (click)="startSorting()">
+          {{ 'conversation.sortPins' | transloco }}
+        </ion-button>
+      }
+    </ion-buttons>
   </ion-toolbar>
 </ion-header>
-<ion-content
-  class="message-viewport"
-  [class.load-error-page]="failed() && !messages().length"
-  appScrollbars
-  [scrollEvents]="true"
-  (ionScroll)="onScroll()"
-  (ionScrollStart)="scrolling.scrollStart()"
-  (ionScrollEnd)="scrolling.scrollEnd()"
-  (touchstart)="scrolling.touchStart()"
-  (touchend)="scrolling.touchEnd()"
-  (touchcancel)="scrolling.touchEnd()">
-  <span
-    slot="fixed"
-    #floatingDate
-    class="floating-date"
-    [class.scrolling]="scrolling.moving() && visibleDate()"
-    [class.colliding]="dateColliding() || !visibleDate()">
-    {{ visibleDate() | messageDate }}
-  </span>
-  <div class="message-list">
-    @for (row of rows(); track row.message.id; let index = $index) {
-      @if (row.dateBreak) {
-        <p
-          #dateSeparator
-          class="message-date"
-          [style.visibility]="
-            scrolling.moving() && !dateColliding() && hiddenDateKey() === index ? 'hidden' : 'visible'
-          ">
-          <span>{{ row.message.createdAt | messageDate }}</span>
-        </p>
-      }
-      <app-message
-        [groupId]="profileGroupId()"
-        [blockedReactors]="profileGroupId() ? blocks.activeIds() : undefined"
-        [showAllAvatars]="preferences.showAllAvatars()"
-        [message]="row.message"
-        [own]="row.message.sender.uid === session.user()?.uid"
-        [first]="row.first"
-        [last]="row.last"
-        [busy]="row.message.id != null && menu()?.busyMessageId() === row.message.id"
-        [canReply]="!menu()?.busy() && !groupChatWriteDisabled()"
-        [canOpenThread]="!threadId()"
-        [groupChatWriteDisabled]="groupChatWriteDisabled()"
-        (reply)="replyTo($event)"
-        (menu)="menu()?.open($event)"
-        (react)="menu()?.reactTo(row.message, $event)"
-        (jump)="locateMessage(row.message, $event)"
-        (openThread)="openThread(row.message.chatId, $event)"></app-message>
-    } @empty {
-      @if (!loading() && !failed()) {
-        <p class="ion-text-center">{{ 'conversation.emptyPinned' | transloco }}</p>
-      }
-    }
-  </div>
-  @if (loading() && !messages().length) {
-    <div class="page-loading">
-      <ion-spinner></ion-spinner>
-    </div>
-  }
+<ion-content [class.load-error-page]="failed() && !visible().length" appScrollbars>
   @if (failed()) {
     <app-load-error
-      [compact]="!!messages().length"
+      [compact]="!!visible().length"
       [message]="'conversation.pinnedLoadFailed' | transloco"
       (retry)="load()" />
   }
+  @if (visible().length) {
+    <ion-list>
+      <ion-reorder-group [disabled]="!draft() || saving()" (ionReorderEnd)="reorder($event)">
+        @for (pin of rows(); track pin.id) {
+          @let message = pin.message;
+          @let sender = message.sender;
+          @let name = sender.name ?? ('chats.content.userWithUid' | transloco: { uid: sender.uid });
+          <ion-item [button]="!draft()" [detail]="false" (click)="locateMessage(message)">
+            <app-chat-avatar
+              slot="start"
+              class="outlined"
+              [size]="40"
+              [entry]="{ avatarName: name, avatar: sender.avatarUrl }"
+              [routerLink]="draft() ? null : profileRoute(sender.uid, profileGroupId())"
+              (click)="$event.stopPropagation()" />
+            <ion-label class="ion-text-wrap">
+              <h3>
+                <span>{{ name }}</span>
+                <time>{{ pin.pinnedAt | messageDate: 'dateTime' }}</time>
+              </h3>
+              <p><app-message-preview [message]="message" /></p>
+            </ion-label>
+            @if (draft()) {
+              <ion-reorder slot="end" />
+            } @else if (canManage()) {
+              <ion-button
+                slot="end"
+                fill="clear"
+                color="medium"
+                [title]="'messages.menu.actions.unpin' | transloco"
+                [disabled]="removing() != null"
+                (click)="$event.stopPropagation(); pendingUnpin.set(pin.id)">
+                @if (removing() === pin.id) {
+                  <ion-spinner slot="icon-only" />
+                } @else {
+                  <ion-icon slot="icon-only" [icon]="unpinIcon" />
+                }
+              </ion-button>
+            }
+          </ion-item>
+        }
+      </ion-reorder-group>
+    </ion-list>
+    @if (draft()) {
+      <ion-button expand="block" fill="clear" [disabled]="saving()" (click)="restoreOrder()">
+        {{ 'conversation.restorePinOrder' | transloco }}
+      </ion-button>
+    }
+  } @else if (loading()) {
+    <div class="page-loading"><ion-spinner /></div>
+  } @else if (!failed()) {
+    <p class="ion-padding ion-text-center">{{ 'conversation.emptyPinned' | transloco }}</p>
+  }
 </ion-content>
-<app-message-menu
-  [messages]="messages()"
-  [pinnedView]="true"
-  [chatId]="id()"
-  [threadId]="threadId()"
-  (reply)="replyTo($event)"
-  (openThread)="openThread(id(), $event)"></app-message-menu>
+<ion-alert
+  [isOpen]="pendingUnpin() != null && canManage()"
+  [header]="'messages.menu.confirm.unpinTitle' | transloco"
+  [message]="'messages.menu.confirm.unpin' | transloco"
+  [buttons]="[
+    { text: ('common.cancel' | transloco), role: 'cancel' },
+    { text: ('common.confirm' | transloco), role: 'confirm', cssClass: 'confirm-action' },
+  ]"
+  (didDismiss)="confirmUnpin($event)" />
+@if (notice(); as key) {
+  <ion-toast [isOpen]="true" [message]="key | transloco" [duration]="3000" (didDismiss)="notice.set(undefined)" />
+}

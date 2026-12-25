@@ -359,6 +359,11 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   PendingInviteChatsResponse: {
     chats: ['PendingInviteChat'],
   },
+  PinOrderPayload: {
+    chatId: 1,
+    pinIds: [1],
+    threadRootId: 1,
+  },
   PinResponse: {
     chatId: 1,
     id: 1,
@@ -1353,6 +1358,7 @@ export const wsPayloadCodecs: Record<string, JsonCodec> = {
   threadPinAdded: 'PinUpdatePayload',
   pinRemoved: 'PinUpdatePayload',
   threadPinRemoved: 'PinUpdatePayload',
+  pinsReordered: 'PinOrderPayload',
   stickerPackChanged: 'StickerPackChangedPayload',
   stickerPackOrderUpdated: 'StickerPackOrderUpdatePayload',
   friendRequestReceived: 'FriendRequestReceivedPayload',

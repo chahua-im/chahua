@@ -15,5 +15,6 @@ export interface PinResponse {
   message: MessageResponse;
   pinnedAt: string;
   pinnedBy: number;
+  sortOrder?: number;
   threadRootId?: SnowflakeID;
 }

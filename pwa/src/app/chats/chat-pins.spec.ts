@@ -215,6 +215,75 @@ describe('ChatStore pins', () => {
     expect(conversation.items()).toEqual([]);
   });
 
+  it('merges the last broadcast into a delayed snapshot and puts new pins before manual ranks', async () => {
+    const earlier = encodeId('91');
+    const later = encodeId('92');
+    const loading = conversation.ensure();
+    const held = peer.expect('pins.list');
+    const order = (pinIds: (typeof pin.id)[]) =>
+      events.next({
+        type: ServerWsMessageType.pinsReordered,
+        payload: { chatId: testChat.id, pinIds },
+      });
+    order([later, pin.id, earlier]);
+    order([earlier, pin.id, later]);
+    added({ ...pin, id: later, message: { ...testMessage, id: encodeId('51') } });
+    held.flush({ pins: [structuredClone(wirePin), { ...wirePin, id: '91', message: { ...wireMessage, id: '52' } }] });
+    await loading;
+    expect(conversation.visible().map((p) => p.id)).toEqual([earlier, pin.id, later]);
+    const fresh = encodeId('93');
+    added({ ...pin, id: fresh, message: { ...testMessage, id: encodeId('1') }, pinnedAt: '2026-11-03T04:00:00Z' });
+    expect(conversation.visible().map((p) => p.id)).toEqual([fresh, earlier, pin.id, later]);
+    expect(conversation.lastAddedId()).toBe(fresh);
+    removed();
+    expect(conversation.visible().map((p) => p.id)).toEqual([fresh, earlier, later]);
+    peer.expectNone('pins.list');
+  });
+
+  it('accepts a fresh order after reconnect even if the last live order differs', async () => {
+    const second = { ...wirePin, id: '91', message: { ...wireMessage, id: '52' } };
+    await loadPins([wirePin, second]);
+    events.next({
+      type: ServerWsMessageType.pinsReordered,
+      payload: {
+        chatId: testChat.id,
+        pinIds: [encodeId('91'), pin.id],
+      },
+    });
+    expect(conversation.visible()[0].id).toBe(encodeId('91'));
+    conversation.invalidate();
+    await loadPins([
+      { ...wirePin, sortOrder: 1 },
+      { ...second, sortOrder: 2 },
+    ]);
+    expect(conversation.visible()[0].id).toBe(pin.id);
+  });
+
+  it('preserves newer orders when a previous save completes late and ignores a response after a purge', async () => {
+    const second = { ...wirePin, id: '91', message: { ...wireMessage, id: '52' } };
+    await loadPins([wirePin, second]);
+    const reversed = [encodeId('91'), pin.id];
+    const saving = conversation.reorder(reversed);
+    const held = peer.expect('pins.reorder');
+    events.next({
+      type: ServerWsMessageType.pinsReordered,
+      payload: {
+        chatId: testChat.id,
+        pinIds: [pin.id, encodeId('91')],
+      },
+    });
+    held.flush({ chatId: wirePin.chatId, pinIds: ['91', wirePin.id] });
+    await saving;
+    expect(conversation.visible().map((p) => p.id)).toEqual([pin.id, encodeId('91')]);
+    const next = conversation.reorder(reversed);
+    const purged = peer.expect('pins.reorder');
+    conversation.clear();
+    purged.flush({ chatId: wirePin.chatId, pinIds: ['91', wirePin.id] });
+    await next;
+    await loadPins([wirePin, second]);
+    expect(conversation.visible().map((p) => p.id)).toEqual([pin.id, encodeId('91')]);
+  });
+
   it('replays additions and removals received while the pin list is loading', async () => {
     const pending = conversation.ensure();
     const stale = peer.expect('pins.list', { chatId: decodeId(testChat.id) });

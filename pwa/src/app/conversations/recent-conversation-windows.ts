@@ -4,7 +4,7 @@ import { GroupKind, ServerWsMessageType, type MessageResponse } from '../../gene
 import { Connection, ResyncReason } from '../api/connection';
 import type { SnowflakeID } from '../api/snowflake-id';
 import { ChatChangeKind, ChatStore } from '../chats/chat-store';
-import { replaceThreadTarget, messageChangePatch, redactRemovedMessage } from '../messages/message-change';
+import { replaceThreadTarget, messageChangePatch } from '../messages/message-change';
 import { mergeMessageArrivals, patchItems } from '../messages/message-merge';
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { isMembershipMessage } from '../messages/system-message';
@@ -83,8 +83,7 @@ export class RecentConversationWindows {
     this.realtime.messages$.pipe(takeUntilDestroyed()).subscribe((message) => this.receive(message));
     this.realtime.changes$.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (!this.entries.size) return;
-      const removed = event.type === ServerWsMessageType.messagesBulkDeleted && event.removeFromTimeline;
-      this.patch(event.payload.chatId, messageChangePatch(event, removed ? redactRemovedMessage : undefined));
+      this.patch(event.payload.chatId, messageChangePatch(event));
       if (event.type === ServerWsMessageType.messageUpdated && event.restoreToTimeline) this.receive(event.payload);
     });
     this.realtime.events$.pipe(takeUntilDestroyed()).subscribe((event) => {

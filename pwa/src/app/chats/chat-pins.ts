@@ -2,7 +2,12 @@ import { computed, signal, type DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom, type Observable } from 'rxjs';
 import type { RpcApi } from '../../generated/rpc-api';
-import { ServerWsMessageType, type MessageResponse, type PinResponse } from '../../generated/models';
+import {
+  ServerWsMessageType,
+  type MessageResponse,
+  type PinOrderPayload,
+  type PinResponse,
+} from '../../generated/models';
 import type { Connection } from '../api/connection';
 import { jsonEquals } from '../api/json-equals';
 import type { SnowflakeID } from '../api/snowflake-id';
@@ -13,6 +18,7 @@ import {
   redactRecalledCitations,
   type MessageChange,
 } from '../messages/message-change';
+import { isVisibleMessage } from '../messages/message-visibility';
 import { patchItems } from '../messages/message-merge';
 
 type PinPatch = (pins: PinResponse[]) => PinResponse[];
@@ -38,6 +44,14 @@ function patchPinnedMessages(pins: PinResponse[], update: MessagePatch) {
   });
 }
 
+export function byPinTime(a: PinResponse, b: PinResponse) {
+  return Date.parse(b.pinnedAt) - Date.parse(a.pinnedAt) || b.id - a.id;
+}
+
+function byPinOrder(a: PinResponse, b: PinResponse) {
+  return (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || byPinTime(a, b);
+}
+
 /** One lazily loaded pin collection, owned and shared by ChatStore. */
 export class ChatPins {
   private pinsFresh = false;
@@ -48,7 +62,19 @@ export class ChatPins {
   private readonly pinEpoch = signal(0);
   private readonly pinItems = signal<PinResponse[]>([]);
   private readonly pendingPins = signal<Promise<void> | undefined>(undefined);
-  readonly items = this.pinItems.asReadonly();
+  // A reorder can arrive before a delayed pinAdded or list response.
+  private readonly order = signal<PinOrderPayload | undefined>(undefined);
+  readonly items = computed(() => {
+    const order = this.order();
+    return this.pinItems()
+      .map((pin) => {
+        if (!order) return pin;
+        const index = order.pinIds.indexOf(pin.id);
+        return index < 0 ? pin : { ...pin, sortOrder: index + 1 };
+      })
+      .sort(byPinOrder);
+  });
+  readonly visible = computed(() => this.items().filter((pin) => isVisibleMessage(pin.message)));
   readonly lastAddedId = signal<SnowflakeID | undefined>(undefined);
   readonly pinPurgeGeneration = this.pinEpoch.asReadonly();
   readonly loading = computed(() => !!this.pendingPins());
@@ -74,6 +100,7 @@ export class ChatPins {
     this.pendingPins.set(undefined);
     this.lastAddedId.set(undefined);
     this.pinItems.set([]);
+    this.order.set(undefined);
   }
   get(messageId: SnowflakeID) {
     return this.items().find((pin) => pin.message.id === messageId);
@@ -94,6 +121,7 @@ export class ChatPins {
       if (!this.accessible()) return;
       const epoch = this.pinEpoch();
       const revision = this.listRevision;
+      const orderAtStart = this.order();
       const read: PinRead = { patches: [], changes: [] };
       this.listRead = read;
       try {
@@ -122,6 +150,8 @@ export class ChatPins {
           )
         )
           continue;
+        // A fresh snapshot covers earlier broadcasts, but not a reorder received during this read.
+        if (this.order() === orderAtStart) this.order.set(undefined);
         this.pinItems.set(updated);
         this.pinsFresh = true;
         return;
@@ -140,19 +170,41 @@ export class ChatPins {
     const next = this.reconcile(this.pinForViewer(pin));
     const update: PinPatch = (pins) => (pins.some((existing) => existing.id === id) ? pins : [next, ...pins]);
     this.listRead?.patches.push(update);
-    const current = this.items();
+    const current = this.pinItems();
     const updated = update(current);
     if (updated !== current) {
       this.lastAddedId.set(id);
       this.pinItems.set(updated);
     }
   }
+  applyOrder(order: PinOrderPayload) {
+    if (this.accessible()) this.order.set(order);
+  }
+  async reorder(pinIds: SnowflakeID[]) {
+    const epoch = this.pinEpoch();
+    const orderAtStart = this.order();
+    const params = { chatId: this.chatId, pinIds };
+    const order = await this.response(
+      this.threadId
+        ? this.pinsApi.reorderForThread({ ...params, threadRootId: this.threadId })
+        : this.pinsApi.reorder(params),
+    );
+    // The sender receives the same ordered broadcasts as everyone else.
+    // Don't replay an older acknowledgement over a later broadcast.
+    if (epoch === this.pinEpoch() && this.order() === orderAtStart) this.applyOrder(order);
+  }
   receiveChange(event: MessageChange) {
     if (!this.accessible()) return;
     if (event.payload.chatId !== this.chatId) return;
     const update = messageChangePatch(event);
     const ids = recalledMessageIds(event);
-    if (ids && this.listRead) {
+    if (
+      event.type === ServerWsMessageType.messagesBulkDeleted ||
+      (event.type === ServerWsMessageType.messageUpdated && event.restoreToTimeline)
+    ) {
+      // A recalled root can disappear or become reachable again during the read.
+      this.listRead?.patches.push((pins) => patchPinnedMessages(pins, update));
+    } else if (ids && this.listRead) {
       const recalls = new Set(ids);
       this.listRead.patches.push((pins) =>
         patchPinnedMessages(pins, (message) =>
@@ -195,28 +247,24 @@ export class ChatPins {
   private response<T>(request: Observable<T>) {
     return firstValueFrom(request.pipe(takeUntilDestroyed(this.destroyRef)));
   }
+  async remove(pin: PinResponse) {
+    const params = { chatId: this.chatId, pinId: pin.id };
+    await this.response(
+      this.threadId
+        ? this.pinsApi.deleteForThread({ ...params, threadRootId: this.threadId })
+        : this.pinsApi.delete(params),
+    );
+    this.realtime.acceptPin({
+      type: this.threadId ? ServerWsMessageType.threadPinRemoved : ServerWsMessageType.pinRemoved,
+      payload: { ...params, threadRootId: this.threadId, messageId: pin.message.id },
+    });
+  }
   async set(message: MessageResponse, pinned: boolean) {
     await this.ensure();
     if (!this.accessible()) return;
     const existing = this.get(message.id);
     if (pinned === !!existing) return;
-    if (existing) {
-      await this.response(
-        this.threadId
-          ? this.pinsApi.deleteForThread({ chatId: this.chatId, threadRootId: this.threadId, pinId: existing.id })
-          : this.pinsApi.delete({ chatId: this.chatId, pinId: existing.id }),
-      );
-      this.realtime.acceptPin({
-        type: this.threadId ? ServerWsMessageType.threadPinRemoved : ServerWsMessageType.pinRemoved,
-        payload: {
-          chatId: this.chatId,
-          threadRootId: this.threadId,
-          messageId: message.id,
-          pinId: existing.id,
-        },
-      });
-      return;
-    }
+    if (existing) return this.remove(existing);
 
     const epoch = this.pinEpoch();
     const revision = this.listRevision;

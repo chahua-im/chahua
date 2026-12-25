@@ -188,11 +188,8 @@ export function replaceThreadTarget(message: MessageResponse, root: SnowflakeID,
 }
 
 /** Applies an event to snapshots already held by a chat, including their embedded references. */
-export function messageChangePatch(
-  event: MessageChange,
-  redactBulkDeleted = redactDeletedMessage,
-): (message: MessageResponse) => MessageResponse {
-  const patch = patchContent(event, redactBulkDeleted);
+export function messageChangePatch(event: MessageChange): (message: MessageResponse) => MessageResponse {
+  const patch = patchContent(event);
   if (
     event.type === ServerWsMessageType.messageUpdated ||
     (event.type === ServerWsMessageType.messageDeleted && !event.fromRecallRpc)
@@ -222,10 +219,7 @@ export function messageChangePatch(
   return patch;
 }
 
-function patchContent(
-  event: MessageChange,
-  redactBulkDeleted: typeof redactDeletedMessage,
-): (message: MessageResponse) => MessageResponse {
+function patchContent(event: MessageChange): (message: MessageResponse) => MessageResponse {
   switch (event.type) {
     case ServerWsMessageType.messageUpdated:
     case ServerWsMessageType.messageDeleted: {
@@ -252,8 +246,8 @@ function patchContent(
     }
     case ServerWsMessageType.messagesBulkDeleted: {
       const recalled = new Set(event.payload.messageIds);
-      return (message) =>
-        recalled.has(message.id) ? redactBulkDeleted(message) : redactRecalledCitations(message, recalled);
+      const redact = event.removeFromTimeline ? redactRemovedMessage : redactDeletedMessage;
+      return (message) => (recalled.has(message.id) ? redact(message) : redactRecalledCitations(message, recalled));
     }
     default: {
       const { messageId, reactions } = event.payload;

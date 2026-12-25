@@ -178,6 +178,7 @@ export type {
   PendingFriendRequestCountResponse,
   PendingInviteChat,
   PendingInviteChatsResponse,
+  PinOrderPayload,
   PinResponse,
   PinUpdatePayload,
   PostStickerMultipart,
@@ -599,6 +600,12 @@ export type PinsDeleteForThreadParams = {
 export type PinsDeleteParams = { chatId: Shared.SnowflakeID; pinId: Shared.SnowflakeID };
 export type PinsListForThreadParams = { chatId: Shared.SnowflakeID; threadRootId: Shared.SnowflakeID };
 export type PinsListParams = { chatId: Shared.SnowflakeID };
+export type PinsReorderForThreadParams = {
+  chatId: Shared.SnowflakeID;
+  pinIds: Array<Shared.SnowflakeID>;
+  threadRootId: Shared.SnowflakeID;
+};
+export type PinsReorderParams = { chatId: Shared.SnowflakeID; pinIds: Array<Shared.SnowflakeID> };
 export type PresenceWatchParams = { chatIds?: Array<Shared.SnowflakeID>; requestId?: number; userIds?: Array<number> };
 export type PrivacyClearExceptionsParams = { kind: Shared.PrivacyExceptionKind };
 export type PrivacyExceptionsQuery = { kind: Shared.PrivacyExceptionKind };
@@ -632,6 +639,7 @@ export type ReactionsListParams = { chatId: Shared.SnowflakeID; messageId: Share
 export type ReactionsRemoveParams = { chatId: Shared.SnowflakeID; emoji: string; messageId: Shared.SnowflakeID };
 export type ReadReceiptQuery = { threadId?: Shared.SnowflakeID };
 export type RemoveMemberQuery = { deleteMessages?: string };
+export type ReorderPinsBody = { pinIds: Array<Shared.SnowflakeID> };
 export type SavedMessagesDeleteByMessageParams = { messageId: Shared.SnowflakeID };
 export type SavedMessagesDeleteParams = { savedMessageId: Shared.SnowflakeID };
 export type SavedMessagesListForChatParams = {

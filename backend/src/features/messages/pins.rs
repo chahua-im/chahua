@@ -20,7 +20,7 @@ use crate::schema::{group_membership, messages, pinned_messages};
 use crate::utils::ids;
 use crate::{
     features::messages::dto::{
-        pins::{ListPinsResponse, PinResponse, PinUpdatePayload},
+        pins::{ListPinsResponse, PinResponse, PinUpdatePayload, ReorderPinsBody},
         MessageResponse,
     },
     services::events::ServerWsMessage,
@@ -101,6 +101,68 @@ struct PinSystemMessage {
     message_id: i64,
 }
 
+fn visible_targets(ids: &[i64]) -> messages::BoxedQuery<'_, Pg> {
+    messages::table
+        .filter(messages::id.eq_any(ids))
+        .filter(messages::message_type.ne(MessageType::System))
+        .filter(
+            messages::deleted_at
+                .is_null()
+                .or(messages::has_thread.eq(true)),
+        )
+        .filter(messages::is_published.eq(true))
+        .into_boxed()
+}
+
+fn validate_pin_ids(current: impl Iterator<Item = i64>, requested: &[i64]) -> Result<(), AppError> {
+    let mut remaining: std::collections::HashSet<_> = current.collect();
+    if requested.len() != remaining.len() || !requested.iter().all(|id| remaining.remove(id)) {
+        return Err(AppError::Conflict("Pin list changed"));
+    }
+    Ok(())
+}
+
+fn save_order(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    scope: PinScope,
+    body: &ReorderPinsBody,
+) -> Result<(), AppError> {
+    use diesel::sql_types::{Array, BigInt};
+    use pinned_messages as p;
+
+    if !(2..=MAX_PINS_PER_SCOPE as usize).contains(&body.pin_ids.len()) {
+        return Err(AppError::BadRequest("Invalid pin count"));
+    }
+    // Serialize edits and fence concurrent inserts (which take a foreign-key
+    // lock on the chat). Lock existing pins against concurrent unpin.
+    crate::schema::groups::table
+        .find(chat_id)
+        .select(crate::schema::groups::id)
+        .for_update()
+        .first::<i64>(conn)?;
+    let pins = p::table
+        .filter(p::chat_id.eq(chat_id))
+        .filter(scope_filter(scope))
+        .filter(p::expires_at.is_null().or(p::expires_at.gt(Utc::now())))
+        .select((p::id, p::message_id))
+        .for_update()
+        .load::<(i64, i64)>(conn)?;
+    let message_ids: Vec<_> = pins.iter().map(|p| p.1).collect();
+    let visible = visible_targets(&message_ids)
+        .select(messages::id)
+        .load::<i64>(conn)?;
+    let current = pins
+        .into_iter()
+        .filter_map(|(id, message_id)| visible.contains(&message_id).then_some(id));
+    validate_pin_ids(current, &body.pin_ids)?;
+    let position = diesel::dsl::array_position::<Array<BigInt>, BigInt, _, _>(&body.pin_ids, p::id);
+    diesel::update(p::table.filter(p::id.eq_any(&body.pin_ids)))
+        .set(p::sort_order.eq(position.assume_not_null()))
+        .execute(conn)?;
+    Ok(())
+}
+
 impl MessagesApi {
     async fn list_pins_in_scope(
         &self,
@@ -120,7 +182,11 @@ impl MessagesApi {
                     .is_null()
                     .or(pinned_messages::expires_at.gt(now)),
             )
-            .order(pinned_messages::pinned_at.desc())
+            .order((
+                pinned_messages::sort_order.asc(),
+                pinned_messages::pinned_at.desc(),
+                pinned_messages::id.desc(),
+            ))
             .load(conn)?;
 
         if pins.is_empty() {
@@ -128,14 +194,7 @@ impl MessagesApi {
         }
 
         let message_ids: Vec<i64> = pins.iter().map(|p| p.message_id).collect();
-        let msgs: Vec<Message> = messages::table
-            .filter(messages::id.eq_any(&message_ids))
-            .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
-                crate::features::messages::system_messages::NON_MEMBERSHIP_PREDICATE,
-            ))
-            .filter(messages::deleted_at.is_null())
-            .filter(messages::is_published.eq(true))
-            .load(conn)?;
+        let msgs: Vec<Message> = visible_targets(&message_ids).load(conn)?;
 
         let enriched = attach_metadata(conn, msgs, &self.media, &self.avatars, uid).await?;
 
@@ -152,6 +211,7 @@ impl MessagesApi {
                     message: msg,
                     pinned_by: p.pinned_by,
                     pinned_at: p.pinned_at,
+                    sort_order: (p.sort_order != 0).then_some(p.sort_order),
                     expires_at: p.expires_at,
                 })
             })
@@ -188,8 +248,8 @@ impl MessagesApi {
             .optional()?
             .ok_or(AppError::NotFound("Message not found"))?;
 
-        if msg.system_kind.is_some_and(|kind| kind.is_membership()) {
-            return Err(AppError::BadRequest("Cannot pin membership messages"));
+        if msg.message_type == MessageType::System {
+            return Err(AppError::BadRequest("Cannot pin system messages"));
         }
         if let PinScope::Thread { thread_root_id } = scope {
             messages::table
@@ -265,6 +325,7 @@ impl MessagesApi {
             message: msg_response,
             pinned_by: pin.pinned_by,
             pinned_at: pin.pinned_at,
+            sort_order: None,
             expires_at: pin.expires_at,
         };
 
