@@ -42,7 +42,7 @@ describe('ThreadParticipants', () => {
 
   it('loads the authoritative roster in UID pages and removes paging at the final cursor', async () => {
     const fixture = open();
-    expect(fixture.nativeElement.querySelector('.page-loading')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('app-detail-list-skeleton .avatar')).not.toBeNull();
     peer
       .expect('threads.listParticipants', participantParams())
       .flush({ participants: [first, second], nextCursor: 2 });
@@ -131,7 +131,7 @@ describe('ThreadParticipants', () => {
     const refresh = fixture.componentInstance['load']();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('ion-item')).toBe(row);
-    expect(fixture.nativeElement.querySelector('.page-loading')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-detail-list-skeleton .avatar')).toBeNull();
     peer.expect('threads.listParticipants', participantParams()).error(RpcErrorCode.Unavailable);
     await refresh;
     fixture.componentInstance['retry']();

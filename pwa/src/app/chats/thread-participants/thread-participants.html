@@ -15,7 +15,7 @@
   </ion-infinite-scroll>
 }
 @if (loading() && !loaded()) {
-  <div class="page-loading"><ion-spinner /></div>
+  <app-detail-list-skeleton />
 } @else if (error()) {
   <app-load-error compact [retryable]="retryable()" [message]="'common.loadFailed' | transloco" (retry)="retry()" />
 } @else if (loaded() && !participants().length) {

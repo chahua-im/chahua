@@ -11,13 +11,13 @@ import {
   IonItem,
   IonLabel,
   IonList,
-  IonSpinner,
   type InfiniteScrollCustomEvent,
 } from '@ionic/angular';
 import { firstValueFrom, Subject, takeUntil } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
 import type { SnowflakeID, User } from '../../../generated/models';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
+import { DetailListSkeleton } from '../detail-list-skeleton';
 import { LoadError } from '../../ui/load-error/load-error';
 
 @Component({
@@ -26,13 +26,13 @@ import { LoadError } from '../../ui/load-error/load-error';
   imports: [
     RouterLink,
     ChatAvatar,
+    DetailListSkeleton,
     LoadError,
     IonInfiniteScroll,
     IonInfiniteScrollContent,
     IonItem,
     IonLabel,
     IonList,
-    IonSpinner,
     TranslocoPipe,
   ],
 })

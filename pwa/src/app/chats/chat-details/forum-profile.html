@@ -1,52 +1,64 @@
-@if (bio() || medals().length || profile()?.registeredAt || group()?.name) {
-  <section>
-    @if (bio(); as description) {
-      <div class="bio">
-        <div class="label">{{ 'chats.details.bio' | transloco }}</div>
-        <div #text class="copy" [class.collapsed]="!bioOpen()">{{ description }}</div>
-        @if (longBio()) {
-          <button type="button" (click)="bioOpen.set(!bioOpen())">
-            {{ (bioOpen() ? 'messages.message.collapseText' : 'messages.message.expandText') | transloco }}
-          </button>
-        }
-      </div>
+@if (loading() || bio() || medals().length || profile()?.registeredAt || group()?.name) {
+  <ion-list [inset]="true">
+    @if (bio() || loading()) {
+      <ion-item>
+        <app-profile-description label="chats.details.bio" [text]="bio()" />
+      </ion-item>
     }
-    @if (medals().length) {
-      <button type="button" class="summary" [class.expanded]="medalsOpen()" (click)="medalsOpen.set(!medalsOpen())">
-        <span class="title">{{ 'chats.details.medals' | transloco }}</span>
-        <span class="gallery">
-          @for (medal of visibleMedals(); track medal.id) {
-            <span>
-              <app-profile-medal [medal]="medal" [title]="medal.name" />
-              @if (medalsOpen()) {
-                {{ medal.name }}
+    @if (medals().length || loading()) {
+      <ion-item [button]="!loading()" [detail]="false" (click)="!loading() && medalsOpen.set(!medalsOpen())">
+        <span class="summary" [class.expanded]="medalsOpen()">
+          @if (medals().length) {
+            <span class="title">{{ 'chats.details.medals' | transloco }}</span>
+          } @else {
+            <span class="title skeleton-line" style="width: 3em"></span>
+          }
+          <span class="gallery">
+            @for (medal of visibleMedals(); track medal.id) {
+              <span>
+                <app-profile-medal [medal]="medal" [title]="medal.name" />
+                @if (medalsOpen()) {
+                  {{ medal.name }}
+                }
+              </span>
+            } @empty {
+              @for (slot of [0, 1, 2, 3]; track slot) {
+                <span class="skeleton-block medal-placeholder"></span>
               }
-            </span>
+            }
+          </span>
+          @if (medalsOpen()) {
+            <small>{{ 'chats.details.medalCount' | transloco: { count: medals().length } }}</small>
+          } @else if (medals().length > 4) {
+            <small>+{{ medals().length - 4 }}</small>
+          }
+          @if (!loading()) {
+            <ion-icon [icon]="medalsOpen() ? icons.chevronDownOutline : icons.chevronForwardOutline" />
           }
         </span>
-        @if (medalsOpen()) {
-          <small>{{ 'chats.details.medalCount' | transloco: { count: medals().length } }}</small>
-        } @else if (medals().length > 4) {
-          <small>+{{ medals().length - 4 }}</small>
-        }
-        <ion-icon [icon]="medalsOpen() ? icons.chevronDownOutline : icons.chevronForwardOutline" />
-      </button>
+      </ion-item>
     }
-    @if (profile()?.registeredAt || group()?.name) {
-      <div class="forum">
-        @if (profile()?.registeredAt; as date) {
-          <span>{{ 'chats.details.registeredAt' | transloco: { date: (date | localDate: 'yearMonth') } }}</span>
-        } @else {
-          <span>{{ 'chats.details.forumGroup' | transloco }}</span>
-        }
-        @if (group(); as tag) {
-          @if (tag.name) {
-            <span class="tag" [style.--light]="tag.chatGroupColor" [style.--dark]="tag.chatGroupColorDark">
-              {{ tag.name }}
-            </span>
+    @if (loading() || profile()?.registeredAt || group()?.name) {
+      <ion-item>
+        <div class="forum">
+          @if (profile()?.registeredAt; as date) {
+            <span>{{ 'chats.details.registeredAt' | transloco: { date: (date | localDate: 'yearMonth') } }}</span>
+          } @else if (loading()) {
+            <span class="skeleton-line" style="width: 46%"></span>
+          } @else {
+            <span>{{ 'chats.details.forumGroup' | transloco }}</span>
           }
-        }
-      </div>
+          @if (loading() && !group()?.name) {
+            <span class="skeleton-block tag-placeholder"></span>
+          } @else if (group(); as tag) {
+            @if (tag.name) {
+              <span class="tag" [style.--light]="tag.chatGroupColor" [style.--dark]="tag.chatGroupColorDark">
+                {{ tag.name }}
+              </span>
+            }
+          }
+        </div>
+      </ion-item>
     }
-  </section>
+  </ion-list>
 }

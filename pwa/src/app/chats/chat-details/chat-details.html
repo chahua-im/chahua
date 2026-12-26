@@ -3,6 +3,11 @@
 @let status = cachedSubscription();
 @let chatOverview = this.chatId() != null;
 @let sidebarId = sidebarChatId();
+@let waitingUser = !chatOverview && panelLoading();
+@let waitingFriend = waitingUser || (!relationship()?.isFriend && relationshipQuery()?.loading());
+@let waitingRoot = threadId() && panelLoading() && !visibleRoot();
+@let waitingSubscription = threadId() && !status && !subscriptionError();
+@let waitingHeader = !chat() && !person() && (loading() || waitingUser);
 @if (chatOverview) {
   <ion-header [inert]="page() !== View.Info">
     <ion-toolbar>
@@ -29,7 +34,7 @@
 }
 <ion-content
   #overview
-  [class.user-overview]="!!person()"
+  [class.user-overview]="!!person() || waitingUser"
   appScrollbars
   color="light"
   [class.overview-covered]="page() !== View.Info">
@@ -50,21 +55,25 @@
     <app-modal-button class="close-button" slot="fixed" [disabled]="busy()" (pressed)="close()" />
   }
   @if (overviewVisited() || page() === View.Info) {
-    @if (chat() || person()) {
+    @if (chat() || person() || waitingHeader) {
       <div class="profile ion-text-center ion-padding">
-        <div class="profile-avatar">
-          <app-chat-avatar [entry]="avatarEntry()" [size]="88" />
+        <div class="profile-avatar" [class.skeleton-block]="waitingHeader">
+          @if (!waitingHeader) {
+            <app-chat-avatar [entry]="avatarEntry()" [size]="88" />
+          }
           @if (groupAvatar() ?? person()?.avatarUrl; as url) {
             <button type="button" class="avatar-preview" (click)="previewAvatar(url)"></button>
           }
         </div>
         <h2>
           <span class="profile-title">
-            @if (threadId()) {
+            @if (waitingHeader || waitingRoot) {
+              <span class="skeleton-line" style="width: 42%"></span>
+            } @else if (threadId()) {
               @if (blockedRoot()) {
                 {{ 'conversation.blockedMessage' | transloco }}
-              } @else if (threadRoot(); as root) {
-                <app-message-preview [message]="root" />
+              } @else if (visibleRoot(); as message) {
+                <app-message-preview [message]="message" />
               } @else {
                 {{ 'chats.details.topic' | transloco }}
               }
@@ -81,12 +90,19 @@
         </h2>
         @if (threadId()) {
           <button type="button" class="topic-source" [disabled]="busy()" (click)="openOriginal()">
-            <span>{{ chat()?.peer?.username ?? chat()?.name }}</span>
-            <ion-icon [icon]="icons.chevronForward" />
+            @if (waitingHeader) {
+              <span class="skeleton-line" style="width: 7em"></span>
+            } @else {
+              <span>{{ chat()?.peer?.username ?? chat()?.name }}</span>
+              <ion-icon [icon]="icons.chevronForward" />
+            }
           </button>
-          @if (threadRoot(); as root) {
-            @if (!blockedRoot() && !root.isDeleted && root.sender.name) {
-              <p class="topic-author">{{ root.sender.name }}</p>
+          @if (waitingRoot || waitingHeader) {
+            <p class="topic-author"><span class="skeleton-line" style="width: 5em"></span></p>
+            <p class="topic-stats"><span class="skeleton-line" style="width: 12em"></span></p>
+          } @else if (visibleRoot(); as message) {
+            @if (!blockedRoot() && !message.isDeleted && message.sender.name) {
+              <p class="topic-author">{{ message.sender.name }}</p>
             }
             @if (threadStats(); as stats) {
               <p class="topic-stats">
@@ -102,15 +118,16 @@
           @if (profile()?.customStatus; as status) {
             <p class="custom-status">{{ status }}</p>
           }
-        } @else {
-          @if (chat()?.description) {
-            <p>{{ chat()?.description }}</p>
-          }
+        } @else if (waitingUser) {
+          <div class="skeleton-line presence-placeholder"></div>
         }
       </div>
-      @if (person() || threadId() || sidebarId) {
-        <div class="quick-actions ion-padding-horizontal" [class.personal]="person()">
-          @if (person(); as user) {
+      @if (waitingUser || person() || threadId() || sidebarId) {
+        <div class="quick-actions ion-padding-horizontal" [class.personal]="!!person() || waitingUser">
+          @if (waitingUser) {
+            <span class="skeleton-block action-placeholder"></span>
+            <span class="skeleton-block action-placeholder"></span>
+          } @else if (person(); as user) {
             <ion-button
               fill="clear"
               [href]="'https://www.shireyishunjian.com/main/home.php?mod=space&uid=' + user.uid"
@@ -155,7 +172,7 @@
                     {{ 'chats.details.addFriend' | transloco }}
                   </span>
                 </ion-button>
-              } @else if (!currentConversation()) {
+              } @else if (!currentConversation() && relationshipQuery()?.loading()) {
                 <span class="skeleton-block action-placeholder"></span>
               }
             }
@@ -167,26 +184,28 @@
                 {{ 'conversation.viewOriginal' | transloco }}
               </span>
             </ion-button>
-            <ion-button fill="clear" [disabled]="busy() || !subscription()" (click)="updateThread()">
-              <span>
-                <ion-icon
-                  [icon]="
-                    !status?.subscribed
-                      ? icons.notificationsOutline
-                      : status?.archived
-                        ? icons.archiveOffOutline
-                        : icons.archiveOutline
-                  " />
-                {{
-                  (status?.subscribed
-                    ? status?.archived
-                      ? 'chats.content.unarchive'
-                      : 'chats.details.archive'
-                    : 'chats.details.subscribe'
-                  ) | transloco
-                }}
-              </span>
-            </ion-button>
+            @if (status || waitingSubscription) {
+              <ion-button fill="clear" [disabled]="busy() || !subscription()" (click)="updateThread()">
+                <span>
+                  <ion-icon
+                    [icon]="
+                      !status?.subscribed
+                        ? icons.notificationsOutline
+                        : status.archived
+                          ? icons.archiveOffOutline
+                          : icons.archiveOutline
+                    " />
+                  {{
+                    (status?.subscribed
+                      ? status.archived
+                        ? 'chats.content.unarchive'
+                        : 'chats.details.archive'
+                      : 'chats.details.subscribe'
+                    ) | transloco
+                  }}
+                </span>
+              </ion-button>
+            }
           }
           @if (sidebarId) {
             <ion-button fill="clear" [disabled]="busy()" (click)="navigation.search(sidebarId)">
@@ -245,8 +264,18 @@
           </ion-item>
         </ion-list>
       }
-      @if (person(); as user) {
-        @if (sourceMembership(); as source) {
+      @if (person() || waitingUser) {
+        @if ((waitingUser && sourceGroupId()) || membership.loadingSource()) {
+          <ion-list [inset]="true">
+            <ion-item>
+              <span slot="start" class="skeleton-block icon-placeholder"></span>
+              <ion-label>
+                <span class="skeleton-line" style="width: 52%"></span>
+                <p><span class="skeleton-line" style="width: 68%"></span></p>
+              </ion-label>
+            </ion-item>
+          </ion-list>
+        } @else if (sourceMembership(); as source) {
           <ion-list [inset]="true" class="source-group">
             <ion-item
               [button]="source.manage"
@@ -267,7 +296,13 @@
             </ion-item>
           </ion-list>
         }
-        <app-forum-profile [profile]="profile()" [group]="profile() ? profile()?.userGroup : user.userGroup" />
+        @if (membership.checkFailed()) {
+          <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="membership.refresh()" />
+        }
+        <app-forum-profile
+          [loading]="waitingUser || needsProfile()"
+          [profile]="profile()"
+          [group]="profile() ? profile()?.userGroup : person()?.userGroup" />
         @if (profileError()) {
           <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="loadProfile()" />
         }
@@ -280,17 +315,22 @@
           </ion-list>
         }
       }
-    } @else if (loading()) {
-      <div class="page-loading"><ion-spinner /></div>
     }
-    @if (error() || relationshipQuery()?.error()) {
-      <app-load-error
-        compact
-        [message]="'chats.details.loadFailed' | transloco"
-        (retry)="load(); loadSubscription(); relationshipQuery()?.refresh()" />
+    @if (retryPanel(); as retry) {
+      <app-load-error compact [message]="'chats.link.failed' | transloco" (retry)="retry()" />
+    }
+    @if (error() || subscriptionError() || relationshipQuery()?.error()) {
+      <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="retryOverview()" />
     }
     @if (id()) {
-      <div class="details-content" [class.pending]="loading() && !chat() && !person()">
+      <div class="details-content">
+        @if (!threadId() && !person() && (chat()?.description || descriptionLoading())) {
+          <ion-list [inset]="true">
+            <ion-item lines="none">
+              <app-profile-description label="chats.details.groupDescription" [text]="chat()?.description" />
+            </ion-item>
+          </ion-list>
+        }
         @if (threadId() || chat()?.kind === Kind.group) {
           <ion-list class="members" [inset]="true">
             @if (canManage()) {
@@ -334,19 +374,32 @@
           @if (status.archived) {
             <ion-note class="list-note">{{ 'chats.details.archivedNotifications' | transloco }}</ion-note>
           }
+        } @else if (waitingSubscription) {
+          <ion-list [inset]="true">
+            <ion-item>
+              <span slot="start" class="skeleton-block icon-placeholder"></span>
+              <ion-label><span class="skeleton-line" style="width: 5em"></span></ion-label>
+              <span slot="end" class="skeleton-line value-placeholder"></span>
+            </ion-item>
+          </ion-list>
         } @else if (!threadId() && (chat()?.kind === Kind.group || (sidebarId && chat()?.kind === Kind.dm))) {
           <app-chat-mute #notifications />
           <ion-list [inset]="true">
             <ion-item
-              [button]="true"
+              [button]="!!notificationStatus()"
               [detail]="true"
               lines="none"
-              [disabled]="busy() || loading()"
-              (click)="editNotifications(notifications, chatId)">
-              @if (notificationStatus(); as status) {
-                <ion-icon slot="start" color="primary" [icon]="status.icon" />
-                <ion-label>{{ 'settings.menu.notifications' | transloco }}</ion-label>
-                <ion-note slot="end" class="ion-text-wrap ion-text-end">{{ status.label | transloco }}</ion-note>
+              [disabled]="busy()"
+              (click)="notificationStatus() && editNotifications(notifications, chatId)">
+              <ion-icon
+                slot="start"
+                color="primary"
+                [icon]="notificationStatus()?.icon ?? icons.notificationsOutline" />
+              <ion-label>{{ 'settings.menu.notifications' | transloco }}</ion-label>
+              @if (notificationStatus(); as notification) {
+                <ion-note slot="end" class="ion-text-wrap ion-text-end">{{ notification.label | transloco }}</ion-note>
+              } @else if (loading()) {
+                <span slot="end" class="skeleton-line value-placeholder"></span>
               }
             </ion-item>
           </ion-list>
@@ -478,14 +531,17 @@
         </ion-segment>
         <div class="panel-pages">
           <ion-content #linksPage appScrollbars color="light" [hidden]="page() !== View.Invites">
-            <app-chat-invites [chatId]="chatId" [active]="page() === View.Invites" />
+            <app-chat-invites [chatId]="chatId" [active]="panelActive() && page() === View.Invites" />
           </ion-content>
           <ion-content #reviewsPage appScrollbars color="light" [hidden]="page() !== View.Review">
-            <app-chat-invite-reviews [chatId]="chatId" [active]="page() === View.Review" />
+            <app-chat-invite-reviews [chatId]="chatId" [active]="panelActive() && page() === View.Review" />
           </ion-content>
         </div>
       } @else {
         <ion-content appScrollbars color="light">
+          @if (retryPanel(); as retry) {
+            <app-load-error compact [message]="'chats.link.failed' | transloco" (retry)="retry()" />
+          }
           @switch (section) {
             @case (View.MemberManagement) {
               @if (membership.member(); as member) {
@@ -588,23 +644,27 @@
                   [chatId]="chatId"
                   [rootId]="rootId" />
               } @else if (chat()?.kind === Kind.group) {
-                <app-chat-members [chatId]="chatId" />
+                <app-chat-members [chatId]="chatId" [active]="panelActive()" />
               } @else if (loading()) {
-                <div class="page-loading"><ion-spinner /></div>
+                <app-detail-list-skeleton />
               }
             }
             @case (View.Threads) {
               @if (id() && !threadId() && chat()) {
                 <app-chat-threads [chatId]="chatId" [group]="chat()?.kind === Kind.group" />
+              } @else if (loading() || waitingFriend) {
+                <app-detail-list-skeleton [topics]="true" />
               }
             }
             @case (AttachmentKind.image)
             @case (AttachmentKind.video)
             @case (AttachmentKind.other) {
-              <app-chat-attachments [chatId]="chatId" [threadId]="threadId()" [kind]="section" />
+              @if (id() || waitingFriend) {
+                <app-chat-attachments [chatId]="id()" [threadId]="threadId()" [kind]="section" />
+              }
             }
             @case (View.Privacy) {
-              @if (otherUser() && relationship()?.isFriend) {
+              @if (waitingHeader || waitingFriend || (otherUser() && relationship()?.isFriend)) {
                 <ion-list [inset]="true">
                   <ion-item class="presence-settings" lines="none">
                     <ion-select
@@ -612,7 +672,8 @@
                       labelPlacement="stacked"
                       interface="popover"
                       [value]="presenceOverride()"
-                      [disabled]="busy() || presenceOverrideLoading() || presenceOverrideError()"
+                      [class.loading-value]="waitingFriend || (presenceOverrideLoading() && presenceOverride() == null)"
+                      [disabled]="busy() || !!waitingFriend || presenceOverrideLoading() || presenceOverrideError()"
                       (ionChange)="saveFriendPresenceOverride($event.detail.value)">
                       <ion-select-option [value]="PresenceOverride.inherit">
                         {{ 'settings.presence.friendInherit' | transloco }}
@@ -624,7 +685,7 @@
                         {{ 'settings.presence.friendHide' | transloco }}
                       </ion-select-option>
                     </ion-select>
-                    @if (pending() === Action.Presence || presenceOverrideLoading()) {
+                    @if (pending() === Action.Presence) {
                       <ion-spinner slot="end"></ion-spinner>
                     }
                   </ion-item>
@@ -643,7 +704,8 @@
                       labelPlacement="stacked"
                       interface="popover"
                       [value]="receiptOverride()"
-                      [disabled]="busy() || receiptOverrideLoading() || receiptOverrideError()"
+                      [class.loading-value]="waitingFriend || (receiptOverrideLoading() && receiptOverride() == null)"
+                      [disabled]="busy() || !!waitingFriend || receiptOverrideLoading() || receiptOverrideError()"
                       (ionChange)="saveFriendReadReceiptOverride($event.detail.value)">
                       <ion-select-option [value]="ReceiptOverride.inherit">
                         {{ 'settings.readReceipt.friendInherit' | transloco }}
@@ -655,7 +717,7 @@
                         {{ 'settings.readReceipt.friendHide' | transloco }}
                       </ion-select-option>
                     </ion-select>
-                    @if (pending() === Action.ReadReceipt || receiptOverrideLoading()) {
+                    @if (pending() === Action.ReadReceipt) {
                       <ion-spinner slot="end"></ion-spinner>
                     }
                   </ion-item>
@@ -667,17 +729,11 @@
                   }
                 </ion-list>
                 <ion-note class="list-note">{{ 'settings.readReceipt.reciprocalNote' | transloco }}</ion-note>
-              } @else {
-                <ion-list [inset]="true">
-                  @if (relationshipQuery()?.error()) {
-                    <app-load-error
-                      compact
-                      [message]="'chats.details.loadFailed' | transloco"
-                      (retry)="relationshipQuery()?.refresh()" />
-                  } @else {
-                    <ion-item lines="none"><ion-spinner /></ion-item>
-                  }
-                </ion-list>
+              } @else if (relationshipQuery()?.error()) {
+                <app-load-error
+                  compact
+                  [message]="'chats.details.loadFailed' | transloco"
+                  (retry)="relationshipQuery()?.refresh()" />
               }
             }
             @case (View.Management) {
@@ -796,6 +852,8 @@
                       <ion-note slot="end" class="ion-text-wrap ion-text-end">
                         {{ 'chats.details.membershipVisibility.' + value | transloco }}
                       </ion-note>
+                    } @else if (loading()) {
+                      <span slot="end" class="skeleton-line value-placeholder"></span>
                     }
                   </ion-item>
                   <ion-item
@@ -809,6 +867,8 @@
                       <ion-note slot="end" class="ion-text-wrap ion-text-end">
                         {{ 'speaking.modes.' + value | transloco }}
                       </ion-note>
+                    } @else if (loading()) {
+                      <span slot="end" class="skeleton-line value-placeholder"></span>
                     }
                   </ion-item>
                 </ion-list>
@@ -847,6 +907,18 @@
               }
             }
           }
+          @if (waitingForManagement() && membership.checkFailed()) {
+            <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="membership.refresh()" />
+          } @else if (waitingForManagement()) {
+            <ion-list [inset]="true">
+              @for (row of [0, 1]; track row) {
+                <ion-item>
+                  <ion-label><span class="skeleton-line" style="width: 58%"></span></ion-label>
+                  <span slot="end" class="skeleton-line value-placeholder"></span>
+                </ion-item>
+              }
+            </ion-list>
+          }
           @if (canManage() && (section === View.MembershipVisibility || section === View.Speaking)) {
             <ion-note class="list-note policy-note">
               <span>
@@ -859,6 +931,12 @@
                 <ion-spinner />
               }
             </ion-note>
+          }
+          @if (!id() && section !== View.Privacy && relationshipQuery()?.error()) {
+            <app-load-error
+              compact
+              [message]="'chats.details.loadFailed' | transloco"
+              (retry)="relationshipQuery()?.refresh()" />
           }
           @if (error()) {
             <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="load()" />

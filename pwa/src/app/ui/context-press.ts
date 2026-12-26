@@ -1,22 +1,23 @@
 import { DestroyRef, Directive, ElementRef, inject, input, output } from '@angular/core';
 
 @Directive({
-  selector: '[avatarMention]',
+  selector: '[appContextPress]',
   host: {
     '(contextmenu)': 'contextMenu($event)',
-    '[style.-webkit-touch-callout]': "avatarMention() ? 'none' : null",
-    '[style.user-select]': "avatarMention() ? 'none' : null",
+    '[style.-webkit-touch-callout]': "appContextPress() ? 'none' : null",
+    '[style.user-select]': "appContextPress() ? 'none' : null",
     '(pointerdown)': 'start($event)',
     '(pointermove)': 'move($event)',
     '(pointerup)': 'cancel()',
+    '(touchend)': 'finishTouch($event)',
     '(pointercancel)': 'cancel()',
     '(pointerleave)': 'cancel()',
     '(dragstart)': 'cancel()',
   },
 })
-export class AvatarMention {
-  readonly avatarMention = input(false);
-  readonly mentionRequested = output<void>();
+export class ContextPress {
+  readonly appContextPress = input(false);
+  readonly contextPress = output<MouseEvent>();
   private press?: { x: number; y: number; timer: ReturnType<typeof setTimeout> };
   private handled = false;
 
@@ -35,20 +36,20 @@ export class AvatarMention {
     });
   }
 
-  protected contextMenu(event: Event) {
-    if (!this.avatarMention()) return;
+  protected contextMenu(event: MouseEvent) {
+    if (!this.appContextPress()) return;
     event.preventDefault();
     event.stopPropagation();
     this.cancel();
-    if (!this.handled) this.mentionRequested.emit();
+    if (!this.handled) this.contextPress.emit(event);
     this.handled = true;
   }
 
   protected start(event: PointerEvent) {
     this.cancel();
     this.handled = false;
-    if (!this.avatarMention() || !event.isPrimary || event.button !== 0) return;
-    // Keep the timeline's swipe-to-reply gesture off the avatar.
+    if (!this.appContextPress() || !event.isPrimary || event.button !== 0) return;
+    // The host owns this press, even when nested in a swipeable message.
     event.stopPropagation();
     if (event.pointerType !== 'touch') return;
     this.press = {
@@ -56,9 +57,9 @@ export class AvatarMention {
       y: event.clientY,
       timer: setTimeout(() => {
         this.press = undefined;
-        if (!this.avatarMention()) return;
+        if (!this.appContextPress()) return;
         this.handled = true;
-        this.mentionRequested.emit();
+        this.contextPress.emit(event);
       }, 350),
     };
   }
@@ -66,6 +67,11 @@ export class AvatarMention {
   protected move(event: PointerEvent) {
     if (this.press && (Math.abs(event.clientX - this.press.x) > 10 || Math.abs(event.clientY - this.press.y) > 10))
       this.cancel();
+  }
+
+  protected finishTouch(event: TouchEvent) {
+    // A popover can appear under the finger before release. Its backdrop would receive the synthetic click.
+    if (this.handled) event.preventDefault();
   }
 
   protected cancel() {

@@ -3,7 +3,7 @@
     @if (media().length > 1) {
       <span class="counter">{{ index() + 1 }} / {{ media().length }}</span>
     }
-    @if (current().kind === Kind.Text) {
+    @if (filePreview()) {
       <span class="file-title" [title]="current().fileName">{{ current().fileName }}</span>
     }
     <div class="tools">
@@ -12,9 +12,14 @@
           class="icon-button"
           [href]="current().url"
           [attr.download]="current().fileName"
+          (click)="download.start($event, current())"
           target="_blank"
           rel="noopener">
-          <ion-icon [icon]="icons.downloadOutline" />
+          @if (download.pending().includes(current())) {
+            <ion-spinner />
+          } @else {
+            <ion-icon [icon]="icons.downloadOutline" />
+          }
         </a>
         @if (current().kind === Kind.Image) {
           <button class="icon-button" type="button" (click)="toggleZoom()">
@@ -30,8 +35,21 @@
       <app-modal-button class="close" (pressed)="panels.back()" />
     </div>
   </div>
+  <ion-toast
+    [isOpen]="downloadFailed()"
+    [message]="'chats.attachments.downloadFailed' | transloco"
+    [duration]="2500"
+    (didDismiss)="downloadFailed.set(false)" />
   @if (current().kind === Kind.Text && current().state !== AttachmentState.unavailable) {
     <app-text-file-preview [url]="current().url" />
+  } @else if (filePreview() && current().state !== AttachmentState.unavailable) {
+    <div class="file-content ion-padding">
+      @if (current().kind === Kind.Audio) {
+        <app-file-audio [src]="current().url" />
+      } @else {
+        <p>{{ 'messages.media.previewUnavailable' | transloco }}</p>
+      }
+    </div>
   } @else {
     <div class="stage">
       <div #viewport [appScrollbars]="zoom()" class="viewport" [class.zoom]="zoom()">

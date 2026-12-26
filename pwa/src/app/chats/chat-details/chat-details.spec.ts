@@ -39,7 +39,12 @@ import { ChatStore } from '../chat-store';
 import { ChatDetails, DetailView } from './chat-details';
 
 const threadParams = (chatId = wireChat.id) => ({ chatId, limit: 50, order: 'recent', includeLastReply: true });
-const attachmentParams = (kind: ChatAttachmentKindFilter) => ({ chatId: wireChat.id, kind, limit: 36 });
+const attachmentParams = (kind: ChatAttachmentKindFilter) => ({
+  chatId: wireChat.id,
+  kind,
+  includeSender: kind === ChatAttachmentKindFilter.other,
+  limit: 36,
+});
 
 describe('ChatDetails', () => {
   let peer: RpcTestPeer;
@@ -48,7 +53,18 @@ describe('ChatDetails', () => {
   const realtime = mockRealtime({ events$: events, resync$: resync });
   const alert = { present: vi.fn(), onDidDismiss: vi.fn() };
   let presence: Presence;
+  let measureDescription: () => void;
   beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          measureDescription = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
     alert.present.mockReset();
     alert.onDidDismiss.mockReset();
     vi.spyOn(IonToast.prototype, 'present').mockResolvedValue();
@@ -73,6 +89,7 @@ describe('ChatDetails', () => {
     try {
       peer.verify();
     } finally {
+      vi.unstubAllGlobals();
       TestBed.resetTestingModule();
     }
   });
@@ -222,30 +239,30 @@ describe('ChatDetails', () => {
     expect(root.querySelector('.source-group')?.textContent).not.toContain('2025');
   });
 
+  it('uses anonymous placeholders until the source group and profile fields are known', () => {
+    const fixture = createDetails();
+    fixture.componentRef.setInput('sourceGroupId', testChat.id);
+    fixture.componentRef.setInput('panelLoading', true);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('.icon-placeholder')).not.toBeNull();
+    expect(root.querySelector('ion-item ion-icon')).toBeNull();
+    expect(root.querySelector('app-forum-profile')?.textContent?.trim()).toBe('');
+  });
+
   it('renders public biography text literally and drops the card when all forum fields are empty', () => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        disconnect() {}
-      },
-    );
-    try {
-      const fixture = createDetails();
-      const root: HTMLElement = fixture.nativeElement;
-      const user = { uid: testUser.uid, username: '小满', gender: 0, medals: [] };
-      const bio = '<b>第一行</b>\n第二行';
-      fixture.componentRef.setInput('user', { ...user, bio });
-      fixture.detectChanges();
-      expect(root.querySelector('.copy')?.textContent).toBe(bio);
-      expect(root.querySelector('.copy b')).toBeNull();
-      fixture.componentRef.setInput('user', user);
-      fixture.detectChanges();
-      expect(root.querySelector('app-forum-profile section')).toBeNull();
-      expect(root.querySelector('.quick-actions')?.textContent).toContain('个人空间');
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const fixture = createDetails();
+    const root: HTMLElement = fixture.nativeElement;
+    const user = { uid: testUser.uid, username: '小满', gender: 0, medals: [] };
+    const bio = '<b>第一行</b>\n第二行';
+    fixture.componentRef.setInput('user', { ...user, bio });
+    fixture.detectChanges();
+    expect(root.querySelector('app-forum-profile ion-list ion-item .copy')?.textContent).toBe(bio);
+    expect(root.querySelector('.copy b')).toBeNull();
+    fixture.componentRef.setInput('user', user);
+    fixture.detectChanges();
+    expect(root.querySelector('app-forum-profile ion-list')).toBeNull();
+    expect(root.querySelector('.quick-actions')?.textContent).toContain('个人空间');
   });
 
   it('hides a previously known join date when the target leaves without clearing the viewer’s admin status', async () => {
@@ -399,7 +416,7 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     const icon = root.querySelector('app-profile-medal ion-icon') as HTMLIonIconElement;
     expect(icon).not.toBeNull();
-    root.querySelector<HTMLButtonElement>('.summary')!.click();
+    root.querySelector<HTMLElement>('.summary')!.click();
     fixture.detectChanges();
     expect(root.querySelectorAll('.gallery app-profile-medal')).toHaveLength(6);
     expect(root.querySelector('.gallery')?.textContent).toContain('勋章5');
@@ -499,7 +516,29 @@ describe('ChatDetails', () => {
     expect(change(SpeakingMode.unrestricted)).toContain('实际发言权限为「仅限话题内发言」');
   });
 
-  it('discards a role confirmation if permissions change while the alert is open', async () => {
+  it('keeps a role confirmation valid when another group changes its speaking mode', async () => {
+    const fixture = await profile(DetailView.MemberManagement);
+    await fixture.whenStable();
+    alert.onDidDismiss.mockImplementationOnce(async () => {
+      events.next({
+        type: ServerWsMessageType.groupSpeakingModeChanged,
+        payload: { chatId: encodeId('9007199254740997'), speakingMode: SpeakingMode.readOnly },
+      });
+      return { role: 'confirm' };
+    });
+    const component = fixture.componentInstance;
+    const promoting = component['manageMember'](component['MemberAction'].Role);
+    (
+      await peer.expectAsync('groups.updateMember', { chatId: wireChat.id, uid: target.uid, role: GroupRole.admin })
+    ).flush({ ...target, role: GroupRole.admin });
+    await promoting;
+    expect(component['membership'].member()?.role).toBe(GroupRole.admin);
+  });
+
+  it.each([
+    { uid: testUser.uid, role: GroupRole.member, page: DetailView.Info },
+    { uid: target.uid, role: GroupRole.admin, page: DetailView.MemberManagement },
+  ])('discards a role confirmation when user $uid changes role during the alert', async ({ uid, role, page }) => {
     const fixture = await profile(DetailView.MemberManagement);
     await fixture.whenStable();
     const component = fixture.componentInstance;
@@ -508,8 +547,8 @@ describe('ChatDetails', () => {
         type: ServerWsMessageType.memberSpeakingModeChanged,
         payload: {
           chatId: testChat.id,
-          uid: testUser.uid,
-          role: GroupRole.member,
+          uid,
+          role,
           speakingMode: SpeakingMode.unrestricted,
           groupSpeakingMode: SpeakingMode.unrestricted,
           effectiveSpeakingMode: SpeakingMode.unrestricted,
@@ -520,7 +559,7 @@ describe('ChatDetails', () => {
     await component['manageMember'](component['MemberAction'].Role);
     fixture.detectChanges();
     peer.expectNone('groups.updateMember');
-    expect(component['page']()).toBe(DetailView.Info);
+    expect(component['page']()).toBe(page);
   });
 
   it('discards a removal confirmation after leaving the source group profile', async () => {
@@ -536,6 +575,95 @@ describe('ChatDetails', () => {
     await component['manageMember'](component['MemberAction'].Remove);
     peer.expectNone('groups.removeMember');
     expect(component['page']()).toBe(DetailView.Info);
+  });
+
+  async function openStaleGroupProfile(view: DetailView) {
+    const fixture = createDetails();
+    const version = TestBed.inject(ChatStore).snapshot();
+    fixture.componentRef.setInput('sourceGroupId', testChat.id);
+    fixture.componentRef.setInput('view', view);
+    fixture.componentRef.setInput('panelLoading', true);
+    fixture.detectChanges();
+    events.next({
+      type: ServerWsMessageType.memberSpeakingModeChanged,
+      payload: {
+        chatId: testChat.id,
+        uid: target.uid,
+        role: GroupRole.member,
+        speakingMode: SpeakingMode.readOnly,
+        groupSpeakingMode: SpeakingMode.unrestricted,
+        effectiveSpeakingMode: SpeakingMode.readOnly,
+      },
+    });
+    fixture.componentRef.setInput('user', { ...target, medals: [], groupMembership: sourceGroup });
+    fixture.componentRef.setInput('profileReadVersion', version);
+    fixture.componentRef.setInput('panelLoading', false);
+    fixture.detectChanges();
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: false });
+    const read = await memberRead();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['page']()).toBe(view);
+    if (view !== DetailView.Info)
+      expect(fixture.nativeElement.querySelector('.detail-page .skeleton-line')).not.toBeNull();
+    return { fixture, read };
+  }
+
+  it('retries a failed source group check on the profile without reloading the user', async () => {
+    const { fixture, read } = await openStaleGroupProfile(DetailView.Info);
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('.user-overview ion-item .skeleton-line')).not.toBeNull();
+    read.error(RpcErrorCode.Unavailable);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.querySelector('.source-group')).toBeNull();
+    root.querySelector<HTMLElement>('.user-overview app-load-error ion-button')!.click();
+    const retry = await memberRead();
+    fixture.detectChanges();
+    expect(root.querySelector('.user-overview ion-item .skeleton-line')).not.toBeNull();
+    retry.flush({ groupMembership: sourceGroup });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.querySelector('.source-group')?.textContent).toContain('成员管理');
+    expect(root.querySelector('app-load-error')).toBeNull();
+    expect(fixture.componentInstance['page']()).toBe(DetailView.Info);
+    peer.expectNone('users.get');
+  });
+
+  it.each([DetailView.MemberManagement, DetailView.MemberSpeaking])(
+    'keeps member page %i while rechecking a change received during the profile read',
+    async (view) => {
+      const { fixture, read } = await openStaleGroupProfile(view);
+      read.flush({
+        groupMembership: { ...sourceGroup, management: { ...management, speakingMode: SpeakingMode.readOnly } },
+      });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(fixture.componentInstance['page']()).toBe(view);
+      expect(fixture.componentInstance['membership'].member()?.speakingMode).toBe(SpeakingMode.readOnly);
+      expect(fixture.nativeElement.querySelector('.detail-page .skeleton-line')).toBeNull();
+    },
+  );
+
+  it('leaves a direct management link when the membership recheck is denied', async () => {
+    const { fixture, read } = await openStaleGroupProfile(DetailView.MemberManagement);
+    read.error(RpcErrorCode.Forbidden);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['page']()).toBe(DetailView.Info);
+  });
+
+  it('retries a transient membership failure without losing the management link', async () => {
+    const { fixture, read } = await openStaleGroupProfile(DetailView.MemberManagement);
+    read.error(RpcErrorCode.Unavailable);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['page']()).toBe(DetailView.MemberManagement);
+    fixture.nativeElement.querySelector('.detail-page app-load-error ion-button').click();
+    (await memberRead()).flush({ groupMembership: sourceGroup });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['membership'].member()?.uid).toBe(target.uid);
+    expect(fixture.componentInstance['page']()).toBe(DetailView.MemberManagement);
   });
 
   it('drops admin rights on denial and uses the next profile’s membership without another lookup', async () => {
@@ -1170,12 +1298,53 @@ describe('ChatDetails', () => {
     const details = peer.expect('groups.get', { chatId: wireChat.id });
     expect(fixture.nativeElement.querySelector('.profile h2').textContent.trim()).toBe(testChat.name);
     expect(fixture.componentInstance['chat']()).toBe(store.get(testChat.id));
+    expect(fixture.nativeElement.querySelector('app-profile-description .skeleton-line')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('群简介');
+    expect(fixture.nativeElement.querySelector('app-chat-mute + ion-list .value-placeholder')).toBeNull();
     expect(fixture.componentInstance['busy']()).toBe(false);
     expect(fixture.nativeElement.querySelector('ion-content > .page-loading')).toBeNull();
     details.flush({ ...wireChat, description: '群介绍' });
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.profile p').textContent.trim()).toBe('群介绍');
+    expect(fixture.nativeElement.querySelector('.profile').textContent).not.toContain('群介绍');
+    const card = fixture.nativeElement.querySelector('app-profile-description');
+    expect(card.textContent).toContain('群简介');
+    const copy = card.querySelector('.copy.collapsed');
+    expect(copy.textContent.trim()).toBe('群介绍');
+    expect(card.querySelector('button')).toBeNull();
+    Object.defineProperties(copy, { scrollHeight: { value: 96 }, clientHeight: { value: 72 } });
+    measureDescription();
+    fixture.detectChanges();
+    card.querySelector('button').click();
+    fixture.detectChanges();
+    expect(copy.classList.contains('collapsed')).toBe(false);
+    card.querySelector('button').click();
+    fixture.detectChanges();
+    expect(copy.classList.contains('collapsed')).toBe(true);
+  });
+
+  it('keeps a known empty description and notification setting while refreshing the same group', async () => {
+    const store = TestBed.inject(ChatStore);
+    store.remember([testChat]);
+    const fixture = createDetails();
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('app-chat-mute + ion-list .value-placeholder')).not.toBeNull();
+    peer.expect('groups.get').flush(wireChat);
+    await vi.waitFor(() => expect(fixture.componentInstance['loading']()).toBe(false), { interval: 1 });
+    fixture.detectChanges();
+    const notification = el.querySelector('app-chat-mute + ion-list ion-note');
+    expect(notification?.textContent).toContain('已开启');
+    store.invalidate();
+    const refresh = fixture.componentInstance['load']();
+    fixture.detectChanges();
+    expect(el.querySelector('.profile .skeleton-line, app-profile-description, .value-placeholder')).toBeNull();
+    expect(el.querySelector('app-chat-mute + ion-list ion-note')).toBe(notification);
+    peer.expect('groups.get').flush({ ...wireChat, description: '散步群' });
+    await refresh;
+    fixture.detectChanges();
+    expect(el.querySelector('app-profile-description .copy')?.textContent).toContain('散步群');
   });
 
   it('reuses shared details when the panel is reopened', async () => {
@@ -1375,22 +1544,117 @@ describe('ChatDetails', () => {
     const fixture = createDetails();
     fixture.componentRef.setInput('chatId', testChat.id);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('ion-content > .page-loading')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.profile-avatar.skeleton-block')).not.toBeNull();
+    const media = fixture.nativeElement.querySelector('.media-links');
+    expect(media.textContent).toContain('图片');
     peer.expectNone('threads.listForChat');
-    peer
-      .expect('groups.get', { chatId: wireChat.id })
-      .flush({ ...wireChat, kind: GroupKind.dm, peer: { uid: 2, username: '朋友', gender: 0 } });
+    peer.expect('groups.get', { chatId: wireChat.id }).flush({
+      ...wireChat,
+      kind: GroupKind.dm,
+      peer: { uid: 2, username: '朋友', gender: 0, userGroup: { groupId: 15, name: '资深会员' } },
+    });
     await vi.waitFor(() => {
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('.profile h2')?.textContent.trim()).toBe('朋友');
     });
     expect(fixture.nativeElement.querySelector('ion-content > .page-loading')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.media-links')).toBe(media);
+    expect(fixture.nativeElement.querySelector('.profile-avatar.skeleton-block')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-forum-profile .skeleton-line')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('app-forum-profile').textContent.trim()).toBe('资深会员');
+    expect(fixture.nativeElement.querySelector('.action-placeholder')).not.toBeNull();
     (await peer.expectAsync('users.get', { uid: 2 })).flush({ uid: 2, username: '朋友', gender: 0, medals: [] });
     peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: true });
     await fixture.whenStable();
     fixture.detectChanges();
     peer.expectNone('friends.getPresenceSettings');
     peer.expectNone('friends.getReadReceiptSettings');
+  });
+
+  it('keeps a directly opened gallery pending until the relationship supplies a chat ID', async () => {
+    const fixture = createDetails();
+    fixture.componentRef.setInput('panelLoading', true);
+    fixture.componentRef.setInput('view', ChatAttachmentKindFilter.image);
+    fixture.detectChanges();
+    const grid = fixture.nativeElement.querySelector('.media');
+    expect(grid.querySelector('.skeleton-block')).not.toBeNull();
+    peer.expectNone('attachments.listForChat');
+    fixture.componentRef.setInput('panelLoading', false);
+    fixture.componentRef.setInput('user', { uid: 2, username: '朋友', gender: 0 });
+    fixture.detectChanges();
+    peer.expectNone('attachments.listForChat');
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({
+      peerUid: 2,
+      isFriend: true,
+      dmChatId: wireChat.id,
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.media')).toBe(grid);
+    peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, kind: GroupKind.dm });
+    peer.expect('attachments.listForChat', attachmentParams(ChatAttachmentKindFilter.image)).flush({ attachments: [] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(grid.querySelector('.skeleton-block')).toBeNull();
+  });
+
+  it.each([ChatAttachmentKindFilter.image, ChatAttachmentKindFilter.video, ChatAttachmentKindFilter.other])(
+    'returns a direct %s link to the profile when there is no DM',
+    async (kind) => {
+      const fixture = createDetails();
+      const replace = vi.spyOn(TestBed.inject(PanelNavigation), 'replacePage').mockResolvedValue(true);
+      fixture.componentRef.setInput('panelPath', '/profile/2');
+      fixture.componentRef.setInput('user', { ...target, medals: [] });
+      fixture.componentRef.setInput('view', kind);
+      fixture.detectChanges();
+      const read = await peer.expectAsync('friends.getRelationship', { uid: target.uid });
+      expect(fixture.componentInstance['page']()).toBe(kind);
+      read.flush({ peerUid: target.uid, isFriend: false });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(fixture.componentInstance['page']()).toBe(DetailView.Info);
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/profile/2', DetailView.Info);
+      peer.expectNone('attachments.listForChat');
+    },
+  );
+
+  it('waits for a stale negative relationship to refresh before leaving a media link', async () => {
+    const relationship = TestBed.inject(ChatStore).relationship(target.uid);
+    const release = relationship.activate();
+    (await peer.expectAsync('friends.getRelationship')).flush({ peerUid: target.uid, isFriend: false });
+    await relationship.ensure();
+    release();
+    events.next({
+      type: ServerWsMessageType.friendRequestResolved,
+      payload: { byUid: target.uid, status: FriendRequestStatus.accepted, requestId: encodeId('9007199254740993') },
+    });
+    const fixture = createDetails();
+    const kind = ChatAttachmentKindFilter.video;
+    fixture.componentRef.setInput('view', kind);
+    fixture.componentRef.setInput('user', { ...target, medals: [] });
+    fixture.detectChanges();
+    const refresh = await peer.expectAsync('friends.getRelationship', { uid: target.uid });
+    expect(fixture.componentInstance['page']()).toBe(kind);
+    peer.expectNone('attachments.listForChat');
+    const refreshing = relationship.ensure();
+    refresh.error(RpcErrorCode.Unavailable);
+    await refreshing;
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(relationship.error()).toBe(true);
+    expect(fixture.componentInstance['page']()).toBe(kind);
+    fixture.nativeElement.querySelector('.detail-page app-load-error ion-button').click();
+    (await peer.expectAsync('friends.getRelationship')).flush({
+      peerUid: target.uid,
+      isFriend: true,
+      dmChatId: wireChat.id,
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, kind: GroupKind.dm });
+    peer.expect('attachments.listForChat', attachmentParams(kind)).flush({ attachments: [] });
+    await fixture.whenStable();
+    expect(fixture.componentInstance['page']()).toBe(kind);
   });
 
   it('keeps a directly opened privacy page through delayed relationship loading and retry', async () => {
@@ -1400,7 +1664,7 @@ describe('ChatDetails', () => {
     fixture.componentRef.setInput('view', DetailView.Privacy);
     fixture.detectChanges();
     expect(component['page']()).toBe(DetailView.Privacy);
-    expect(fixture.nativeElement.querySelector('ion-list ion-spinner')).not.toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.detail-page ion-select.loading-value')).toHaveLength(2);
     const first = await peer.expectAsync('friends.getRelationship', { uid: 2 });
     const initial = component['relationshipQuery']()!.ensure();
     first.error(RpcErrorCode.Unavailable);
@@ -1417,6 +1681,8 @@ describe('ChatDetails', () => {
     const loaded = component['relationshipQuery']()!.ensure();
     retrying.flush({ peerUid: 2, isFriend: true });
     await loaded;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('ion-select.loading-value')).toHaveLength(2);
     (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({
       override: FriendPresenceOverride.share,
     });
@@ -1777,6 +2043,106 @@ describe('ChatDetails', () => {
     fixture.componentRef.setInput('forwardTopic', undefined);
     fixture.detectChanges();
     expect(buttons().map((button) => button.textContent?.trim())).toEqual(['查看原消息', '订阅', '搜索']);
+  });
+
+  it('does not retry stale details and subscription reads behind a covering panel', async () => {
+    const fixture = createDetails();
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.componentRef.setInput('threadId', testMessage.id);
+    fixture.componentRef.setInput('threadRoot', testMessage);
+    fixture.detectChanges();
+    const details = peer.expect('groups.get');
+    const subscription = peer.expect('threads.getSubscriptionStatus');
+    fixture.componentRef.setInput('panelActive', false);
+    fixture.detectChanges();
+    resync.next(ResyncReason.Connected);
+    peer.expect('users.getNotificationSettings').flush({});
+    details.flush({ ...wireChat });
+    subscription.flush({ subscribed: true, archived: false, muted: false });
+    await vi.waitFor(() => expect(fixture.componentInstance['loading']()).toBe(false), { interval: 1 });
+    peer.expectNone('groups.get');
+    peer.expectNone('threads.getSubscriptionStatus');
+    fixture.componentRef.setInput('panelActive', true);
+    fixture.detectChanges();
+    peer.expect('groups.get').flush({ ...wireChat });
+    peer.expect('threads.getSubscriptionStatus').flush({ subscribed: false, archived: false, muted: false });
+    await fixture.whenStable();
+  });
+
+  it('keeps hidden thread details, applying pushed state and checking only missing data on resume', async () => {
+    const fixture = await open();
+    fixture.componentRef.setInput('threadId', testMessage.id);
+    fixture.componentRef.setInput('threadRoot', testMessage);
+    fixture.detectChanges();
+    const params = { chatId: wireChat.id, threadRootId: wireMessage.id };
+    const status = { subscribed: true, archived: false, muted: false };
+    const store = TestBed.inject(ChatStore);
+    const initial = store.loadSubscription(testChat.id, testMessage.id);
+    peer.expect('threads.getSubscriptionStatus', params).flush(status);
+    await initial;
+    fixture.componentRef.setInput('panelActive', false);
+    fixture.detectChanges();
+    resync.next(ResyncReason.Connected);
+    peer.expect('users.getNotificationSettings').flush({});
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    expect(component['cachedSubscription']()).toEqual(status);
+    peer.expectNone('groups.get');
+    peer.expectNone('threads.getSubscriptionStatus');
+    const payload = { chatId: testChat.id, threadRootId: testMessage.id };
+    events.next({
+      type: ServerWsMessageType.threadMembershipChanged,
+      payload: { ...payload, status: { ...status, muted: true } },
+    });
+    fixture.componentRef.setInput('panelActive', true);
+    fixture.detectChanges();
+    peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat });
+    peer.expectNone('threads.getSubscriptionStatus');
+    expect(component['cachedSubscription']()?.muted).toBe(true);
+    fixture.componentRef.setInput('panelActive', false);
+    fixture.detectChanges();
+    events.next({ type: ServerWsMessageType.threadMembershipChanged, payload });
+    fixture.detectChanges();
+    peer.expectNone('threads.getSubscriptionStatus');
+    fixture.componentRef.setInput('panelActive', true);
+    fixture.detectChanges();
+    peer.expect('threads.getSubscriptionStatus', params).flush(status);
+    await vi.waitFor(() => expect(component['subscription']()?.muted).toBe(false), { interval: 1 });
+  });
+
+  it('keeps the subscription button disabled while the thread status loads or retries', async () => {
+    const fixture = await open();
+    fixture.componentRef.setInput('threadId', testMessage.id);
+    fixture.componentRef.setInput('panelLoading', true);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const media = el.querySelector('.media-links');
+    expect(el.querySelector('.profile-title .skeleton-line')).not.toBeNull();
+    expect(el.querySelector('.topic-stats .skeleton-line')).not.toBeNull();
+    const action = () => el.querySelector<HTMLIonButtonElement>('.quick-actions ion-button:nth-child(2)');
+    expect(action()?.textContent?.trim()).toBe('订阅');
+    expect(action()?.querySelector('ion-icon')).not.toBeNull();
+    expect(el.querySelector('.details-content')?.textContent).not.toContain('消息通知');
+    expect(action()?.disabled).toBe(true);
+    fixture.componentRef.setInput('threadRoot', testMessage);
+    fixture.componentRef.setInput('panelLoading', false);
+    fixture.detectChanges();
+    expect(el.querySelector('.profile-title')?.textContent).toContain(testMessage.message);
+    expect(action()?.disabled).toBe(true);
+    peer.expect('threads.getSubscriptionStatus').error(RpcErrorCode.Unavailable);
+    await vi.waitFor(() => expect(fixture.componentInstance['subscriptionError']()).toBe(true), { interval: 1 });
+    fixture.detectChanges();
+    expect(action()).toBeNull();
+    el.querySelector<HTMLElement>('app-load-error ion-button')!.click();
+    fixture.detectChanges();
+    expect(action()?.disabled).toBe(true);
+    peer.expect('threads.getSubscriptionStatus').flush({ subscribed: true, archived: false, muted: false });
+    await vi.waitFor(() => expect(fixture.componentInstance['subscription']()?.subscribed).toBe(true), { interval: 1 });
+    fixture.detectChanges();
+    expect(el.querySelector('.media-links')).toBe(media);
+    expect(action()?.textContent?.trim()).toBe('归档');
+    expect(action()?.disabled).toBe(false);
+    expect(el.querySelector('.action-placeholder,app-load-error')).toBeNull();
   });
 
   it('shows thread details and switches one action from subscription to archive and unarchive', async () => {

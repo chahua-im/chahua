@@ -29,11 +29,11 @@
     <ion-infinite-scroll-content />
   </ion-infinite-scroll>
 }
-@if (loading() && !members().length) {
-  <div class="page-loading"><ion-spinner /></div>
+@if (initialLoad()) {
+  <app-detail-list-skeleton />
 }
 @if (error()) {
   <app-load-error compact [message]="'common.loadFailed' | transloco" (retry)="load()" />
-} @else if (!loading() && query().trim() && !members().length) {
+} @else if (!initialLoad() && query().trim() && !members().length) {
   <p class="ion-padding ion-text-center">{{ 'chats.members.noResults' | transloco }}</p>
 }

@@ -16,7 +16,7 @@ export interface ChatAttachmentResponse {
   messageCreatedAt: string;
   messageId: SnowflakeID;
   order: number;
-  sender: User;
+  sender?: User;
   size: number;
   url: string;
   width?: number;

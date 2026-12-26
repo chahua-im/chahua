@@ -48,7 +48,7 @@ import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { ChatAvatar } from '../../chats/chat-avatar/chat-avatar';
 import { ChatMute } from '../../chats/chat-mute/chat-mute';
 import { ChatChangeKind, ChatStore } from '../../chats/chat-store';
-import { AvatarMention } from '../../messages/avatar-mention';
+import { ContextPress } from '../../ui/context-press';
 import { DraftLinkPreviews } from '../../messages/draft-link-previews';
 import { ForwardPicker } from '../../messages/forward-picker/forward-picker';
 import { ForwardedLabel } from '../../messages/forwarded-label';
@@ -112,7 +112,7 @@ import { SelectionRangeButton } from './selection-range-button';
     ConversationViewportHeader,
     ForwardPicker,
     ForwardedLabel,
-    AvatarMention,
+    ContextPress,
     ContentScrollbars,
     MessageDatePipe,
     TranslocoPipe,

@@ -1,14 +1,6 @@
-import {
-  afterRenderEffect,
-  Component,
-  computed,
-  ElementRef,
-  input,
-  linkedSignal,
-  signal,
-  viewChild,
-} from '@angular/core';
-import { IonIcon } from '@ionic/angular';
+import { Component, computed, input, linkedSignal } from '@angular/core';
+import { ProfileDescription } from './profile-description';
+import { IonIcon, IonItem, IonList } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
   chevronDownOutline,
@@ -72,34 +64,17 @@ export class ProfileMedalIcon {
 
 @Component({
   selector: 'app-forum-profile',
-  imports: [IonIcon, LocalDatePipe, ProfileMedalIcon, TranslocoPipe],
+  imports: [IonIcon, IonItem, IonList, LocalDatePipe, ProfileDescription, ProfileMedalIcon, TranslocoPipe],
   templateUrl: './forum-profile.html',
   styleUrl: './forum-profile.scss',
 })
 export class ForumProfile {
   readonly profile = input<UserProfileResponse>();
+  readonly loading = input(false);
   readonly group = input<UserGroupTagInfo>();
   protected readonly icons = { chevronDownOutline, chevronForwardOutline };
   protected readonly bio = computed(() => this.profile()?.bio);
   protected readonly medals = computed(() => this.profile()?.medals ?? []);
-  protected readonly bioOpen = linkedSignal({ source: this.bio, computation: () => false });
   protected readonly medalsOpen = linkedSignal({ source: () => this.profile()?.uid, computation: () => false });
   protected readonly visibleMedals = computed(() => (this.medalsOpen() ? this.medals() : this.medals().slice(0, 4)));
-  protected readonly longBio = signal(false);
-  private readonly text = viewChild<ElementRef<HTMLElement>>('text');
-
-  constructor() {
-    afterRenderEffect({
-      read: (cleanup) => {
-        this.bio();
-        const el = this.text()?.nativeElement;
-        if (!el || this.bioOpen()) return;
-        const measure = () => this.longBio.set(el.scrollHeight > el.clientHeight);
-        const observer = new ResizeObserver(measure);
-        observer.observe(el);
-        cleanup(() => observer.disconnect());
-        measure();
-      },
-    });
-  }
 }

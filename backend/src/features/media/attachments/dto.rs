@@ -37,6 +37,8 @@ pub struct UploadUrlRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ListChatAttachmentsQuery {
     pub kind: ChatAttachmentKindFilter,
+    /// Include sender profiles by default for clients that display them.
+    pub include_sender: Option<bool>,
     /// Only include the root message and its replies when a thread is specified.
     #[serde(
         default,
@@ -112,7 +114,8 @@ pub struct ChatAttachmentResponse {
     #[schema(value_type = String)]
     pub message_id: i64,
     pub message_created_at: DateTime<Utc>,
-    pub sender: User,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender: Option<User>,
     pub url: String,
     pub kind: String,
     pub size: i64,

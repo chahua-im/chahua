@@ -14,6 +14,10 @@ export type GetChatAttachmentsParams = {
    */
   kind: ChatAttachmentKindFilter;
   /**
+   * Include sender profiles (default true)
+   */
+  includeSender?: boolean;
+  /**
    * Restrict to this thread root message and its replies. Omit for the entire chat.
    */
   threadId?: SnowflakeID;

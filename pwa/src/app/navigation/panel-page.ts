@@ -103,7 +103,10 @@ export class PanelPage {
     let props = this.content()?.props ?? {};
     if (this.content()?.component === ChatDetails || this.content()?.component === StartChat)
       props = { ...props, panelPath: panelIdentity(this.path()) };
-    if (this.content()?.component === ChatDetails) props = { ...props, panelActive: this.active() };
+    if (this.content()?.component === ChatDetails) {
+      props = { ...props, panelActive: this.active() };
+      if (this.failed()) props = { ...props, panelLoading: false, retryPanel: () => this.load() };
+    }
     const source = this.source();
     if (this.content()?.component === ChatDetails && source instanceof ConversationPage) {
       const context = source.detailsContext();
@@ -181,6 +184,12 @@ export class PanelPage {
       const { definition, params } = route;
       const component = panelComponents[definition.content];
       const props: Record<string, unknown> = { ...definition.props, ...panelInputs(definition, params) };
+      // Mount the real overview while the route resolves. Keep its controls and scroll container on completion.
+      if (component === ChatDetails) {
+        props['view'] ??= DetailView.Info;
+        if (definition.content === PanelContent.Profile || params['threadId'])
+          this.content.set({ component, props: { ...props, panelLoading: true } });
+      }
       if (definition.content === PanelContent.Profile) {
         const uid = Number(params['uid'] ?? url.queryParams['uid']);
         if (!uid) throw new Error('User unavailable');
@@ -253,7 +262,6 @@ export class PanelPage {
           if (preview) props['initialPreview'] = preview;
         }
       }
-      if (component === ChatDetails) props['view'] ??= DetailView.Info;
       if (version === this.version && !this.destroy.destroyed) this.content.set({ component, props });
     } catch {
       if (version === this.version && !this.destroy.destroyed) this.failed.set(true);

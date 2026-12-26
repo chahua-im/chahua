@@ -69,8 +69,18 @@
       {{ 'chats.invites.loadMore' | transloco }}
     </ion-button>
   }
-} @else if (!failed()) {
-  <div class="loading-status"><ion-spinner /></div>
+} @else if (loading()) {
+  <ion-list [inset]="true">
+    @for (row of [0, 1, 2, 3]; track row) {
+      <ion-item>
+        <span slot="start" class="skeleton-block" style="width: 36px; height: 36px; border-radius: 50%"></span>
+        <ion-label>
+          <span class="skeleton-line" style="width: 48%"></span>
+          <p><span class="skeleton-line" style="width: 64%"></span></p>
+        </ion-label>
+      </ion-item>
+    }
+  </ion-list>
 }
 <ion-toast
   [isOpen]="!!notice()"

@@ -78,6 +78,32 @@ describe('ChatMembers', () => {
     fixture.detectChanges();
   }
 
+  it('only shows member skeletons for a new query, retaining a known empty result on reconnect', async () => {
+    const fixture = TestBed.createComponent(ChatMembers);
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('app-detail-list-skeleton .avatar')).not.toBeNull();
+    peer.expect('groups.listMembers').flush({ members: [] });
+    await fixture.whenStable();
+    search(fixture, '无人');
+    expect(el.querySelector('app-detail-list-skeleton')).not.toBeNull();
+    peer.expect('groups.listMembers').flush({ members: [] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const empty = el.querySelector('p');
+    expect(empty).not.toBeNull();
+    resync.next();
+    peer.expect('users.getNotificationSettings', {}).flush({});
+    fixture.detectChanges();
+    expect(el.querySelector('app-detail-list-skeleton')).toBeNull();
+    expect(el.querySelector('p')).toBe(empty);
+    peer.expect('groups.listMembers').flush({ members: [member] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(el.textContent).toContain(member.username);
+  });
+
   it('keeps a member removed from their profile out of a delayed search', async () => {
     const fixture = await open();
     search(fixture, '成员');
@@ -136,6 +162,23 @@ describe('ChatMembers', () => {
     });
     await saving;
     expect(component['members']()[0].speakingMode).toBe(SpeakingMode.repliesOnly);
+  });
+
+  it('defers reconnect reads while covered and keeps known rows until the refresh arrives', async () => {
+    const fixture = await open();
+    fixture.componentRef.setInput('active', false);
+    fixture.detectChanges();
+    resync.next();
+    peer.expect('users.getNotificationSettings').flush({});
+    peer.expectNone('groups.listMembers');
+    fixture.componentRef.setInput('active', true);
+    fixture.detectChanges();
+    const refresh = peer.expect('groups.listMembers', membersParams());
+    expect(fixture.nativeElement.textContent).toContain(member.username);
+    refresh.flush({ members: [self, admin] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain(member.username);
   });
 
   it('refreshes loaded members on reconnect without clearing rows', async () => {
@@ -201,7 +244,7 @@ describe('ChatMembers', () => {
     search(fixture, ' 成员 ');
     const request = peer.expect('groups.listMembers', membersParams({ q: '成员' }));
     expect(fixture.nativeElement.querySelectorAll('ion-list > ion-item')).toHaveLength(3);
-    expect(fixture.nativeElement.querySelector('.page-loading')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-detail-list-skeleton')).toBeNull();
     request.flush({ members: [member], nextCursor: member.uid, canManageMembers: true });
     await fixture.whenStable();
     fixture.detectChanges();

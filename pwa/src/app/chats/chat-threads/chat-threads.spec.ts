@@ -46,6 +46,7 @@ describe('ChatThreads', () => {
 
   it('renders thread roots in backend recent order, including recalled roots', async () => {
     const fixture = open();
+    expect(fixture.nativeElement.querySelector('app-detail-list-skeleton .chat-entry')).not.toBeNull();
     peer.expect('threads.listForChat', threadParams()).flush({
       threads: [
         { ...topic, id: '102', message: '当前话题' },
@@ -152,7 +153,7 @@ describe('ChatThreads', () => {
     fixture.detectChanges();
     expect(segment.value).toBe('mostReplies');
     expect(root.querySelector('app-chat-list-item')).toBe(original);
-    expect(root.querySelector('.page-loading')).toBeNull();
+    expect(root.querySelector('app-detail-list-skeleton')).toBeNull();
     peer.expect('threads.listForChat', params).error(1503);
     await fixture.whenStable();
     fixture.detectChanges();

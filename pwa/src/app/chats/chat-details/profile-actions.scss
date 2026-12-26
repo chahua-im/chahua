@@ -38,7 +38,7 @@
   line-height: var(--app-line-caption);
   transition: color 160ms ease;
 }
-.quick-actions :is(ion-icon, ion-spinner) {
+.quick-actions ion-icon {
   width: 24px;
   height: 24px;
   flex-shrink: 0;
@@ -84,8 +84,11 @@
 }
 .personal {
   padding-bottom: 0;
+  .action-placeholder,
   ion-button {
     min-height: 44px;
+  }
+  ion-button {
     --background: var(--ion-item-background, var(--ion-background-color));
     span {
       flex-direction: row;
@@ -118,4 +121,9 @@
 .source-group p {
   white-space: normal;
   color: var(--ion-color-medium);
+}
+.icon-placeholder {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
 }

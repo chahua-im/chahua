@@ -501,6 +501,7 @@
       }
     },
     "details": {
+      "groupDescription": "群組簡介",
       "bio": "個人簡介",
       "medals": "勳章",
       "medalCount": "{{ count }} 枚",
@@ -599,8 +600,9 @@
       "messageUnavailable": "訊息已撤回或不存在"
     },
     "attachments": {
-      "locate": "定位",
+      "download": "下載",
       "empty": "尚無內容",
+      "downloadFailed": "下載失敗，請重試。",
       "locateFailed": "無法定位原訊息，請重試。",
       "openFailed": "無法開啟媒體，請重試。"
     },
@@ -841,6 +843,7 @@
       "audioLoadFailed": "音訊播放失敗",
       "textLoadFailed": "無法讀取文字檔案",
       "textTruncated": "僅顯示檔案開頭。下載原始檔案即可查看完整內容。",
+      "previewUnavailable": "暫不支援預覽此類檔案，請下載後查看。",
       "pdfOpening": "正在開啟 PDF…",
       "pdfOpenFailed": "無法開啟 PDF，可下載原始檔案",
       "videoLoadFailed": "影片載入失敗"

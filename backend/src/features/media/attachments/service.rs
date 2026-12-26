@@ -103,14 +103,17 @@ impl Attachments {
         let (older_cursor, newer_cursor) =
             policy::attachment_cursors(&messages, has_more, query.before, query.after);
 
-        let sender_uids: Vec<_> = messages
-            .iter()
-            .map(|row| row.sender_uid)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        let avatars = self.avatars.lookup(&sender_uids);
-        let profiles = lookup_user_profiles(conn, &sender_uids).unwrap_or_default();
+        let senders = query.include_sender.unwrap_or(true).then(|| {
+            let sender_uids: Vec<_> = messages
+                .iter()
+                .map(|row| row.sender_uid)
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            let avatars = self.avatars.lookup(&sender_uids);
+            let profiles = lookup_user_profiles(conn, &sender_uids).unwrap_or_default();
+            (avatars, profiles)
+        });
         let messages: HashMap<_, _> = messages
             .into_iter()
             .map(|row| (row.message_id, row))
@@ -122,7 +125,9 @@ impl Attachments {
                 id: attachment.id,
                 message_id,
                 message_created_at: message.message_created_at,
-                sender: build_sender(message.sender_uid, &avatars, &profiles),
+                sender: senders
+                    .as_ref()
+                    .map(|(avatars, profiles)| build_sender(message.sender_uid, avatars, profiles)),
                 url: self.storage.public_url(&attachment.external_reference),
                 kind: attachment.kind,
                 size: attachment.size,
