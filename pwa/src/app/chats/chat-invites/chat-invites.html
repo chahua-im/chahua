@@ -3,6 +3,18 @@
 </ion-button>
 @let list = this.list();
 <ion-list [inset]="true">
+  @if (list.loading && !list.loaded) {
+    @for (row of [0, 1, 2]; track row) {
+      <ion-item>
+        <ion-label>
+          <h3><span class="skeleton-line" style="width: 60%"></span></h3>
+          <p><span class="skeleton-line" style="width: 36%"></span></p>
+          <p><span class="skeleton-line" style="width: 52%"></span></p>
+          <div class="invite-code"><span class="skeleton-line" style="width: 72%"></span></div>
+        </ion-label>
+      </ion-item>
+    }
+  }
   @for (invite of list.rows; track invite.id) {
     <ion-item>
       <ion-label class="ion-text-wrap">
@@ -133,9 +145,6 @@
     </ion-item>
   }
 </ion-list>
-@if (list.loading && !list.loaded) {
-  <div class="ion-text-center"><ion-spinner /></div>
-}
 @if (list.error) {
   <p class="ion-padding">
     {{ 'chats.invites.listFailed' | transloco }}

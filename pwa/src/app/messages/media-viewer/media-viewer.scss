@@ -3,10 +3,15 @@
   color: white;
   padding: 0 var(--ion-safe-area-right, 0px) var(--ion-safe-area-bottom, 0px) var(--ion-safe-area-left, 0px);
 }
-:host(.text-file) {
+:host(.file-preview) {
   background: var(--ion-background-color);
   color: var(--ion-text-color);
   --viewer-tool-background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.file-content {
+  margin: auto;
+  width: min(100%, 32rem);
+  text-align: center;
 }
 .viewer-controls {
   position: absolute;

@@ -3,15 +3,17 @@ import { Component, computed, DestroyRef, effect, inject, input, signal } from '
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
-  IonButton,
+  IonIcon,
   IonInfiniteScroll,
   IonInfiniteScrollContent,
   IonItem,
-  IonLabel,
   IonList,
+  IonPopover,
   IonSpinner,
+  IonToast,
   type InfiniteScrollCustomEvent,
 } from '@ionic/angular';
+import { documentOutline, documentsOutline, imagesOutline, playCircle, videocamOutline } from 'ionicons/icons';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
 import {
@@ -20,11 +22,28 @@ import {
   type ChatAttachmentResponse,
   type SnowflakeID,
 } from '../../../generated/models';
+import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
+import { attachmentDownload } from '../../messages/message-attachments/attachment-download';
+import { OpenPdf } from '../../messages/message-attachments/open-pdf';
 import { mediaKind, MediaKind } from '../../messages/message-attachments/media-kind';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
 import { LoadError } from '../../ui/load-error/load-error';
+import { ContextPress } from '../../ui/context-press';
+
+function fileRow(item: ChatAttachmentResponse) {
+  const dot = item.fileName.lastIndexOf('.');
+  const extension = dot > 0 ? item.fileName.slice(dot + 1) : '';
+  return {
+    item,
+    preview: mediaKind(item.kind),
+    extension,
+    name: extension ? item.fileName.slice(0, dot) : item.fileName,
+    type: item.kind.startsWith('audio/') ? 'audio' : extension.toLowerCase(),
+  };
+}
+
 @Component({
   selector: 'app-chat-attachments',
   templateUrl: './chat-attachments.html',
@@ -32,45 +51,66 @@ import { LoadError } from '../../ui/load-error/load-error';
   imports: [
     IonInfiniteScroll,
     IonInfiniteScrollContent,
-    IonLabel,
     IonItem,
     IonList,
-    IonButton,
+    IonPopover,
+    IonIcon,
     IonSpinner,
+    IonToast,
+    LocalDatePipe,
+    ContextPress,
+    OpenPdf,
     LoadError,
     TranslocoPipe,
   ],
 })
 export class ChatAttachments {
-  readonly chatId = input.required<SnowflakeID>();
+  readonly chatId = input.required<SnowflakeID | undefined>();
   readonly threadId = input<SnowflakeID>();
   protected readonly Kind = ChatAttachmentKindFilter;
+  protected readonly MediaKind = MediaKind;
+  protected readonly menu = signal<{ item: ChatAttachmentResponse; event: MouseEvent } | undefined>(undefined);
   readonly kind = input(ChatAttachmentKindFilter.image);
   protected readonly items = signal<ChatAttachmentResponse[]>([]);
+  protected readonly icons = { documentOutline, documentsOutline, imagesOutline, playCircle, videocamOutline };
+  protected readonly fileMonths = computed(() => {
+    const months = new Map<number, ReturnType<typeof fileRow>[]>();
+    for (const item of this.items()) {
+      const date = new Date(item.messageCreatedAt);
+      const month = new Date(date.getFullYear(), date.getMonth()).getTime();
+      const rows = months.get(month);
+      if (rows) rows.push(fileRow(item));
+      else months.set(month, [fileRow(item)]);
+    }
+    return Array.from(months, ([month, files]) => ({ month, files }));
+  });
+  protected fileSize(bytes: number) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + ' KB';
+    if (bytes < 1024 ** 3) return (bytes / 1024 ** 2).toFixed(1) + ' MB';
+    return (bytes / 1024 ** 3).toFixed(1) + ' GB';
+  }
   protected readonly cursor = signal<SnowflakeID | undefined>(undefined);
   protected readonly loading = signal(false);
-  protected readonly locating = signal<SnowflakeID | undefined>(undefined);
-  protected readonly locateFailed = signal(false);
-  protected readonly opening = signal<SnowflakeID | undefined>(undefined);
-  protected readonly openFailed = signal(false);
+  protected readonly notice = signal<string | undefined>(undefined);
+  protected readonly download = attachmentDownload(() => this.notice.set('chats.attachments.downloadFailed'));
+  protected readonly opening = signal<ChatAttachmentResponse | undefined>(undefined);
   protected readonly error = signal(false);
   private readonly api = inject(RpcApi);
   private readonly navigation = inject(ConversationNavigation);
   private readonly router = inject(Router);
   private readonly destroy = inject(DestroyRef);
-  private readonly scope = computed(() => ({
-    chatId: this.chatId(),
-    threadId: this.threadId(),
-    kind: this.kind(),
-  }));
+  private readonly scope = computed(() => {
+    const chatId = this.chatId();
+    return chatId == null ? undefined : { chatId, threadId: this.threadId(), kind: this.kind() };
+  });
   private version = 0;
   constructor() {
     fillScrollViewport(this.loading, this.error, this.cursor, () => this.load(true));
     effect(() => {
+      this.menu.set(undefined);
       this.opening.set(undefined);
-      this.locating.set(undefined);
-      this.openFailed.set(false);
-      this.locateFailed.set(false);
+      this.notice.set(undefined);
       void this.load();
     });
   }
@@ -90,11 +130,15 @@ export class ChatAttachments {
     }
     this.loading.set(true);
     this.error.set(false);
+    const scope = this.scope();
+    if (!scope) return;
     try {
       const page = await firstValueFrom(
         this.api.attachments
           .listForChat({
-            ...this.scope(),
+            ...scope,
+            includeSender:
+              scope.kind !== ChatAttachmentKindFilter.image && scope.kind !== ChatAttachmentKindFilter.video,
             limit: 36,
             before: more ? this.cursor() : undefined,
           })
@@ -109,13 +153,27 @@ export class ChatAttachments {
       if (version === this.version) this.loading.set(false);
     }
   }
-  protected async view(item: ChatAttachmentResponse, event?: Event) {
-    event?.preventDefault();
+  protected attachmentKey(item: ChatAttachmentResponse) {
+    // Forwarded messages can reference the same stored attachment.
+    return `${item.messageId}/${item.id}`;
+  }
+
+  protected previewFile(event: MouseEvent, item: ChatAttachmentResponse, kind: MediaKind) {
+    if (kind === MediaKind.Pdf) return;
+    event.preventDefault();
+    void this.view(item);
+  }
+
+  protected async view(item: ChatAttachmentResponse) {
     if (this.opening()) return;
-    const scope = this.scope();
-    this.opening.set(item.id);
-    this.openFailed.set(false);
+    const scope = this.scope()!;
+    this.opening.set(item);
+    this.notice.set(undefined);
     try {
+      if (scope.kind === ChatAttachmentKindFilter.other) {
+        await openMediaViewer(this.router, [{ url: item.url, kind: mediaKind(item.kind), fileName: item.fileName }], 0);
+        return;
+      }
       const message = await firstValueFrom(
         this.api.messages
           .get({ chatId: scope.chatId, messageId: item.messageId })
@@ -135,21 +193,21 @@ export class ChatAttachments {
       } else if (message.isDeleted) {
         await openMediaViewer(this.router, [{ ...item, kind: mediaKind(item.kind) }], 0);
       } else if (initial < 0) {
-        this.items.update((items) => items.filter((attachment) => attachment.id !== item.id));
+        this.items.update((items) => items.filter((attachment) => attachment !== item));
       } else {
         await openMediaViewer(this.router, media, initial);
       }
     } catch {
-      if (!this.destroy.destroyed && this.scope() === scope) this.openFailed.set(true);
+      if (!this.destroy.destroyed && this.scope() === scope) this.notice.set('chats.attachments.openFailed');
     } finally {
       if (this.scope() === scope) this.opening.set(undefined);
     }
   }
   protected async locate(item: ChatAttachmentResponse) {
-    if (this.locating()) return;
-    const scope = this.scope();
-    this.locating.set(item.id);
-    this.locateFailed.set(false);
+    if (this.opening()) return;
+    const scope = this.scope()!;
+    this.opening.set(item);
+    this.notice.set(undefined);
     try {
       let threadId = scope.threadId;
       if (threadId == null) {
@@ -163,9 +221,9 @@ export class ChatAttachments {
       }
       await this.navigation.open(scope.chatId, threadId, item.messageId);
     } catch {
-      if (!this.destroy.destroyed && this.scope() === scope) this.locateFailed.set(true);
+      if (!this.destroy.destroyed && this.scope() === scope) this.notice.set('chats.attachments.locateFailed');
     } finally {
-      if (this.scope() === scope) this.locating.set(undefined);
+      if (this.scope() === scope) this.opening.set(undefined);
     }
   }
 }

@@ -36,6 +36,7 @@ fn a_page_ends_on_a_whole_message_in_both_directions() {
 fn conflicting_page_directions_are_rejected() {
     let query = ListChatAttachmentsQuery {
         kind: ChatAttachmentKindFilter::All,
+        include_sender: None,
         thread_id: None,
         limit: None,
         before: Some(30),
@@ -99,6 +100,7 @@ fn attachment_pages_preserve_message_groups_and_exclude_cursor_boundaries() {
     ] {
         let params = ListChatAttachmentsQuery {
             kind,
+            include_sender: None,
             thread_id,
             limit: Some(1),
             before,

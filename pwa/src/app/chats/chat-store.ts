@@ -102,6 +102,29 @@ type ThreadActivityUpdate = { activity?: ThreadActivity; previousVersion: number
 function sameThreadActivity(left: ThreadActivity, right: ThreadActivity) {
   return left.chatId === right.chatId && left.replyCount === right.replyCount && left.lastReplyAt === right.lastReplyAt;
 }
+type DetailRead = { result: Promise<void>; consumers: Set<() => boolean> };
+
+// A reconnect can invalidate a request mid-flight. Retry only for consumers still
+// using this scope, including non-panel callers sharing the same request.
+function shareDetailRead(
+  reads: Map<SnowflakeID, DetailRead>,
+  id: SnowflakeID,
+  active: () => boolean,
+  read: (needed: () => boolean) => Promise<void>,
+) {
+  const pending = reads.get(id);
+  if (pending) {
+    pending.consumers.add(active);
+    return pending.result;
+  }
+  const consumers = new Set([active]);
+  const result = read(() => [...consumers].some((visible) => visible())).finally(() => {
+    if (reads.get(id)?.result === result) reads.delete(id);
+  });
+  reads.set(id, { result, consumers });
+  return result;
+}
+
 type PendingRead = { target: SnowflakeID; queued?: SnowflakeID; promise: Promise<void> };
 type Subscription = { chatId: SnowflakeID; status?: ThreadSubscriptionStatusResponse; version: number; dirty: boolean };
 type SubscriptionWrite = { change?: Partial<ThreadSubscriptionStatusResponse>; result: Promise<void> };
@@ -367,7 +390,7 @@ export class ChatStore {
   });
   private readonly fresh = new Set<SnowflakeID>();
   private readonly detailsFresh = new Set<SnowflakeID>();
-  private readonly requests = new Map<SnowflakeID, Promise<void>>();
+  private readonly requests = new Map<SnowflakeID, DetailRead>();
   private revision = 0;
   private version = 0;
   private readonly summaries = linkedSignal(() => {
@@ -415,7 +438,7 @@ export class ChatStore {
     return new Map<SnowflakeID, Subscription>();
   });
   private subscriptionVersion = 0;
-  private readonly subscriptionRequests = new Map<SnowflakeID, Promise<void>>();
+  private readonly subscriptionRequests = new Map<SnowflakeID, DetailRead>();
   private readonly subscriptionWrites = linkedSignal(() => {
     this.mentionAccount();
     return new Map<SnowflakeID, SubscriptionWrite[]>();
@@ -1306,13 +1329,11 @@ export class ChatStore {
     );
     this.detailsFresh.add(id);
   }
-  ensureDetails(id: SnowflakeID): Promise<void> {
+  ensureDetails(id: SnowflakeID, active = () => true): Promise<void> {
     if (!this.isAccessible(id)) return Promise.resolve();
     if (this.detailsFresh.has(id)) return Promise.resolve();
-    const pending = this.requests.get(id);
-    if (pending) return pending;
-    const request = (async () => {
-      while (!this.destroyRef.destroyed && !this.detailsFresh.has(id)) {
+    return shareDetailRead(this.requests, id, active, async (needed) => {
+      while (!this.destroyRef.destroyed && !this.detailsFresh.has(id) && needed()) {
         const revision = this.revision;
         const cached = this.entries().get(id);
         const version = this.snapshot();
@@ -1332,11 +1353,7 @@ export class ChatStore {
         if (!this.acceptMembershipPolicy(id, chat.membershipMessagePolicy)) continue;
         this.applyDetails(chat, version);
       }
-    })().finally(() => {
-      if (this.requests.get(id) === request) this.requests.delete(id);
     });
-    this.requests.set(id, request);
-    return request;
   }
 
   chatState(id: SnowflakeID) {
@@ -2147,35 +2164,29 @@ export class ChatStore {
     const affected = rootId ? [...entries].filter(([id]) => id === rootId) : [...entries];
     for (const [id, entry] of affected) this.setSubscription(entry.chatId, id, undefined);
   }
-  loadSubscription(chatId: SnowflakeID, rootId: SnowflakeID): Promise<void> {
+  loadSubscription(chatId: SnowflakeID, rootId: SnowflakeID, active = () => true): Promise<void> {
     const scope = { chatId, threadId: rootId };
     const uid = this.session.user()?.uid;
     const accessVersion = this.version;
     if (this.confirmedSubscription(chatId, rootId) || !this.acceptsReadResponse(scope, uid, accessVersion))
       return Promise.resolve();
-    const pending = this.subscriptionRequests.get(rootId);
-    if (pending) return pending;
-    if (!this.subscriptions().has(rootId)) this.setSubscription(chatId, rootId, undefined);
-    const request = (async () => {
-      while (true) {
-        const version = ++this.subscriptionVersion;
-        const status = await this.response(this.threadsApi.getSubscriptionStatus({ chatId, threadRootId: rootId }));
-        if (!this.acceptsReadResponse(scope, uid, accessVersion)) return;
-        if (this.subscriptions().get(rootId)!.version <= version) {
-          this.setSubscription(chatId, rootId, status, version);
-          return;
+    return shareDetailRead(this.subscriptionRequests, rootId, active, async (needed) => {
+      if (!this.subscriptions().has(rootId)) this.setSubscription(chatId, rootId, undefined);
+      try {
+        while (needed()) {
+          const version = ++this.subscriptionVersion;
+          const status = await this.response(this.threadsApi.getSubscriptionStatus({ chatId, threadRootId: rootId }));
+          if (!this.acceptsReadResponse(scope, uid, accessVersion)) return;
+          if (this.subscriptions().get(rootId)!.version <= version) {
+            this.setSubscription(chatId, rootId, status, version);
+            return;
+          }
+          if (this.confirmedSubscription(chatId, rootId)) return;
         }
-        if (this.confirmedSubscription(chatId, rootId)) return;
-      }
-    })()
-      .catch((error: unknown) => {
+      } catch (error) {
         if (this.acceptsReadResponse(scope, uid, accessVersion)) throw error;
-      })
-      .finally(() => {
-        if (this.subscriptionRequests.get(rootId) === request) this.subscriptionRequests.delete(rootId);
-      });
-    this.subscriptionRequests.set(rootId, request);
-    return request;
+      }
+    });
   }
   private updateSubscription(
     chatId: SnowflakeID,

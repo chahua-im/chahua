@@ -348,7 +348,7 @@ ion-content.load-error-page::part(scroll) {
 .skeleton-block,
 .skeleton-line::after,
 .skeleton-label::after {
-  background: var(--ion-background-color-step-100, #f0f0f0);
+  background: var(--app-skeleton-background, var(--ion-background-color-step-100, #f0f0f0));
   animation: skeleton-pulse 1.4s ease-in-out infinite;
 }
 

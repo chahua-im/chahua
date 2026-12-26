@@ -70,8 +70,8 @@
       <span class="avatar-slot">
         @if (showAvatar()) {
           <app-chat-avatar
-            [avatarMention]="canMention() && !preview() && !selecting() && !record()"
-            (mentionRequested)="mention.emit(message().sender)"
+            [appContextPress]="canMention() && !preview() && !selecting() && !record()"
+            (contextPress)="mention.emit(message().sender)"
             (click)="profile()"
             class="avatar outlined"
             [style.visibility]="stickyAvatar() ? 'hidden' : null"

@@ -1,55 +1,154 @@
-@if (kind() === Kind.image) {
+@let initialLoad = loading() && cursor() == null && !items().length;
+@let busy = !!opening();
+@let downloading = download.pending();
+@let video = kind() === Kind.video;
+@if (kind() === Kind.image || video) {
   <div class="media">
-    @for (item of items(); track item.id) {
-      <button type="button" [disabled]="!!opening()" (click)="view(item)">
-        <img [src]="item.url" loading="lazy" />
-        @if (opening() === item.id) {
-          <div class="opening"><ion-spinner /></div>
-        }
-      </button>
+    @if (initialLoad) {
+      @for (tile of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; track tile) {
+        <span class="skeleton-block"></span>
+      }
+    }
+    @for (item of items(); track attachmentKey(item)) {
+      <div class="tile" [class.video]="video">
+        <button
+          type="button"
+          class="preview"
+          [disabled]="busy"
+          [appContextPress]="!busy"
+          (contextPress)="menu.set({ item, event: $event })"
+          (click)="view(item)">
+          @if (video) {
+            <span class="size">{{ fileSize(item.size) }}</span>
+            <ion-icon [icon]="icons.playCircle" />
+            <span class="video-name" [title]="item.fileName">{{ item.fileName }}</span>
+          } @else {
+            <img
+              draggable="false"
+              #thumbnail
+              class="skeleton-block"
+              [src]="item.url"
+              loading="lazy"
+              (load)="thumbnail.classList.remove('skeleton-block')"
+              (error)="thumbnail.classList.remove('skeleton-block')" />
+          }
+          @if (opening() === item || downloading.includes(item)) {
+            <span class="opening"><ion-spinner /></span>
+          }
+        </button>
+      </div>
     }
   </div>
-} @else {
-  <ion-list>
-    @for (item of items(); track item.id) {
+} @else if (initialLoad) {
+  <div class="month"><span class="skeleton-line" style="width: 6em"></span></div>
+  <ion-list [inset]="true">
+    @for (row of [0, 1, 2, 3, 4, 5, 6, 7]; track row) {
       <ion-item>
-        <ion-label>
-          <a [href]="item.url" target="_blank" rel="noopener" (click)="kind() === Kind.video && view(item, $event)">
-            {{ item.fileName }}
-          </a>
-          @if (opening() === item.id) {
-            <ion-spinner />
-          }
-          <p>{{ item.sender.name }}</p>
-        </ion-label>
-        <ion-button slot="end" fill="clear" [disabled]="!!locating()" (click)="locate(item)">
-          @if (locating() === item.id) {
-            <ion-spinner />
-          } @else {
-            {{ 'chats.attachments.locate' | transloco }}
-          }
-        </ion-button>
+        <div class="file">
+          <span class="badge skeleton-block"></span>
+          <span class="info">
+            <span class="skeleton-line" style="width: 74%"></span>
+            <span class="skeleton-line" style="width: 56%"></span>
+          </span>
+        </div>
       </ion-item>
     }
   </ion-list>
+} @else {
+  @for (group of fileMonths(); track group.month) {
+    <div class="month">{{ group.month | localDate: 'yearMonth' }}</div>
+    <ion-list [inset]="true">
+      @for (row of group.files; track attachmentKey(row.item)) {
+        @let item = row.item;
+        <ion-item>
+          <a
+            class="file"
+            [href]="item.url"
+            target="_blank"
+            rel="noopener"
+            draggable="false"
+            [title]="item.fileName"
+            #pdf="openPdf"
+            [appOpenPdf]="row.preview === MediaKind.Pdf ? item.url : undefined"
+            [pdfSize]="item.size"
+            [appContextPress]="!busy"
+            (contextPress)="menu.set({ item, event: $event })"
+            (click)="previewFile($event, item, row.preview)">
+            <span class="badge" [attr.data-type]="row.type">
+              @if (row.extension && row.extension.length <= 5) {
+                {{ row.extension }}
+              } @else {
+                <ion-icon [icon]="icons.documentOutline" />
+              }
+            </span>
+            <span class="info">
+              <span class="name">
+                <span>{{ row.name }}</span>
+                @if (row.extension) {
+                  <span>.{{ row.extension }}</span>
+                }
+              </span>
+              <span class="meta">
+                @if (pdf.failed()) {
+                  {{ 'messages.media.pdfOpenFailed' | transloco }}
+                } @else {
+                  {{ fileSize(item.size) }} ·
+                  <span>{{ item.sender?.name || item.sender?.uid }}</span>
+                  · {{ item.messageCreatedAt | localDate: 'monthDay' }}
+                }
+              </span>
+            </span>
+            @if (pdf.loading() || downloading.includes(item) || opening() === item) {
+              <ion-spinner />
+            }
+          </a>
+        </ion-item>
+      }
+    </ion-list>
+  }
 }
 @if (cursor() != null && !error()) {
   <ion-infinite-scroll threshold="100px" (ionInfinite)="more($event)">
     <ion-infinite-scroll-content />
   </ion-infinite-scroll>
 }
-@if (loading() && cursor() == null) {
-  <div class="page-loading"><ion-spinner /></div>
-} @else if (error()) {
-  <app-load-error compact [message]="'common.loadFailed' | transloco" (retry)="load()" />
-} @else if (!items().length) {
-  <p class="ion-padding ion-text-center">{{ 'chats.attachments.empty' | transloco }}</p>
+@if (error()) {
+  <app-load-error compact [message]="'common.loadFailed' | transloco" (retry)="load(cursor() != null)" />
+} @else if (!initialLoad && !items().length) {
+  <div class="empty">
+    <ion-icon
+      [icon]="video ? icons.videocamOutline : kind() === Kind.image ? icons.imagesOutline : icons.documentsOutline" />
+    {{ 'chats.attachments.empty' | transloco }}
+  </div>
 }
 
-@if (locateFailed()) {
-  <p class="ion-padding">{{ 'chats.attachments.locateFailed' | transloco }}</p>
+@if (menu(); as selected) {
+  <ion-popover
+    [isOpen]="true"
+    [event]="selected.event"
+    reference="event"
+    [arrow]="false"
+    [dismissOnSelect]="true"
+    (didDismiss)="menu.set(undefined)">
+    <ng-template>
+      <ion-list>
+        <ion-item
+          [disabled]="downloading.length > 0"
+          (click)="download.start($event, selected.item)"
+          [href]="selected.item.url"
+          [download]="selected.item.fileName"
+          target="_blank"
+          rel="noopener"
+          [detail]="false">
+          {{ 'chats.attachments.download' | transloco }}
+        </ion-item>
+        <ion-item [button]="true" [detail]="false" (click)="locate(selected.item)">
+          {{ 'conversation.viewOriginal' | transloco }}
+        </ion-item>
+      </ion-list>
+    </ng-template>
+  </ion-popover>
 }
-
-@if (openFailed()) {
-  <p class="ion-padding">{{ 'chats.attachments.openFailed' | transloco }}</p>
+@if (notice(); as key) {
+  <ion-toast [isOpen]="true" [message]="key | transloco" [duration]="2500" (didDismiss)="notice.set(undefined)" />
 }

@@ -25,6 +25,7 @@ it('keeps loaded applications during a refresh and removes only the reviewed row
   const fixture = TestBed.createComponent(ChatInviteReviews);
   fixture.componentRef.setInput('chatId', encodeId('80'));
   fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('ion-list .skeleton-line')).not.toBeNull();
   const first = {
     id: '11',
     inviteId: '22',
@@ -107,6 +108,10 @@ it('uses one refresh for a decision and its delayed echo, and skips healthy fore
   user.set({ ...testUser, showUnreadMessageCount: !testUser.showUnreadMessageCount });
   fixture.detectChanges();
   expect(component['rows']()).toBe(before);
+  fixture.componentRef.setInput('active', false);
+  fixture.detectChanges();
+  fixture.componentRef.setInput('active', true);
+  fixture.detectChanges();
   peer.expectNone('invites.listJoinRequests');
   const refresh = component['load']();
   const stale = peer.expect('invites.listJoinRequests');
@@ -124,11 +129,16 @@ it('uses one refresh for a decision and its delayed echo, and skips healthy fore
     peer.expectNone('invites.pendingChats');
     peer.expectNone('invites.listJoinRequests');
 
+    fixture.componentRef.setInput('active', false);
+    fixture.detectChanges();
     for (let i = 0; i < 100; i++)
       events.next({ type: ServerWsMessageType.inviteJoinRequestsChanged, payload: { chatId } });
     vi.advanceTimersByTime(499);
     peer.expectNone('invites.listJoinRequests');
     vi.advanceTimersByTime(1);
+    peer.expectNone('invites.listJoinRequests');
+    fixture.componentRef.setInput('active', true);
+    fixture.detectChanges();
     peer.expect('invites.listJoinRequests').flush({ requests: [] });
     peer.expectNone('invites.pendingChats');
     await vi.advanceTimersByTimeAsync(2500);

@@ -81,22 +81,20 @@ export class ChatInviteReviews {
     });
     effect(() => {
       this.scope();
-      if (this.active()) untracked(() => void this.load());
+      if (this.active())
+        untracked(() => {
+          if (!this.loading() && (this.refreshQueued || !this.rows() || this.failed())) void this.load();
+        });
     });
     this.refreshes.pipe(auditTime(500), takeUntilDestroyed()).subscribe(() => {
-      if (!this.active()) return;
-      if (this.loading()) this.refreshQueued = true;
+      if (!this.active() || this.loading()) this.refreshQueued = true;
       else void this.load();
     });
     this.connection.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
       if (reason !== ResyncReason.Foreground || this.failed()) this.refreshes.next();
     });
     this.connection.events$.pipe(takeUntilDestroyed()).subscribe((event) => {
-      if (
-        event.type === ServerWsMessageType.inviteJoinRequestsChanged &&
-        event.payload.chatId === this.chatId() &&
-        this.active()
-      ) {
+      if (event.type === ServerWsMessageType.inviteJoinRequestsChanged && event.payload.chatId === this.chatId()) {
         this.refreshes.next();
       }
     });
@@ -168,7 +166,8 @@ export class ChatInviteReviews {
         this.notice.set('chats.invites.alreadyReviewed');
       } else if (error instanceof RpcError && error.code === RpcErrorCode.Forbidden) {
         this.notice.set('chats.invites.reviewForbidden');
-        void this.load();
+        this.rows.set(undefined);
+        if (this.active()) void this.load();
       } else {
         this.notice.set('chats.invites.decisionFailed');
       }

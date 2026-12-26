@@ -501,6 +501,7 @@
       }
     },
     "details": {
+      "groupDescription": "Group description",
       "bio": "Bio",
       "medals": "Medals",
       "medalCount": "{{ count }} medals",
@@ -599,8 +600,9 @@
       "messageUnavailable": "This message was deleted or no longer exists"
     },
     "attachments": {
-      "locate": "Locate",
+      "download": "Download",
       "empty": "No content yet",
+      "downloadFailed": "Download failed. Please try again.",
       "locateFailed": "Couldn't locate the original message. Try again.",
       "openFailed": "Couldn't open the media file. Try again."
     },
@@ -841,6 +843,7 @@
       "audioLoadFailed": "Could not play audio",
       "textLoadFailed": "Could not read the text file",
       "textTruncated": "Only the beginning of the file is shown. Download the original for the full text.",
+      "previewUnavailable": "Preview unavailable for this file type. Download it to view its contents.",
       "pdfOpening": "Opening PDF…",
       "pdfOpenFailed": "Could not open PDF. Download the original.",
       "videoLoadFailed": "Could not load video"

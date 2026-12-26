@@ -22,6 +22,7 @@ import { MessagePreview } from '../../messages/message-preview/message-preview';
 import { Heat, threadHeat } from '../../messages/thread-discovery';
 import { BlockedGroupMessages } from '../blocked-group-messages';
 import { ChatListItem } from '../chat-list-item/chat-list-item';
+import { DetailListSkeleton } from '../detail-list-skeleton';
 import { LoadError } from '../../ui/load-error/load-error';
 
 @Component({
@@ -66,6 +67,7 @@ import { LoadError } from '../../ui/load-error/load-error';
     IonInfiniteScrollContent,
     IonList,
     IonSpinner,
+    DetailListSkeleton,
     LoadError,
     ChatListItem,
     MessagePreview,

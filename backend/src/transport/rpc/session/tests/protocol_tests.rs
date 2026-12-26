@@ -40,6 +40,17 @@ async fn attachment_access_follows_membership_on_each_call_in_one_session() {
         visible["result"]["attachments"][0]["id"], "78103",
         "{visible}"
     );
+    assert_eq!(visible["result"]["attachments"][0]["sender"]["uid"], 2);
+    let mut grid = request(6);
+    grid["params"]["includeSender"] = json!(false);
+    let compact = exchange(&input, &mut output, grid).await;
+    let mut expected = visible["result"].clone();
+    expected["attachments"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("sender");
+    assert_eq!(compact["result"], expected);
+
     let mut scoped = request(4);
     scoped["params"]["threadId"] = json!("78102");
     let thread = exchange(&input, &mut output, scoped).await;

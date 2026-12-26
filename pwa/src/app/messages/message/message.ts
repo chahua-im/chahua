@@ -41,7 +41,7 @@ import { ThreadNotice } from './thread-notice';
 import { isPinNotice, isThreadNotice } from '../system-message';
 import { UploadStatus, type AttachmentUpload } from '../upload';
 import { userColors } from '../user-colors';
-import { AvatarMention } from '../avatar-mention';
+import { ContextPress } from '../../ui/context-press';
 import { MessageReplyPreview } from './message-reply-preview';
 import { MessageSelectionMark } from './message-selection-mark';
 import { MessageSwipeReply } from './message-swipe-reply';
@@ -86,7 +86,7 @@ export interface MessageMenuSelection {
   styleUrls: ['./message-layout.scss', './message.scss', './message-bubble.scss', './message-body.scss'],
   imports: [
     NgTemplateOutlet,
-    AvatarMention,
+    ContextPress,
     ForwardedLabel,
     ForwardedCard,
     ChatAvatar,

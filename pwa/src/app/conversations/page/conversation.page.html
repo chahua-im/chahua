@@ -307,8 +307,8 @@
       <button
         class="sticky-avatar"
         [hidden]="!scroll.stickyAvatarsEnabled() || scroll.stickyRow() == null"
-        [avatarMention]="!selection.selecting() && !editor.speakingRestriction() && !scope.groupChatWriteDisabled()"
-        (mentionRequested)="composer()?.insertMention(sender)"
+        [appContextPress]="!selection.selecting() && !editor.speakingRestriction() && !scope.groupChatWriteDisabled()"
+        (contextPress)="composer()?.insertMention(sender)"
         [style.transform]="'translateY(' + scroll.stickyOffset() + 'px)'"
         [routerLink]="profileRoute(sender.uid, scope.profileGroupId())">
         <app-chat-avatar

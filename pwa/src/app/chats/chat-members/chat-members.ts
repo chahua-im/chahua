@@ -12,7 +12,6 @@ import {
   IonList,
   IonNote,
   IonSearchbar,
-  IonSpinner,
   type InfiniteScrollCustomEvent,
 } from '@ionic/angular';
 import { firstValueFrom, Subject, takeUntil } from 'rxjs';
@@ -27,6 +26,7 @@ import {
 import { Connection, ResyncReason } from '../../api/connection';
 import { ChatStore } from '../chat-store';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
+import { DetailListSkeleton } from '../detail-list-skeleton';
 import { LoadError } from '../../ui/load-error/load-error';
 import { SessionStore } from '../../session/session-store';
 
@@ -37,6 +37,7 @@ import { SessionStore } from '../../session/session-store';
     RouterLink,
     IonSearchbar,
     ChatAvatar,
+    DetailListSkeleton,
     LoadError,
     IonInfiniteScroll,
     IonInfiniteScrollContent,
@@ -44,13 +45,14 @@ import { SessionStore } from '../../session/session-store';
     IonList,
     IonItem,
     IonLabel,
-    IonSpinner,
     TranslocoPipe,
   ],
 })
 export class ChatMembers {
   protected readonly profileRoute = profileRoute;
   readonly chatId = input.required<SnowflakeID>();
+  readonly active = input(true);
+  private refreshPending = false;
   protected readonly canManage = computed(() => this.store.get(this.chatId())?.myRole === GroupRole.admin);
   protected readonly Role = GroupRole;
   protected readonly Mode = SpeakingMode;
@@ -64,6 +66,8 @@ export class ChatMembers {
   protected readonly query = linkedSignal({ source: this.scope, computation: () => '' });
   private readonly searchQuery = computed(() => this.query().trim());
   private readonly search = computed(() => ({ scope: this.scope(), q: this.searchQuery() }));
+  private readonly loaded = linkedSignal({ source: this.search, computation: () => false });
+  protected readonly initialLoad = computed(() => this.loading() && !this.members().length && !this.loaded());
   private requestedSearch?: ReturnType<typeof this.search>;
   private readonly cancelLoad = new Subject<void>();
   private version = 0;
@@ -88,13 +92,16 @@ export class ChatMembers {
     });
     this.realtime.resync$.pipe(takeUntilDestroyed()).subscribe((reason) => {
       if (reason === ResyncReason.Foreground && this.realtime.connected()) return;
-      void this.load(false, true);
+      if (this.active()) void this.load(false, true);
+      else this.refreshPending = true;
     });
     fillScrollViewport(this.loading, this.error, this.cursor, () => this.load(true));
     effect(() => {
+      if (!this.active()) return;
       const search = this.search();
       untracked(() => {
         if (search !== this.requestedSearch) void this.load();
+        else if (this.refreshPending) void this.load(false, true);
       });
     });
   }
@@ -106,7 +113,8 @@ export class ChatMembers {
     }
   }
   protected async load(more = false, refresh = false) {
-    if (more && (this.loading() || this.cursor() == null)) return;
+    if (!this.active() || (more && (this.loading() || this.cursor() == null))) return;
+    this.refreshPending = false;
     const version = ++this.version;
     const revision = this.memberRevision;
     const targetCount = refresh ? this.members().length : 0;
@@ -140,12 +148,17 @@ export class ChatMembers {
           this.store.acceptManagementDenial(search.scope.chatId, readVersion, GroupRole.member);
         loaded.push(...page.members);
         cursor = page.nextCursor;
+        if (!this.active() && cursor != null && loaded.length < targetCount) {
+          this.refreshPending = true;
+          return;
+        }
       } while (cursor != null && loaded.length < targetCount);
       const members = loaded.flatMap((member) => {
         const latest = this.memberUpdates().get(member.uid);
         if (!latest || latest.revision <= revision) return [member];
         return latest.state ? [{ ...member, ...latest.state }] : [];
       });
+      this.loaded.set(true);
       this.members.update((items) => (more ? [...items, ...members] : members));
       this.cursor.set(cursor);
     } catch (error) {

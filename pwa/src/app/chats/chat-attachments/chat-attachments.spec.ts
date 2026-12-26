@@ -1,7 +1,6 @@
-import { AttachmentState } from '../../../generated/models';
-import { TestBed } from '@angular/core/testing';
+import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { ChatAttachmentKindFilter } from '../../../generated/models';
+import { AttachmentState, ChatAttachmentKindFilter } from '../../../generated/models';
 import { vi } from 'vitest';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { encodeId } from '../../api/snowflake-id';
@@ -19,7 +18,6 @@ const photo = {
   size: 10,
   order: 0,
   messageCreatedAt: wireMessage.createdAt,
-  sender: wireMessage.sender,
 };
 const video = {
   ...photo,
@@ -28,6 +26,15 @@ const video = {
   url: 'https://media.invalid/video.mp4',
   fileName: 'video.mp4',
   order: 1,
+};
+const report = {
+  ...photo,
+  sender: wireMessage.sender,
+  fileName: '年报.修订版.PDF',
+  kind: 'application/pdf',
+  size: 1536,
+  url: 'https://media.invalid/report.pdf',
+  messageCreatedAt: '2026-02-15T00:00:00Z',
 };
 const second = { ...photo, id: '9007199254744003', url: 'https://media.invalid/second.jpg', order: 2 };
 
@@ -44,17 +51,168 @@ describe('ChatAttachments media viewer', () => {
     peer.authenticate();
   });
   afterEach(() => peer.verify());
-  async function open() {
+  function selectFromMenu(fixture: ComponentFixture<ChatAttachments>, target: HTMLElement) {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 88, clientY: 55 });
+    target.dispatchEvent(event);
+    fixture.detectChanges();
+    expect(event.defaultPrevented).toBe(true);
+    expect(fixture.nativeElement.querySelector('ion-popover').event).toBe(event);
+    peer.expectNone('messages.get');
+    const selected = fixture.componentInstance['menu']()!;
+    expect(selected.event).toBe(event);
+    return selected.item;
+  }
+  async function open(
+    attachments = [{ ...second }, { ...photo, id: '9007199254744004', messageId: '9007199254741005' }],
+  ) {
     const fixture = TestBed.createComponent(ChatAttachments);
     fixture.componentRef.setInput('chatId', testChat.id);
     fixture.detectChanges();
     peer
-      .expect('attachments.listForChat', { chatId: wireChat.id, kind: ChatAttachmentKindFilter.image, limit: 36 })
-      .flush({ attachments: [{ ...second }, { ...photo, id: '9007199254744004', messageId: '9007199254741005' }] });
+      .expect('attachments.listForChat', {
+        chatId: wireChat.id,
+        kind: ChatAttachmentKindFilter.image,
+        includeSender: false,
+        limit: 36,
+      })
+      .flush({ attachments });
     await fixture.whenStable();
     fixture.detectChanges();
     return fixture;
   }
+  it('settles each thumbnail placeholder independently on load or failure', async () => {
+    const fixture = await open();
+    const grid: HTMLElement = fixture.nativeElement.querySelector('.media');
+    const [first, second] = grid.querySelectorAll('img');
+    expect(grid.querySelectorAll('.skeleton-block')).toHaveLength(2);
+    first.dispatchEvent(new Event('load'));
+    expect(grid.querySelectorAll('.skeleton-block')).toHaveLength(1);
+    second.dispatchEvent(new Event('error'));
+    expect(grid.querySelector('.skeleton-block')).toBeNull();
+  });
+
+  it('renders video names without loading media and opens the selected video on demand', async () => {
+    const fixture = TestBed.createComponent(ChatAttachments);
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.componentRef.setInput('kind', ChatAttachmentKindFilter.video);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.media > .skeleton-block')).not.toBeNull();
+    peer
+      .expect('attachments.listForChat', {
+        chatId: wireChat.id,
+        kind: ChatAttachmentKindFilter.video,
+        includeSender: false,
+        limit: 36,
+      })
+      .flush({ attachments: [video] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const grid: HTMLElement = fixture.nativeElement.querySelector('.media');
+    expect(grid.textContent).toContain(video.fileName);
+    expect(grid.querySelector('video, img, source, [src], [poster], a')).toBeNull();
+    peer.expectNone('messages.get');
+    grid.querySelector<HTMLButtonElement>('.preview')!.click();
+    peer
+      .expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id })
+      .flush({ ...wireMessage, attachments: [photo, video] });
+    await fixture.whenStable();
+    expect(create).toHaveBeenCalledWith(['/media'], { state: { media: expect.any(Array), initial: 1 } });
+  });
+
+  it('groups files by local month across pages and keeps the original file link separate from locate', async () => {
+    const fixture = TestBed.createComponent(ChatAttachments);
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.componentRef.setInput('kind', ChatAttachmentKindFilter.other);
+    fixture.detectChanges();
+    const params = { chatId: wireChat.id, kind: ChatAttachmentKindFilter.other, includeSender: true, limit: 36 };
+    peer.expect('attachments.listForChat', params).flush({ attachments: [report], olderCursor: wireMessage.id });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const link = root.querySelector<HTMLAnchorElement>('a.file')!;
+    expect(link.href).toBe(report.url);
+    expect(link.querySelector('.name')!.textContent).toBe(report.fileName);
+    expect(link.querySelector('.name span:last-child')!.textContent).toBe('.PDF');
+    expect(link.querySelector('.meta')!.textContent).toContain('1.5 KB');
+    expect(link.querySelector('.locate')).toBeNull();
+    const next = fixture.componentInstance['load'](true);
+    peer.expect('attachments.listForChat', { ...params, before: wireMessage.id }).flush({
+      attachments: [
+        {
+          ...report,
+          id: second.id,
+          messageId: '9007199254741001',
+          fileName: '计划.pdf',
+          url: 'https://media.invalid/plan.pdf',
+        },
+        {
+          ...report,
+          id: video.id,
+          messageId: '9007199254740999',
+          fileName: 'README',
+          kind: 'text/plain',
+          url: 'https://media.invalid/README',
+          messageCreatedAt: '2026-01-10T00:00:00Z',
+        },
+      ],
+    });
+    await next;
+    fixture.detectChanges();
+    expect(root.querySelectorAll('.month')).toHaveLength(2);
+    expect(root.querySelector('ion-list')!.querySelectorAll('ion-item')).toHaveLength(2);
+    expect(root.querySelector('a.file')).toBe(link);
+    expect(root.querySelector('ion-list:last-of-type .badge ion-icon')).not.toBeNull();
+    const navigate = vi.spyOn(TestBed.inject(ConversationNavigation), 'open').mockResolvedValue(true);
+    expect(root.querySelector('.locate')).toBeNull();
+    const selected = selectFromMenu(fixture, link);
+    expect(selected.url).toBe(report.url);
+    void fixture.componentInstance['locate'](selected);
+    const replyRootId = '9007199254741001';
+    peer
+      .expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id })
+      .flush({ ...wireMessage, replyRootId });
+    await fixture.whenStable();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(testChat.id, encodeId(replyRootId), testMessage.id);
+  });
+
+  it.each([
+    { kind: ChatAttachmentKindFilter.image, item: photo, older: second },
+    {
+      kind: ChatAttachmentKindFilter.other,
+      item: report,
+      older: { ...report, id: second.id, fileName: '附录.pdf', url: 'https://media.invalid/appendix.pdf' },
+    },
+  ])('shows the initial $kind layout and keeps items during a pagination retry', async ({ kind, item, older }) => {
+    const fixture = TestBed.createComponent(ChatAttachments);
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.componentRef.setInput('kind', kind);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const grid = kind !== ChatAttachmentKindFilter.other;
+    const skeleton = grid ? '.media > .skeleton-block' : 'ion-item .skeleton-line';
+    expect(el.querySelector(skeleton)).not.toBeNull();
+    const params = { chatId: wireChat.id, kind, includeSender: !grid, limit: 36 };
+    peer.expect('attachments.listForChat', params).flush({ attachments: [item], olderCursor: wireMessage.id });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const selector = grid ? '.media .preview' : 'a.file';
+    const first = el.querySelector(selector);
+    expect(first).not.toBeNull();
+    const next = { ...params, before: wireMessage.id };
+    const more = fixture.componentInstance['load'](true);
+    peer.expect('attachments.listForChat', next).error(1503);
+    await more;
+    fixture.detectChanges();
+    el.querySelector<HTMLElement>('app-load-error ion-button')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector(selector)).toBe(first);
+    expect(el.querySelector(skeleton)).toBeNull();
+    peer.expect('attachments.listForChat', next).flush({ attachments: [{ ...older, messageId: '9007199254741001' }] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(el.querySelectorAll(selector)).toHaveLength(2);
+    expect(el.querySelector(selector)).toBe(first);
+  });
   it('fetches the clicked message and opens its full mixed album rather than the media tab contents', async () => {
     const fixture = await open();
     const item = fixture.componentInstance['items']()[0];
@@ -83,12 +241,12 @@ describe('ChatAttachments media viewer', () => {
   });
   it('preserves unavailable siblings and the clicked item index in the viewer album', async () => {
     const fixture = await open();
-    const operation = fixture.componentInstance['view'](fixture.componentInstance['items']()[0]);
+    fixture.nativeElement.querySelector('.preview img').click();
     peer.expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id }).flush({
       ...wireMessage,
       attachments: [{ ...photo, state: AttachmentState.unavailable }, second],
     });
-    await operation;
+    await fixture.whenStable();
     expect(create).toHaveBeenCalledWith(['/media'], {
       state: {
         media: [
@@ -99,14 +257,18 @@ describe('ChatAttachments media viewer', () => {
       },
     });
   });
-  it('offers a retry on the clicked tile if its message cannot be read', async () => {
+  it('shows a toast if the album cannot be read and allows retrying the tile', async () => {
     const fixture = await open();
     const item = fixture.componentInstance['items']()[0];
     const operation = fixture.componentInstance['view'](item);
     peer.expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id }).error(1503);
     await operation;
     expect(create).not.toHaveBeenCalled();
-    expect(fixture.componentInstance['openFailed']()).toBe(true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('ion-toast')).toMatchObject({
+      isOpen: true,
+      message: '无法打开媒体，请重试。',
+    });
     expect(fixture.componentInstance['opening']()).toBeUndefined();
     const retry = fixture.componentInstance['view'](item);
     peer
@@ -114,7 +276,26 @@ describe('ChatAttachments media viewer', () => {
       .flush({ ...wireMessage, attachments: [{ ...second }] });
     await retry;
     expect(create).toHaveBeenCalledOnce();
-    expect(fixture.componentInstance['openFailed']()).toBe(false);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('ion-toast')).toBeNull();
+  });
+  it('keeps the forwarded copy and its tile when the original message no longer includes the image', async () => {
+    const fixture = await open([second, { ...second, messageId: '9007199254741005' }]);
+    const grid: HTMLElement = fixture.nativeElement.querySelector('.media');
+    const [source, forwarded] = grid.querySelectorAll<HTMLButtonElement>('.preview');
+    source.click();
+    fixture.detectChanges();
+    expect(source.querySelector('ion-spinner')).not.toBeNull();
+    expect(forwarded.querySelector('ion-spinner')).toBeNull();
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: wireMessage.id }).flush({
+      ...wireMessage,
+      attachments: [photo],
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(grid.querySelectorAll('.preview')).toHaveLength(1);
+    expect(grid.querySelector('.preview')).toBe(forwarded);
+    expect(create).not.toHaveBeenCalled();
   });
   it('does not fall back to a cached URL when the fetched attachment is unavailable', async () => {
     const fixture = await open();
@@ -159,6 +340,7 @@ describe('ChatAttachments media viewer', () => {
       chatId: wireChat.id,
       threadId: '9007199254741001',
       kind: ChatAttachmentKindFilter.image,
+      includeSender: false,
       limit: 36,
     };
     fixture.componentRef.setInput('chatId', testChat.id);
@@ -184,27 +366,190 @@ describe('ChatAttachments media viewer', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it.each([wireMessage.id, '9007199254741001'])('locates an attachment directly inside thread %s', async (threadId) => {
+  it('locates the selected image from chat details without opening its album', async () => {
+    const fixture = await open();
+    const navigate = vi.spyOn(TestBed.inject(ConversationNavigation), 'open').mockResolvedValue(true);
+    const grid: HTMLElement = fixture.nativeElement.querySelector('.media');
+    expect(grid.querySelector('.locate')).toBeNull();
+    const buttons = grid.querySelectorAll<HTMLButtonElement>('.preview');
+    expect(buttons).toHaveLength(2);
+    peer.expectNone('messages.get');
+    void fixture.componentInstance['locate'](selectFromMenu(fixture, buttons[1]));
+    const messageId = '9007199254741005';
+    peer.expect('messages.get', { chatId: wireChat.id, messageId }).flush({ ...wireMessage, id: messageId });
+    await fixture.whenStable();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(testChat.id, undefined, encodeId(messageId));
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('shows a toast when locating an image fails and clears it on dismissal', async () => {
+    const fixture = await open();
+    const component = fixture.componentInstance;
+    const locating = component['locate'](component['items']()[0]);
+    peer.expect('messages.get').error(1503);
+    await locating;
+    fixture.detectChanges();
+    const toast = fixture.nativeElement.querySelector('ion-toast');
+    expect(toast).toMatchObject({ isOpen: true, message: '无法定位原消息，请重试。' });
+    toast.dispatchEvent(new CustomEvent('didDismiss'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('ion-toast')).toBeNull();
+  });
+
+  it.each([
+    { kind: ChatAttachmentKindFilter.image, item: photo, threadId: wireMessage.id },
+    { kind: ChatAttachmentKindFilter.video, item: video, threadId: '9007199254741001' },
+    { kind: ChatAttachmentKindFilter.other, item: report, threadId: '9007199254741001' },
+  ])('locates a $kind attachment directly inside thread $threadId', async ({ kind, item, threadId }) => {
     const navigate = vi.spyOn(TestBed.inject(ConversationNavigation), 'open').mockResolvedValue(true);
     const fixture = TestBed.createComponent(ChatAttachments);
     fixture.componentRef.setInput('chatId', testChat.id);
     fixture.componentRef.setInput('threadId', encodeId(threadId));
-    fixture.componentRef.setInput('kind', ChatAttachmentKindFilter.video);
+    fixture.componentRef.setInput('kind', kind);
     fixture.detectChanges();
+    const file = kind === ChatAttachmentKindFilter.other;
     peer
       .expect('attachments.listForChat', {
         chatId: wireChat.id,
         threadId,
-        kind: ChatAttachmentKindFilter.video,
+        kind,
+        includeSender: file,
         limit: 36,
       })
-      .flush({ attachments: [video] });
+      .flush({ attachments: [item] });
     await fixture.whenStable();
-    const operation = fixture.componentInstance['locate'](fixture.componentInstance['items']()[0]);
+    fixture.detectChanges();
+    const target = fixture.nativeElement.querySelector(file ? 'a.file' : '.tile .preview');
+    const locating = fixture.componentInstance['locate'](selectFromMenu(fixture, target));
     peer.expectNone('messages.get');
-    await operation;
+    await locating;
     expect(create).not.toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith(testChat.id, encodeId(threadId), testMessage.id);
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(testChat.id, encodeId(threadId), testMessage.id);
+  });
+
+  it('opens the touch menu once, suppresses the following click and cancels on scrolling', async () => {
+    const fixture = await open();
+    const target: HTMLButtonElement = fixture.nativeElement.querySelector('.preview');
+    const pointer = (name: string, y = 22) =>
+      target.dispatchEvent(
+        new PointerEvent(name, {
+          pointerType: 'touch',
+          isPrimary: true,
+          button: 0,
+          clientX: 45,
+          clientY: y,
+        }),
+      );
+    vi.useFakeTimers();
+    try {
+      pointer('pointerdown');
+      pointer('pointermove', 45);
+      vi.advanceTimersByTime(500);
+      expect(fixture.componentInstance['menu']()).toBeUndefined();
+      pointer('pointerdown');
+      vi.advanceTimersByTime(500);
+      const menu = fixture.componentInstance['menu']();
+      expect(menu?.item.fileName).toBe(second.fileName);
+      target.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true }));
+      pointer('pointerup');
+      const release = new Event('touchend', { cancelable: true });
+      target.dispatchEvent(release);
+      expect(release.defaultPrevented).toBe(true);
+      target.click();
+      expect(fixture.componentInstance['menu']()).toBe(menu);
+      peer.expectNone('messages.get');
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['text/plain', MediaKind.Text],
+    ['audio/wav', MediaKind.Audio],
+    ['application/zip', MediaKind.File],
+  ] as const)('opens a %s file directly using list metadata without looking up its message', async (kind, preview) => {
+    const fixture = TestBed.createComponent(ChatAttachments);
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.componentRef.setInput('kind', ChatAttachmentKindFilter.other);
+    fixture.detectChanges();
+    const item = { ...photo, kind, fileName: 'example', url: '/files/example' };
+    peer.expect('attachments.listForChat').flush({ attachments: [item] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('a.file').click();
+    expect(create).toHaveBeenCalledExactlyOnceWith(['/media'], {
+      state: { media: [{ url: item.url, fileName: item.fileName, kind: preview }], initial: 0 },
+    });
+    peer.expectNone('messages.get');
+  });
+
+  it('keeps native downloads local and only fetches cross-origin data when downloading', async () => {
+    const fixture = await open();
+    const component = fixture.componentInstance;
+    const item = component['items']()[0];
+    const fetchFile = vi.fn().mockResolvedValue(new Response('test'));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.stubGlobal('fetch', fetchFile);
+    const url = URL;
+    class TestURL extends url {
+      static override createObjectURL = vi.fn(() => 'blob:attachment');
+      static override revokeObjectURL = vi.fn();
+    }
+    vi.stubGlobal('URL', TestURL);
+    vi.useFakeTimers();
+    try {
+      const local = new MouseEvent('click', { cancelable: true });
+      await component['download'].start(local, { ...item, url: '/files/local' });
+      expect(local.defaultPrevented).toBe(false);
+      expect(fetchFile).not.toHaveBeenCalled();
+      const remote = new MouseEvent('click', { cancelable: true });
+      await component['download'].start(remote, item);
+      expect(remote.defaultPrevented).toBe(true);
+      expect(fetchFile).toHaveBeenCalledExactlyOnceWith(item.url, { credentials: 'omit' });
+      expect(click).toHaveBeenCalledOnce();
+      expect(click.mock.instances[0]).toMatchObject({ download: item.fileName, href: 'blob:attachment' });
+      vi.advanceTimersByTime(30000);
+      expect(TestURL.revokeObjectURL).toHaveBeenCalledWith('blob:attachment');
+      fetchFile.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      await component['download'].start(remote, item);
+      expect(component['notice']()).toBe('chats.attachments.downloadFailed');
+      expect(component['download'].pending()).toHaveLength(0);
+      expect(click).toHaveBeenCalledOnce();
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the download spinner only on the chosen copy of a forwarded file', async () => {
+    const fixture = TestBed.createComponent(ChatAttachments);
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.componentRef.setInput('kind', ChatAttachmentKindFilter.other);
+    fixture.detectChanges();
+    const file = { ...photo, kind: 'text/plain', fileName: 'notes.txt', sender: wireMessage.sender };
+    peer.expect('attachments.listForChat').flush({
+      attachments: [file, { ...file, messageId: '9007199254741005' }],
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const [source, forwarded] = root.querySelectorAll<HTMLElement>('a.file');
+    const item = selectFromMenu(fixture, forwarded);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+    try {
+      const request = fixture.componentInstance['download'].start(new MouseEvent('click'), item);
+      fixture.detectChanges();
+      expect(source.querySelector('ion-spinner')).toBeNull();
+      expect(forwarded.querySelector('ion-spinner')).not.toBeNull();
+      await request;
+      fixture.detectChanges();
+      expect(forwarded.querySelector('ion-spinner')).toBeNull();
+      expect(root.querySelector('ion-toast')).toMatchObject({ isOpen: true, message: '下载失败，请重试。' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('does not navigate from a stale attachment after switching media tabs', async () => {
@@ -215,12 +560,17 @@ describe('ChatAttachments media viewer', () => {
     fixture.componentRef.setInput('kind', ChatAttachmentKindFilter.video);
     fixture.detectChanges();
     peer
-      .expect('attachments.listForChat', { chatId: wireChat.id, kind: ChatAttachmentKindFilter.video, limit: 36 })
+      .expect('attachments.listForChat', {
+        chatId: wireChat.id,
+        kind: ChatAttachmentKindFilter.video,
+        includeSender: false,
+        limit: 36,
+      })
       .flush({ attachments: [] });
     request.flush(structuredClone(wireMessage));
     await operation;
     expect(navigate).not.toHaveBeenCalled();
-    expect(fixture.componentInstance['locateFailed']()).toBe(false);
+    expect(fixture.componentInstance['notice']()).toBeUndefined();
   });
 
   it('does not open a viewer after its source component is destroyed', async () => {

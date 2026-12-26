@@ -15,7 +15,6 @@ import {
   Injector,
   input,
   linkedSignal,
-  signal,
   untracked,
   viewChild,
 } from '@angular/core';
@@ -103,6 +102,7 @@ import {
   type SnowflakeID,
 } from '../../../generated/models';
 import { archiveOffOutline } from '../../ui/archive-off-outline';
+import { ProfileDescription } from './profile-description';
 import { ForumProfile } from './forum-profile';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import type { UserProfileResponse } from '../../../generated/rpc-models';
@@ -124,6 +124,7 @@ import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { SessionStore } from '../../session/session-store';
 import { LoadError } from '../../ui/load-error/load-error';
 import { ParentChatIcon } from '../../ui/parent-chat-icon';
+import { DetailListSkeleton } from '../detail-list-skeleton';
 import { ChatAttachments } from '../chat-attachments/chat-attachments';
 import { ChatAvatar, conversationAvatar } from '../chat-avatar/chat-avatar';
 import { ChatInviteReviews } from '../join-requests/chat-invite-reviews';
@@ -192,6 +193,7 @@ const managementPages = new Set<DetailPage>([
     ModalButton,
     ContentScrollbars,
     FormField,
+    DetailListSkeleton,
     LoadError,
     ParentChatIcon,
     IonBadge,
@@ -221,6 +223,7 @@ const managementPages = new Set<DetailPage>([
     GroupPresenceDisplay,
     UserPresenceDisplay,
     ForumProfile,
+    ProfileDescription,
     LocalDatePipe,
     MessageDatePipe,
     UploadProgress,
@@ -244,20 +247,29 @@ export class ChatDetails {
   readonly user = input<MemberSummary | UserProfileResponse>();
   readonly sourceGroupId = input<SnowflakeID>();
   readonly panelActive = input(true);
+  readonly panelLoading = input(false);
+  readonly retryPanel = input<() => void>();
   readonly profileReadVersion = input<number>();
   readonly membershipPending = input(false);
   protected readonly Role = GroupRole;
   readonly friendRequest = input<FriendRequestHistoryEntry>();
   readonly currentConversation = input(false);
   readonly threadId = input<SnowflakeID>();
-  protected readonly blockedRoot = computed(() => {
+  readonly threadRoot = input<MessageResponse | MessagePreviewData>();
+  protected readonly visibleRoot = computed(() => {
     const root = this.threadRoot();
+    const threadId = this.threadId();
+    if (root || !threadId) return root;
+    const summary = this.store.threadSummary(threadId);
+    return summary && summary.chatId === this.chatId() ? summary.threadRootMessage : undefined;
+  });
+  protected readonly blockedRoot = computed(() => {
+    const root = this.visibleRoot();
     return root && this.chat()?.kind === GroupKind.group && (this.blocks.waiting() || this.blocks.hides(root));
   });
-  readonly threadRoot = input<MessageResponse | MessagePreviewData>();
   readonly forwardTopic = input<() => void>();
   protected readonly threadStats = computed(() => {
-    const root = this.threadRoot();
+    const root = this.visibleRoot();
     if (!root) return;
     const info = 'chatId' in root ? root.threadInfo : this.store.threadSummary(root.id);
     if (!info && !('chatId' in root)) return;
@@ -336,7 +348,9 @@ export class ChatDetails {
   private readonly alerts = inject(AlertController);
   private readonly transloco = inject(TranslocoService);
   private readonly injector = inject(Injector);
-  protected readonly chat = computed(() => (this.id() ? this.store.get(this.id()!) : undefined));
+  protected readonly chat = computed(() =>
+    this.id() ? this.store.conversationInfo(this.id()!, this.threadId()) : undefined,
+  );
   protected readonly groupAvatar = computed(() =>
     !this.threadId() && this.chat()?.kind === GroupKind.group ? this.chat()?.avatar : undefined,
   );
@@ -345,7 +359,7 @@ export class ChatDetails {
   }
   protected readonly notificationStatus = computed(() => {
     const id = this.chatId();
-    if (id == null) return;
+    if (id == null || !this.store.chatState(id)) return;
     if (!this.store.isMuted(id)) return { label: 'notificationPreferences.enabled', icon: notificationsOutline };
     const permanent = notificationPermanentlyMuted(
       this.chat()?.kind,
@@ -374,7 +388,12 @@ export class ChatDetails {
     await this.perform(DetailAction.Speaking, () => this.store.setSpeakingMode(this.id()!, mode), true);
     if (this.isCurrent(scope)) this.speakingMode.set(this.chat()?.speakingMode);
   }
-  protected readonly loading = signal(false);
+  protected readonly loading = linkedSignal({ source: this.id, computation: () => false });
+  protected readonly descriptionLoading = computed(() => {
+    const chat = this.chat();
+    // applyDetails writes the key even when the description is empty. A list summary has no such key.
+    return this.loading() && (!chat || !('description' in chat));
+  });
   protected readonly PresenceOverride = FriendPresenceOverride;
   protected readonly presenceOverride = linkedSignal({
     source: this.presenceSettingsUid,
@@ -450,6 +469,10 @@ export class ChatDetails {
     },
   });
   protected readonly profileError = linkedSignal({ source: this.scope, computation: () => false });
+  protected readonly needsProfile = computed(
+    () =>
+      this.profileUid() != null && (!this.user() || !!this.friendRequest()) && !this.profile() && !this.profileError(),
+  );
   private profileRequest?: ReturnType<typeof this.scope>;
   protected readonly membership = profileMembership(
     this.sourceGroupId,
@@ -477,6 +500,7 @@ export class ChatDetails {
     computation: (): DetailAction | undefined => undefined,
   });
   protected readonly busy = computed(() => this.pending() != null);
+  protected readonly subscriptionError = linkedSignal({ source: this.scope, computation: () => false });
   protected readonly error = linkedSignal({ source: this.scope, computation: () => false });
   protected readonly View = DetailView;
   private readonly detailAnimations = new Map<HTMLElement, { entering: boolean; finish: () => void }>();
@@ -512,6 +536,12 @@ export class ChatDetails {
     return this.view();
   });
   protected readonly currentSection = computed(() => detailSection(this.page()));
+  protected readonly waitingForManagement = computed(() => {
+    const page = this.page();
+    if (page === DetailView.MemberManagement || page === DetailView.MemberSpeaking)
+      return this.panelLoading() || this.membership.member() === undefined;
+    return managementPages.has(page) && !this.canManage() && this.loading();
+  });
   private readonly linksPage = viewChild('linksPage', { read: ElementRef<HTMLElement> });
   private readonly reviewsPage = viewChild('reviewsPage', { read: ElementRef<HTMLElement> });
   private readonly overviewScroll = linkedSignal({ source: this.scope, computation: () => 0 });
@@ -535,7 +565,7 @@ export class ChatDetails {
   protected readonly avatarEntry = computed(() =>
     conversationAvatar(
       this.chat() ?? (this.person() ? { kind: GroupKind.dm, peer: this.person() } : undefined),
-      this.blockedRoot() ? undefined : this.threadRoot(),
+      this.blockedRoot() ? undefined : this.visibleRoot(),
       !!this.threadId(),
     ),
   );
@@ -585,14 +615,20 @@ export class ChatDetails {
 
     effect(() => {
       const page = this.page();
+      if (!this.chatId() && (this.panelLoading() || this.retryPanel())) return;
       if (
         ((page === DetailView.MemberManagement || page === DetailView.MemberSpeaking) &&
           this.membership.member() === null) ||
         (page === DetailView.MemberSpeaking && this.membership.member()?.role === GroupRole.admin) ||
+        ((page === ChatAttachmentKindFilter.image ||
+          page === ChatAttachmentKindFilter.video ||
+          page === ChatAttachmentKindFilter.other) &&
+          !this.id() &&
+          this.relationshipKnown()) ||
         (page === DetailView.Members && !this.threadId() && (this.user() || this.chat()?.kind === GroupKind.dm)) ||
         (page === DetailView.Privacy &&
           !this.presenceSettingsUid() &&
-          (this.relationship() || (this.chat() && !this.person()) || (this.person() && !this.otherUser()))) ||
+          (this.relationshipKnown() || (this.chat() && !this.person()))) ||
         (managementPages.has(page) &&
           !this.canManage() &&
           (this.chat()?.kind === GroupKind.dm ||
@@ -638,21 +674,14 @@ export class ChatDetails {
       }
     });
     effect(() => {
-      if (!this.panelActive() || this.page() !== DetailView.Info || !this.profileUid()) return;
-      if (this.user() && !this.friendRequest()) return;
-      if (!this.profile() && !this.profileError()) untracked(() => void this.loadProfile());
+      if (this.panelActive() && this.page() === DetailView.Info && this.needsProfile())
+        untracked(() => void this.loadProfile());
     });
     inject(Connection)
       .resync$.pipe(takeUntilDestroyed())
       .subscribe((reason) => {
-        void this.load();
-        if (
-          reason === ResyncReason.Connected &&
-          this.profileError() &&
-          this.panelActive() &&
-          this.page() === DetailView.Info
-        )
-          void this.loadProfile();
+        if (this.panelActive()) void this.load();
+        if (reason === ResyncReason.Connected && this.profileError()) this.profileError.set(false);
       });
     effect((onCleanup) => {
       const query = this.relationshipQuery();
@@ -677,12 +706,14 @@ export class ChatDetails {
         untracked(() => void this.loadFriendReadReceiptSettings());
     });
     effect(() => {
+      if (!this.panelActive()) return;
       this.scope();
       if (this.threadId() && !this.subscription()) untracked(() => this.loadSubscription());
+      else this.subscriptionError.set(false);
     });
     effect(() => {
       this.id();
-      untracked(() => void this.load());
+      if (this.panelActive()) untracked(() => void this.load());
     });
   }
   protected async loadProfile() {
@@ -705,12 +736,22 @@ export class ChatDetails {
     }
   }
 
+  protected retryOverview() {
+    if (this.error()) void this.load();
+    if (this.subscriptionError()) this.loadSubscription();
+    const relationship = this.relationshipQuery();
+    if (relationship?.error()) void relationship.refresh();
+  }
+
   protected loadSubscription() {
     const scope = this.scope();
     if (!scope.threadId) return;
-    void this.store.loadSubscription(scope.chatId!, scope.threadId).catch(() => {
-      if (this.isCurrent(scope)) this.error.set(true);
-    });
+    this.subscriptionError.set(false);
+    void this.store
+      .loadSubscription(scope.chatId!, scope.threadId, () => this.isCurrent(scope) && this.panelActive())
+      .catch(() => {
+        if (this.isCurrent(scope)) this.subscriptionError.set(true);
+      });
   }
 
   protected async load() {
@@ -720,7 +761,7 @@ export class ChatDetails {
     this.loading.set(true);
     this.error.set(false);
     try {
-      await this.store.ensureDetails(id);
+      await this.store.ensureDetails(id, () => !this.destroy.destroyed && this.panelActive() && this.id() === id);
     } catch {
       if (version === this.loadVersion && !this.destroy.destroyed) this.error.set(true);
     } finally {

@@ -20,6 +20,7 @@ import { NotificationCategoryPage } from '../settings/notification-settings/noti
 import { StickerPackDetail } from '../settings/sticker-pack-detail/sticker-pack-detail';
 import { panelComponents } from '../panel-routes';
 import { matchPanel, panelDefinitions, panelInputs } from './panel-definitions';
+import { Connection } from '../api/connection';
 import { PanelPage } from './panel-page';
 import { PanelNavigation } from './panel-navigation';
 import { PrivacySettings } from '../settings/privacy-settings/privacy-settings';
@@ -128,13 +129,19 @@ describe('Panel preloading', () => {
         peer.expectNone('messages.get');
         expect(fixture.componentInstance['content']()).toBeDefined();
       } else {
-        expect(fixture.componentInstance['content']()).toBeUndefined();
+        expect(fixture.componentInstance['inputs']()).toMatchObject({
+          panelLoading: true,
+          chatId: testMessage.chatId,
+          threadId: testMessage.id,
+        });
+        expect(fixture.componentInstance['inputs']()['threadRoot']).toBeUndefined();
         peer
           .expect('messages.get', { chatId: decodeId(testMessage.chatId), messageId: decodeId(testMessage.id) })
           .flush(fetchedRoot);
         await fixture.whenStable();
       }
       const inputs = fixture.componentInstance['inputs']();
+      expect(inputs['panelLoading']).toBeFalsy();
       expect(inputs['threadRoot']).toEqual(scope === 'known' ? testMessage : fetchedRoot);
       expect(inputs['forwardTopic']).toBe(
         scope === 'known' || scope === 'missing' ? source.detailsContext().forwardTopic : undefined,
@@ -197,7 +204,8 @@ describe('Panel preloading', () => {
     fixture.destroy();
     request.flush({ uid: 2, username: 'Alice', gender: 0 });
     await Promise.resolve();
-    expect(fixture.componentInstance['content']()).toBeUndefined();
+    expect(fixture.componentInstance['content']()?.props['panelLoading']).toBe(true);
+    expect(fixture.componentInstance['content']()?.props['user']).toBeUndefined();
   });
 
   it.each([true, false])('closes draft media when its source is gone (initially available: %s)', (available) => {
@@ -378,22 +386,8 @@ describe('Panel preloading', () => {
     fixture.destroy();
     pending.flush({ requests: [request] });
     await Promise.resolve();
-    expect(fixture.componentInstance['content']()).toBeUndefined();
-  });
-
-  it('keeps a failed lookup in the same panel and can retry it', async () => {
-    const fixture = TestBed.createComponent(PanelPage);
-    fixture.componentRef.setInput('path', '/profile/2');
-    fixture.detectChanges();
-    peer.expect('users.get', { uid: 2 }).error(1503);
-    await fixture.whenStable();
-    expect(fixture.componentInstance['failed']()).toBe(true);
-    const retry = fixture.componentInstance['load']();
-    peer.expect('users.get', { uid: 2 }).flush({ uid: 2, username: 'Alice', gender: 0 });
-    await retry;
-    expect(fixture.componentInstance['failed']()).toBe(false);
-    expect(fixture.componentInstance['content']()?.props['user']).toMatchObject({ uid: 2, username: 'Alice' });
-    peer.expectNone('users.search');
+    expect(fixture.componentInstance['content']()?.props['panelLoading']).toBe(true);
+    expect(fixture.componentInstance['content']()?.props['user']).toBeUndefined();
   });
 });
 
@@ -411,6 +405,36 @@ describe('Retained panel activation', () => {
       TestBed.resetTestingModule();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('mounts the profile before users.get and keeps the panel across failure and retry', async () => {
+    vi.spyOn(TestBed.inject(Connection), 'watchPresence').mockImplementation(() => {});
+    const fixture = TestBed.createComponent(PanelPage);
+    fixture.componentRef.setInput('path', '/profile/2');
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const overview = el.querySelector('app-chat-details ion-content');
+    expect(overview?.querySelector('.profile-avatar.skeleton-block')).not.toBeNull();
+    expect(overview?.querySelectorAll('.medal-placeholder')).toHaveLength(4);
+    expect(el.querySelector('.loading-status')).toBeNull();
+    peer.expect('users.get', { uid: 2 }).error(1503);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['failed']()).toBe(true);
+    expect(el.querySelector('.profile-avatar.skeleton-block')).toBeNull();
+    el.querySelector<HTMLElement>('app-load-error ion-button')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector('.profile-avatar.skeleton-block')).not.toBeNull();
+    peer.expect('users.get', { uid: 2 }).flush({ uid: 2, username: '小林', gender: 2, medals: [] });
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: false });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['failed']()).toBe(false);
+    expect(fixture.componentInstance['content']()?.props['user']).toMatchObject({ uid: 2, username: '小林' });
+    peer.expectNone('users.search');
+    expect(el.querySelector('app-chat-details ion-content')).toBe(overview);
+    expect(overview?.querySelector('.profile h2')?.textContent).toContain('小林');
+    expect(el.querySelector('app-forum-profile ion-list, .action-placeholder, app-load-error')).toBeNull();
   });
 
   it('shows the new text and download when reopening during a previous preview’s dismissal', async () => {

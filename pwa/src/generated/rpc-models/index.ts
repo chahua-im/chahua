@@ -306,6 +306,7 @@ export type AttachmentsListForChatParams = {
   after?: Shared.SnowflakeID;
   before?: Shared.SnowflakeID;
   chatId: Shared.SnowflakeID;
+  includeSender?: boolean;
   kind: Shared.ChatAttachmentKindFilter;
   limit?: number;
   threadId?: Shared.SnowflakeID;
@@ -462,6 +463,7 @@ export type InvitesUpdateParams = { expiresAt?: string | null; inviteId: Shared.
 export type ListChatAttachmentsQuery = {
   after?: Shared.SnowflakeID;
   before?: Shared.SnowflakeID;
+  includeSender?: boolean;
   kind: Shared.ChatAttachmentKindFilter;
   limit?: number;
   threadId?: Shared.SnowflakeID;

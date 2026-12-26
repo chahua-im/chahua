@@ -76,6 +76,39 @@ describe('MediaViewer', () => {
     return { fixture, viewport, image };
   }
 
+  it.each([MediaKind.Audio, MediaKind.File])('opens a file without loading an image for kind %s', (kind) => {
+    const fixture = open([{ url: '/example', fileName: 'sample', kind }]);
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('.file-title')?.textContent).toBe('sample');
+    expect(root.querySelector('img,video')).toBeNull();
+    expect(root.querySelector<HTMLAnchorElement>('.tools a')?.download).toBe('sample');
+    if (kind === MediaKind.Audio) expect(root.querySelector('app-file-audio')).not.toBeNull();
+    else expect(root.textContent).toContain('暂不支持预览');
+  });
+
+  it('intercepts a cross-origin file download only on click and allows retrying a failed transfer', async () => {
+    const item = { url: 'https://media.invalid/old.wav', fileName: 'voice.wav', kind: MediaKind.Audio };
+    const fetchFile = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchFile);
+    const fixture = open([item]);
+    const root: HTMLElement = fixture.nativeElement;
+    const link = root.querySelector<HTMLAnchorElement>('.tools a')!;
+    expect(fetchFile).not.toHaveBeenCalled();
+    const click = () => link.dispatchEvent(new MouseEvent('click', { cancelable: true }));
+    expect(click()).toBe(false);
+    expect(click()).toBe(false);
+    fixture.detectChanges();
+    expect(link.querySelector('ion-spinner')).not.toBeNull();
+    expect(fetchFile).toHaveBeenCalledExactlyOnceWith(item.url, { credentials: 'omit' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.querySelector('ion-toast')).toMatchObject({ isOpen: true, message: '下载失败，请重试。' });
+    expect(link.querySelector('ion-spinner')).toBeNull();
+    expect(click()).toBe(false);
+    expect(fetchFile).toHaveBeenCalledTimes(2);
+    await fixture.whenStable();
+  });
+
   it('renders a bounded text preview as literal text with the complete file available to download', async () => {
     const cancel = vi.fn();
     const firstLine = '<strong>测试</strong>\n';

@@ -7,10 +7,11 @@ import {
   inject,
   input,
   linkedSignal,
+  signal,
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { IonIcon, IonSpinner } from '@ionic/angular';
+import { IonIcon, IonSpinner, IonToast } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
   chevronBackOutline,
@@ -26,7 +27,9 @@ import type { SnowflakeID } from '../../api/snowflake-id';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ModalButton } from '../../ui/modal-button';
-import { MediaKind } from '../message-attachments/media-kind';
+import { attachmentDownload } from '../message-attachments/attachment-download';
+import { FileAudio } from '../message-attachments/file-audio';
+import { isVisualMedia, MediaKind } from '../message-attachments/media-kind';
 import { TextFilePreview } from './text-file-preview';
 
 export interface ViewerMedia {
@@ -44,10 +47,10 @@ export interface DraftMediaSelection {
   selector: 'app-media-viewer',
   templateUrl: './media-viewer.html',
   styleUrl: './media-viewer.scss',
-  imports: [ContentScrollbars, ModalButton, IonIcon, IonSpinner, TextFilePreview, TranslocoPipe],
+  imports: [ContentScrollbars, ModalButton, IonIcon, IonSpinner, IonToast, FileAudio, TextFilePreview, TranslocoPipe],
   host: {
     class: 'ion-page',
-    '[class.text-file]': 'current()?.kind === Kind.Text',
+    '[class.file-preview]': 'filePreview()',
     '(document:keydown)': 'key($event)',
   },
 })
@@ -56,6 +59,9 @@ export class MediaViewer {
   readonly initial = input(0);
   protected readonly index = linkedSignal(() => this.initial());
   protected readonly current = computed(() => this.media()[this.index()]!);
+  protected readonly downloadFailed = signal(false);
+  protected readonly download = attachmentDownload(() => this.downloadFailed.set(true));
+  protected readonly filePreview = computed(() => !isVisualMedia(this.current().kind));
   protected readonly AttachmentState = AttachmentState;
   protected readonly scale = linkedSignal(() => {
     this.current();
@@ -132,7 +138,7 @@ export class MediaViewer {
     else await this.host.nativeElement.requestFullscreen();
   }
   protected key(event: KeyboardEvent) {
-    if (this.current()?.kind === MediaKind.Text) return;
+    if (this.filePreview()) return;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       this.move(event.key === 'ArrowRight' ? 1 : -1);

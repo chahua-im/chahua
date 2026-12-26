@@ -63,7 +63,9 @@
     </app-chat-list-item>
   }
 </ion-list>
-@if ((loading() && !loaded()) || opening()) {
+@if (loading() && !loaded()) {
+  <app-detail-list-skeleton [topics]="true" />
+} @else if (opening()) {
   <div class="page-loading"><ion-spinner /></div>
 } @else if (error()) {
   <app-load-error
