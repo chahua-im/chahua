@@ -192,20 +192,8 @@ impl ChatsApi {
     ) -> Result<GroupInfoResponse, AppError> {
         let admin = ChatAdmin::authorize(conn, actor, chat_id)?;
         let (chat_id, uid) = (admin.chat_id(), admin.uid());
-        let current_group = db::load_chat(conn, chat_id)?;
-        if body.membership_message_visibility.is_some() && current_group.kind != GroupKind::Group {
-            return Err(AppError::BadRequest(
-                "Membership message visibility is only available for groups",
-            ));
-        }
-        if let Some(Some(image_id)) = body.avatar_image_id {
-            if !db::avatar_exists(conn, image_id)? {
-                return Err(AppError::BadRequest("Invalid avatar image"));
-            }
-        }
-
         let policy_changed = body.membership_message_visibility.is_some();
-        db::update_group(conn, &current_group, body)?;
+        db::update_group(conn, chat_id, body)?;
 
         if policy_changed {
             crate::features::messages::system_messages::broadcast_policy(

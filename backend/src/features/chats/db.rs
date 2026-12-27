@@ -153,26 +153,12 @@ pub(super) fn insert_avatar(conn: &mut PgConnection, avatar: &NewMedia) -> Query
     Ok(())
 }
 
-pub(super) fn avatar_exists(conn: &mut PgConnection, image_id: i64) -> QueryResult<bool> {
-    Ok(media::table
-        .filter(
-            media::id
-                .eq(image_id)
-                .and(media::purpose.eq(MediaPurpose::Avatar))
-                .and(media::deleted_at.is_null()),
-        )
-        .count()
-        .get_result::<i64>(conn)?
-        > 0)
-}
-
 /// Applies metadata and avatar changes atomically, retiring the previous image only on replacement.
 pub(super) fn update_group(
     conn: &mut PgConnection,
-    current_group: &Group,
+    chat_id: i64,
     body: UpdateChatBody,
-) -> QueryResult<()> {
-    let chat_id = current_group.id;
+) -> Result<(), AppError> {
     use crate::schema::groups::dsl as groups_dsl;
     let changeset = UpdateGroup {
         name: body.name,
@@ -182,8 +168,21 @@ pub(super) fn update_group(
     let has_metadata_changes = changeset.name.is_some()
         || changeset.description.is_some()
         || changeset.visibility.is_some();
-    conn.transaction::<_, diesel::result::Error, _>(|conn| {
+    conn.transaction(|conn| {
+        // Serialize replacements so retirement always refers to the current image.
+        let (kind, previous_avatar) = groups::table
+            .find(chat_id)
+            .select((groups::kind, groups::avatar_image_id))
+            .for_no_key_update()
+            .first::<(GroupKind, Option<i64>)>(conn)
+            .optional()?
+            .ok_or(AppError::NotFound("Chat not found"))?;
         if let Some(visibility) = body.membership_message_visibility {
+            if kind != GroupKind::Group {
+                return Err(AppError::BadRequest(
+                    "Membership message visibility is only available for groups",
+                ));
+            }
             diesel::update(groups::table.find(chat_id))
                 .set(groups::membership_message_visibility.eq(visibility))
                 .execute(conn)?;
@@ -193,16 +192,28 @@ pub(super) fn update_group(
                 .set(&changeset)
                 .execute(conn)?;
         }
-        if let Some(next_avatar_image_id) = body.avatar_image_id {
-            diesel::update(groups::table.filter(groups_dsl::id.eq(chat_id)))
-                .set(groups_dsl::avatar_image_id.eq(next_avatar_image_id))
-                .execute(conn)?;
-            if let Some(previous_avatar_image_id) = current_group.avatar_image_id {
-                if Some(previous_avatar_image_id) != next_avatar_image_id {
-                    diesel::update(media::table.filter(media::id.eq(previous_avatar_image_id)))
-                        .set(media::deleted_at.eq(Some(Utc::now())))
-                        .execute(conn)?;
+        if let Some(next_avatar) = body.avatar_image_id {
+            let owned_avatar = |id: i64| {
+                media::table
+                    .find(id)
+                    .filter(media::purpose.eq(MediaPurpose::Avatar))
+                    .filter(media::reference.eq(chat_id.to_string()))
+                    .filter(media::deleted_at.is_null())
+            };
+            if let Some(id) = next_avatar {
+                if !diesel::select(diesel::dsl::exists(owned_avatar(id)))
+                    .get_result::<bool>(conn)?
+                {
+                    return Err(AppError::BadRequest("Invalid avatar image"));
                 }
+            }
+            diesel::update(groups::table.find(chat_id))
+                .set(groups::avatar_image_id.eq(next_avatar))
+                .execute(conn)?;
+            if let Some(id) = previous_avatar.filter(|id| Some(*id) != next_avatar) {
+                diesel::update(owned_avatar(id))
+                    .set(media::deleted_at.eq(Utc::now()))
+                    .execute(conn)?;
             }
         }
         Ok(())
@@ -279,3 +290,6 @@ pub(super) fn required_chat_names(
         .into_iter()
         .collect())
 }
+
+#[cfg(test)]
+mod tests;
