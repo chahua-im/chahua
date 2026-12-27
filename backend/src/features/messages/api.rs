@@ -844,21 +844,18 @@ impl MessagesApi {
             &deletion.member_uids,
             Arc::new(ServerWsMessage::MessagesBulkDeleted(payload.clone())),
         );
-        for root in &deletion.roots {
-            if let Err(error) = super::threads::broadcast_thread_update_to_uids(
-                conn,
-                &self.ws_registry,
-                &deletion.member_uids,
+        if let Err(error) = super::threads::broadcast_thread_updates_to_members(
+            conn,
+            &self.ws_registry,
+            &deletion.member_uids,
+            chat_id,
+            &deletion.impact.thread_root_ids,
+        ) {
+            tracing::warn!(
                 chat_id,
-                root.id,
-            ) {
-                tracing::warn!(
-                    chat_id,
-                    root_id = root.id,
-                    ?error,
-                    "failed to broadcast thread update after bulk deletion"
-                );
-            }
+                ?error,
+                "failed to broadcast thread updates after bulk deletion"
+            );
         }
         for root in attach_metadata(conn, deletion.roots, &self.media, &self.avatars, uid).await? {
             self.ws_registry.broadcast_to_uids(

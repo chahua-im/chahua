@@ -10,6 +10,7 @@ fn thread_reply_count_excludes_system_events() {
     conn.test_transaction::<(), diesel::result::Error, _>(|conn| {
         conn.batch_execute(
             "INSERT INTO groups(id, name) VALUES (9876790000, 'thread-count');
+             INSERT INTO group_membership(chat_id, uid) VALUES (9876790000, 1);
              INSERT INTO messages(id, chat_id, sender_uid, message_type, client_generated_id,
                                   reply_root_id, has_thread, is_published, deleted_at, system_kind, created_at)
              VALUES (9876790001, 9876790000, 1, 'text', 'count-root', NULL, true, true, NULL, NULL, NOW()),
@@ -42,7 +43,7 @@ fn thread_reply_count_excludes_system_events() {
         assert!(count(conn).optional()?.is_none());
         assert!(listed(conn)?.is_empty());
         assert!(!messages::table.find(9876790001_i64).select(messages::has_thread).first::<bool>(conn)?);
-        assert_eq!(build_thread_update_payload(conn, 9876790000, 9876790001)?.unwrap().reply_count, 0);
+        assert_eq!(load_thread_updates(conn, 9876790000, &[9876790001])?[0].reply_count, 0);
         // System history is retained even though it no longer defines an existing thread.
         assert!(messages::table.find(9876790003_i64).select(messages::deleted_at).first::<Option<DateTime<Utc>>>(conn)?.is_none());
         Ok(())
@@ -288,6 +289,24 @@ async fn database_thread_previews_preserve_forward_authors() {
     }
     conn.batch_execute("DELETE FROM group_membership WHERE chat_id = 76200 AND uid = 16676200;")
         .unwrap();
+    for archived in [false, true] {
+        assert!(
+            get_user_threads(&mut conn, 16676200, 20, None, archived, None)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert!(get_thread_subscriber_uids(&mut conn, 76200, 76201)
+        .unwrap()
+        .is_empty());
+    let counts = get_unread_summary_counts(&mut conn, 16676200).unwrap();
+    assert_eq!(
+        (
+            counts.unread_thread_count,
+            counts.archived_unread_thread_count
+        ),
+        (0, 0)
+    );
     assert!(
         load_thread_rows_by_roots(&mut conn, 16676200, &[76201, 76204])
             .unwrap()

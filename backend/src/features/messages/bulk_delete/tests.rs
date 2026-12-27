@@ -13,10 +13,12 @@ fn database_member_cleanup_merges_batches_and_preserves_scope() {
         eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
         return;
     };
-    // Reuse one rollback-only connection across the worker's transactions.
+    // A rollback-only outer transaction would prevent the worker from opening
+    // its own repeatable-read snapshot for the final thread updates.
+    let fixture = crate::services::sync_test_support::SyncFixture::new().unwrap();
     let pool = Pool::builder()
         .max_size(1)
-        .connection_customizer(Box::new(diesel::r2d2::TestCustomizer))
+        .connection_customizer(Box::new(fixture))
         .build(ConnectionManager::<PgConnection>::new(url))
         .unwrap();
     pool.get().unwrap().batch_execute(

@@ -60,3 +60,58 @@ fn thread_authorization_rejects_replies_and_checks_membership_first() {
         Err(diesel::result::Error::RollbackTransaction)
     ));
 }
+
+#[test]
+fn subscription_and_member_removal_serialize_in_both_orders() {
+    use crate::features::chats::speaking;
+    use crate::services::sync_test_support::{backend_pid, wait_for_blocked_writer, SyncFixture};
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let mut first = fixture.connect();
+    first
+        .batch_execute(
+            "INSERT INTO groups(id,name) VALUES (689,'subscription');
+         INSERT INTO messages(id,chat_id,sender_uid,message_type,client_generated_id,created_at)
+             VALUES (690,689,7,'text','root',now());",
+        )
+        .unwrap();
+    let add = |conn: &mut PgConnection| subscribe(conn, &Actor::for_test(7), 689, 690);
+    let remove = |conn: &mut PgConnection| {
+        conn.transaction::<_, AppError, _>(|conn| {
+            speaking::lock_chat(conn, 689, true)?;
+            conn.batch_execute("DELETE FROM group_membership WHERE chat_id=689 AND uid=7")?;
+            thread_svc::unsubscribe_user_from_chat(conn, 689, 7)?;
+            Ok(())
+        })
+    };
+    for remove_first in [true, false] {
+        first
+            .batch_execute("INSERT INTO group_membership(chat_id,uid) VALUES(689,7)")
+            .unwrap();
+        let mut second = fixture.connect();
+        let pid = backend_pid(&mut second);
+        let writer = first
+            .transaction::<_, AppError, _>(|conn| {
+                if remove_first {
+                    remove(conn)?;
+                } else {
+                    assert!(add(conn)?);
+                }
+                let writer = std::thread::spawn(move || {
+                    if remove_first {
+                        assert!(matches!(add(&mut second), Err(AppError::Forbidden(_))));
+                    } else {
+                        remove(&mut second).unwrap();
+                    }
+                });
+                wait_for_blocked_writer(conn, pid);
+                Ok(writer)
+            })
+            .unwrap();
+        writer.join().unwrap();
+        assert!(!thread_svc::get_subscription_state(&mut first, 689, 690, 7)
+            .unwrap()
+            .is_some_and(|status| status.subscribed));
+    }
+}

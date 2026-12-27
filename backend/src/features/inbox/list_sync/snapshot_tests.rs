@@ -1,38 +1,5 @@
 use super::*;
-use diesel::{connection::InstrumentationEvent, Connection};
-use std::{sync::mpsc, thread::JoinHandle, time::Duration};
-
-// Pause the real Reader after a selected database read has completed. The
-// writer commits before key discovery or hydration continues. No server hook
-// or alternate replay implementation is used.
-fn after_read(
-    reader: &mut PgConnection,
-    mut writer: PgConnection,
-    table: &'static str,
-    operation: impl FnOnce(&mut PgConnection) + Send + 'static,
-) -> JoinHandle<()> {
-    let (start, started) = mpsc::channel();
-    let (committed, finished) = mpsc::channel();
-    let job = std::thread::spawn(move || {
-        started.recv_timeout(Duration::from_secs(5)).unwrap();
-        operation(&mut writer);
-        committed.send(()).unwrap();
-    });
-    let mut armed = true;
-    reader.set_instrumentation(move |event: InstrumentationEvent<'_>| {
-        if let InstrumentationEvent::FinishQuery { query, .. } = event {
-            if armed {
-                let sql = query.to_string();
-                if sql.starts_with("SELECT") && sql.contains(table) {
-                    armed = false;
-                    start.send(()).unwrap();
-                    finished.recv_timeout(Duration::from_secs(5)).unwrap();
-                }
-            }
-        }
-    });
-    job
-}
+use crate::services::sync_test_support::after_read;
 
 #[tokio::test]
 async fn list_sync_snapshot_keeps_removal_when_pruning_commits_after_floor_read() {

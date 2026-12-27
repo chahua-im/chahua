@@ -208,38 +208,11 @@ impl MessagesApi {
         thread_root_id: i64,
         conn: &mut PgConnection,
     ) -> Result<(), AppError> {
-        let member = ChatMember::authorize(conn, actor, chat_id)?;
-        let uid = member.uid();
-        let chat_id = member.chat_id();
-
-        let exists: bool = diesel::select(diesel::dsl::exists(
-            messages::table.filter(
-                messages::id
-                    .eq(thread_root_id)
-                    .and(messages::chat_id.eq(chat_id))
-                    .and(messages::deleted_at.is_null())
-                    .and(messages::is_published.eq(true)),
-            ),
-        ))
-        .get_result(conn)?;
-
-        if !exists {
-            return Err(AppError::NotFound("Thread root message not found"));
-        }
-
-        let inserted = thread_svc::ensure_thread_subscription(conn, chat_id, thread_root_id, uid)?;
-        if inserted {
-            thread_svc::broadcast_thread_membership_changed_to_user(
+        if super::operations::subscribe(conn, actor, chat_id, thread_root_id)? {
+            thread_svc::broadcast_new_subscription(
                 conn,
                 &self.ws_registry,
-                uid,
-                chat_id,
-                thread_root_id,
-            )?;
-            thread_svc::broadcast_thread_update_to_uids(
-                conn,
-                &self.ws_registry,
-                &[uid],
+                actor.uid(),
                 chat_id,
                 thread_root_id,
             )?;

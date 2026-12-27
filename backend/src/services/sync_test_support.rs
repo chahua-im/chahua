@@ -2,7 +2,12 @@
 //! come from the migrated test database; sync functions and triggers come from
 //! the production migrations. Provider replicas remain read-only.
 
-use diesel::{connection::SimpleConnection, prelude::*, sql_types::Text};
+use diesel::{
+    connection::{InstrumentationEvent, SimpleConnection},
+    prelude::*,
+    sql_types::Text,
+};
+use std::{sync::mpsc, thread::JoinHandle, time::Duration};
 
 #[derive(QueryableByName)]
 struct Table {
@@ -12,6 +17,7 @@ struct Table {
     qualified_name: String,
 }
 
+#[derive(Debug)]
 pub(crate) struct SyncFixture {
     url: String,
     schema: String,
@@ -101,6 +107,14 @@ impl SyncFixture {
     }
 }
 
+// Workers that manage their own transactions need an isolated schema on every checkout.
+impl diesel::r2d2::CustomizeConnection<PgConnection, diesel::r2d2::Error> for SyncFixture {
+    fn on_acquire(&self, conn: &mut PgConnection) -> Result<(), diesel::r2d2::Error> {
+        self.set_path(conn);
+        Ok(())
+    }
+}
+
 impl Drop for SyncFixture {
     fn drop(&mut self) {
         if let Ok(mut conn) = PgConnection::establish(&self.url) {
@@ -109,9 +123,39 @@ impl Drop for SyncFixture {
     }
 }
 
+/// Commit a concurrent write after the first matching query, before the next read.
+pub(crate) fn after_read(
+    reader: &mut PgConnection,
+    mut writer: PgConnection,
+    table: &'static str,
+    operation: impl FnOnce(&mut PgConnection) + Send + 'static,
+) -> JoinHandle<()> {
+    let (start, started) = mpsc::channel();
+    let (committed, finished) = mpsc::channel();
+    let job = std::thread::spawn(move || {
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        operation(&mut writer);
+        committed.send(()).unwrap();
+    });
+    let mut armed = true;
+    reader.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+        if let InstrumentationEvent::FinishQuery { query, .. } = event {
+            if armed {
+                let sql = query.to_string();
+                if sql.starts_with("SELECT") && sql.contains(table) {
+                    armed = false;
+                    start.send(()).unwrap();
+                    finished.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+            }
+        }
+    });
+    job
+}
+
 pub fn wait_for_blocked_writer(conn: &mut PgConnection, pid: i32) {
     use diesel::sql_types::{Bool, Integer};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     #[derive(QueryableByName)]
     struct Blocked {
