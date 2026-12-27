@@ -394,6 +394,8 @@ fn missing_badge_is_omitted_and_zero_clears_both_push_badges() {
         let web =
             serde_json::to_value(build_push_payload(&job, badge, "alice: hello", 42)).unwrap();
         let notification = build_apns_notification(&job, badge, 42);
+        assert_eq!(web["title"], job.chat_name);
+        assert_eq!(notification.title_loc_args, [job.chat_name.as_str()]);
         let apns = serde_json::to_value(
             notification
                 .alert_builder()

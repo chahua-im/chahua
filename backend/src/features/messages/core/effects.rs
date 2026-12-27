@@ -20,7 +20,7 @@ use crate::{
             },
         },
     },
-    models::{ForwardPlaceholder, MentionKind, MessageMention, MessageType},
+    models::{ForwardPlaceholder, GroupKind, MentionKind, MessageMention, MessageType},
     schema::{group_membership, groups, message_mentions},
     services::{events::ServerWsMessage, ws_registry::ConnectionRegistry},
 };
@@ -297,11 +297,16 @@ pub fn build_message_side_effects(
     let push_job = if enqueue_push && !is_system_message {
         let sender_username =
             load_username_by_uid(conn, sender_uid)?.unwrap_or_else(|| "Someone".to_string());
-        let chat_name = groups::table
-            .filter(groups::dsl::id.eq(chat_id))
-            .select(groups::dsl::name)
-            .first::<String>(conn)
-            .unwrap_or_else(|_| "Chat".to_string());
+        // Senders never receive their own push, so the sender is the DM recipient's peer.
+        let chat_name = match groups::table
+            .find(chat_id)
+            .select((groups::kind, groups::name))
+            .first::<(GroupKind, String)>(conn)
+        {
+            Ok((GroupKind::Dm, _)) => sender_username.clone(),
+            Ok((GroupKind::Group, name)) => name,
+            Err(_) => "Chat".to_string(),
+        };
         let preview = build_push_preview_bundle(response);
         Some(PushJob {
             chat_id,

@@ -222,3 +222,36 @@ fn membership_announcements_query_only_visible_recipients_once() {
         assert!(effects.push_job.is_none());
     }
 }
+
+#[test]
+fn push_titles_follow_the_dm_sender_and_preserve_group_names() {
+    use diesel::{connection::SimpleConnection, prelude::*};
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        return;
+    };
+    let mut conn = PgConnection::establish(&url).unwrap();
+    conn.test_transaction::<_, crate::errors::AppError, _>(|conn| {
+        conn.batch_execute(
+            "INSERT INTO discuz.common_member(uid,username,loginname)
+             VALUES (16669601,'Alice','title-a'),(16669602,'Bob','title-b');
+             INSERT INTO groups(id,name,kind,dm_uid1,dm_uid2)
+             VALUES (987696001,'old A - old B','dm',16669601,16669602),
+                    (987696002,'General','group',NULL,NULL);",
+        )?;
+        for (chat_id, sender, thread, title) in [
+            (987696001, 16669601, None, "Alice"),
+            (987696001, 16669602, Some(5), "Bob"),
+            (987696002, 16669601, None, "General"),
+        ] {
+            let mut response = message();
+            response.sender.uid = sender;
+            response.chat_id = chat_id;
+            response.reply_root_id = thread;
+            response.message_type = MessageType::Text;
+            let effects =
+                super::build_message_side_effects(conn, &response, sender, chat_id, true, true)?;
+            assert_eq!(effects.push_job.unwrap().chat_name, title);
+        }
+        Ok(())
+    });
+}
