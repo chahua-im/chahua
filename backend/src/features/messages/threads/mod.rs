@@ -22,7 +22,7 @@ use crate::features::messages::core::{
     MessagePreviewInput, PendingSenderRead, SenderReadPolicy,
 };
 use crate::models::{GroupKind, Message};
-use crate::schema::{messages, thread_meta, thread_user_states};
+use crate::schema::{group_membership, messages, thread_meta, thread_user_states};
 use crate::services::ws_registry::ConnectionRegistry;
 use crate::{
     features::{
@@ -333,14 +333,17 @@ pub fn get_thread_subscriber_uids(
     chat_id: i64,
     thread_root_id: i64,
 ) -> Result<Vec<i32>, diesel::result::Error> {
-    thread_user_states::table
-        .filter(
-            thread_user_states::chat_id
-                .eq(chat_id)
-                .and(thread_user_states::thread_root_id.eq(thread_root_id))
-                .and(thread_user_states::subscribed.eq(true)),
+    use thread_user_states as ts;
+    ts::table
+        .inner_join(
+            group_membership::table.on(group_membership::chat_id
+                .eq(ts::chat_id)
+                .and(group_membership::uid.eq(ts::uid))),
         )
-        .select(thread_user_states::uid)
+        .filter(ts::chat_id.eq(chat_id))
+        .filter(ts::thread_root_id.eq(thread_root_id))
+        .filter(ts::subscribed.eq(true))
+        .select(ts::uid)
         .load(conn)
 }
 
@@ -474,90 +477,158 @@ pub fn recalculate_thread_meta(
     Ok(())
 }
 
-pub fn build_thread_update_payload(
+fn load_thread_updates(
     conn: &mut PgConnection,
     chat_id: i64,
-    thread_root_id: i64,
-) -> Result<Option<ThreadUpdatePayload>, diesel::result::Error> {
-    let root_created_at = messages::table
-        .filter(
-            messages::id
-                .eq(thread_root_id)
-                .and(messages::chat_id.eq(chat_id))
-                .and(messages::reply_root_id.is_null())
-                .and(messages::is_published.eq(true)),
+    roots: &[i64],
+) -> QueryResult<Vec<ThreadUpdatePayload>> {
+    use messages as m;
+    use thread_meta as tm;
+    // Removing the last reply also removes the metadata row. Clients still
+    // need the zero count and the original root timestamp in that case.
+    let rows = m::table
+        .left_join(tm::table.on(tm::chat_id.eq(m::chat_id).and(tm::thread_root_id.eq(m::id))))
+        .filter(m::chat_id.eq(chat_id))
+        .filter(m::id.eq_any(roots))
+        .filter(m::reply_root_id.is_null())
+        .filter(m::is_published)
+        .select((
+            m::id,
+            m::created_at,
+            tm::reply_count.nullable(),
+            tm::last_reply_at.nullable(),
+        ))
+        .load::<(i64, DateTime<Utc>, Option<i64>, Option<DateTime<Utc>>)>(conn)?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(thread_root_id, created_at, count, last)| ThreadUpdatePayload {
+                thread_root_id,
+                chat_id,
+                last_reply_at: last.unwrap_or(created_at),
+                reply_count: count.unwrap_or(0),
+            },
         )
-        .select(messages::created_at)
-        .first::<DateTime<Utc>>(conn)
-        .optional()?;
-
-    let Some(root_created_at) = root_created_at else {
-        return Ok(None);
-    };
-
-    let meta_row = thread_meta::table
-        .filter(
-            thread_meta::chat_id
-                .eq(chat_id)
-                .and(thread_meta::thread_root_id.eq(thread_root_id)),
-        )
-        .select((thread_meta::reply_count, thread_meta::last_reply_at))
-        .first::<(i64, Option<DateTime<Utc>>)>(conn)
-        .optional()?;
-
-    let (reply_count, last_reply_at) = match meta_row {
-        Some((reply_count, last_reply_at)) => {
-            (reply_count, last_reply_at.unwrap_or(root_created_at))
-        }
-        None => (0, root_created_at),
-    };
-
-    Ok(Some(ThreadUpdatePayload {
-        thread_root_id,
-        chat_id,
-        last_reply_at,
-        reply_count,
-    }))
+        .collect())
 }
 
-pub fn broadcast_thread_update_to_uids(
+/// Resolve recipients and activity in one snapshot. Release it before enqueueing events.
+fn broadcast_thread_updates(
     conn: &mut PgConnection,
-    ws_registry: &Arc<ConnectionRegistry>,
+    ws_registry: &ConnectionRegistry,
+    chat_id: i64,
+    roots: &[i64],
+    recipients: impl FnOnce(&mut PgConnection) -> QueryResult<Vec<i32>>,
+) -> QueryResult<()> {
+    let (uids, updates) =
+        conn.build_transaction()
+            .read_only()
+            .repeatable_read()
+            .run(|conn| -> QueryResult<_> {
+                let uids = recipients(conn)?;
+                let updates = if uids.is_empty() {
+                    Vec::new()
+                } else {
+                    load_thread_updates(conn, chat_id, roots)?
+                };
+                Ok((uids, updates))
+            })?;
+    for update in updates {
+        ws_registry.broadcast_to_uids(&uids, Arc::new(ServerWsMessage::ThreadUpdate(update)));
+    }
+    Ok(())
+}
+
+/// Deletions also affect members who have not subscribed. Recheck the original
+/// recipients once for the entire batch, excluding anyone who has since left.
+pub(super) fn broadcast_thread_updates_to_members(
+    conn: &mut PgConnection,
+    ws_registry: &ConnectionRegistry,
     target_uids: &[i32],
     chat_id: i64,
-    thread_root_id: i64,
-) -> Result<(), diesel::result::Error> {
-    if target_uids.is_empty() {
+    roots: &std::collections::BTreeSet<i64>,
+) -> QueryResult<()> {
+    if target_uids.is_empty() || roots.is_empty() {
         return Ok(());
     }
-
-    if let Some(payload) = build_thread_update_payload(conn, chat_id, thread_root_id)? {
-        let msg = Arc::new(ServerWsMessage::ThreadUpdate(payload));
-        ws_registry.broadcast_to_uids(target_uids, msg);
-    }
-
-    Ok(())
+    let roots: Vec<_> = roots.iter().copied().collect();
+    broadcast_thread_updates(conn, ws_registry, chat_id, &roots, |conn| {
+        group_membership::table
+            .filter(group_membership::chat_id.eq(chat_id))
+            .filter(group_membership::uid.eq_any(target_uids))
+            .select(group_membership::uid)
+            .load(conn)
+    })
 }
 
 pub fn broadcast_thread_update_to_subscribers(
     conn: &mut PgConnection,
-    ws_registry: &Arc<ConnectionRegistry>,
+    ws_registry: &ConnectionRegistry,
     chat_id: i64,
     thread_root_id: i64,
-) -> Result<(), diesel::result::Error> {
-    let subscriber_uids = get_thread_subscriber_uids(conn, chat_id, thread_root_id)?;
-    broadcast_thread_update_to_uids(conn, ws_registry, &subscriber_uids, chat_id, thread_root_id)
+) -> QueryResult<()> {
+    broadcast_thread_updates(conn, ws_registry, chat_id, &[thread_root_id], |conn| {
+        get_thread_subscriber_uids(conn, chat_id, thread_root_id)
+    })
+}
+
+fn member_subscription(
+    conn: &mut PgConnection,
+    chat_id: i64,
+    thread_root_id: i64,
+    uid: i32,
+) -> QueryResult<Option<ThreadSubscriptionStatusResponse>> {
+    use thread_user_states as ts;
+    ts::table
+        .find((chat_id, thread_root_id, uid))
+        .filter(diesel::dsl::exists(
+            group_membership::table.find((chat_id, uid)),
+        ))
+        .select((ts::subscribed, ts::archived, ts::muted))
+        .first(conn)
+        .optional()
+}
+
+// Removal can commit between the subscription write and this notification.
+fn broadcast_new_subscription(
+    conn: &mut PgConnection,
+    ws_registry: &ConnectionRegistry,
+    uid: i32,
+    chat_id: i64,
+    thread_root_id: i64,
+) -> QueryResult<()> {
+    let notification =
+        conn.build_transaction()
+            .read_only()
+            .repeatable_read()
+            .run(|conn| -> QueryResult<_> {
+                let Some(status) = member_subscription(conn, chat_id, thread_root_id, uid)?
+                    .filter(|s| s.subscribed)
+                else {
+                    return Ok(None);
+                };
+                let updates = load_thread_updates(conn, chat_id, &[thread_root_id])?;
+                Ok(Some((status, updates)))
+            })?;
+    if let Some((status, updates)) = notification {
+        broadcast_subscription(ws_registry, uid, chat_id, thread_root_id, status, false);
+        for update in updates {
+            ws_registry.broadcast_to_uids(&[uid], Arc::new(ServerWsMessage::ThreadUpdate(update)));
+        }
+    }
+    Ok(())
 }
 
 pub fn broadcast_thread_membership_changed_to_user(
     conn: &mut PgConnection,
-    ws_registry: &Arc<ConnectionRegistry>,
+    ws_registry: &ConnectionRegistry,
     uid: i32,
     chat_id: i64,
     thread_root_id: i64,
-) -> Result<(), diesel::result::Error> {
-    let status = get_subscription_state(conn, chat_id, thread_root_id, uid)?.unwrap_or_default();
-    broadcast_subscription(ws_registry, uid, chat_id, thread_root_id, status, false);
+) -> QueryResult<()> {
+    if let Some(status) = member_subscription(conn, chat_id, thread_root_id, uid)? {
+        broadcast_subscription(ws_registry, uid, chat_id, thread_root_id, status, false);
+    }
     Ok(())
 }
 
@@ -614,7 +685,7 @@ pub struct ThreadListRow {
 }
 
 // Shared projection for the ordered inbox and the native key batch. Each
-// caller supplies its own authorization and pagination predicates.
+// query requires current membership even for historical subscription rows.
 const THREAD_LIST_SELECT: &str = "SELECT
     ts.chat_id,
     g.kind AS chat_kind,
@@ -631,6 +702,7 @@ const THREAD_LIST_SELECT: &str = "SELECT
     ts.last_read_message_id,
     ts.last_reactions_read_at
     FROM thread_user_states ts
+    JOIN group_membership gm ON gm.chat_id = ts.chat_id AND gm.uid = ts.uid
     LEFT JOIN thread_meta tm ON tm.chat_id = ts.chat_id AND tm.thread_root_id = ts.thread_root_id
     JOIN groups g ON g.id = ts.chat_id
     LEFT JOIN media avatar_media ON g.avatar_image_id = avatar_media.id AND avatar_media.deleted_at IS NULL";
@@ -645,15 +717,16 @@ pub(crate) fn load_thread_rows_by_roots(
     }
     // The supplied roots bound this query, while membership prevents stale
     // subscriptions from exposing a chat after the viewer leaves it.
-    let sql = format!("{THREAD_LIST_SELECT}
+    let sql = format!(
+        "{THREAD_LIST_SELECT}
         JOIN messages root_msg ON root_msg.id = ts.thread_root_id
-        JOIN group_membership membership ON membership.chat_id = ts.chat_id AND membership.uid = ts.uid
         WHERE ts.uid = $1 AND ts.subscribed = TRUE
           AND ts.thread_root_id = ANY($2)
           AND root_msg.chat_id = ts.chat_id
           AND root_msg.reply_root_id IS NULL
           AND root_msg.has_thread = TRUE
-          AND root_msg.is_published = TRUE");
+          AND root_msg.is_published = TRUE"
+    );
     sql_query(sql)
         .bind::<diesel::sql_types::Integer, _>(uid)
         .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(root_ids)
@@ -728,7 +801,8 @@ pub fn get_unread_summary_counts(
              SELECT ts.thread_root_id, ts.archived,
                     COALESCE(ts.last_read_message_id, 0) AS last_read_message_id
              FROM thread_user_states ts
-             JOIN messages root_msg ON root_msg.id = ts.thread_root_id
+             JOIN group_membership gm ON gm.chat_id = ts.chat_id AND gm.uid = ts.uid
+             JOIN messages root_msg ON root_msg.id = ts.thread_root_id AND root_msg.chat_id = ts.chat_id
              WHERE ts.uid = $1
                AND ts.subscribed = TRUE
                AND root_msg.reply_root_id IS NULL
@@ -1225,5 +1299,7 @@ pub fn unarchive_thread(
     Ok(updated > 0)
 }
 
+#[cfg(test)]
+mod snapshot_tests;
 #[cfg(test)]
 mod tests;

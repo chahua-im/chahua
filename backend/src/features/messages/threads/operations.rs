@@ -20,6 +20,36 @@ use crate::schema::messages;
 use crate::services::ws_registry::ConnectionRegistry;
 use crate::utils::pagination::validate_limit;
 
+/// Removal holds the exclusive chat lock through membership and subscription cleanup.
+pub(super) fn subscribe(
+    conn: &mut PgConnection,
+    actor: &Actor,
+    chat_id: i64,
+    thread_root_id: i64,
+) -> Result<bool, AppError> {
+    conn.transaction(|conn| {
+        crate::features::chats::speaking::lock_chat(conn, chat_id, false)?;
+        let member = ChatMember::authorize(conn, actor, chat_id)?;
+        let exists = diesel::select(diesel::dsl::exists(
+            messages::table
+                .find(thread_root_id)
+                .filter(messages::chat_id.eq(chat_id))
+                .filter(messages::deleted_at.is_null())
+                .filter(messages::is_published.eq(true)),
+        ))
+        .get_result::<bool>(conn)?;
+        if !exists {
+            return Err(AppError::NotFound("Thread root message not found"));
+        }
+        Ok(thread_svc::ensure_thread_subscription(
+            conn,
+            chat_id,
+            thread_root_id,
+            member.uid(),
+        )?)
+    })
+}
+
 pub(crate) fn get_threads(
     uid: i32,
     query: ListThreadsQuery,
@@ -29,12 +59,23 @@ pub(crate) fn get_threads(
 ) -> Result<ListThreadsResponse, AppError> {
     let limit = validate_limit(query.limit.or(Some(20)), 50);
     let archived = query.archived.unwrap_or(false);
-    let rows =
-        thread_svc::get_user_threads(conn, uid, limit + 1, query.before, archived, query.root_id)?;
-
-    let has_more = rows.len() as i64 > limit;
-    let rows: Vec<_> = rows.into_iter().take(limit as usize).collect();
-    build_thread_list_items(conn, rows, has_more, uid, media, avatars)
+    // Keep membership and the later preview and unread reads at the same point in time.
+    conn.build_transaction()
+        .read_only()
+        .repeatable_read()
+        .run(|conn| {
+            let mut rows = thread_svc::get_user_threads(
+                conn,
+                uid,
+                limit + 1,
+                query.before,
+                archived,
+                query.root_id,
+            )?;
+            let has_more = rows.len() as i64 > limit;
+            rows.truncate(limit as usize);
+            build_thread_list_items(conn, rows, has_more, uid, media, avatars)
+        })
 }
 
 pub(crate) fn build_thread_list_items(

@@ -135,21 +135,14 @@ pub(crate) fn process_bulk_delete(
         conn.transaction(|conn| reconcile_member_cleanup(conn, chat_id, &impact))
             .map_err(|e| format!("reconcile bulk deletion: {e:?}"))?;
 
-        for &thread_root_id in &impact.thread_root_ids {
-            if let Err(e) = crate::features::messages::threads::broadcast_thread_update_to_uids(
-                conn,
-                ws_registry,
-                &member_uids,
-                chat_id,
-                thread_root_id,
-            ) {
-                warn!(
-                    chat_id,
-                    thread_root_id,
-                    ?e,
-                    "broadcast thread update after bulk delete"
-                );
-            }
+        if let Err(e) = crate::features::messages::threads::broadcast_thread_updates_to_members(
+            conn,
+            ws_registry,
+            &member_uids,
+            chat_id,
+            &impact.thread_root_ids,
+        ) {
+            warn!(chat_id, ?e, "broadcast thread updates after bulk delete");
         }
 
         ws_registry.broadcast_to_uids(
