@@ -91,13 +91,13 @@ describe('ChatMembers', () => {
     peer.expect('groups.listMembers').flush({ members: [] });
     await fixture.whenStable();
     fixture.detectChanges();
-    const empty = el.querySelector('p');
+    const empty = el.querySelector('app-detail-empty');
     expect(empty).not.toBeNull();
     resync.next();
     peer.expect('users.getNotificationSettings', {}).flush({});
     fixture.detectChanges();
     expect(el.querySelector('app-detail-list-skeleton')).toBeNull();
-    expect(el.querySelector('p')).toBe(empty);
+    expect(el.querySelector('app-detail-empty')).toBe(empty);
     peer.expect('groups.listMembers').flush({ members: [member] });
     await fixture.whenStable();
     fixture.detectChanges();

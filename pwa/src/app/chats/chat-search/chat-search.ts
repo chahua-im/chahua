@@ -29,6 +29,7 @@ import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { ModalButton } from '../../ui/modal-button';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
+import { DetailEmpty } from '../detail-empty';
 import { LoadError } from '../../ui/load-error/load-error';
 
 const SEARCH_PAGE_SIZE = 40;
@@ -40,6 +41,7 @@ const SEARCH_PAGE_SIZE = 40;
   imports: [
     ModalButton,
     ContentScrollbars,
+    DetailEmpty,
     LoadError,
     IonHeader,
     IonToolbar,

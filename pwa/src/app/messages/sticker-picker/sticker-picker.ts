@@ -1,5 +1,6 @@
 import { reducedMotion } from '../../navigation/panel-animation';
 import { StickerPackVisibility } from '../../../generated/models';
+import { FocusSearch } from '../../ui/focus-search';
 import { ModalButton } from '../../ui/modal-button';
 import { LoadError } from '../../ui/load-error/load-error';
 import { NgTemplateOutlet } from '@angular/common';
@@ -156,6 +157,7 @@ interface PackSwipe {
   templateUrl: './sticker-picker.html',
   styleUrl: './sticker-picker.scss',
   imports: [
+    FocusSearch,
     ModalButton,
     LoadError,
     RouterLink,

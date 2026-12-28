@@ -3,6 +3,7 @@ import { Component, DestroyRef, effect, inject, input, signal, untracked, viewCh
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
+  IonContent,
   IonIcon,
   IonLabel,
   IonSegment,
@@ -28,6 +29,7 @@ import { LoadError } from '../../ui/load-error/load-error';
 
 @Component({
   selector: 'app-chat-threads',
+  host: { class: 'detail-list' },
   templateUrl: './chat-threads.html',
   styles: `
     .topic-meta,
@@ -99,6 +101,7 @@ export class ChatThreads {
   protected readonly opening = signal(false);
   protected readonly openFailed = signal(false);
   protected retryMore = false;
+  private readonly content = inject(IonContent, { optional: true });
   private readonly api = inject(RpcApi);
   private readonly navigation = inject(ConversationNavigation);
   private readonly destroy = inject(DestroyRef);
@@ -200,6 +203,7 @@ export class ChatThreads {
         const seen = new Set(items.map((root) => root.id));
         return [...items, ...page.threads.filter((root) => !seen.has(root.id))];
       });
+      if (order !== this.displayedOrder()) void this.content?.scrollToTop();
       this.displayedOrder.set(order);
       this.failedOrder.set(undefined);
       this.cursor.set(page.nextCursor);

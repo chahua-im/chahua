@@ -330,11 +330,10 @@ export class ChatDetails {
   });
   protected readonly navigation = inject(ConversationNavigation);
   protected readonly modals = inject(ModalController);
-  private readonly panels = inject(PanelNavigation);
+  protected readonly panels = inject(PanelNavigation);
   protected readonly sidebarChatId = computed(() =>
     this.currentConversation() && this.panels.largeScreen() ? this.chatId() : undefined,
   );
-  protected readonly hasParentPanel = computed(() => this.panels.paths().length > 1);
   private readonly router = inject(Router);
   private readonly session = inject(SessionStore);
   private readonly presence = inject(Presence);

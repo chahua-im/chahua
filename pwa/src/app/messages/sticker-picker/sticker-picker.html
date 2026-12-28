@@ -4,7 +4,7 @@
 @if (!embedded()) {
   <ion-header>
     <ion-toolbar>
-      @if (details && panels.paths().length > 1) {
+      @if (details && panels.showBack()) {
         <ion-buttons slot="start">
           <app-modal-button back (pressed)="panels.back()" />
         </ion-buttons>
@@ -27,9 +27,11 @@
           </p>
         }
       </ion-title>
-      <ion-buttons slot="end">
-        <app-modal-button (pressed)="panels.close()" />
-      </ion-buttons>
+      @if (!details || panels.showClose()) {
+        <ion-buttons slot="end">
+          <app-modal-button (pressed)="panels.close()" />
+        </ion-buttons>
+      }
     </ion-toolbar>
   </ion-header>
   <ion-content appScrollbars>
@@ -323,6 +325,7 @@
     <div class="search-heading">
       <app-modal-button back (pressed)="closeSearch()" />
       <ion-searchbar
+        appFocusSearch
         #searchBar
         [placeholder]="'stickers.search.placeholder' | transloco"
         [value]="search.query()"

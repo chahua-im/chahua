@@ -58,14 +58,16 @@ import { PanelNavigation, panelIdentity } from './panel-navigation';
     } @else {
       <ion-header>
         <ion-toolbar>
-          @if (panels.paths().length > 1 || path() !== identity(path())) {
+          @if (panels.showBack() || path() !== identity(path())) {
             <ion-buttons slot="start">
               <app-modal-button back (pressed)="panels.back()" />
             </ion-buttons>
           }
-          <ion-buttons slot="end">
-            <app-modal-button (pressed)="panels.close()" />
-          </ion-buttons>
+          @if (panels.showClose() || path() !== identity(path())) {
+            <ion-buttons slot="end">
+              <app-modal-button (pressed)="panels.close()" />
+            </ion-buttons>
+          }
         </ion-toolbar>
       </ion-header>
       <ion-content appScrollbars>

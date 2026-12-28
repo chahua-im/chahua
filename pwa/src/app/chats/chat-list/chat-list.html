@@ -1,14 +1,15 @@
 <ion-header>
   @if (searching()) {
     <ion-toolbar class="search-toolbar">
+      <ion-buttons slot="start">
+        <app-modal-button back (pressed)="closeSearch()" />
+      </ion-buttons>
       <ion-searchbar
+        appFocusSearch
         placeholder=""
         [debounce]="300"
         showCancelButton="never"
         (ionInput)="search.set($event.detail.value || '')" />
-      <ion-buttons slot="end">
-        <app-modal-button (pressed)="closeSearch()" />
-      </ion-buttons>
     </ion-toolbar>
   } @else {
     <ion-toolbar>

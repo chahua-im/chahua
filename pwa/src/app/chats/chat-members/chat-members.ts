@@ -5,6 +5,7 @@ import { Component, DestroyRef, computed, effect, inject, input, linkedSignal, s
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
+  IonContent,
   IonInfiniteScroll,
   IonInfiniteScrollContent,
   IonItem,
@@ -27,17 +28,20 @@ import { Connection, ResyncReason } from '../../api/connection';
 import { ChatStore } from '../chat-store';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
 import { DetailListSkeleton } from '../detail-list-skeleton';
+import { DetailEmpty } from '../detail-empty';
 import { LoadError } from '../../ui/load-error/load-error';
 import { SessionStore } from '../../session/session-store';
 
 @Component({
   selector: 'app-chat-members',
+  host: { class: 'detail-list' },
   templateUrl: './chat-members.html',
   imports: [
     RouterLink,
     IonSearchbar,
     ChatAvatar,
     DetailListSkeleton,
+    DetailEmpty,
     LoadError,
     IonInfiniteScroll,
     IonInfiniteScrollContent,
@@ -60,6 +64,7 @@ export class ChatMembers {
   private readonly realtime = inject(Connection);
   private readonly session = inject(SessionStore);
   private readonly currentUid = computed(() => this.session.user()?.uid);
+  private readonly content = inject(IonContent, { optional: true });
   private readonly api = inject(RpcApi);
   private readonly destroy = inject(DestroyRef);
   private readonly scope = computed(() => ({ chatId: this.chatId(), uid: this.currentUid() }));
@@ -158,6 +163,7 @@ export class ChatMembers {
         if (!latest || latest.revision <= revision) return [member];
         return latest.state ? [{ ...member, ...latest.state }] : [];
       });
+      if (!more && !refresh && this.members().length) void this.content?.scrollToTop();
       this.loaded.set(true);
       this.members.update((items) => (more ? [...items, ...members] : members));
       this.cursor.set(cursor);

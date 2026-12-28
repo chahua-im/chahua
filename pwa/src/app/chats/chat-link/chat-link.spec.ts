@@ -92,6 +92,18 @@ describe('Panel route history', () => {
     }
   });
 
+  it('only requests focus on opening chat search, never on direct links or history restoration', async () => {
+    const url = '/chats/chat/100?search';
+    await RouterTestingHarness.create(url);
+    expect(router.lastSuccessfulNavigation()?.extras.info).toBeUndefined();
+    await panels.back();
+    await TestBed.inject(ConversationNavigation).search(encodeId('100'));
+    expect(router.lastSuccessfulNavigation()?.extras.info).toBe('search');
+    await expectHistoryNavigation(() => panels.back(), '/chats/chat/100');
+    await expectHistoryNavigation(() => TestBed.inject(Location).forward(), url);
+    expect(router.lastSuccessfulNavigation()?.extras.info).toBeUndefined();
+  });
+
   it('keeps the source group on a member panel and drops it for a plain profile', async () => {
     await RouterTestingHarness.create('/chats/chat/100');
     await router.navigateByUrl('/profile/2/group/9007199254740993');
@@ -512,7 +524,9 @@ describe('Panel presentation', () => {
 
   function setup(initialPaths: string[], wide = false) {
     vi.stubGlobal('matchMedia', (query: string) =>
-      Object.assign(new EventTarget(), { matches: wide && query === '(min-width: 1200px)' }),
+      Object.assign(new EventTarget(), {
+        matches: wide ? query === '(min-width: 1200px)' : query === '(max-width: 767px)',
+      }),
     );
     const paths = signal(initialPaths);
     const close = vi.fn();
@@ -527,6 +541,7 @@ describe('Panel presentation', () => {
             nativeTransition: signal(false),
             media: computed(() => paths().at(-1) === '/media'),
             largeScreen: signal(wide),
+            fullScreenPage: signal(false),
             close,
             back,
           },
@@ -556,6 +571,7 @@ describe('Panel presentation', () => {
   ])('pairs entry and dismissal for %s along the %s axis', async (path, axis) => {
     const { paths, panel, settle } = setup([path]);
     await settle();
+    expect(TestBed.inject(PanelNavigation).fullScreenPage()).toBe(axis === 'X');
     expect(panel.animations[0].getKeyframes()).toEqual([
       { offset: 0, transform: `translate${axis}(100%)` },
       { offset: 1, transform: 'translate(0)' },

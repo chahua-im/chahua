@@ -149,6 +149,7 @@ describe('ChatThreads', () => {
     const root = fixture.nativeElement;
     const segment = root.querySelector('ion-segment');
     const original = root.querySelector('app-chat-list-item');
+    expect(segment.closest('.detail-filters')).not.toBeNull();
     const params = { ...threadParams(), order: 'mostReplies' };
     selectOrder(segment, 'mostReplies');
     fixture.detectChanges();
