@@ -242,8 +242,8 @@ describe('ConversationPage header', () => {
     counts.style.columnGap = '8px';
     counts.innerHTML = '<span></span><span></span>';
     fixture.nativeElement.querySelector('app-group-presence').append(counts);
-    let naturalWidth = 240;
-    Object.defineProperty(counts.children[0], 'scrollWidth', { get: () => naturalWidth - 88 });
+    let memberWidth = 0;
+    Object.defineProperty(counts.children[0], 'scrollWidth', { get: () => memberWidth });
     Object.defineProperty(counts.children[1], 'scrollWidth', { value: 80 });
     for (const [natural, visible] of [
       [240, 3],
@@ -253,12 +253,15 @@ describe('ConversationPage header', () => {
       [300, 1],
       [240, 3],
     ]) {
-      naturalWidth = natural;
+      memberWidth = natural - 88;
       const expected = ['mute-action', 'search-action', 'info-action'].slice(0, visible);
       if (visible < 3) expected.push('overflow-action');
       expect(resize(440)).toEqual(expected);
       expect(resize(440)).toEqual(expected);
     }
+    counts.lastElementChild!.remove();
+    memberWidth = 200;
+    expect(resize(372)).toEqual(['mute-action', 'search-action', 'info-action']);
   });
 
   it('keeps mute and the sidebar toggle when search no longer fits on desktop', () => {

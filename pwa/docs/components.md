@@ -129,7 +129,7 @@ DraftLinkPreviews 接收 chatId、scope、text、initial、automatic、colors �
 MessagePreview 通过 messageLinkSummary 统一识别单个裸链接和空文字 Markdown 链接，后者复用 Markdown 解析器提取 URL；分享标题与 URL 回退规则见[需求](requirements.md#会话阅读与滚动)。精简消息与转发摘要携带 URL、状态和标题，不携带缩略图或描述，也不发起额外请求。
 
 MessageLinkPreviews 接收完整消息的链接元数据，管理本地待处理过期计时及缩略图失败回退；它不发起预览获取请求。菜单预览和选择模式不可打开卡片，收藏与转发记录仍可浏览链接。
-会话标题在普通私聊显示 `UserPresenceDisplay`，普通群聊显示 `GroupPresenceDisplay`；话题不显示群人数。展示组件注册可见范围到应用级 Presence，ChatDetails 的私聊资料和群资料复用相同展示组件，不自行保存在线或人数副本。
+会话标题在普通私聊显示 `UserPresenceDisplay`，普通群聊为 `GroupPresenceDisplay` 启用 `subtitle`，按[群规模对应的阈值](requirements.md#在线状态与最近上线)显示在线人数。群资料沿用默认的完整计数。话题不显示群人数。展示组件注册可见范围到应用级 Presence，ChatDetails 的私聊资料和群资料复用相同展示组件，不自行保存在线或人数副本。
 UserPresenceDisplay 按 online、away、模糊区间、精确时间的顺序展示；away 使用普通状态文字，不向头像传递在线断言。UserPresenceDisplay 和 GroupPresenceDisplay 始终保留状态行，仅在对应有效范围等待快照时展示紧凑线框；pending 范围属于 Presence，而不是组件自行启动的定时器。列表行的在线布尔值直接派生自同一 Presence，不向 ChatStore 或聊天列表响应复制在线字段。
 
 输入文字、回复对象与编辑目标由 ConversationEditor 持有。编辑待发消息时保留打开时的内容，按创建回包、实时撤回和同步恢复结果判断目标是否已撤回。服务端撤回即使先于创建确认到达，也保留编辑文字并禁止提交。本地取消待发消息时退出编辑。Composer 通过 model 和输出传递变化。引用来源栈、当前置顶选择等只保留需要重新查找的 ID；已有同一对象引用无需转成 ID。下箭头的未读数字和定位边界由 ChatStore 的共享读状态与[本地阅读进度](data-flow.md)共同决定。滚动中的已读与分页判断共用一次滚动尺寸读取；已确认消息的元素集合随消息行和视图变化派生，不在每次滚动时重新过滤。置顶栏持有当前显示的置顶对象引用，仅在栏位出现或消失时等待触摸与惯性结束；共享的置顶数据仍即时更新。

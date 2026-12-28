@@ -1187,14 +1187,14 @@ describe('ChatDetails', () => {
   });
 
   it('shows live counts on the members entry and loads the searchable list only when opened', async () => {
-    const counts = signal({ chatId: testChat.id, memberCount: 23, onlineCount: 4 });
+    const counts = signal({ chatId: testChat.id, memberCount: 23, onlineCount: 0 });
     vi.spyOn(presence, 'groupLoading').mockReturnValue(false);
     vi.spyOn(presence, 'group').mockImplementation(() => counts());
     const fixture = await open({ ...wireChat, myRole: GroupRole.admin });
     const entry = fixture.nativeElement.querySelector('.members ion-item:last-child');
     expect(fixture.nativeElement.querySelector('.profile app-group-presence')).toBeNull();
     expect(entry.textContent).toContain('23位成员');
-    expect(entry.textContent).toContain('4人在线');
+    expect(entry.textContent).toContain('0人在线');
     counts.update((state) => ({ ...state, onlineCount: 5 }));
     fixture.detectChanges();
     expect(entry.textContent).toContain('5人在线');

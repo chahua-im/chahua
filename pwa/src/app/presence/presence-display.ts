@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input } from '@angular/core';
+import { booleanAttribute, Component, computed, effect, inject, input } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { SnowflakeID } from '../api/snowflake-id';
@@ -72,8 +72,19 @@ export class UserPresenceDisplay {
 export class GroupPresenceDisplay {
   readonly chatId = input<SnowflakeID>();
   readonly active = input(true);
+  readonly subtitle = input(false, { transform: booleanAttribute });
   private readonly presence = inject(Presence);
   protected readonly state = computed(() => (this.active() ? this.presence.group(this.chatId()) : undefined));
+  protected readonly showOnlineCount = computed(() => {
+    const group = this.state();
+    if (!group) return false;
+    if (!this.subtitle()) return true;
+    const { memberCount, onlineCount } = group;
+    if (memberCount <= 10) return onlineCount >= 2;
+    if (memberCount <= 100) return onlineCount >= 3;
+    if (memberCount <= 1000) return onlineCount >= 4;
+    return onlineCount >= 5;
+  });
   protected readonly loading = computed(() => this.active() && this.presence.groupLoading(this.chatId()));
   protected readonly failed = computed(() => this.active() && this.presence.groupFailed(this.chatId()));
 
