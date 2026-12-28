@@ -336,7 +336,9 @@ impl SecurePreviewFetcher {
                     return Err(PreviewFetchError::ContentType);
                 }
             }
-            let head_only = html && handler == Some(LinkPreviewHandler::Weixin);
+            let head_only = html
+                && (handler == Some(LinkPreviewHandler::Weixin)
+                    || matches!(host, "shireyishunjian.com" | "www.shireyishunjian.com"));
             if let Some(length) = response
                 .headers
                 .get(header::CONTENT_LENGTH)
