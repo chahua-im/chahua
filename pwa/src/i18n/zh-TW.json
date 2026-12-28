@@ -558,6 +558,8 @@
       },
       "membershipNote": "適用於歷史和新的進退群訊息。有查看權限時，仍遵循個人的顯示偏好。",
       "privacySettings": "隱私設定",
+      "commonGroups": "共同群組",
+      "noCommonGroups": "暫無共同群組",
       "manageGroup": "群組管理"
     },
     "directory": {

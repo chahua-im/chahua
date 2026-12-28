@@ -23,6 +23,7 @@ import { allowsSpeaking, effectiveSpeakingMode, SpeakingAction } from './speakin
 import type { FriendRelationshipResponse } from '../../generated/models';
 import {
   ServerWsMessageType,
+  SystemMessageKind,
   MessageType,
   type PrivacyExceptionKind,
   type MembershipMessagePolicy,
@@ -68,6 +69,10 @@ import { isMembershipMessage, isThreadNotice } from '../messages/system-message'
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { ChatPins } from './chat-pins';
 import { createUnreadSync } from './unread-sync';
+
+// A cached forum profile has no viewer-specific membership snapshot.
+export type UserProfile = Omit<UserProfileResponse, 'commonGroupCount'> & { commonGroupCount?: number };
+type ProfileRead = { version: number; result: Observable<UserProfile>; membershipPending: boolean };
 
 export type ChatInfo = Pick<ChatListItem, 'kind' | 'name' | 'avatar' | 'peer'> &
   Partial<
@@ -167,14 +172,12 @@ export class ChatStore {
   private readonly profiles = computed(() => {
     this.mentionAccount();
     return {
-      cached: new Map<number, { profile: UserProfileResponse; expires: number }>(),
-      pending: new Map<
-        string,
-        { version: number; result: Observable<UserProfileResponse>; membershipPending: boolean }
-      >(),
+      cached: new Map<number, { profile: UserProfile; expires: number }>(),
+      pending: new Map<string, ProfileRead>(),
+      membershipVersions: new Map<number | undefined, number>(),
     };
   });
-  getProfile(uid: number, groupId?: SnowflakeID) {
+  getProfile(uid: number, groupId?: SnowflakeID): ProfileRead {
     const { cached, pending } = this.profiles();
     const key = `${uid}/${groupId}`;
     const current = pending.get(key);
@@ -182,12 +185,12 @@ export class ChatStore {
     const version = this.snapshot();
     const hit = cached.get(uid);
     if (hit && hit.expires > Date.now())
-      return { version, result: of(hit.profile), membershipPending: groupId != null };
+      return { version, result: of(hit.profile), membershipPending: groupId != null || uid !== this.mentionAccount() };
 
     const result = this.usersApi.get({ uid, groupId }).pipe(
       filter(() => this.profiles().cached === cached),
       // Group membership and management rights must be checked for every new panel.
-      tap(({ groupMembership, ...profile }) => {
+      tap(({ groupMembership, commonGroupCount, ...profile }) => {
         cached.delete(uid);
         cached.set(uid, { profile, expires: Date.now() + 5 * 60_000 });
         if (cached.size > 128) cached.delete(cached.keys().next().value!);
@@ -296,6 +299,17 @@ export class ChatStore {
     state?: Pick<MemberResponse, 'role' | 'speakingMode'>;
   }>();
   readonly memberChanges$ = this.memberChanges.asObservable();
+  private readonly membershipChanges = new Subject<{ chatId: SnowflakeID; uid?: number; removed: boolean }>();
+  readonly membershipChanges$ = this.membershipChanges.asObservable();
+  membershipChangedSince(uid: number, version: number) {
+    const versions = this.profiles().membershipVersions;
+    // Viewer changes affect every profile. Other members only affect their own.
+    return Math.max(versions.get(undefined) ?? 0, versions.get(uid) ?? 0) > version;
+  }
+  private membershipChanged(chatId: SnowflakeID, removed: boolean, uid?: number) {
+    this.profiles().membershipVersions.set(uid, this.snapshot());
+    this.membershipChanges.next({ chatId, removed, uid });
+  }
   private readonly memberVersions = linkedSignal(() => {
     this.mentionAccount();
     return new Map<string, number>();
@@ -908,6 +922,9 @@ export class ChatStore {
         for (const pins of this.pinScopes.values()) pins.receiveChange(event);
       }
       switch (event.type) {
+        case ServerWsMessageType.chatMembershipChanged:
+          this.membershipChanged(event.payload.chatId, false);
+          break;
         case ServerWsMessageType.membershipMessagePolicyChanged:
           // Notifications carry no setting snapshot. Failed reads remain stale and retry on normal access.
           void this.refreshMembershipPolicy(event.payload.chatId).catch(() => {});
@@ -929,6 +946,20 @@ export class ChatStore {
           void this.refreshRelationship(event.payload.byUid);
           break;
         case ServerWsMessageType.message:
+          if (isMembershipMessage(event.payload)) {
+            const { chatId, sender, systemKind, systemLinks } = event.payload;
+            const uid =
+              systemKind === SystemMessageKind.member_left || systemKind === SystemMessageKind.member_joined
+                ? sender.uid
+                : systemLinks?.uid;
+            // Our own joins and revocations have dedicated events, including in groups with hidden announcements.
+            if (uid != null && uid !== this.mentionAccount())
+              this.membershipChanged(
+                chatId,
+                systemKind === SystemMessageKind.member_left || systemKind === SystemMessageKind.member_removed,
+                uid,
+              );
+          }
           this.rememberMentions([event.payload]);
           if (event.payload.replyRootId) {
             this.receiveThreadMessage(event.payload, event.payload.replyRootId);
@@ -1261,6 +1292,7 @@ export class ChatStore {
     await this.response(this.membersApi.removeMember({ chatId, uid, deleteMessages }));
     if (account !== this.session.user()?.uid) return;
     this.memberVersions().set(`${chatId}/${uid}`, this.snapshot());
+    this.membershipChanged(chatId, true, uid);
     this.memberChanges.next({ chatId, uid });
   }
   async setSpeakingMode(chatId: SnowflakeID, speakingMode: SpeakingMode) {
@@ -1753,6 +1785,8 @@ export class ChatStore {
   }
 
   private changed(kind: ChatChangeKind, chatId: SnowflakeID, threadId?: SnowflakeID, readThrough?: SnowflakeID) {
+    if (threadId == null && (kind === ChatChangeKind.Removed || kind === ChatChangeKind.Restored))
+      this.membershipChanged(chatId, kind === ChatChangeKind.Removed);
     this.changes.next({ kind, chatId, threadId, readThrough });
   }
   getReadState(chatId: SnowflakeID): Promise<ReadStateResponse> {

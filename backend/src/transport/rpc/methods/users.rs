@@ -1,6 +1,6 @@
 use crate::errors::AppError;
 use crate::features::chats::dto::groups::{
-    NotificationExceptionsCleared, NotificationExceptionsResponse,
+    ListCommonGroupsResponse, NotificationExceptionsCleared, NotificationExceptionsResponse,
 };
 use crate::features::identity::dto::users::{
     ChatSettings, MeResponse, NotificationSettingsResponse, ProfileMembershipResponse,
@@ -8,9 +8,9 @@ use crate::features::identity::dto::users::{
 };
 use crate::transport::rpc::dto::users::{
     UsersClearNotificationExceptionsParams, UsersGetGroupMembershipParams, UsersGetMeParams,
-    UsersGetNotificationSettingsParams, UsersGetParams, UsersListNotificationExceptionsParams,
-    UsersSearchParams, UsersUpdateChatSettingsParams, UsersUpdateNotificationSettingsParams,
-    UsersUpdateStickerPackOrderParams,
+    UsersGetNotificationSettingsParams, UsersGetParams, UsersListCommonGroupsParams,
+    UsersListNotificationExceptionsParams, UsersSearchParams, UsersUpdateChatSettingsParams,
+    UsersUpdateNotificationSettingsParams, UsersUpdateStickerPackOrderParams,
 };
 use crate::transport::rpc::{RpcCallContext, RpcServices};
 
@@ -36,6 +36,18 @@ pub async fn get_group_membership(
     services
         .identity
         .get_group_membership(&mut conn, &actor, params.uid, params.group_id)
+}
+
+pub async fn list_common_groups(
+    context: &RpcCallContext,
+    services: &RpcServices,
+    params: UsersListCommonGroupsParams,
+) -> Result<ListCommonGroupsResponse, AppError> {
+    let actor = context.actor()?;
+    let mut conn = services.db.get()?;
+    services
+        .chats
+        .list_common_groups(&mut conn, &actor, params.uid, params.after, params.limit)
 }
 
 pub async fn get_me(

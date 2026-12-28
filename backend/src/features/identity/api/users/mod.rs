@@ -11,7 +11,7 @@ use crate::features::identity::dto::users::{
     SearchUsersResponse, StickerPackOrderItem, UpdateChatSettings, UpdateStickerPackOrderRequest,
     UserProfileResponse,
 };
-use crate::features::identity::user::profile::{load_profile, membership};
+use crate::features::identity::user::profile::{load_profile, profile_membership};
 use crate::features::identity::user::{
     load_chat_settings, lookup_user_profiles, save_chat_settings, search_users_with_profiles,
 };
@@ -63,11 +63,9 @@ impl IdentityApi {
         conn: &mut PgConnection,
         actor: &Actor,
         uid: i32,
-        group_id: i64,
+        group_id: Option<i64>,
     ) -> Result<ProfileMembershipResponse, AppError> {
-        Ok(ProfileMembershipResponse {
-            group_membership: membership(conn, actor.uid(), uid, group_id)?,
-        })
+        Ok(profile_membership(conn, actor.uid(), uid, group_id)?)
     }
 
     /// Combine the current profile with account preferences and permissions.

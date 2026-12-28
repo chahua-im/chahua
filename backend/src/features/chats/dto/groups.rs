@@ -117,6 +117,25 @@ pub struct GroupInfoResponse {
 
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct CommonGroup {
+    #[serde(with = "crate::serde_i64_string")]
+    #[schema(schema_with = crate::serde_i64_string::schema)]
+    pub id: i64,
+    pub name: String,
+    pub avatar: Option<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListCommonGroupsResponse {
+    pub groups: Vec<CommonGroup>,
+    #[serde(with = "crate::serde_i64_string::opt")]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub next_cursor: Option<i64>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct GroupSelectorItem {
     #[serde(with = "crate::serde_i64_string")]
     #[schema(schema_with = crate::serde_i64_string::schema)]

@@ -236,6 +236,7 @@ register_methods! {
     ("blocks.create", crate::transport::rpc::dto::blocks::BlocksCreateParams, (), Mutation, blocks::create),
     ("blocks.delete", crate::transport::rpc::dto::blocks::BlocksDeleteParams, (), Mutation, blocks::delete),
     ("users.getGroupMembership", crate::transport::rpc::dto::users::UsersGetGroupMembershipParams, crate::features::identity::dto::users::ProfileMembershipResponse, Read, users::get_group_membership),
+    ("users.listCommonGroups", crate::transport::rpc::dto::users::UsersListCommonGroupsParams, crate::features::chats::dto::groups::ListCommonGroupsResponse, Read, users::list_common_groups),
     ("users.get", crate::transport::rpc::dto::users::UsersGetParams, crate::features::identity::dto::users::UserProfileResponse, Read, users::get),
     ("users.getMe", crate::transport::rpc::dto::users::UsersGetMeParams, crate::features::identity::dto::users::MeResponse, Read, users::get_me),
     ("users.updateStickerPackOrder", crate::transport::rpc::dto::users::UsersUpdateStickerPackOrderParams, (), Mutation, users::update_sticker_pack_order),

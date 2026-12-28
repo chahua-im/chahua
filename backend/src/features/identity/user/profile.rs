@@ -6,9 +6,10 @@ use std::collections::HashSet;
 use url::Url;
 
 use super::{quoted_discuz_schema, DiscuzUserProfileRow};
+use crate::features::chats::groups::common_groups;
 use crate::features::identity::dto::users::{
     MemberSummary, ProfileGroupMembership, ProfileMedal, ProfileMemberManagement,
-    UserProfileResponse,
+    ProfileMembershipResponse, UserProfileResponse,
 };
 use crate::models::{GroupKind, GroupRole, SpeakingMode};
 use crate::schema::{group_membership, groups};
@@ -119,6 +120,25 @@ pub(in crate::features::identity) fn membership(
     }))
 }
 
+pub(in crate::features::identity) fn profile_membership(
+    conn: &mut PgConnection,
+    viewer: i32,
+    uid: i32,
+    group_id: Option<i64>,
+) -> QueryResult<ProfileMembershipResponse> {
+    Ok(ProfileMembershipResponse {
+        group_membership: group_id
+            .map(|id| membership(conn, viewer, uid, id))
+            .transpose()?
+            .flatten(),
+        common_group_count: if viewer == uid {
+            0
+        } else {
+            common_groups(viewer, uid).count().get_result(conn)?
+        },
+    })
+}
+
 pub(in crate::features::identity) fn load_profile(
     conn: &mut PgConnection,
     viewer: i32,
@@ -162,6 +182,7 @@ pub(in crate::features::identity) fn load_profile(
         })
         .collect()
     };
+    let membership = profile_membership(conn, viewer, uid, group_id)?;
     Ok(Some(UserProfileResponse {
         user: MemberSummary {
             uid,
@@ -176,10 +197,8 @@ pub(in crate::features::identity) fn load_profile(
         signature: row.sightml.filter(|text| !text.trim().is_empty()),
         custom_status: row.customstatus.filter(|text| !text.trim().is_empty()),
         medals,
-        group_membership: group_id
-            .map(|id| membership(conn, viewer, uid, id))
-            .transpose()?
-            .flatten(),
+        group_membership: membership.group_membership,
+        common_group_count: membership.common_group_count,
     }))
 }
 

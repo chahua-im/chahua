@@ -152,6 +152,7 @@ pub struct ProfileGroupMembership {
 #[serde(rename_all = "camelCase")]
 pub struct ProfileMembershipResponse {
     pub group_membership: Option<ProfileGroupMembership>,
+    pub common_group_count: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -164,6 +165,7 @@ pub struct UserProfileResponse {
     pub custom_status: Option<String>,
     pub registered_at: Option<chrono::DateTime<chrono::Utc>>,
     pub medals: Vec<ProfileMedal>,
+    pub common_group_count: i64,
     pub group_membership: Option<ProfileGroupMembership>,
 }
 

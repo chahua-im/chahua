@@ -558,6 +558,8 @@
       },
       "membershipNote": "适用于历史和新的进退群消息。有查看权限时，仍遵循个人的显示偏好。",
       "privacySettings": "隐私设置",
+      "commonGroups": "共同群聊",
+      "noCommonGroups": "暂无共同群聊",
       "manageGroup": "群管理"
     },
     "directory": {

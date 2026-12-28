@@ -23,6 +23,7 @@ describe('Chat feature requests', () => {
   const relationships = new Map<number, ReturnType<typeof activeQuery<FriendRelationshipResponse | undefined>>>();
   const store = {
     memberChanges$: EMPTY,
+    membershipChanges$: EMPTY,
     privacyOverrides$: EMPTY,
     publishPrivacyOverride: vi.fn(),
     relationship: (uid: number) => {

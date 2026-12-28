@@ -17,9 +17,11 @@ import {
   GroupKind,
   GroupRole,
   MembershipMessageVisibility,
+  MessageType,
   PrivacyExceptionKind,
   ServerWsMessageType,
   SpeakingMode,
+  SystemMessageKind,
   type ServerWsMessage,
 } from '../../../generated/models';
 import { Connection, ResyncReason } from '../../api/connection';
@@ -155,6 +157,7 @@ describe('ChatDetails', () => {
     fixture.componentRef.setInput('user', {
       ...target,
       medals: [],
+      commonGroupCount: 1,
       groupMembership: { ...sourceGroup, management: permissions },
     });
     fixture.componentRef.setInput('sourceGroupId', testChat.id);
@@ -166,6 +169,182 @@ describe('ChatDetails', () => {
   function memberRead(groupId = wireChat.id) {
     return peer.expectAsync('users.getGroupMembership', { groupId, uid: target.uid });
   }
+
+  const firstGroup = { id: wireChat.id, name: '摄影群', avatar: '/group.jpg' };
+  const secondGroup = { id: '9007199254740999', name: '读书群' };
+  const commonPage = { uid: target.uid, limit: 50 };
+
+  it('shows a shared group count for a non-friend and loads the paginated list only on demand', async () => {
+    const fixture = createDetails();
+    const root: HTMLElement = fixture.nativeElement;
+    fixture.componentRef.setInput('user', { ...target, medals: [], commonGroupCount: 2 });
+    fixture.detectChanges();
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({
+      peerUid: 2,
+      isFriend: false,
+      blocking: true,
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const entry = root.querySelector<HTMLElement>('ion-item:has(ion-note)')!;
+    expect(entry.textContent).toContain('共同群聊');
+    expect(entry.querySelector('ion-note')?.textContent).toBe('2');
+    peer.expectNone('users.listCommonGroups');
+    peer.expectNone('users.getGroupMembership');
+    entry.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.querySelector('.detail-page ion-title')?.textContent).toContain('(2)');
+    expect(root.querySelector('app-common-groups app-detail-list-skeleton')).not.toBeNull();
+    peer.expect('users.listCommonGroups', commonPage).flush({ groups: [firstGroup], nextCursor: firstGroup.id });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const row = root.querySelector<HTMLElement>('app-common-groups ion-item')!;
+    expect(row.textContent).toContain(firstGroup.name);
+    expect(row.querySelector('app-chat-avatar')).not.toBeNull();
+    const scroll = root.querySelector('ion-infinite-scroll')!;
+    scroll.complete = vi.fn().mockResolvedValue(undefined);
+    scroll.dispatchEvent(new CustomEvent('ionInfinite'));
+    const next = { ...commonPage, after: firstGroup.id };
+    peer.expect('users.listCommonGroups', next).error(RpcErrorCode.Unavailable);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(scroll.complete).toHaveBeenCalledOnce();
+    expect(root.querySelector('app-common-groups ion-item')).toBe(row);
+    root.querySelector<HTMLElement>('app-common-groups app-load-error ion-button')!.click();
+    peer.expect('users.listCommonGroups', next).flush({ groups: [secondGroup], nextCursor: null });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.querySelector('ion-infinite-scroll')).toBeNull();
+    const rows = root.querySelectorAll<HTMLElement>('app-common-groups ion-item');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toBe(row);
+    const navigate = vi.spyOn(TestBed.inject(ConversationNavigation), 'open').mockResolvedValue(true);
+    rows[1].click();
+    expect(navigate).toHaveBeenCalledWith(encodeId(secondGroup.id));
+    fixture.componentInstance['back']();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['page']()).toBe(DetailView.Info);
+    expect(root.querySelector('ion-item:has(ion-note)')).toBe(entry);
+  });
+
+  it('checks a cached DM profile without reusing the count, and hides the entry when there are no groups', async () => {
+    const store = TestBed.inject(ChatStore);
+    const prime = firstValueFrom(store.getProfile(2).result);
+    peer.expect('users.get', { uid: 2 }).flush({ ...target, medals: [], commonGroupCount: 3, signature: '你好' });
+    await prime;
+    const fixture = createDetails();
+    fixture.componentRef.setInput('chatId', testChat.id);
+    fixture.detectChanges();
+    peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, kind: GroupKind.dm, peer: target });
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: true });
+    const count = await peer.expectAsync('users.getGroupMembership', { uid: 2 });
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('你好');
+    expect(root.textContent).not.toContain('共同群聊');
+    count.flush({ commonGroupCount: 0, groupMembership: null });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.textContent).not.toContain('共同群聊');
+    expect(root.textContent).toContain('隐私设置');
+    peer.expectNone('users.get');
+    peer.expectNone('users.listCommonGroups');
+  });
+
+  it('keeps shared rows on reconnect and ignores delayed results after a departure', async () => {
+    const fixture = await profile(DetailView.CommonGroups);
+    const root: HTMLElement = fixture.nativeElement;
+    peer.expect('users.listCommonGroups', commonPage).flush({ groups: [firstGroup] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const row = root.querySelector('app-common-groups ion-item');
+    expect(row?.textContent).toContain(firstGroup.name);
+    resync.next(ResyncReason.Connected);
+    peer.expect('users.getNotificationSettings').flush(testUser);
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: false });
+    const count = await memberRead();
+    const stale = peer.expect('users.listCommonGroups', commonPage);
+    fixture.detectChanges();
+    expect(root.querySelector('app-common-groups ion-item')).toBe(row);
+    expect(root.querySelector('app-common-groups app-detail-list-skeleton')).toBeNull();
+    events.next({
+      type: ServerWsMessageType.message,
+      payload: {
+        ...testMessage,
+        messageType: MessageType.system,
+        systemKind: SystemMessageKind.member_left,
+        sender: target,
+      },
+    });
+    fixture.detectChanges();
+    expect(root.querySelector('app-common-groups ion-item')).toBeNull();
+    count.flush({ commonGroupCount: 1, groupMembership: sourceGroup });
+    stale.flush({ groups: [firstGroup] });
+    peer.expect('users.listCommonGroups', commonPage).flush({ groups: [] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.querySelector('app-common-groups')?.textContent).toContain('暂无共同群聊');
+    expect(fixture.componentInstance['membership'].commonCount()).toBe(0);
+    expect(fixture.componentInstance['sourceMembership']()).toBeUndefined();
+  });
+
+  it('uses the complete list to correct a stale source membership even without a departure message', async () => {
+    const fixture = await profile();
+    const component = fixture.componentInstance;
+    const old = component['membership'].refresh();
+    const stale = await memberRead();
+    await component['openPage'](DetailView.CommonGroups);
+    fixture.detectChanges();
+    peer.expect('users.listCommonGroups', commonPage).flush({ groups: [secondGroup] });
+    await fixture.whenStable();
+    stale.flush({ groupMembership: sourceGroup, commonGroupCount: 2 });
+    await old;
+    component['back']();
+    fixture.detectChanges();
+    expect(component['membership'].commonCount()).toBe(1);
+    expect(component['sourceMembership']()).toBeUndefined();
+    expect(component['membership'].member()).toBeNull();
+  });
+
+  it('rechecks the count when the viewer joins a group while a profile is still loading', async () => {
+    const fixture = createDetails();
+    const store = TestBed.inject(ChatStore);
+    const version = store.snapshot();
+    events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: testChat.id } });
+    fixture.componentRef.setInput('profileReadVersion', version);
+    fixture.componentRef.setInput('user', { ...target, medals: [], commonGroupCount: 0 });
+    fixture.detectChanges();
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: true });
+    (await peer.expectAsync('users.getGroupMembership', { uid: 2 })).flush({ commonGroupCount: 2 });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const entry = root.querySelector('ion-item:has(ion-note)')!;
+    expect(entry.textContent).toContain('共同群聊');
+    expect(entry.querySelector('ion-note')?.textContent).toBe('2');
+    expect(entry.nextElementSibling?.textContent).toContain('隐私设置');
+    peer.expectNone('users.listCommonGroups');
+  });
+
+  it('drops the previous user’s list and count immediately when the profile switches', async () => {
+    const fixture = await profile(DetailView.CommonGroups);
+    const old = peer.expect('users.listCommonGroups', commonPage);
+    fixture.componentRef.setInput('user', { ...target, uid: 3, medals: [], commonGroupCount: 0 });
+    fixture.componentRef.setInput('sourceGroupId', undefined);
+    fixture.componentRef.setInput('view', DetailView.Info);
+    fixture.detectChanges();
+    (await peer.expectAsync('friends.getRelationship', { uid: 3 })).flush({ peerUid: 3, isFriend: false });
+    old.flush({ groups: [firstGroup] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain(firstGroup.name);
+    expect(fixture.componentInstance['membership'].commonCount()).toBe(0);
+    fixture.componentRef.setInput('user', { ...testUser, medals: [], commonGroupCount: 9 });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('共同群聊');
+  });
+
   it('falls back to the profile and shows the source join date on a non-admin management link', async () => {
     const fixture = createDetails();
     fixture.componentRef.setInput('view', DetailView.MemberManagement);
@@ -176,6 +355,7 @@ describe('ChatDetails', () => {
       medals: [],
       customStatus: '周末摄影师',
       signature: '喜欢拍日落',
+      commonGroupCount: 1,
       registeredAt: '2018-06-12T12:00:00Z',
       groupMembership: { name: '摄影群', joinedAt: '2025-08-16T12:00:00Z' },
     });
@@ -195,6 +375,7 @@ describe('ChatDetails', () => {
     const source = root.querySelector('app-forum-profile + .source-group');
     expect(source?.textContent).toContain('摄影群');
     expect(source?.textContent).toContain('2025');
+    expect(source?.nextElementSibling?.textContent).toContain('共同群聊');
     expect(root.textContent).not.toContain('成员管理');
     expect(root.querySelector('.profile')?.textContent).toContain('周末摄影师');
     expect(root.querySelector('.profile')?.textContent).not.toContain('资深会员');
@@ -538,6 +719,7 @@ describe('ChatDetails', () => {
     expect(returnToOverview).toHaveBeenCalledWith(path);
     expect(component['page']()).toBe(DetailView.Info);
     expect(fixture.nativeElement.textContent).not.toContain('成员管理');
+    expect(fixture.nativeElement.textContent).not.toContain('共同群聊');
   });
 
   it.each([
@@ -1446,13 +1628,15 @@ describe('ChatDetails', () => {
     const group = peer.expect('users.get', { uid: 2, groupId: wireChat.id });
     const other = firstValueFrom(store.getProfile(2).result);
     peer.expect('users.get', { uid: 2 }).flush({ ...target, medals: [] });
-    group.flush({ ...target, medals: [], groupMembership: sourceGroup });
+    group.flush({ ...target, medals: [], groupMembership: sourceGroup, commonGroupCount: 4 });
     expect((await a).groupMembership).toEqual(sourceGroup);
     expect(await b).toBe(await a);
     expect((await other).groupMembership).toBeUndefined();
     const cached = store.getProfile(2, testChat.id);
     expect(cached.membershipPending).toBe(true);
-    expect((await firstValueFrom(cached.result)).groupMembership).toBeUndefined();
+    const forum = await firstValueFrom(cached.result);
+    expect(forum.groupMembership).toBeUndefined();
+    expect(forum.commonGroupCount).toBeUndefined();
     now.mockReturnValue(399_999);
     expect((await firstValueFrom(store.getProfile(2).result)).uid).toBe(2);
     peer.expectNone('users.get');
@@ -1482,10 +1666,11 @@ describe('ChatDetails', () => {
     expect(component['profile']()?.customStatus).toBe('摄影师');
     expect(component['membership'].member()).toBeUndefined();
     expect(component['page']()).toBe(DetailView.MemberManagement);
-    check.flush({ groupMembership: sourceGroup });
+    check.flush({ groupMembership: sourceGroup, commonGroupCount: 2 });
     await fixture.whenStable();
     fixture.detectChanges();
     expect(component['membership'].member()?.uid).toBe(target.uid);
+    expect(component['membership'].commonCount()).toBe(2);
     expect(component['page']()).toBe(DetailView.MemberManagement);
     peer.expectNone('users.get');
   });

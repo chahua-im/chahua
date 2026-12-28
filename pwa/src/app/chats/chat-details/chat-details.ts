@@ -103,7 +103,6 @@ import { archiveOffOutline } from '../../ui/archive-off-outline';
 import { ProfileDescription } from './profile-description';
 import { ForumProfile } from './forum-profile';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
-import type { UserProfileResponse } from '../../../generated/rpc-models';
 import { Connection, ResyncReason } from '../../api/connection';
 import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
@@ -136,7 +135,8 @@ import { ChatMute } from '../chat-mute/chat-mute';
 import { notificationPermanentlyMuted, threadMuted } from '../notification-setting';
 import { ChatMembers } from '../chat-members/chat-members';
 import { BlockedGroupMessages } from '../blocked-group-messages';
-import { ChatStore } from '../chat-store';
+import { ChatStore, type UserProfile } from '../chat-store';
+import { CommonGroups } from './common-groups';
 import { ChatThreads } from '../chat-threads/chat-threads';
 import { dismissChatOverlays } from '../dismiss-chat-overlays';
 import { ThreadParticipants } from '../thread-participants/thread-participants';
@@ -226,6 +226,7 @@ const managementPages = new Set<DetailPage>([
     UploadProgress,
     MessagePreview,
     ChatMembers,
+    CommonGroups,
     ChatMute,
     ThreadParticipants,
     ChatThreads,
@@ -241,7 +242,7 @@ export class ChatDetails {
   readonly chatId = input<SnowflakeID>();
   readonly panelPath = input<string>();
   readonly view = input<DetailPage>(DetailView.Info);
-  readonly user = input<MemberSummary | UserProfileResponse>();
+  readonly user = input<MemberSummary | UserProfile>();
   readonly sourceGroupId = input<SnowflakeID>();
   readonly panelActive = input(true);
   readonly panelLoading = input(false);
@@ -456,14 +457,18 @@ export class ChatDetails {
   }));
   // Ordinary profile routes already loaded users.get. DMs and requests start with a summary.
   private readonly profileUid = computed(() => this.person()?.uid);
-  protected readonly profile = linkedSignal({
+  private readonly profileSnapshot = linkedSignal({
     source: () => ({ user: this.user(), scope: this.scope(), uid: this.profileUid() }),
-    computation: ({ user }, previous): UserProfileResponse | undefined => {
+    computation: (
+      { user },
+      previous,
+    ): { profile: UserProfile; version?: number; membershipPending: boolean } | undefined => {
       // A snapshot from the last panel cannot describe a new source group or account.
-      if (!user || previous?.source.user === user) return;
-      return 'medals' in user ? user : undefined;
+      if (!user || previous?.source.user === user || !('medals' in user)) return;
+      return { profile: user, version: this.profileReadVersion(), membershipPending: this.membershipPending() };
     },
   });
+  protected readonly profile = computed(() => this.profileSnapshot()?.profile);
   protected readonly profileError = linkedSignal({ source: this.scope, computation: () => false });
   protected readonly needsProfile = computed(
     () =>
@@ -473,8 +478,8 @@ export class ChatDetails {
   protected readonly membership = profileMembership(
     this.sourceGroupId,
     this.profile,
-    this.profileReadVersion,
-    this.membershipPending,
+    computed(() => this.profileSnapshot()?.version),
+    computed(() => !!this.profileSnapshot()?.membershipPending),
     this.panelActive,
   );
   protected readonly sourceMembership = this.membership.source;
@@ -618,6 +623,7 @@ export class ChatDetails {
           !this.id() &&
           this.relationshipKnown()) ||
         (page === DetailView.Members && !this.threadId() && (this.user() || this.chat()?.kind === GroupKind.dm)) ||
+        (page === DetailView.CommonGroups && !this.otherUser() && (this.person() || this.chat())) ||
         (page === DetailView.Privacy &&
           !this.presenceSettingsUid() &&
           (this.relationshipKnown() || (this.chat() && !this.person()))) ||
@@ -717,10 +723,9 @@ export class ChatDetails {
     const current = () => this.isCurrent(scope) && uid === this.profileUid();
     this.profileError.set(false);
     try {
-      const result = await firstValueFrom(
-        this.store.getProfile(uid, scope.groupId).result.pipe(takeUntilDestroyed(this.destroy)),
-      );
-      if (current()) this.profile.set(result);
+      const { result, version, membershipPending } = this.store.getProfile(uid, scope.groupId);
+      const profile = await firstValueFrom(result.pipe(takeUntilDestroyed(this.destroy)));
+      if (current()) this.profileSnapshot.set({ profile, version, membershipPending });
     } catch {
       if (current()) this.profileError.set(true);
     } finally {
