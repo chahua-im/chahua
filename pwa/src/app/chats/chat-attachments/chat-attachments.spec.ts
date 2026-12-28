@@ -466,6 +466,7 @@ describe('ChatAttachments media viewer', () => {
 
   it.each([
     ['text/plain', MediaKind.Text],
+    ['application/x-sh', MediaKind.Text],
     ['audio/wav', MediaKind.Audio],
     ['application/zip', MediaKind.File],
   ] as const)('opens a %s file directly using list metadata without looking up its message', async (kind, preview) => {
