@@ -491,6 +491,51 @@ async fn link_preview_decodes_gzip_thumbnail_and_concatenated_members() {
 }
 
 #[tokio::test]
+async fn link_preview_forum_reads_only_the_head_of_large_pages() {
+    let mut page = br#"<html><head>
+        <title>Thread - Forum</title>
+        <meta name="description" content="Summary">
+        <meta property="og:title" content="Thread">
+        <meta property="og:image" content="./data/avatar.jpg">
+        </head><body>"#
+        .to_vec();
+    page.resize(HTML_LIMIT + 3161, b'x');
+
+    let mut plain = ok_html(std::str::from_utf8(&page).unwrap());
+    plain
+        .headers
+        .insert(header::CONTENT_LENGTH, page.len().into());
+    for (host, reply) in [
+        ("shireyishunjian.com", plain),
+        ("www.shireyishunjian.com", gzip_response(gzip(&page))),
+    ] {
+        let result = fetcher(response_state(vec![reply]))
+            .fetch_page(&url(&format!(
+                "https://{host}/main/forum.php?mod=viewthread&tid=1"
+            )))
+            .await
+            .unwrap();
+        assert_eq!(result.title, "Thread");
+        assert_eq!(result.description.as_deref(), Some("Summary"));
+        assert_eq!(
+            result.image_url.unwrap().as_str(),
+            format!("https://{host}/main/data/avatar.jpg")
+        );
+    }
+
+    let state = response_state(vec![
+        redirect("https://shireyishunjian.com.example/"),
+        gzip_response(gzip(&page)),
+    ]);
+    assert!(matches!(
+        fetcher(state)
+            .fetch_page(&url("https://www.shireyishunjian.com/"))
+            .await,
+        Err(PreviewFetchError::TooLarge)
+    ));
+}
+
+#[tokio::test]
 async fn link_preview_gzip_enforces_wire_and_decoded_limits() {
     let compressed = gzip(&vec![b'A'; 4096]);
     assert!(compressed.len() < 1024);
