@@ -155,7 +155,24 @@ describe('ChatList', () => {
     expect(status()).toBeUndefined();
   });
 
-  it('clears the search and returns to the list when the toolbar close button is pressed', () => {
+  it.each([false, true])('waits for the search input before focusing unless closed early (%s)', async (closeEarly) => {
+    const root: HTMLElement = fixture.nativeElement;
+    const prototype: HTMLIonSearchbarElement = Object.getPrototypeOf(document.createElement('ion-searchbar'));
+    vi.spyOn(prototype, 'getInputElement').mockResolvedValue(document.createElement('input'));
+    const focus = vi.spyOn(prototype, 'setFocus').mockResolvedValue();
+    root.querySelector<HTMLElement>('ion-buttons[slot="end"] ion-button')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector('.search-toolbar')).not.toBeNull();
+    expect(focus).not.toHaveBeenCalled();
+    if (closeEarly) {
+      root.querySelector<HTMLButtonElement>('.search-toolbar app-modal-button button')!.click();
+      fixture.detectChanges();
+    }
+    await Promise.resolve();
+    expect(focus).toHaveBeenCalledTimes(closeEarly ? 0 : 1);
+  });
+
+  it('clears search with the left back button and returns to the list', () => {
     const list = fixture.componentInstance;
     list['searching'].set(true);
     fixture.detectChanges();
@@ -163,7 +180,10 @@ describe('ChatList', () => {
       .querySelector('ion-searchbar')
       .dispatchEvent(new CustomEvent('ionInput', { detail: { value: '茶' } }));
     expect(list['search']()).toBe('茶');
-    fixture.nativeElement.querySelector('.search-toolbar app-modal-button button').click();
+    expect(fixture.nativeElement.querySelector('.search-toolbar ion-buttons[slot="end"]')).toBeNull();
+    fixture.nativeElement
+      .querySelector('.search-toolbar ion-buttons[slot="start"] app-modal-button[back] button')
+      .click();
     fixture.detectChanges();
     expect(list['search']()).toBe('');
     expect(fixture.nativeElement.querySelector('.tab-pages')).not.toBeNull();

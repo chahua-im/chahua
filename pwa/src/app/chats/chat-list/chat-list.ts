@@ -48,6 +48,7 @@ import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
 import { switchPages } from '../../navigation/panel-animation';
+import { FocusSearch } from '../../ui/focus-search';
 import { ModalButton } from '../../ui/modal-button';
 import { ChatAvatar } from '../chat-avatar/chat-avatar';
 import { ChatListContent } from '../chat-list-content/chat-list-content';
@@ -63,6 +64,7 @@ import { EscapePriority, registerEscape } from '../../navigation/escape-navigati
   host: { class: 'ion-page' },
   imports: [
     RouterLink,
+    FocusSearch,
     ModalButton,
     ChatAvatar,
     ChatListContent,

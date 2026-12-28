@@ -12,13 +12,22 @@ import {
   viewChildren,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { Router } from '@angular/router';
 import { createAnimation, IonModal } from '@ionic/angular';
 import { fromEvent, map } from 'rxjs';
 import { isInfoSidebar, PanelNavigation, panelIdentity } from '../../navigation/panel-navigation';
 import { PanelPage } from '../../navigation/panel-page';
 import { panelDefinition, PanelKind } from '../../navigation/panel-definitions';
 import { panelModalAnimation, panelSlide, reducedMotion } from '../../navigation/panel-animation';
+import { focusSearch } from '../../ui/focus-search';
 import { SidebarFrame } from '../../layout/sidebar-frame';
+
+function matchesViewport(query: string) {
+  const media = window.matchMedia(query);
+  return toSignal(fromEvent<MediaQueryListEvent>(media, 'change').pipe(map((event) => event.matches)), {
+    initialValue: media.matches,
+  });
+}
 
 type PanelPresentation = { paths: string[]; sidebar: boolean };
 
@@ -41,7 +50,7 @@ type PanelPresentation = { paths: string[]; sidebar: boolean };
       #panelModal
       class="route-panel"
       [class.panel-sidebar]="displayed().sidebar"
-      [class.panel-page]="!largeScreen() && !sheet()"
+      [class.panel-page]="panels.fullScreenPage()"
       [enterAnimation]="panelEnter"
       [leaveAnimation]="panelLeave"
       [keepContentsMounted]="true"
@@ -92,8 +101,9 @@ type PanelPresentation = { paths: string[]; sidebar: boolean };
 export class ChatLink {
   readonly source = input<unknown>();
   protected readonly panels = inject(PanelNavigation);
+  private readonly router = inject(Router);
   protected readonly identity = panelIdentity;
-  protected readonly sheet = computed(() => {
+  private readonly sheet = computed(() => {
     const kind = panelDefinition(this.displayed().paths[0] ?? '')?.kind;
     return kind === PanelKind.Create || kind === PanelKind.AddFriend || kind === PanelKind.Join;
   });
@@ -139,14 +149,11 @@ export class ChatLink {
     },
   });
   private readonly pageElements = viewChildren<ElementRef<HTMLElement>>('panelPage');
-  private readonly wide = window.matchMedia('(min-width: 1200px)');
+  private readonly compact = matchesViewport('(max-width: 767px)');
   private readonly modal = viewChild<IonModal>('panelModal');
   private readonly mediaModal = viewChild<IonModal>('mediaModal');
   private transition = Promise.resolve();
-  protected readonly largeScreen = toSignal(
-    fromEvent<MediaQueryListEvent>(this.wide, 'change').pipe(map((event) => event.matches)),
-    { initialValue: this.wide.matches },
-  );
+  private readonly largeScreen = matchesViewport('(min-width: 1200px)');
   constructor() {
     afterRenderEffect((onCleanup) => {
       const state = this.rendered();
@@ -174,14 +181,21 @@ export class ChatLink {
       void Promise.all(animations.map((animation) => animation.play())).then(finish);
     });
     effect(() => this.panels.largeScreen.set(this.largeScreen()));
+    effect(() => this.panels.fullScreenPage.set(this.compact() && !this.sheet()));
     effect(() => {
-      this.panels.paths();
+      const paths = this.panels.paths();
+      const shouldFocusSearch = untracked(this.router.lastSuccessfulNavigation)?.extras.info === PanelKind.Search;
       const modal = this.modal();
       const mediaModal = this.mediaModal();
       if (!modal || !mediaModal) return;
       // Serialize presentation and dismissal so fast Back/reopen cannot leave an empty modal.
       this.transition = this.transition.then(async () => {
         if (this.panelPaths().length) await modal.present();
+        if (shouldFocusSearch && paths === this.panels.paths()) {
+          const page = this.pageElements().find((entry) => entry.nativeElement.dataset['panel'] === paths.at(-1));
+          const bar = page?.nativeElement.querySelector('ion-searchbar');
+          if (bar) void focusSearch(bar);
+        }
         if (this.panels.media()) await mediaModal.present();
         else await mediaModal.dismiss();
         if (!this.panelPaths().length) await modal.dismiss();

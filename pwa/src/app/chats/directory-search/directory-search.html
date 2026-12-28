@@ -60,7 +60,7 @@
       [disabled]="loading()"
       (retry)="search()" />
   } @else if (!groups().length && !people().length && !invitation()) {
-    <p class="ion-padding ion-text-center">{{ 'chats.directory.noResults' | transloco }}</p>
+    <app-detail-empty message="chats.directory.noResults" />
   }
 } @else {
   <p class="ion-padding ion-text-center">

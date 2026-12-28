@@ -93,7 +93,14 @@ describe('Settings', () => {
         Preferences,
         {
           provide: PanelNavigation,
-          useValue: { back: goBack, close, paths: () => [], registerLeaveCheck: () => () => {} },
+          useValue: {
+            back: goBack,
+            close,
+            paths: () => [],
+            showBack: () => false,
+            showClose: () => true,
+            registerLeaveCheck: () => () => {},
+          },
         },
         { provide: PushNotifications, useValue: notifications },
         { provide: AppUpdates, useValue: updates },

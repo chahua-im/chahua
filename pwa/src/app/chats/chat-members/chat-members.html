@@ -1,8 +1,10 @@
-<ion-searchbar
-  [value]="query()"
-  [placeholder]="'chats.members.search' | transloco"
-  [debounce]="200"
-  (ionInput)="query.set($event.detail.value ?? '')" />
+<div class="detail-filters">
+  <ion-searchbar
+    [value]="query()"
+    [placeholder]="'chats.members.search' | transloco"
+    [debounce]="200"
+    (ionInput)="query.set($event.detail.value ?? '')" />
+</div>
 <ion-list>
   @for (member of members(); track member.uid) {
     <ion-item [button]="true" [detail]="false" [routerLink]="profileRoute(member.uid, chatId())">
@@ -35,5 +37,5 @@
 @if (error()) {
   <app-load-error compact [message]="'common.loadFailed' | transloco" (retry)="load()" />
 } @else if (!initialLoad() && query().trim() && !members().length) {
-  <p class="ion-padding ion-text-center">{{ 'chats.members.noResults' | transloco }}</p>
+  <app-detail-empty message="chats.members.noResults" />
 }

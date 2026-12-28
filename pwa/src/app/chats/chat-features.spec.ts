@@ -98,6 +98,9 @@ describe('Chat feature requests', () => {
     const fixture = TestBed.createComponent(ChatSearch);
     fixture.componentRef.setInput('chatId', testChat.id);
     fixture.detectChanges();
+    const header = fixture.nativeElement.querySelector('ion-header');
+    expect(header.querySelector('ion-searchbar')).not.toBeNull();
+    expect(header.querySelector('ion-segment')).not.toBeNull();
     const content: HTMLIonContentElement = fixture.nativeElement.querySelector('ion-content');
     const scroll = document.createElement('div');
     Object.defineProperties(scroll, { clientHeight: { value: 600 }, scrollHeight: { value: 601 } });
@@ -118,9 +121,13 @@ describe('Chat feature requests', () => {
         .flush({ chatSettings: { showMembershipMessages: true }, messages: [] });
     });
     await fixture.whenStable();
+    fixture.detectChanges();
+    expect(content.querySelector('app-detail-empty ion-icon')).not.toBeNull();
+    expect(content.textContent).toContain('没有找到消息');
     fixture.componentInstance['query'].set(' \t ');
     fixture.detectChanges();
     await fixture.whenStable();
+    expect(content.querySelector('app-detail-empty')).toBeNull();
     peer.expectNone('messages.search');
   });
 

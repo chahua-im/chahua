@@ -40,8 +40,13 @@ import { JoinRequestInbox } from './join-request-inbox';
   template: `
     <ion-header>
       <ion-toolbar>
+        @if (panels.showBack()) {
+          <ion-buttons slot="start"><app-modal-button back (pressed)="panels.back()" /></ion-buttons>
+        }
         <ion-title>{{ 'chats.invites.requests' | transloco }}</ion-title>
-        <ion-buttons slot="end"><app-modal-button (pressed)="panels.close()" /></ion-buttons>
+        @if (panels.showClose()) {
+          <ion-buttons slot="end"><app-modal-button (pressed)="panels.close()" /></ion-buttons>
+        }
       </ion-toolbar>
     </ion-header>
     <ion-content appScrollbars>

@@ -1,13 +1,14 @@
 import { Component, input } from '@angular/core';
 import { IonIcon } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
+import { searchOutline } from 'ionicons/icons';
 
 @Component({
   selector: 'app-detail-empty',
   imports: [IonIcon, TranslocoPipe],
   template: `
     <ion-icon [icon]="icon()" />
-    {{ 'chats.details.empty' | transloco }}
+    {{ message() | transloco }}
   `,
   styles: `
     :host {
@@ -23,5 +24,6 @@ import { TranslocoPipe } from '@jsverse/transloco';
   `,
 })
 export class DetailEmpty {
-  readonly icon = input.required<string>();
+  readonly icon = input(searchOutline);
+  readonly message = input('chats.details.empty');
 }

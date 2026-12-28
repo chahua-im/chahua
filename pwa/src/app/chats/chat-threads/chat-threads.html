@@ -1,22 +1,24 @@
 @if (items().length) {
-  <ion-segment [value]="order()" (ionChange)="sort($event.detail.value)">
-    <ion-segment-button [value]="Order.recent">
-      <ion-label>{{ 'chats.threads.recent' | transloco }}</ion-label>
-    </ion-segment-button>
-    <ion-segment-button [value]="Order.mostReplies">
-      <ion-label>{{ 'chats.threads.mostReplies' | transloco }}</ion-label>
-    </ion-segment-button>
-    <ion-segment-button [value]="Order.newest">
-      <ion-label>{{ 'chats.threads.newest' | transloco }}</ion-label>
-    </ion-segment-button>
-  </ion-segment>
-  @if (failedOrder(); as failed) {
-    <app-load-error
-      compact
-      [busy]="loading()"
-      [message]="'chats.threads.sortFailed' | transloco: { order: ('chats.threads.' + failed | transloco) }"
-      (retry)="sort(failed)" />
-  }
+  <div class="detail-filters">
+    <ion-segment [value]="order()" (ionChange)="sort($event.detail.value)">
+      <ion-segment-button [value]="Order.recent">
+        <ion-label>{{ 'chats.threads.recent' | transloco }}</ion-label>
+      </ion-segment-button>
+      <ion-segment-button [value]="Order.mostReplies">
+        <ion-label>{{ 'chats.threads.mostReplies' | transloco }}</ion-label>
+      </ion-segment-button>
+      <ion-segment-button [value]="Order.newest">
+        <ion-label>{{ 'chats.threads.newest' | transloco }}</ion-label>
+      </ion-segment-button>
+    </ion-segment>
+    @if (failedOrder(); as failed) {
+      <app-load-error
+        compact
+        [busy]="loading()"
+        [message]="'chats.threads.sortFailed' | transloco: { order: ('chats.threads.' + failed | transloco) }"
+        (retry)="sort(failed)" />
+    }
+  </div>
   <ion-list>
     @for (root of items(); track root.id) {
       @let blocked = group() && blocks.hidesThreadPreview(root);

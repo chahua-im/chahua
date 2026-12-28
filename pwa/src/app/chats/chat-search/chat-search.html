@@ -1,17 +1,17 @@
 <ion-header>
   <ion-toolbar>
-    @if (panels.paths().length > 1) {
+    @if (panels.showBack()) {
       <ion-buttons slot="start">
         <app-modal-button back (pressed)="panels.back()" />
       </ion-buttons>
     }
     <ion-title>{{ 'chats.search.title' | transloco }}</ion-title>
-    <ion-buttons slot="end">
-      <app-modal-button (pressed)="panels.close()" />
-    </ion-buttons>
+    @if (panels.showClose()) {
+      <ion-buttons slot="end">
+        <app-modal-button (pressed)="panels.close()" />
+      </ion-buttons>
+    }
   </ion-toolbar>
-</ion-header>
-<ion-content class="message-viewport" [class.load-error-page]="error() && !messages().length" appScrollbars>
   <ion-searchbar
     [placeholder]="'chats.search.placeholder' | transloco"
     [debounce]="300"
@@ -26,6 +26,8 @@
       <ion-label>{{ 'chats.search.newest' | transloco }}</ion-label>
     </ion-segment-button>
   </ion-segment>
+</ion-header>
+<ion-content class="message-viewport" [class.load-error-page]="error() && !messages().length" appScrollbars>
   @for (message of messages(); track message.id) {
     <div (click)="locate(message)">
       <app-message
@@ -52,6 +54,6 @@
       [message]="'chats.search.failed' | transloco"
       (retry)="load(cursor() != null)" />
   } @else if (query().trim() && !messages().length && cursor() == null) {
-    <p class="ion-padding ion-text-center">{{ 'chats.search.noResults' | transloco }}</p>
+    <app-detail-empty message="chats.search.noResults" />
   }
 </ion-content>

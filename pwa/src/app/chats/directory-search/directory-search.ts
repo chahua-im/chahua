@@ -14,6 +14,7 @@ import {
   type SnowflakeID,
 } from '../../../generated/models';
 import { decodeId } from '../../api/snowflake-id';
+import { DetailEmpty } from '../detail-empty';
 import { LoadError } from '../../ui/load-error/load-error';
 import { SessionStore } from '../../session/session-store';
 import { InviteCard, InviteCards, type InviteCardResult } from '../../messages/invite-card/invite-card';
@@ -29,6 +30,7 @@ interface InviteSearchResult extends InviteCardResult {
   imports: [
     ChatAvatar,
     InviteCard,
+    DetailEmpty,
     LoadError,
     IonItem,
     IonList,

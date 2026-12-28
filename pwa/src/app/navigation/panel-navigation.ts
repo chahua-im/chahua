@@ -39,6 +39,9 @@ export class PanelNavigation {
   );
   readonly paths = computed(() => panelPaths(this.router.parseUrl(this.currentUrl())));
   readonly largeScreen = signal(false);
+  readonly fullScreenPage = signal(false);
+  readonly showBack = computed(() => this.fullScreenPage() || this.paths().length > 1);
+  readonly showClose = computed(() => !this.fullScreenPage() || this.paths().length > 1);
   readonly sidebar = computed(() => this.largeScreen() && isInfoSidebar(this.paths()));
   readonly covered = computed(() => this.media() || (this.paths().length > 0 && !this.sidebar()));
   readonly media = computed(() => panelDefinition(this.paths().at(-1) ?? '')?.kind === PanelKind.Media);
@@ -180,6 +183,8 @@ export class PanelNavigation {
     setPanelPaths(target, appendPanel(paths, path));
     return new RedirectCommand(target, {
       replaceUrl: !hasSource || navigation?.extras.replaceUrl,
+      // Keep the search focus request out of links and browser history.
+      info: hasSource && panelDefinition(path)?.kind === PanelKind.Search ? PanelKind.Search : undefined,
       state: {
         ...(hasSource ? (this.location.getState() as object) : {}),
         ...navigation?.extras.state,

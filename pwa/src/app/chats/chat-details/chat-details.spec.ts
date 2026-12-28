@@ -2041,6 +2041,29 @@ describe('ChatDetails', () => {
     expect(dismiss).toHaveBeenCalledTimes(1);
   });
 
+  it('uses just back on a full-screen overview and keeps both actions on a child page', async () => {
+    const panels = TestBed.inject(PanelNavigation);
+    panels.fullScreenPage.set(true);
+    const fixture = await open();
+    const root: HTMLElement = fixture.nativeElement;
+    const header = root.querySelector(':scope > ion-header')!;
+    expect(header.querySelector('app-modal-button[back]')).not.toBeNull();
+    expect(header.querySelector('ion-buttons[slot="end"]')).toBeNull();
+    await fixture.componentInstance['openPage'](DetailView.Members);
+    fixture.detectChanges();
+    flushMembers();
+    await fixture.whenStable();
+    const child = root.querySelector('.detail-page ion-header')!;
+    expect(child.querySelectorAll('app-modal-button')).toHaveLength(2);
+    child.querySelector<HTMLButtonElement>('app-modal-button[back] button')!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['page']()).toBe(DetailView.Info);
+    panels.fullScreenPage.set(false);
+    fixture.detectChanges();
+    expect(header.querySelector('app-modal-button[back]')).toBeNull();
+    expect(header.querySelector('ion-buttons[slot="end"]')).not.toBeNull();
+  });
+
   it('offers a separate return to the source when the profile has parent panels', async () => {
     const panels = TestBed.inject(PanelNavigation);
     const paths = signal<string[]>([]);
