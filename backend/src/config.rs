@@ -1,5 +1,8 @@
 //! Central startup configuration. Secrets are read only from the environment.
 
+mod discuz;
+use discuz::DiscuzSettings;
+pub use discuz::{DiscuzAvatarConfig, DiscuzUrls};
 mod link_previews;
 pub use link_previews::{LinkPreviewConfig, LinkPreviewSettings};
 pub(crate) use link_previews::{LinkPreviewHandler, ZHIHU_CHALLENGE_HOSTS};
@@ -52,11 +55,6 @@ pub struct MediaConfig {
     pub max_attachment_file_size_bytes: i64,
 }
 
-pub struct DiscuzAvatarConfig {
-    pub public_url: String,
-    pub path: String,
-}
-
 pub struct AuthConfig {
     pub debug_auth_enabled: bool,
     pub jwt_signing_key: Vec<u8>,
@@ -81,7 +79,7 @@ pub struct AppConfig {
     pub server: ServerConfig,
     pub database_url: String,
     pub discuz_schema: String,
-    pub medal_public_url: Option<url::Url>,
+    pub discuz_urls: DiscuzUrls,
     pub database_pool_max_size: u32,
     pub database_slow_query_threshold_ms: u64,
     pub media: Arc<MediaConfig>,
@@ -109,7 +107,6 @@ pub struct ConfigFile {
     media: MediaSettings,
     auth: AuthSettings,
     group_chat: GroupChatSettings,
-    avatars: AvatarSettings,
     message_search: SearchSettings,
     message_sync: MessageSyncSettings,
     list_sync: ListSyncSettings,
@@ -125,12 +122,6 @@ struct ServerSettings {
     app_addr: Option<String>,
     metrics_addr: Option<String>,
     cors_allowed_origins: Option<Vec<String>>,
-}
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct DiscuzSettings {
-    medal_public_url: Option<String>,
-    schema: Option<String>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -163,12 +154,6 @@ struct GroupChatSettings {
 #[serde(default, deny_unknown_fields)]
 struct GroupChatWriteSettings {
     restricted_user_group_ids: Vec<i32>,
-}
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct AvatarSettings {
-    public_url: Option<String>,
-    path: Option<String>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -292,7 +277,6 @@ impl AppConfig {
             media,
             auth,
             group_chat,
-            avatars,
             message_search,
             message_sync,
             list_sync,
@@ -375,19 +359,10 @@ impl AppConfig {
         }
         .filter(|n| *n > 0)
         .expect("ATTACHMENT_MAX_FILE_SIZE_BYTES must be a positive integer");
-        let avatars = match (
-            env("DISCUZ_AVATAR_PUBLIC_URL").or(avatars.public_url),
-            env("DISCUZ_AVATAR_PATH").or(avatars.path),
-        ) {
-            (Some(public_url), Some(path)) => {
-                Some(Arc::new(DiscuzAvatarConfig { public_url, path }))
-            }
-            (None, None) => None,
-            _ => {
-                tracing::warn!("Only one avatar setting is set; avatar resolution is disabled");
-                None
-            }
-        };
+        let discuz_schema =
+            validate_discuz_schema(discuz.schema.as_deref().unwrap_or(DEFAULT_DISCUZ_SCHEMA))
+                .unwrap_or_else(|error| panic!("{error}"));
+        let (discuz_urls, avatars) = discuz.resolve(&env);
         let enabled = match env("MESSAGE_SEARCH_ENABLED") {
             Some(value) => match value.trim().to_ascii_lowercase().as_str() {
                 "true" | "1" | "yes" | "on" => true,
@@ -473,24 +448,8 @@ impl AppConfig {
                 cors_allowed_origins,
             },
             database_url: required(env("DATABASE_URL"), "DATABASE_URL"),
-            medal_public_url: env("DISCUZ_MEDAL_PUBLIC_URL")
-                .or(discuz.medal_public_url)
-                .filter(|raw| !raw.trim().is_empty())
-                .map(|raw| {
-                    let base = format!("{}/", raw.trim().trim_end_matches('/'));
-                    url::Url::parse(&base)
-                        .ok()
-                        .filter(|url| {
-                            matches!(url.scheme(), "http" | "https")
-                                && url.query().is_none()
-                                && url.fragment().is_none()
-                        })
-                        .expect("DISCUZ_MEDAL_PUBLIC_URL must be an HTTP(S) directory URL")
-                }),
-            discuz_schema: validate_discuz_schema(
-                discuz.schema.as_deref().unwrap_or(DEFAULT_DISCUZ_SCHEMA),
-            )
-            .unwrap_or_else(|error| panic!("{error}")),
+            discuz_urls,
+            discuz_schema,
             database_pool_max_size,
             database_slow_query_threshold_ms: database.slow_query_threshold_ms.unwrap_or(200),
             media: Arc::new(MediaConfig {

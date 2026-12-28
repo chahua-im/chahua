@@ -17,6 +17,7 @@ fn me_response_serializes_sender_metadata() {
     let response = MeResponse {
         uid: 1,
         username: "alice".to_owned(),
+        forum_space_url: "https://forum.example/wetty3/profile/".to_owned(),
         avatar_url: None,
         gender: 2,
         user_group: Some(UserGroupTagInfo {
@@ -35,6 +36,10 @@ fn me_response_serializes_sender_metadata() {
     };
 
     let value = serde_json::to_value(response).unwrap();
+    assert_eq!(
+        value["forumSpaceUrl"],
+        "https://forum.example/wetty3/profile/"
+    );
     assert_eq!(value["showMembershipMessages"], json!(false));
     assert_eq!(value["showUnreadMessageCount"], json!(false));
     assert_eq!(value["groupChatWriteRestricted"], json!(true));

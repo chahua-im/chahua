@@ -10,13 +10,19 @@
 # PostgreSQL schema containing the Discuz tables. Forum invite requirements
 # also need SELECT on common_usergroup_field(groupid, readaccess),
 # common_member_field_forum(uid, medals) and forum_medal(medalid, name, available, displayorder).
-# Profile cards also read common_member.regdate, common_member_profile.bio,
-# common_member_field_forum.customstatus and forum_medal.image.
+# Profile cards also read common_member.regdate, common_member_field_forum(sightml, customstatus)
+# and forum_medal.image.
 # [discuz]
 # schema = "discuz"
-# Base directory for relative medal images (DISCUZ_MEDAL_PUBLIC_URL).
-# Without it, clients draw local badges for relative filenames.
-# medal_public_url = "https://forum.example.com/static/image/common/"
+# Public directories are relative to this site root. Profiles append the target UID.
+# public_url = "https://www.shireyishunjian.com"
+# profile_path = "wetty3/profile/"
+# medal_path = "main/static/image/common/"
+# Optional avatar locations. Set both to match your deployment.
+# DISCUZ_AVATAR_PUBLIC_URL overrides the full public prefix.
+# DISCUZ_AVATAR_PATH overrides the local filesystem directory.
+# avatar_url_path = "main/uc_server/data/avatar/"
+# avatar_dir = "/srv/discuz/uc_server/data/avatar"
 
 # [database]
 # Maximum connections per backend process (positive u32; default 10).
@@ -72,10 +78,6 @@
 # team_id = "..."
 # topic = "app.example.chahua"
 # APNS_PRIVATE_KEY_PATH stays in env and points to the existing private-key file.
-
-# [avatars]
-# public_url = "https://avatars.example.com"
-# path = "/srv/discuz/uc_server/data/avatar"
 
 # Add site rules to your deployment config to enable exact-host handlers or headers.
 # Each rule accepts host or hosts. With no handler, the host uses generic previews.

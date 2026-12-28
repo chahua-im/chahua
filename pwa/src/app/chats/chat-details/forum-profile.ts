@@ -18,7 +18,7 @@ export class ForumProfile {
   readonly loading = input(false);
   readonly group = input<UserGroupTagInfo>();
   protected readonly icons = { chevronDownOutline, chevronForwardOutline };
-  protected readonly bio = computed(() => this.profile()?.bio);
+  protected readonly signature = computed(() => this.profile()?.signature);
   protected readonly medals = computed(() => this.profile()?.medals ?? []);
   private readonly uid = computed(() => this.profile()?.uid);
   protected readonly medalsOpen = linkedSignal({ source: this.uid, computation: () => false });

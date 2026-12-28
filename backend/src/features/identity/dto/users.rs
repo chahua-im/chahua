@@ -59,6 +59,8 @@ pub struct SearchUsersQuery {
 pub struct MeResponse {
     pub uid: i32,
     pub username: String,
+    /// Public profile directory with a trailing slash. Append the target UID.
+    pub forum_space_url: String,
     pub avatar_url: Option<String>,
     pub gender: i32,
     pub user_group: Option<UserGroupTagInfo>,
@@ -157,7 +159,8 @@ pub struct ProfileMembershipResponse {
 pub struct UserProfileResponse {
     #[serde(flatten)]
     pub user: MemberSummary,
-    pub bio: Option<String>,
+    /// Discuz forum signature (sightml), displayed as plain text.
+    pub signature: Option<String>,
     pub custom_status: Option<String>,
     pub registered_at: Option<chrono::DateTime<chrono::Utc>>,
     pub medals: Vec<ProfileMedal>,

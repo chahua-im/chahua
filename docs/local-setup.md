@@ -140,8 +140,20 @@ CHAHUA_CONFIG_PATH="$PWD/backend/config.local.toml" node runspace/dev.mjs dev
 
 Edit `backend/config.local.toml` with the settings you want to test. Runspace's generated
 bind and storage environment variables still take precedence to keep worktrees isolated.
-Set `schema` under `[discuz]` if the Discuz user and usergroup tables are in a PostgreSQL
-schema other than `discuz`.
+The `[discuz]` section controls forum integration. Set `schema` if the forum tables
+use a PostgreSQL schema other than `discuz`. Each deployment can override the
+[built-in site defaults](../backend/src/config/discuz.toml) independently.
+
+- `public_url` is the site root without `/main/`. The server resolves `profile_path`
+  and `medal_path` relative to it. Directory paths have no leading slash and may
+  include a trailing slash. Link preview rules are independent.
+- To enable avatars, supply both a public location and a directory readable by the
+  backend. `avatar_url_path` is relative to `public_url`. `avatar_dir` is the
+  filesystem directory containing the same files.
+- `DISCUZ_AVATAR_PUBLIC_URL` overrides the entire avatar URL prefix, so a CDN URL
+  or a PWA path such as `/local-avatars` works independently of the forum host.
+  `DISCUZ_AVATAR_PATH` overrides `avatar_dir`. Both environment variables can
+  also be used together without a TOML file.
 
 For a deployment without Docker, provide a `config.toml` with the production
 settings to the server maintainer outside Git. The server uses the same file format.

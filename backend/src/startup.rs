@@ -98,7 +98,7 @@ pub fn build_services(
             registry.clone(),
             id_gen.clone(),
             &config.auth,
-            config.medal_public_url.clone(),
+            config.discuz_urls.clone(),
             config.restricted_user_group_ids.clone(),
         )),
         social: Arc::new(SocialApi::new(

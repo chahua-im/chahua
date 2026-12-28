@@ -503,7 +503,7 @@
     "details": {
       "empty": "No content yet",
       "groupDescription": "Group description",
-      "bio": "Bio",
+      "signature": "Signature",
       "medals": "Medals",
       "medalCount": "{{ count }} medals",
       "registeredAt": "Registered: {{ date }}",

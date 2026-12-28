@@ -113,15 +113,14 @@
             <span class="skeleton-block action-placeholder"></span>
             <span class="skeleton-block action-placeholder"></span>
           } @else if (person(); as user) {
-            <ion-button
-              fill="clear"
-              [href]="'https://www.shireyishunjian.com/main/home.php?mod=space&uid=' + user.uid"
-              target="_blank">
-              <span>
-                <ion-icon [icon]="icons.globeOutline" />
-                {{ 'chats.details.space' | transloco }}
-              </span>
-            </ion-button>
+            @if (forumSpaceUrl(); as base) {
+              <ion-button fill="clear" [href]="base + user.uid" target="_blank">
+                <span>
+                  <ion-icon [icon]="icons.globeOutline" />
+                  {{ 'chats.details.space' | transloco }}
+                </span>
+              </ion-button>
+            }
             @if (otherUser()) {
               @if (relationship()?.blocking) {
                 <ion-button fill="clear" [disabled]="busy()" (click)="blockUser()">

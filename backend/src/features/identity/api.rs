@@ -8,7 +8,7 @@ use super::auth_token::AuthTokenService;
 use super::avatars::AvatarService;
 use super::token_generation::TokenGenerationService;
 use super::DevSessionIssued;
-use crate::config::AuthConfig;
+use crate::config::{AuthConfig, DiscuzUrls};
 use crate::features::authorization::AuthorizationService;
 use crate::services::ws_registry::ConnectionRegistry;
 use crate::state::DbPool;
@@ -24,7 +24,7 @@ pub struct IdentityApi {
     id_gen: Arc<IdGen>,
     debug_auth_enabled: bool,
     service_token_hash_key: Arc<[u8]>,
-    medal_public_url: Option<url::Url>,
+    discuz_urls: DiscuzUrls,
     restricted_user_group_ids: Arc<[i32]>,
 }
 
@@ -39,7 +39,7 @@ impl IdentityApi {
         ws_registry: Arc<ConnectionRegistry>,
         id_gen: Arc<IdGen>,
         auth: &AuthConfig,
-        medal_public_url: Option<url::Url>,
+        discuz_urls: DiscuzUrls,
         restricted_user_group_ids: Arc<[i32]>,
     ) -> Self {
         Self {
@@ -52,7 +52,7 @@ impl IdentityApi {
             id_gen,
             debug_auth_enabled: auth.debug_auth_enabled,
             service_token_hash_key: auth.service_token_hash_key.clone(),
-            medal_public_url,
+            discuz_urls,
             restricted_user_group_ids,
         }
     }
