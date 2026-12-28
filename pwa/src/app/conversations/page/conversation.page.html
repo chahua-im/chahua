@@ -37,7 +37,7 @@
             @if (header.chatTitle().isDm) {
               <app-user-presence [class.status-hidden]="!!status" [uid]="scope.peerUid()" [active]="scope.active()" />
             } @else {
-              <app-group-presence [class.status-hidden]="!!status" [chatId]="id()" [active]="scope.active()" />
+              <app-group-presence subtitle [class.status-hidden]="!!status" [chatId]="id()" [active]="scope.active()" />
             }
           }
         </div>

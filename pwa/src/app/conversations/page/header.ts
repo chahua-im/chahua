@@ -131,7 +131,7 @@ export class ConversationHeader {
     const counts = status?.querySelector<HTMLElement>('.group-counts');
     if (counts) {
       // Wrapped member counts still take priority over collapsible buttons.
-      const gap = parseFloat(getComputedStyle(counts).columnGap) || 0;
+      const gap = counts.childElementCount > 1 ? parseFloat(getComputedStyle(counts).columnGap) || 0 : 0;
       const fullWidth = Array.from(counts.children).reduce((sum, child) => sum + child.scrollWidth, gap);
       return Math.max(nameWidth, fullWidth);
     }

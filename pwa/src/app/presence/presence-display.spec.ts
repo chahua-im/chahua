@@ -9,8 +9,8 @@ import { GroupPresenceDisplay, UserPresenceDisplay } from './presence-display';
 import { encodeId } from '../api/snowflake-id';
 
 describe('GroupPresenceDisplay', () => {
-  it('shows grouped member and online counts with members first', async () => {
-    const state = signal({ memberCount: 12345, onlineCount: 123 });
+  function setup(memberCount: number, onlineCount: number) {
+    const state = signal({ memberCount, onlineCount });
     TestBed.configureTestingModule({
       providers: [
         {
@@ -26,6 +26,11 @@ describe('GroupPresenceDisplay', () => {
     });
     const fixture = TestBed.createComponent(GroupPresenceDisplay);
     fixture.componentRef.setInput('chatId', encodeId('100'));
+    return { fixture, state };
+  }
+
+  it('shows grouped member and online counts with members first', async () => {
+    const { fixture, state } = setup(12345, 123);
     fixture.detectChanges();
     await fixture.whenStable();
     expect(
@@ -36,6 +41,30 @@ describe('GroupPresenceDisplay', () => {
     state.set({ memberCount: 12345, onlineCount: 1234 });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('1,234人在线');
+  });
+
+  it.each([
+    [10, 2],
+    [11, 3],
+    [100, 3],
+    [101, 4],
+    [1000, 4],
+    [1001, 5],
+  ])('shows the subtitle online count for %i members starting at %i online', async (memberCount, minimum) => {
+    const { fixture, state } = setup(memberCount, minimum - 1);
+    fixture.componentRef.setInput('subtitle', true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const counts: HTMLElement = fixture.nativeElement.querySelector('.group-counts');
+    const members = counts.firstElementChild;
+    expect(counts.textContent).toBe(`${memberCount.toLocaleString('zh-CN')}位成员`);
+    state.set({ memberCount, onlineCount: minimum });
+    fixture.detectChanges();
+    expect(counts.textContent).toContain(`${minimum}人在线`);
+    state.set({ memberCount, onlineCount: minimum - 1 });
+    fixture.detectChanges();
+    expect(counts.childElementCount).toBe(1);
+    expect(counts.firstElementChild).toBe(members);
   });
 });
 

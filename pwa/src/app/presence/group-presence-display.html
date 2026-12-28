@@ -5,6 +5,8 @@
 } @else if (state(); as presence) {
   <span class="group-counts">
     <span>{{ 'presence.groupMembers' | transloco: { count: (presence.memberCount | number: '1.0-0') } }}</span>
-    <span>{{ 'presence.groupOnline' | transloco: { count: (presence.onlineCount | number: '1.0-0') } }}</span>
+    @if (showOnlineCount()) {
+      <span>{{ 'presence.groupOnline' | transloco: { count: (presence.onlineCount | number: '1.0-0') } }}</span>
+    }
   </span>
 }
