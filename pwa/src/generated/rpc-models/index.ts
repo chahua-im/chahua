@@ -343,6 +343,7 @@ export type ChatsMarkAsReadParams = { chatId: Shared.SnowflakeID; messageId: Sha
 export type ChatsMarkAsUnreadParams = { chatId: Shared.SnowflakeID; messageId?: Shared.SnowflakeID };
 export type ChatsUnarchiveParams = { chatId: Shared.SnowflakeID };
 export type ClearExceptionsQuery = { kind: Shared.GroupKind };
+export type CommonGroup = { avatar?: string; id: Shared.SnowflakeID; name: string };
 export type ConversationsWatchStatesParams = { conversations: Array<Shared.ConversationRef>; requestId: number };
 export type ConversationsWatchUnreadParams = {
   appBadge?: boolean;
@@ -480,6 +481,7 @@ export type ListChatsQuery = {
   chatId?: Shared.SnowflakeID;
   limit?: number;
 };
+export type ListCommonGroupsResponse = { groups: Array<CommonGroup>; nextCursor?: Shared.SnowflakeID };
 export type ListFriendRequestsQuery = { archived?: boolean; requestId?: Shared.SnowflakeID };
 export type ListGroupsQuery = {
   after?: Shared.SnowflakeID;
@@ -625,7 +627,7 @@ export type ProfileMemberManagement = {
   role: Shared.GroupRole;
   speakingMode: Shared.SpeakingMode;
 };
-export type ProfileMembershipResponse = { groupMembership?: ProfileGroupMembership };
+export type ProfileMembershipResponse = { commonGroupCount: number; groupMembership?: ProfileGroupMembership };
 export type PushGetSubscriptionStatusParams = {
   deviceToken?: string;
   endpoint?: string;
@@ -782,6 +784,7 @@ export type UnreadMentionsQuery = { max?: number; threadId?: Shared.SnowflakeID 
 export type UnreadReactionsQuery = { after?: string; max?: number; threadId?: Shared.SnowflakeID };
 export type UserProfileResponse = {
   avatarUrl?: string;
+  commonGroupCount: number;
   customStatus?: string;
   gender: number;
   groupMembership?: ProfileGroupMembership;
@@ -793,10 +796,11 @@ export type UserProfileResponse = {
   username?: string;
 };
 export type UsersClearNotificationExceptionsParams = { kind: Shared.GroupKind };
-export type UsersGetGroupMembershipParams = { groupId: Shared.SnowflakeID; uid: number };
+export type UsersGetGroupMembershipParams = { groupId?: Shared.SnowflakeID; uid: number };
 export type UsersGetMeParams = {};
 export type UsersGetNotificationSettingsParams = {};
 export type UsersGetParams = { groupId?: Shared.SnowflakeID; uid: number };
+export type UsersListCommonGroupsParams = { after?: Shared.SnowflakeID; limit?: number; uid: number };
 export type UsersListNotificationExceptionsParams = {
   after?: Shared.SnowflakeID;
   kind: Shared.GroupKind;

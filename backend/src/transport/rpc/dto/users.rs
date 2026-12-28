@@ -25,9 +25,25 @@ pub struct UsersGetParams {
 #[serde(rename_all = "camelCase")]
 pub struct UsersGetGroupMembershipParams {
     pub uid: i32,
-    #[serde(deserialize_with = "crate::serde_i64_string::deserialize_str")]
-    #[schema(schema_with = crate::serde_i64_string::schema)]
-    pub group_id: i64,
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_i64_string::opt::deserialize"
+    )]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub group_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsersListCommonGroupsParams {
+    pub uid: i32,
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_i64_string::opt::deserialize"
+    )]
+    #[schema(schema_with = crate::serde_i64_string::schema_opt)]
+    pub after: Option<i64>,
+    pub limit: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

@@ -290,12 +290,29 @@
         @if (membership.checkFailed()) {
           <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="membership.refresh()" />
         }
-        @if (otherUser() && relationship()?.isFriend) {
+        @let commonCount = membership.commonCount();
+        @let waitingCount = waitingUser || (otherUser() && (needsProfile() || membership.loadingCount()));
+        @if (waitingCount || (otherUser() && (commonCount || relationship()?.isFriend))) {
           <ion-list [inset]="true">
-            <ion-item [button]="true" [detail]="true" lines="none" (click)="openPage(View.Privacy)">
-              <ion-icon slot="start" [icon]="icons.lockClosedOutline" color="primary" />
-              <ion-label>{{ 'chats.details.privacySettings' | transloco }}</ion-label>
-            </ion-item>
+            @if (waitingCount) {
+              <ion-item>
+                <span slot="start" class="skeleton-block icon-placeholder"></span>
+                <ion-label><span class="skeleton-line" style="width: 4em"></span></ion-label>
+                <span slot="end" class="skeleton-line value-placeholder"></span>
+              </ion-item>
+            } @else if (commonCount) {
+              <ion-item [button]="true" [detail]="true" (click)="openPage(View.CommonGroups)">
+                <ion-icon slot="start" [icon]="icons.peopleOutline" color="primary" />
+                <ion-label>{{ 'chats.details.commonGroups' | transloco }}</ion-label>
+                <ion-note slot="end">{{ commonCount }}</ion-note>
+              </ion-item>
+            }
+            @if (relationship()?.isFriend) {
+              <ion-item [button]="true" [detail]="true" lines="none" (click)="openPage(View.Privacy)">
+                <ion-icon slot="start" [icon]="icons.lockClosedOutline" color="primary" />
+                <ion-label>{{ 'chats.details.privacySettings' | transloco }}</ion-label>
+              </ion-item>
+            }
           </ion-list>
         }
       }
@@ -468,6 +485,12 @@
               @case (View.Members) {
                 {{ membersLabel | transloco }}
               }
+              @case (View.CommonGroups) {
+                {{ 'chats.details.commonGroups' | transloco }}
+                @if (membership.commonCount(); as count) {
+                  ({{ count }})
+                }
+              }
               @case (View.Threads) {
                 {{ 'chats.details.tabs.threads' | transloco }}
               }
@@ -635,6 +658,16 @@
               } @else if (chat()?.kind === Kind.group) {
                 <app-chat-members [chatId]="chatId" [active]="panelActive()" />
               } @else if (loading()) {
+                <app-detail-list-skeleton />
+              }
+            }
+            @case (View.CommonGroups) {
+              @if (otherUser()) {
+                <app-common-groups
+                  [uid]="person()!.uid"
+                  [active]="panelActive()"
+                  (loaded)="membership.acceptGroups($event)" />
+              } @else if (waitingHeader) {
                 <app-detail-list-skeleton />
               }
             }
@@ -921,7 +954,7 @@
               }
             </ion-note>
           }
-          @if (!id() && section !== View.Privacy && relationshipQuery()?.error()) {
+          @if (!id() && section !== View.Privacy && section !== View.CommonGroups && relationshipQuery()?.error()) {
             <app-load-error
               compact
               [message]="'chats.details.loadFailed' | transloco"

@@ -27,6 +27,7 @@ import type {
   ChatsMarkAsUnreadParams,
   ChatsUnarchiveParams,
   ClearExceptionsQuery,
+  CommonGroup,
   ConversationsWatchStatesParams,
   ConversationsWatchUnreadParams,
   CreateStickerFromMessageBody,
@@ -83,6 +84,7 @@ import type {
   ListChatAttachmentsQuery,
   ListChatThreadsQuery,
   ListChatsQuery,
+  ListCommonGroupsResponse,
   ListFriendRequestsQuery,
   ListGroupsQuery,
   ListInviteJoinRequestsQuery,
@@ -208,6 +210,7 @@ import type {
   UsersGetMeParams,
   UsersGetNotificationSettingsParams,
   UsersGetParams,
+  UsersListCommonGroupsParams,
   UsersListNotificationExceptionsParams,
   UsersSearchParams,
   UsersUpdateChatSettingsParams,
@@ -489,6 +492,8 @@ export class RpcApi {
   readonly users = {
     getGroupMembership: (params: UsersGetGroupMembershipParams) =>
       this.#call<ProfileMembershipResponse>('users.getGroupMembership', params),
+    listCommonGroups: (params: UsersListCommonGroupsParams) =>
+      this.#call<ListCommonGroupsResponse>('users.listCommonGroups', params),
     get: (params: UsersGetParams) => this.#call<UserProfileResponse>('users.get', params),
     getMe: (params: UsersGetMeParams = {}) => this.#call<Shared.MeResponse>('users.getMe', params),
     updateStickerPackOrder: (params: UsersUpdateStickerPackOrderParams) =>

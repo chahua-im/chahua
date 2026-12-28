@@ -3,8 +3,9 @@ import { IonIcon, IonItem, IonList } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { chevronDownOutline, chevronForwardOutline } from 'ionicons/icons';
 import type { UserGroupTagInfo } from '../../../generated/models';
-import type { ProfileMedal, UserProfileResponse } from '../../../generated/rpc-models';
+import type { ProfileMedal } from '../../../generated/rpc-models';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
+import type { UserProfile } from '../chat-store';
 import { ProfileDescription } from './profile-description';
 
 @Component({
@@ -14,7 +15,7 @@ import { ProfileDescription } from './profile-description';
   styleUrl: './forum-profile.scss',
 })
 export class ForumProfile {
-  readonly profile = input<UserProfileResponse>();
+  readonly profile = input<UserProfile>();
   readonly loading = input(false);
   readonly group = input<UserGroupTagInfo>();
   protected readonly icons = { chevronDownOutline, chevronForwardOutline };

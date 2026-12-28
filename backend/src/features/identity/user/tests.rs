@@ -290,6 +290,9 @@ fn queries_read_from_configured_discuz_schema() {
         assert!(wire["medals"][0]["imageUrl"].is_null());
         assert_eq!(wire["medals"][1]["imageUrl"], "https://forum.example/main/static/image/common/star.gif");
         assert_eq!(wire["groupMembership"]["name"], "Custom Schema Chat");
+        assert_eq!(wire["commonGroupCount"], 1);
+        assert_eq!(profile(conn, 16665202, 16665201, None)?.common_group_count, 1);
+        assert_eq!(profile(conn, 999, 16665201, None)?.common_group_count, 0);
         assert!(wire["groupMembership"]["joinedAt"].is_string());
         assert!(wire["groupMembership"].get("management").is_none());
         conn.batch_execute(
@@ -302,6 +305,7 @@ fn queries_read_from_configured_discuz_schema() {
             "role": "member", "speakingMode": "readOnly", "groupSpeakingMode": "threadsOnly"
         }));
         let own = profile(conn, 16665202, 16665202, group)?;
+        assert_eq!(own.common_group_count, 0);
         assert!(own.group_membership.as_ref().unwrap().management.is_none());
         let refresh = |conn: &mut PgConnection| super::profile::membership(conn, 16665202, 16665201, 987665200);
         assert_eq!(serde_json::to_value(refresh(conn)?).unwrap(), admin["groupMembership"]);

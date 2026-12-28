@@ -23,6 +23,7 @@ import type {
   ChatsMarkAsUnreadParams,
   ChatsUnarchiveParams,
   ClearExceptionsQuery,
+  CommonGroup,
   ConversationsWatchStatesParams,
   ConversationsWatchUnreadParams,
   CreateStickerFromMessageBody,
@@ -79,6 +80,7 @@ import type {
   ListChatAttachmentsQuery,
   ListChatThreadsQuery,
   ListChatsQuery,
+  ListCommonGroupsResponse,
   ListFriendRequestsQuery,
   ListGroupsQuery,
   ListInviteJoinRequestsQuery,
@@ -204,6 +206,7 @@ import type {
   UsersGetMeParams,
   UsersGetNotificationSettingsParams,
   UsersGetParams,
+  UsersListCommonGroupsParams,
   UsersListNotificationExceptionsParams,
   UsersSearchParams,
   UsersUpdateChatSettingsParams,
@@ -339,6 +342,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   ClearExceptionsQuery: {
     kind: 'GroupKind',
+  },
+  CommonGroup: {
+    id: 1,
   },
   ConversationReadStateChangedPayload: {
     change: 'ReadChange',
@@ -716,6 +722,10 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   ListChatsResponse: {
     chatSettings: 'ChatSettings',
     chats: ['ChatListItem'],
+    nextCursor: 1,
+  },
+  ListCommonGroupsResponse: {
+    groups: ['CommonGroup'],
     nextCursor: 1,
   },
   ListFriendRequestHistoryResponse: {
@@ -1633,6 +1643,9 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   UsersGetParams: {
     groupId: 1,
   },
+  UsersListCommonGroupsParams: {
+    after: 1,
+  },
   UsersListNotificationExceptionsParams: {
     after: 1,
     kind: 'GroupKind',
@@ -2147,6 +2160,10 @@ export const rpcMethods: Record<string, RpcMethodCodec> = {
     params: 'UsersGetGroupMembershipParams',
     result: 'ProfileMembershipResponse',
   },
+  'users.listCommonGroups': {
+    params: 'UsersListCommonGroupsParams',
+    result: 'ListCommonGroupsResponse',
+  },
   'users.get': {
     params: 'UsersGetParams',
     result: 'UserProfileResponse',
@@ -2418,6 +2435,7 @@ export const rpcMethodClasses: Record<string, RpcMethodClass> = {
   'blocks.create': 'mutation',
   'blocks.delete': 'mutation',
   'users.getGroupMembership': 'read',
+  'users.listCommonGroups': 'read',
   'users.get': 'read',
   'users.getMe': 'read',
   'users.updateStickerPackOrder': 'mutation',

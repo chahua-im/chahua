@@ -9,10 +9,57 @@ use crate::features::notifications::preferences::{
     load_notification_defaults, ChatNotificationSetting,
 };
 use crate::models::{GroupKind, GroupRole};
-use crate::schema::group_membership;
+use crate::schema::{group_membership, groups, media};
 
 use super::dto::groups::{GroupInfoResponse, MembershipMessagePolicy};
 use super::{db, speaking};
+
+/// Count and list the same intersection, including archived and private groups.
+pub(in crate::features) fn common_groups(
+    viewer: i32,
+    uid: i32,
+) -> groups::BoxedQuery<'static, diesel::pg::Pg> {
+    let mine = diesel::alias!(crate::schema::group_membership as mine);
+    let shared = group_membership::table
+        .inner_join(
+            mine.on(mine
+                .field(group_membership::chat_id)
+                .eq(group_membership::chat_id)),
+        )
+        .filter(mine.field(group_membership::uid).eq(viewer))
+        .filter(group_membership::uid.eq(uid))
+        .select(group_membership::chat_id);
+    groups::table
+        .filter(groups::kind.eq(GroupKind::Group))
+        .filter(groups::id.eq_any(shared))
+        .into_boxed()
+}
+
+pub(super) fn common_group_page(
+    conn: &mut PgConnection,
+    viewer: i32,
+    uid: i32,
+    after: Option<i64>,
+    limit: i64,
+) -> QueryResult<Vec<(i64, String, Option<String>)>> {
+    if viewer == uid {
+        return Ok(Vec::new());
+    }
+    let mut query = common_groups(viewer, uid);
+    if let Some(cursor) = after {
+        query = query.filter(groups::id.gt(cursor));
+    }
+    query
+        .left_join(
+            media::table.on(groups::avatar_image_id
+                .eq(media::id.nullable())
+                .and(media::deleted_at.is_null())),
+        )
+        .select((groups::id, groups::name, media::storage_key.nullable()))
+        .order_by(groups::id.asc())
+        .limit(limit + 1)
+        .load(conn)
+}
 
 pub(in crate::features) fn load_requester_group_role(
     conn: &mut PgConnection,

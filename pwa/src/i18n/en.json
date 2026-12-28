@@ -558,6 +558,8 @@
       },
       "membershipNote": "Applies to past and new membership messages. Your personal display preference still applies when you have access.",
       "privacySettings": "Privacy settings",
+      "commonGroups": "Groups in common",
+      "noCommonGroups": "No groups in common",
       "manageGroup": "Manage group"
     },
     "directory": {

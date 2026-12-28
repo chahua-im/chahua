@@ -83,6 +83,79 @@ async fn attachment_access_follows_membership_on_each_call_in_one_session() {
 }
 
 #[tokio::test]
+async fn common_groups_are_scoped_to_both_members_on_each_page() {
+    use diesel::connection::SimpleConnection;
+
+    let Some(services) = crate::transport::rpc::test_support::services().await else {
+        return;
+    };
+    services
+        .db
+        .get()
+        .unwrap()
+        .batch_execute(
+            "INSERT INTO groups(id, name, visibility) VALUES
+            (9007199254740911, 'Private', 'private'), (9007199254740912, 'Mine', 'public'),
+            (9007199254740913, 'Theirs', 'private'), (9007199254740914, 'Shared', 'public');
+         INSERT INTO groups(id, name, kind, dm_uid1, dm_uid2)
+            VALUES (9007199254740910, 'DM', 'dm', 1, 880022);
+         INSERT INTO group_membership(chat_id, uid, archived) VALUES
+            (9007199254740910, 1, false), (9007199254740910, 880022, false),
+            (9007199254740911, 1, true), (9007199254740911, 880022, false),
+            (9007199254740912, 1, false), (9007199254740913, 880022, false),
+            (9007199254740914, 1, false), (9007199254740914, 880022, false);",
+        )
+        .unwrap();
+    let token = services
+        .auth_token_service
+        .issue_session(1, "common-groups", 0)
+        .unwrap();
+    let (input, mut output, task) = open_authenticated(services.clone(), token).await;
+    let count = |id| {
+        json!({"jsonrpc":"2.0", "id":id, "method":"users.getGroupMembership",
+        "params":{"uid":880022}})
+    };
+    let list = |id, after: Option<&str>| {
+        json!({"jsonrpc":"2.0", "id":id, "method":"users.listCommonGroups",
+        "params":{"uid":880022, "limit":1, "after":after}})
+    };
+    let summary = exchange(&input, &mut output, count(1)).await;
+    assert_eq!(
+        summary["result"],
+        json!({"groupMembership":null, "commonGroupCount":2})
+    );
+    let first = exchange(&input, &mut output, list(2, None)).await;
+    assert_eq!(
+        first["result"],
+        json!({"groups":[{"id":"9007199254740911","name":"Private","avatar":null}],
+        "nextCursor":"9007199254740911"})
+    );
+    let cursor = first["result"]["nextCursor"].as_str();
+    let last = exchange(&input, &mut output, list(3, cursor)).await;
+    assert_eq!(
+        last["result"],
+        json!({"groups":[{"id":"9007199254740914","name":"Shared","avatar":null}],
+        "nextCursor":null})
+    );
+    services
+        .db
+        .get()
+        .unwrap()
+        .batch_execute(
+            "DELETE FROM group_membership WHERE (chat_id, uid) IN
+            ((9007199254740911, 880022), (9007199254740914, 1))",
+        )
+        .unwrap();
+    let revoked = exchange(&input, &mut output, list(4, cursor)).await;
+    assert_eq!(revoked["result"], json!({"groups":[], "nextCursor":null}));
+    assert_eq!(
+        exchange(&input, &mut output, count(5)).await["result"]["commonGroupCount"],
+        0
+    );
+    close_session(input, output, task).await;
+}
+
+#[tokio::test]
 async fn anonymous_sync_opt_ins_are_not_enabled() {
     let Some(services) = crate::transport::rpc::test_support::services().await else {
         return;
@@ -336,7 +409,10 @@ async fn anonymous_bootstrap_binds_known_identity_without_verifying_the_issued_c
             "params":{"uid":1,"groupId":"9007199254740993"}}),
     )
     .await;
-    assert_eq!(membership["result"], json!({"groupMembership": null}));
+    assert_eq!(
+        membership["result"],
+        json!({"groupMembership": null, "commonGroupCount": 0})
+    );
     let reply = exchange(
         &input,
         &mut output,

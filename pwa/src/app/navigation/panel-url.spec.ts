@@ -37,6 +37,8 @@ describe('Readable panel URLs', () => {
     [['/chats/chat/100/info?view=7'], 'info=membership-messages'],
     [['/chats/chat/100/info?view=8'], 'info=speaking'],
     [['/profile/2?view=2'], 'profile=2/privacy'],
+    [['/profile/2/group/100?view=11'], 'profile=2/group/100/common-groups'],
+    [['/chats/chat/100/info?view=11'], 'info=common-groups'],
     [['/profile/2/request/9007199254740993'], 'profile=2/request/9007199254740993'],
     [['/profile/2/request/9007199254740993?view=2'], 'profile=2/request/9007199254740993/privacy'],
     [['/chats/chat/200/info'], 'info=chats/chat/200/info'],

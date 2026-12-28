@@ -253,6 +253,7 @@ export const panelViews: Record<string, string> = {
   [DetailView.MemberSpeaking]: 'member-speaking',
   [DetailView.Threads]: 'threads',
   [DetailView.Members]: 'members',
+  [DetailView.CommonGroups]: 'common-groups',
   [DetailView.MembershipVisibility]: 'membership-messages',
   [DetailView.Speaking]: 'speaking',
   image: 'images',

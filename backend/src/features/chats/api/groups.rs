@@ -3,10 +3,10 @@ use diesel::prelude::*;
 use diesel::PgConnection;
 
 use super::super::dto::groups::{
-    AvatarUploadUrlRequest, AvatarUploadUrlResponse, ChatNotificationSettingResponse,
+    AvatarUploadUrlRequest, AvatarUploadUrlResponse, ChatNotificationSettingResponse, CommonGroup,
     CreateChatBody, CreateChatResponse, GroupInfoResponse, GroupSearchMode, GroupSelectorItem,
-    GroupSelectorScope, ListGroupsQuery, ListGroupsResponse, MuteBody, MuteResponse,
-    UpdateChatBody, UpdateNotificationSettingRequest,
+    GroupSelectorScope, ListCommonGroupsResponse, ListGroupsQuery, ListGroupsResponse, MuteBody,
+    MuteResponse, UpdateChatBody, UpdateNotificationSettingRequest,
 };
 use super::super::dto::speaking::{GroupSpeakingModeResponse, UpdateSpeakingModeRequest};
 use crate::errors::AppError;
@@ -108,6 +108,31 @@ impl ChatsApi {
                         role,
                     },
                 )
+                .collect(),
+            next_cursor,
+        })
+    }
+
+    pub fn list_common_groups(
+        &self,
+        conn: &mut PgConnection,
+        actor: &Actor,
+        uid: i32,
+        after: Option<i64>,
+        limit: Option<i64>,
+    ) -> Result<ListCommonGroupsResponse, AppError> {
+        let limit = validate_limit(limit, MAX_GROUP_SELECTOR_LIMIT);
+        let mut rows = groups::common_group_page(conn, actor.uid(), uid, after, limit)?;
+        let next_cursor = (rows.len() > limit as usize).then(|| rows[limit as usize - 1].0);
+        rows.truncate(limit as usize);
+        Ok(ListCommonGroupsResponse {
+            groups: rows
+                .into_iter()
+                .map(|(id, name, key)| CommonGroup {
+                    id,
+                    name,
+                    avatar: key.map(|key| self.media.public_url(&key)),
+                })
                 .collect(),
             next_cursor,
         })

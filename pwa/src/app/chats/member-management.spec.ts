@@ -56,6 +56,7 @@ describe('Group member management', () => {
     const user = {
       ...target,
       medals: [],
+      commonGroupCount: 1,
       groupMembership: { ...groupMembership, management: admin ? management : undefined },
     };
     const profile = TestBed.runInInjectionContext(() =>
@@ -155,6 +156,7 @@ describe('Group member management', () => {
     await pending;
     expect(profile.source()).toBeUndefined();
     expect(profile.member()).toBeNull();
+    expect(profile.commonCount()).toBe(0);
   });
 
   function confirm(role: 'cancel' | 'confirm', values?: DeleteMessages) {

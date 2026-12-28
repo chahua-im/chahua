@@ -10,4 +10,5 @@ export enum DetailView {
   Speaking,
   MemberManagement,
   MemberSpeaking,
+  CommonGroups,
 }
