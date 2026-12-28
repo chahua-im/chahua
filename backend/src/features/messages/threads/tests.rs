@@ -296,9 +296,11 @@ async fn database_thread_previews_preserve_forward_authors() {
                 .is_empty()
         );
     }
-    assert!(get_thread_subscriber_uids(&mut conn, 76200, 76201)
-        .unwrap()
-        .is_empty());
+    assert!(
+        !diesel::select(diesel::dsl::exists(member_states(76200, 76201)))
+            .get_result::<bool>(&mut conn)
+            .unwrap()
+    );
     let counts = get_unread_summary_counts(&mut conn, 16676200).unwrap();
     assert_eq!(
         (
