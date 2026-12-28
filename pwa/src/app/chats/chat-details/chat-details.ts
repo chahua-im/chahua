@@ -34,7 +34,6 @@ import {
   IonList,
   IonListHeader,
   IonNote,
-  IonPopover,
   IonRadio,
   IonRadioGroup,
   IonSegment,
@@ -61,7 +60,6 @@ import {
   closeOutline,
   createOutline,
   documentTextOutline,
-  ellipsisHorizontal,
   femaleOutline,
   maleOutline,
   lockClosedOutline,
@@ -206,7 +204,6 @@ const managementPages = new Set<DetailPage>([
     IonTitle,
     IonToolbar,
     IonNote,
-    IonPopover,
     IonContent,
     IonLabel,
     IonIcon,
@@ -303,7 +300,6 @@ export class ChatDetails {
     imageOutline,
     videocamOutline,
     documentTextOutline,
-    ellipsisHorizontal,
     femaleOutline,
     maleOutline,
     lockClosedOutline,
@@ -482,10 +478,6 @@ export class ChatDetails {
     this.panelActive,
   );
   protected readonly sourceMembership = this.membership.source;
-  protected readonly showMore = computed(() => {
-    const relation = this.relationship();
-    return this.otherUser() && relation && (relation.isFriend || !relation.blocking);
-  });
   protected readonly requestHandled = linkedSignal({ source: this.friendRequest, computation: () => false });
   protected readonly incoming = computed(() => {
     const request = this.friendRequest();

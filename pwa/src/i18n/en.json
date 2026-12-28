@@ -501,6 +501,7 @@
       }
     },
     "details": {
+      "empty": "No content yet",
       "groupDescription": "Group description",
       "bio": "Bio",
       "medals": "Medals",
@@ -577,7 +578,6 @@
       "noResults": "No messages found"
     },
     "threads": {
-      "empty": "No threads yet",
       "title": "Thread",
       "recent": "Recently active",
       "mostReplies": "Most replies",
@@ -601,7 +601,6 @@
     },
     "attachments": {
       "download": "Download",
-      "empty": "No content yet",
       "downloadFailed": "Download failed. Please try again.",
       "locateFailed": "Couldn't locate the original message. Try again.",
       "openFailed": "Couldn't open the media file. Try again."

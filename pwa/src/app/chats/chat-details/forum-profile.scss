@@ -28,10 +28,17 @@ small {
 .gallery {
   display: flex;
   gap: 5px;
+  img {
+    display: block;
+    object-fit: contain;
+  }
 }
+.gallery img,
 .medal-placeholder {
   width: var(--size);
   height: var(--size);
+}
+.medal-placeholder {
   border-radius: 50%;
 }
 .tag-placeholder {
@@ -44,18 +51,27 @@ small {
   flex-wrap: wrap;
   padding-block: 14px;
 }
-.expanded .gallery {
+.expanded .gallery,
+.medal-tags {
   order: 1;
   flex-basis: 100%;
+  padding-top: 6px;
+  overflow-wrap: anywhere;
+  font-size: var(--app-font-caption);
+}
+.medal-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.expanded .gallery {
   --size: 44px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px 8px;
-  padding-block: 6px 16px;
+  padding-bottom: 16px;
   text-align: center;
-  overflow-wrap: anywhere;
-  font-size: var(--app-font-caption);
-  app-profile-medal {
+  img {
     margin: 0 auto 5px;
   }
 }
@@ -66,7 +82,9 @@ small {
   padding: 3px 7px;
   border-radius: 5px;
   font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.forum .tag {
   margin-inline-start: auto;
   max-width: 50%;
-  overflow-wrap: anywhere;
 }

@@ -31,6 +31,7 @@ import { mediaKind, MediaKind } from '../../messages/message-attachments/media-k
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
 import { LoadError } from '../../ui/load-error/load-error';
 import { ContextPress } from '../../ui/context-press';
+import { DetailEmpty } from '../detail-empty';
 
 function fileRow(item: ChatAttachmentResponse) {
   const dot = item.fileName.lastIndexOf('.');
@@ -59,6 +60,7 @@ function fileRow(item: ChatAttachmentResponse) {
     IonToast,
     LocalDatePipe,
     ContextPress,
+    DetailEmpty,
     OpenPdf,
     LoadError,
     TranslocoPipe,

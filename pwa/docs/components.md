@@ -98,7 +98,7 @@ ChatListContent 的普通会话行和话题行都是共享资料、查询成员�
 
 ChatDetails 的可选 friendRequest 输入承载请求快照，在资料首页展示验证问题与回答或验证信息；普通用户资料不显示请求区块。处理申请复用 ChatListStore.decideRequest。
 
-ChatDetails 负责头像、姓名、头衔、操作菜单及来源群。PanelPage 通过 panelActive 传递面板是否可见，通过 profileReadVersion 标记资料请求发起的顺序。panelLoading 表示路由资料仍在读取，retryPanel 用于失败时重试。ForumProfile 通过 loading 标记资料待补齐，展示简介、勋章、注册年月和用户组。ChatDetails 和 ForumProfile 复用 ProfileDescription，传入标题译文键和简介文本，根据实际排版高度决定是否显示展开按钮。ProfileMedalIcon 使用浏览器原生图片懒加载，在图片缺失或加载失败时按勋章 ID 选择固定的本地图案和颜色。
+ChatDetails 负责头像、姓名、头衔、操作菜单及来源群。PanelPage 通过 panelActive 传递面板是否可见，通过 profileReadVersion 标记资料请求发起的顺序。panelLoading 表示路由资料仍在读取，retryPanel 用于失败时重试。ForumProfile 通过 loading 标记资料待补齐，展示简介、勋章、注册年月和用户组。ChatDetails 和 ForumProfile 复用 ProfileDescription，传入标题译文键和简介文本，根据实际排版高度决定是否显示展开按钮。ForumProfile 使用浏览器原生图片懒加载，按当前用户记录加载失败的图片地址，切换用户时重置失败记录和展开状态。
 
 ## 消息页面
 

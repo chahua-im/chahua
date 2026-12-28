@@ -13,7 +13,7 @@ import {
   IonSpinner,
   type InfiniteScrollCustomEvent,
 } from '@ionic/angular';
-import { flame } from 'ionicons/icons';
+import { chatbubblesOutline, flame } from 'ionicons/icons';
 import { firstValueFrom, Subject, takeUntil } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
 import { ThreadOrder, type MessageResponse, type SnowflakeID } from '../../../generated/models';
@@ -22,6 +22,7 @@ import { MessagePreview } from '../../messages/message-preview/message-preview';
 import { Heat, threadHeat } from '../../messages/thread-discovery';
 import { BlockedGroupMessages } from '../blocked-group-messages';
 import { ChatListItem } from '../chat-list-item/chat-list-item';
+import { DetailEmpty } from '../detail-empty';
 import { DetailListSkeleton } from '../detail-list-skeleton';
 import { LoadError } from '../../ui/load-error/load-error';
 
@@ -67,6 +68,7 @@ import { LoadError } from '../../ui/load-error/load-error';
     IonInfiniteScrollContent,
     IonList,
     IonSpinner,
+    DetailEmpty,
     DetailListSkeleton,
     LoadError,
     ChatListItem,
@@ -87,6 +89,7 @@ export class ChatThreads {
   private readonly segment = viewChild.required(IonSegment);
   protected readonly Heat = Heat;
   protected readonly flame = flame;
+  protected readonly chatbubblesOutline = chatbubblesOutline;
   protected readonly heat = signal(new Map<SnowflakeID, Heat>());
   protected readonly cursor = signal<string | undefined>(undefined);
   protected readonly loaded = signal(false);

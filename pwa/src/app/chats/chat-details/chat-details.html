@@ -18,15 +18,6 @@
       }
       <ion-title>{{ (threadId() ? 'chats.details.topicInfo' : 'conversation.actions.info') | transloco }}</ion-title>
       <ion-buttons slot="end">
-        @if (showMore()) {
-          <button
-            type="button"
-            class="panel-icon-button profile-more"
-            [disabled]="busy()"
-            (click)="more.present($event)">
-            <ion-icon [icon]="icons.ellipsisHorizontal" />
-          </button>
-        }
         <app-modal-button [disabled]="busy()" (pressed)="close()" />
       </ion-buttons>
     </ion-toolbar>
@@ -41,16 +32,6 @@
   @if (!chatOverview) {
     @if (hasParentPanel()) {
       <app-modal-button back class="back-button" slot="fixed" [disabled]="busy()" (pressed)="back()" />
-    }
-    @if (showMore()) {
-      <button
-        type="button"
-        class="panel-icon-button profile-more"
-        slot="fixed"
-        [disabled]="busy()"
-        (click)="more.present($event)">
-        <ion-icon [icon]="icons.ellipsisHorizontal" />
-      </button>
     }
     <app-modal-button class="close-button" slot="fixed" [disabled]="busy()" (pressed)="close()" />
   }
@@ -265,6 +246,13 @@
         </ion-list>
       }
       @if (person() || waitingUser) {
+        <app-forum-profile
+          [loading]="waitingUser || needsProfile()"
+          [profile]="profile()"
+          [group]="profile() ? profile()?.userGroup : person()?.userGroup" />
+        @if (profileError()) {
+          <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="loadProfile()" />
+        }
         @if ((waitingUser && sourceGroupId()) || membership.loadingSource()) {
           <ion-list [inset]="true">
             <ion-item>
@@ -298,13 +286,6 @@
         }
         @if (membership.checkFailed()) {
           <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="membership.refresh()" />
-        }
-        <app-forum-profile
-          [loading]="waitingUser || needsProfile()"
-          [profile]="profile()"
-          [group]="profile() ? profile()?.userGroup : person()?.userGroup" />
-        @if (profileError()) {
-          <app-load-error compact [message]="'chats.details.loadFailed' | transloco" (retry)="loadProfile()" />
         }
         @if (otherUser() && relationship()?.isFriend) {
           <ion-list [inset]="true">
@@ -437,26 +418,31 @@
         }
       </div>
     }
+    @let relation = otherUser() && relationship();
+    @if (relation && (relation.isFriend || !relation.blocking)) {
+      <ion-list class="relationship-actions" [inset]="true">
+        @if (relation.isFriend) {
+          <ion-item [button]="true" [detail]="false" [disabled]="busy()" (click)="leave()">
+            <ion-icon slot="start" [icon]="icons.personRemoveOutline" color="danger" />
+            <ion-label color="danger">{{ 'chats.details.unfriend' | transloco }}</ion-label>
+            @if (pending() === Action.Leave) {
+              <ion-spinner slot="end" />
+            }
+          </ion-item>
+        }
+        @if (!relation.blocking) {
+          <ion-item [button]="true" [detail]="false" [disabled]="busy()" (click)="blockUser()">
+            <ion-icon slot="start" [icon]="icons.banOutline" color="danger" />
+            <ion-label color="danger">{{ 'chats.details.block' | transloco }}</ion-label>
+            @if (pending() === Action.Block) {
+              <ion-spinner slot="end" />
+            }
+          </ion-item>
+        }
+      </ion-list>
+    }
   }
 </ion-content>
-<ion-popover #more class="profile-menu" side="bottom" alignment="end" [arrow]="false" [dismissOnSelect]="true">
-  <ng-template>
-    <ion-list>
-      @if (relationship()?.isFriend) {
-        <ion-item [button]="true" [detail]="false" [disabled]="busy()" (click)="leave()">
-          <ion-icon slot="start" [icon]="icons.personRemoveOutline" color="danger" />
-          <ion-label color="danger">{{ 'chats.details.unfriend' | transloco }}</ion-label>
-        </ion-item>
-      }
-      @if (!relationship()?.blocking) {
-        <ion-item [button]="true" [detail]="false" [disabled]="busy()" lines="none" (click)="blockUser()">
-          <ion-icon slot="start" [icon]="icons.banOutline" color="danger" />
-          <ion-label color="danger">{{ 'chats.details.block' | transloco }}</ion-label>
-        </ion-item>
-      }
-    </ion-list>
-  </ng-template>
-</ion-popover>
 @for (section of [currentSection()]; track section) {
   @if (section !== View.Info) {
     <section
