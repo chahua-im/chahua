@@ -131,6 +131,75 @@ fn updates_use_the_activity_visible_when_recipients_were_selected() {
 }
 
 #[test]
+fn single_thread_notifications_read_once_and_keep_zero_counts() {
+    use diesel::connection::InstrumentationEvent;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let Some((_fixture, mut conn)) = setup() else {
+        return;
+    };
+    conn.batch_execute(
+        "DELETE FROM thread_meta WHERE thread_root_id=100;
+         INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,archived,muted)
+         VALUES (10,100,2,true,true,true);",
+    )
+    .unwrap();
+    let created_at = messages::table
+        .find(100_i64)
+        .select(messages::created_at)
+        .first::<DateTime<Utc>>(&mut conn)
+        .unwrap();
+    let registry = ConnectionRegistry::new(Arc::new(WsMetrics::new(&prometheus::Registry::new())));
+    let (_, mut first) = registry.register(1, "first".into());
+    let (_, mut second) = registry.register(2, "second".into());
+    while first.try_recv().is_ok() {}
+    while second.try_recv().is_ok() {}
+
+    let queries = Arc::new(AtomicUsize::new(0));
+    let count = queries.clone();
+    conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+        if matches!(event, InstrumentationEvent::StartQuery { .. }) {
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    broadcast_thread_update_to_subscribers(&mut conn, &registry, 10, 100).unwrap();
+    assert_eq!(queries.swap(0, Ordering::Relaxed), 1);
+    for rx in [&mut first, &mut second] {
+        let event = rx.try_recv().unwrap();
+        let ServerWsMessage::ThreadUpdate(update) = &*event else {
+            panic!("expected thread activity")
+        };
+        assert_eq!((update.reply_count, update.last_reply_at), (0, created_at));
+        assert!(rx.try_recv().is_err());
+    }
+
+    broadcast_new_subscription(&mut conn, &registry, 2, 10, 100).unwrap();
+    assert_eq!(queries.swap(0, Ordering::Relaxed), 1);
+    let event = second.try_recv().unwrap();
+    let ServerWsMessage::ThreadMembershipChanged(change) = &*event else {
+        panic!("expected subscription status")
+    };
+    let status = change.status.as_ref().unwrap();
+    assert!(status.subscribed && status.archived && status.muted);
+    assert!(matches!(
+        &*second.try_recv().unwrap(),
+        ServerWsMessage::ThreadUpdate(update)
+            if update.reply_count == 0 && update.last_reply_at == created_at
+    ));
+    assert!(first.try_recv().is_err());
+
+    conn.batch_execute("UPDATE thread_user_states SET subscribed=false")
+        .unwrap();
+    queries.store(0, Ordering::Relaxed);
+    broadcast_thread_update_to_subscribers(&mut conn, &registry, 10, 100).unwrap();
+    assert_eq!(queries.swap(0, Ordering::Relaxed), 1);
+    broadcast_new_subscription(&mut conn, &registry, 2, 10, 100).unwrap();
+    assert_eq!(queries.load(Ordering::Relaxed), 1);
+    assert!(first.try_recv().is_err());
+    assert!(second.try_recv().is_err());
+}
+
+#[test]
 fn deletion_updates_recheck_members_and_include_unsubscribed_members() {
     let Some((_fixture, mut conn)) = setup() else {
         return;
