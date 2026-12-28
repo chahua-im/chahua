@@ -115,11 +115,8 @@
 @if (error()) {
   <app-load-error compact [message]="'common.loadFailed' | transloco" (retry)="load(cursor() != null)" />
 } @else if (!initialLoad && !items().length) {
-  <div class="empty">
-    <ion-icon
-      [icon]="video ? icons.videocamOutline : kind() === Kind.image ? icons.imagesOutline : icons.documentsOutline" />
-    {{ 'chats.attachments.empty' | transloco }}
-  </div>
+  <app-detail-empty
+    [icon]="video ? icons.videocamOutline : kind() === Kind.image ? icons.imagesOutline : icons.documentsOutline" />
 }
 
 @if (menu(); as selected) {

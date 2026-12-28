@@ -47,21 +47,6 @@
   color: var(--ion-color-primary-shade);
 }
 
-.profile-more[slot='fixed'] {
-  top: calc(var(--ion-safe-area-top, 0px) + 4px);
-  inset-inline-end: 48px;
-}
-.profile-menu {
-  --width: max-content;
-  --min-width: 9rem;
-  --offset-x: 40px;
-  ion-icon {
-    margin-inline-end: 12px;
-  }
-  ion-label {
-    white-space: nowrap;
-  }
-}
 .user-overview {
   --ion-item-background: light-dark(#fff, var(--ion-background-color));
 }

@@ -5,7 +5,7 @@ import { Router } from '@angular/router';
 import { MediaKind } from '../../messages/message-attachments/media-kind';
 import { IonActionSheet, AlertController, IonToast, ModalController } from '@ionic/angular';
 import { archiveOffOutline } from '../../ui/archive-off-outline';
-import { archiveOutline, notificationsOffOutline, notificationsOutline } from 'ionicons/icons';
+import { archiveOutline, chatbubblesOutline, notificationsOffOutline, notificationsOutline } from 'ionicons/icons';
 import { firstValueFrom, Subject } from 'rxjs';
 import { vi } from 'vitest';
 import {
@@ -175,6 +175,7 @@ describe('ChatDetails', () => {
       userGroup: { groupId: 15, name: '资深会员', chatGroupColor: '#8550ac' },
       medals: [],
       customStatus: '周末摄影师',
+      bio: '喜欢拍日落',
       registeredAt: '2018-06-12T12:00:00Z',
       groupMembership: { name: '摄影群', joinedAt: '2025-08-16T12:00:00Z' },
     });
@@ -190,8 +191,10 @@ describe('ChatDetails', () => {
     expect(fixture.componentInstance['page']()).toBe(DetailView.Info);
     peer.expectNone('users.getGroupMembership');
     peer.expectNone('groups.get');
-    expect(root.querySelector('.source-group')?.textContent).toContain('摄影群');
-    expect(root.querySelector('.source-group')?.textContent).toContain('2025');
+    expect(root.querySelector('app-forum-profile .copy')?.textContent).toBe('喜欢拍日落');
+    const source = root.querySelector('app-forum-profile + .source-group');
+    expect(source?.textContent).toContain('摄影群');
+    expect(source?.textContent).toContain('2025');
     expect(root.textContent).not.toContain('成员管理');
     expect(root.querySelector('.profile')?.textContent).toContain('周末摄影师');
     expect(root.querySelector('.profile')?.textContent).not.toContain('资深会员');
@@ -199,7 +202,7 @@ describe('ChatDetails', () => {
     expect(root.querySelector('.forum')?.textContent).toContain('注册时间：2018年6月');
     expect(root.querySelector('.forum ion-icon')).toBeNull();
     expect(root.querySelector('.quick-actions')?.textContent).toContain('已发送申请');
-    expect(root.querySelector('.profile-more')).not.toBeNull();
+    expect(root.querySelector('.relationship-actions:last-child')?.textContent?.trim()).toBe('拉黑');
     peer.expectNone('users.get');
     peer.expectNone('groups.listMembers');
     fixture.componentRef.setInput('sourceGroupId', undefined);
@@ -392,36 +395,85 @@ describe('ChatDetails', () => {
     expect(decide).toHaveBeenCalledOnce();
   });
 
-  it('keeps the user’s own join date and replaces a failed image with the same local medal after expanding', () => {
+  it('keeps the user’s own join date and shows only the count and expandable name tags for imageless medals', () => {
     const fixture = createDetails();
     fixture.componentRef.setInput('sourceGroupId', testChat.id);
     fixture.componentRef.setInput('user', {
       ...testUser,
       groupMembership: { name: '摄影群', joinedAt: '2025-08-16T12:00:00Z' },
-      medals: Array.from({ length: 6 }, (_, i) => ({
-        id: i + 1,
-        name: '勋章' + i,
-        imageUrl: i === 0 ? '/broken.gif' : undefined,
-      })),
+      medals: [
+        { id: 1, name: '摄影达人' },
+        { id: 2, name: '原创作者', imageUrl: null },
+      ],
     });
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     expect(root.querySelector('.source-group')?.textContent).toContain('摄影群');
-    expect(root.querySelector('.profile-more')).toBeNull();
-    expect(root.querySelectorAll('app-profile-medal')).toHaveLength(4);
-    expect(root.querySelector('app-profile-medal img')?.getAttribute('loading')).toBe('lazy');
-    expect(root.querySelector('.summary .title')?.textContent).toBe('勋章');
-    expect(root.querySelector('.summary')?.textContent).toContain('+2');
-    root.querySelector('app-profile-medal img')!.dispatchEvent(new Event('error'));
+    expect(root.querySelector('.relationship-actions')).toBeNull();
+    const summary = root.querySelector<HTMLElement>('.summary')!;
+    expect(summary.querySelector('.title')?.textContent).toBe('勋章');
+    expect(summary.querySelector('small')?.textContent).toBe('2 枚');
+    expect(summary.querySelector('.gallery, .medal-tags')).toBeNull();
+    summary.click();
     fixture.detectChanges();
-    const icon = root.querySelector('app-profile-medal ion-icon') as HTMLIonIconElement;
-    expect(icon).not.toBeNull();
-    root.querySelector<HTMLElement>('.summary')!.click();
+    expect(summary.querySelector('.gallery')).toBeNull();
+    expect(Array.from(summary.querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['摄影达人', '原创作者']);
+    summary.click();
     fixture.detectChanges();
-    expect(root.querySelectorAll('.gallery app-profile-medal')).toHaveLength(6);
-    expect(root.querySelector('.gallery')?.textContent).toContain('勋章5');
-    expect(root.querySelector('.gallery img')).toBeNull();
-    expect(root.querySelector<HTMLIonIconElement>('.gallery ion-icon')?.icon).toBe(icon.icon);
+    expect(summary.querySelector('.medal-tags')).toBeNull();
+  });
+
+  it('retains working medal previews and counts missing and failed images until expanded', () => {
+    const fixture = createDetails();
+    const medals = Array.from({ length: 6 }, (_, id) => ({
+      id,
+      name: '勋章' + id,
+      imageUrl: id ? '/medal-' + id + '.gif' : undefined,
+    }));
+    fixture.componentRef.setInput('user', { ...testUser, medals });
+    fixture.detectChanges();
+    const summary = fixture.nativeElement.querySelector('.summary') as HTMLElement;
+    const preview = summary.querySelector('img')!;
+    expect(preview.getAttribute('loading')).toBe('lazy');
+    expect(summary.querySelectorAll('img')).toHaveLength(4);
+    expect(summary.querySelector('small')?.textContent).toBe('+2');
+    summary.click();
+    fixture.detectChanges();
+    expect(summary.querySelectorAll('img')).toHaveLength(5);
+    expect(summary.querySelector('.tag')?.textContent).toBe('勋章0');
+    summary.querySelectorAll('img')[1].dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(summary.querySelector('img')).toBe(preview);
+    expect(summary.querySelector('.gallery')?.textContent).toContain('勋章5');
+    expect(Array.from(summary.querySelectorAll('.tag'), (tag) => tag.textContent)).toEqual(['勋章0', '勋章2']);
+    expect(summary.querySelector('small')?.textContent).toBe('6 枚');
+    summary.click();
+    fixture.detectChanges();
+    expect(summary.querySelectorAll('img')).toHaveLength(4);
+    expect(summary.querySelector('.medal-tags')).toBeNull();
+    expect(summary.querySelector('small')?.textContent).toBe('+2');
+  });
+
+  it('falls back to a count on image failure and retries only when the medal image changes', () => {
+    const fixture = createDetails();
+    const medal = { id: 1, name: '摄影达人', imageUrl: '/broken.gif' };
+    fixture.componentRef.setInput('user', { ...testUser, medals: [medal] });
+    fixture.detectChanges();
+    const summary = fixture.nativeElement.querySelector('.summary') as HTMLElement;
+    summary.querySelector('img')!.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(summary.querySelector('small')?.textContent).toBe('1 枚');
+    expect(summary.querySelector('.gallery, .medal-tags')).toBeNull();
+    summary.click();
+    fixture.detectChanges();
+    fixture.componentRef.setInput('user', { ...testUser, medals: [{ ...medal }] });
+    fixture.detectChanges();
+    expect(summary.querySelector('.tag')?.textContent).toBe('摄影达人');
+    expect(summary.querySelector('img')).toBeNull();
+    fixture.componentRef.setInput('user', { ...testUser, medals: [{ ...medal, imageUrl: '/new.gif' }] });
+    fixture.detectChanges();
+    expect(summary.querySelector('img')?.getAttribute('src')).toBe('/new.gif');
+    expect(summary.querySelector('.tag')).toBeNull();
   });
 
   it('offers management without a DM, and sends role, restriction and removal to the source group', async () => {
@@ -1169,10 +1221,15 @@ describe('ChatDetails', () => {
     peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat });
     await fixture.whenStable();
     fixture.detectChanges();
+    const threads = fixture.nativeElement.querySelector('app-chat-threads');
+    expect(threads.querySelector('app-detail-list-skeleton')).not.toBeNull();
+    expect(threads.querySelector('ion-segment, app-detail-empty')).toBeNull();
     peer.expect('threads.listForChat', threadParams()).flush({ threads: [] });
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('app-chat-threads').textContent).toContain('暂无话题');
+    expect(threads.querySelector('ion-segment, app-detail-list-skeleton')).toBeNull();
+    expect(threads.querySelector('app-detail-empty ion-icon').icon).toBe(chatbubblesOutline);
+    expect(threads.textContent.trim()).toBe('暂无内容');
     peer.expectNone('groups.listMembers');
     fixture.componentInstance['back']();
     fixture.detectChanges();
@@ -1514,7 +1571,7 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     peer.expectNone('friends.getPresenceSettings');
     peer.expectNone('friends.getReadReceiptSettings');
-    expect(fixture.nativeElement.querySelector('ion-header .profile-more')).not.toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.relationship-actions ion-item')).toHaveLength(2);
     await fixture.componentInstance['openPage'](DetailView.Privacy);
     fixture.detectChanges();
     (await peer.expectAsync('friends.getPresenceSettings', { uid: 2 })).flush({
@@ -2366,7 +2423,16 @@ describe('ChatDetails', () => {
     (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: false, blocking });
     await fixture.whenStable();
     alert.onDidDismiss.mockResolvedValueOnce({ role: 'cancel' });
-    await fixture.componentInstance['blockUser']();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const block = root.querySelector<HTMLElement>('.relationship-actions ion-item');
+    if (blocking) {
+      expect(block).toBeNull();
+      root.querySelector<HTMLElement>('.quick-actions ion-button:last-child')!.click();
+    } else {
+      expect(block?.textContent?.trim()).toBe('拉黑');
+      block!.click();
+    }
     const [options] = vi.mocked(TestBed.inject(AlertController).create).mock.calls[0];
     expect(options?.cssClass).toBe(blocking ? undefined : 'block-user-confirmation');
     expect(options?.buttons?.map((button) => (typeof button === 'string' ? undefined : button.cssClass))).toEqual([
@@ -2392,6 +2458,12 @@ describe('ChatDetails', () => {
     fixture.detectChanges();
     peer.expectNone('friends.getPresenceSettings');
     peer.expectNone('friends.getReadReceiptSettings');
+    const relationshipActions = fixture.nativeElement.querySelector(
+      '.details-content + .relationship-actions:last-child',
+    );
+    expect(
+      [...relationshipActions.querySelectorAll('ion-item')].map((label: Element) => label.textContent.trim()),
+    ).toEqual(['解除好友', '拉黑']);
     const actions = () =>
       [...fixture.nativeElement.querySelectorAll('.quick-actions ion-button')].map((button: Element) =>
         button.textContent?.trim(),

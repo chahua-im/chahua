@@ -9,28 +9,44 @@
       <ion-item [button]="!loading()" [detail]="false" (click)="!loading() && medalsOpen.set(!medalsOpen())">
         <span class="summary" [class.expanded]="medalsOpen()">
           @if (medals().length) {
+            @let images = gallery().images;
             <span class="title">{{ 'chats.details.medals' | transloco }}</span>
-          } @else {
-            <span class="title skeleton-line" style="width: 3em"></span>
-          }
-          <span class="gallery">
-            @for (medal of visibleMedals(); track medal.id) {
-              <span>
-                <app-profile-medal [medal]="medal" [title]="medal.name" />
-                @if (medalsOpen()) {
-                  {{ medal.name }}
+            @if (images.length) {
+              <span class="gallery">
+                @for (medal of images; track medal.id) {
+                  <span>
+                    <img
+                      loading="lazy"
+                      [src]="medal.imageUrl"
+                      [title]="medal.name"
+                      referrerpolicy="no-referrer"
+                      (error)="imageFailed(medal.imageUrl!)" />
+                    @if (medalsOpen()) {
+                      {{ medal.name }}
+                    }
+                  </span>
                 }
               </span>
-            } @empty {
+            }
+            @if (medalsOpen() || !images.length) {
+              <small>{{ 'chats.details.medalCount' | transloco: { count: medals().length } }}</small>
+            } @else if (medals().length > images.length) {
+              <small>+{{ medals().length - images.length }}</small>
+            }
+            @if (medalsOpen() && gallery().tags.length) {
+              <span class="medal-tags">
+                @for (medal of gallery().tags; track medal.id) {
+                  <span class="tag">{{ medal.name }}</span>
+                }
+              </span>
+            }
+          } @else {
+            <span class="title skeleton-line" style="width: 3em"></span>
+            <span class="gallery">
               @for (slot of [0, 1, 2, 3]; track slot) {
                 <span class="skeleton-block medal-placeholder"></span>
               }
-            }
-          </span>
-          @if (medalsOpen()) {
-            <small>{{ 'chats.details.medalCount' | transloco: { count: medals().length } }}</small>
-          } @else if (medals().length > 4) {
-            <small>+{{ medals().length - 4 }}</small>
+            </span>
           }
           @if (!loading()) {
             <ion-icon [icon]="medalsOpen() ? icons.chevronDownOutline : icons.chevronForwardOutline" />

@@ -501,6 +501,7 @@
       }
     },
     "details": {
+      "empty": "尚無內容",
       "groupDescription": "群組簡介",
       "bio": "個人簡介",
       "medals": "勳章",
@@ -577,7 +578,6 @@
       "noResults": "找不到訊息"
     },
     "threads": {
-      "empty": "尚無話題",
       "title": "話題",
       "recent": "最近活躍",
       "mostReplies": "最多回覆",
@@ -601,7 +601,6 @@
     },
     "attachments": {
       "download": "下載",
-      "empty": "尚無內容",
       "downloadFailed": "下載失敗，請重試。",
       "locateFailed": "無法定位原訊息，請重試。",
       "openFailed": "無法開啟媒體，請重試。"

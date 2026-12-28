@@ -96,13 +96,13 @@ describe('ChatThreads', () => {
     const fixture = open();
     const lastReply = { ...wireMessage, id: '205', createdAt: '2026-10-14T12:00:00Z', message: 'Latest' };
     const page = { threads: [{ ...topic, threadInfo: { replyCount: 4, lastReply } }] };
-    const segment = fixture.nativeElement.querySelector('ion-segment');
     const date = TestBed.runInInjectionContext(() => new ChatDatePipe());
     const timestamp = () => fixture.nativeElement.querySelector('.timestamp').textContent.trim();
     peer.expect('threads.listForChat', threadParams()).flush(page);
     await fixture.whenStable();
     fixture.detectChanges();
     expect(timestamp()).toBe(date.transform(lastReply.createdAt));
+    const segment = fixture.nativeElement.querySelector('ion-segment');
     selectOrder(segment, 'newest');
     fixture.detectChanges();
     expect(timestamp()).toBe(date.transform(lastReply.createdAt));
@@ -124,6 +124,7 @@ describe('ChatThreads', () => {
     const fixture = open();
     peer.expect('threads.listForChat', threadParams()).flush({ threads: [topic], nextCursor: 'r:123:100' });
     await fixture.whenStable();
+    fixture.detectChanges();
     const segment = fixture.nativeElement.querySelector('ion-segment');
     selectOrder(segment, 'newest');
     const previous = peer.expect('threads.listForChat', { ...threadParams(), order: 'newest' });
@@ -180,6 +181,7 @@ describe('ChatThreads', () => {
     const component = fixture.componentInstance;
     peer.expect('threads.listForChat', threadParams()).flush({ threads: [topic], nextCursor: 'r:123:100' });
     await fixture.whenStable();
+    fixture.detectChanges();
     const params = { ...threadParams(), order: 'newest' };
     const segment = fixture.nativeElement.querySelector('ion-segment');
     selectOrder(segment, 'newest');
@@ -343,6 +345,7 @@ describe('ChatThreads', () => {
     peer.expect('threads.listForChat', threadParams()).error(1503);
     await fixture.whenStable();
     fixture.detectChanges();
+    expect(root.querySelector('app-detail-empty')).toBeNull();
     root.querySelector('app-load-error ion-button').click();
     peer.expect('threads.listForChat', threadParams()).flush({ threads: [topic] });
     await fixture.whenStable();
@@ -359,6 +362,7 @@ describe('ChatThreads', () => {
     previous.flush({ threads: [topic] });
     peer.expect('threads.listForChat', threadParams('200')).flush({ threads: [{ ...topic, chatId: '200' }] });
     await fixture.whenStable();
+    fixture.detectChanges();
     expect(fixture.componentInstance['items']()[0].chatId).toBe(encodeId('200'));
     selectOrder(fixture.nativeElement.querySelector('ion-segment'), 'newest');
     const pending = peer.expect('threads.listForChat', { ...threadParams('200'), order: 'newest' });

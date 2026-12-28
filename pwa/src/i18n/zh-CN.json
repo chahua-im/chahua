@@ -501,6 +501,7 @@
       }
     },
     "details": {
+      "empty": "暂无内容",
       "groupDescription": "群简介",
       "bio": "个人简介",
       "medals": "勋章",
@@ -577,7 +578,6 @@
       "noResults": "没有找到消息"
     },
     "threads": {
-      "empty": "暂无话题",
       "title": "话题",
       "recent": "最近活跃",
       "mostReplies": "最多回复",
@@ -601,7 +601,6 @@
     },
     "attachments": {
       "download": "下载",
-      "empty": "暂无内容",
       "downloadFailed": "下载失败，请重试。",
       "locateFailed": "无法定位原消息，请重试。",
       "openFailed": "无法打开媒体，请重试。"
