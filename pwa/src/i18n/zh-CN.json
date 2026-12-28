@@ -503,7 +503,7 @@
     "details": {
       "empty": "暂无内容",
       "groupDescription": "群简介",
-      "bio": "个人简介",
+      "signature": "签名",
       "medals": "勋章",
       "medalCount": "{{ count }} 枚",
       "registeredAt": "注册时间：{{ date }}",

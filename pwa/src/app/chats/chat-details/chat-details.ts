@@ -323,6 +323,7 @@ export class ChatDetails {
   private readonly relationshipKnown = computed(() => this.person() && !this.relationshipQuery()?.dirty());
   protected readonly id = computed(() => this.chatId() ?? this.relationship()?.dmChatId);
   protected readonly person = computed(() => (!this.threadId() ? this.peer() : undefined));
+  protected readonly forumSpaceUrl = computed(() => this.session.user()?.forumSpaceUrl);
   protected readonly otherUser = computed(() => this.person() && this.person()!.uid !== this.session.user()?.uid);
   private readonly presenceSettingsUid = computed(() => {
     const person = this.person();

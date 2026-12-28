@@ -175,7 +175,7 @@ describe('ChatDetails', () => {
       userGroup: { groupId: 15, name: '资深会员', chatGroupColor: '#8550ac' },
       medals: [],
       customStatus: '周末摄影师',
-      bio: '喜欢拍日落',
+      signature: '喜欢拍日落',
       registeredAt: '2018-06-12T12:00:00Z',
       groupMembership: { name: '摄影群', joinedAt: '2025-08-16T12:00:00Z' },
     });
@@ -253,19 +253,23 @@ describe('ChatDetails', () => {
     expect(root.querySelector('app-forum-profile')?.textContent?.trim()).toBe('');
   });
 
-  it('renders public biography text literally and drops the card when all forum fields are empty', () => {
+  it('renders the forum signature as plain text and drops the card when all forum fields are empty', () => {
     const fixture = createDetails();
     const root: HTMLElement = fixture.nativeElement;
     const user = { uid: testUser.uid, username: '小满', gender: 0, medals: [] };
-    const bio = '<b>第一行</b>\n第二行';
-    fixture.componentRef.setInput('user', { ...user, bio });
+    const signature = '<b>第一行</b>\n第二行';
+    fixture.componentRef.setInput('user', { ...user, signature });
     fixture.detectChanges();
-    expect(root.querySelector('app-forum-profile ion-list ion-item .copy')?.textContent).toBe(bio);
+    expect(root.querySelector('app-forum-profile .label')?.textContent).toBe('签名');
+    expect(root.querySelector('app-forum-profile .copy')?.textContent).toBe(signature);
     expect(root.querySelector('.copy b')).toBeNull();
     fixture.componentRef.setInput('user', user);
     fixture.detectChanges();
     expect(root.querySelector('app-forum-profile ion-list')).toBeNull();
     expect(root.querySelector('.quick-actions')?.textContent).toContain('个人空间');
+    expect(root.querySelector<HTMLIonButtonElement>('.quick-actions ion-button')?.href).toBe(
+      'https://forum.example/wetty3/profile/1',
+    );
   });
 
   it('hides a previously known join date when the target leaves without clearing the viewer’s admin status', async () => {
@@ -1619,6 +1623,9 @@ describe('ChatDetails', () => {
     expect(fixture.nativeElement.querySelector('.profile-avatar.skeleton-block')).toBeNull();
     expect(fixture.nativeElement.querySelector('app-forum-profile .skeleton-line')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('app-forum-profile').textContent.trim()).toBe('资深会员');
+    expect(fixture.nativeElement.querySelector('.quick-actions ion-button').href).toBe(
+      'https://forum.example/wetty3/profile/2',
+    );
     expect(fixture.nativeElement.querySelector('.action-placeholder')).not.toBeNull();
     (await peer.expectAsync('users.get', { uid: 2 })).flush({ uid: 2, username: '朋友', gender: 0, medals: [] });
     peer.expect('friends.getRelationship', { uid: 2 }).flush({ peerUid: 2, isFriend: true });

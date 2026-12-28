@@ -1,8 +1,8 @@
-@if (loading() || bio() || medals().length || profile()?.registeredAt || group()?.name) {
+@if (loading() || signature() || medals().length || profile()?.registeredAt || group()?.name) {
   <ion-list [inset]="true">
-    @if (bio() || loading()) {
+    @if (signature() || loading()) {
       <ion-item>
-        <app-profile-description label="chats.details.bio" [text]="bio()" />
+        <app-profile-description label="chats.details.signature" [text]="signature()" />
       </ion-item>
     }
     @if (medals().length || loading()) {

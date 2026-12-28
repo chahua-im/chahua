@@ -1,0 +1,4 @@
+# Built-in defaults for [discuz]. Avatar locations are deployment-specific.
+public_url = "https://www.shireyishunjian.com"
+profile_path = "wetty3/profile/"
+medal_path = "main/static/image/common/"

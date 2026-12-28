@@ -52,14 +52,8 @@ impl IdentityApi {
         uid: i32,
         group_id: Option<i64>,
     ) -> Result<UserProfileResponse, AppError> {
-        let mut profile = load_profile(
-            conn,
-            actor.uid(),
-            uid,
-            group_id,
-            self.medal_public_url.as_ref(),
-        )?
-        .ok_or(AppError::NotFound("User not found"))?;
+        let mut profile = load_profile(conn, actor.uid(), uid, group_id, &self.discuz_urls.medals)?
+            .ok_or(AppError::NotFound("User not found"))?;
         profile.user.avatar_url = self.avatars.lookup(&[uid]).remove(&uid).flatten();
         Ok(profile)
     }
@@ -130,6 +124,7 @@ impl IdentityApi {
         Ok(MeResponse {
             uid,
             username,
+            forum_space_url: self.discuz_urls.space.clone(),
             avatar_url,
             gender,
             user_group,

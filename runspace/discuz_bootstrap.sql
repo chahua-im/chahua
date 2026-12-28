@@ -182,6 +182,8 @@ CREATE TABLE IF NOT EXISTS discuz.forum_medal (
 -- Existing development databases may predate profile cards.
 ALTER TABLE discuz.common_member_field_forum ADD COLUMN IF NOT EXISTS customstatus
     character varying(30) COLLATE discuz.discuz_unicode_ci DEFAULT '' NOT NULL;
+ALTER TABLE discuz.common_member_field_forum ADD COLUMN IF NOT EXISTS sightml
+    text COLLATE discuz.discuz_unicode_ci DEFAULT '' NOT NULL;
 ALTER TABLE discuz.forum_medal ADD COLUMN IF NOT EXISTS image
     character varying(255) COLLATE discuz.discuz_unicode_ci DEFAULT '' NOT NULL;
 

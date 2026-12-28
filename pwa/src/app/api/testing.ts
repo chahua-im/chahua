@@ -18,6 +18,7 @@ import type { ResyncReason } from './connection';
 export const testUser: MeResponse = {
   uid: 1,
   username: '测试用户',
+  forumSpaceUrl: 'https://forum.example/wetty3/profile/',
   gender: 0,
   permissions: [],
   stickerPackOrder: [],

@@ -782,12 +782,12 @@ export type UnreadMentionsQuery = { max?: number; threadId?: Shared.SnowflakeID 
 export type UnreadReactionsQuery = { after?: string; max?: number; threadId?: Shared.SnowflakeID };
 export type UserProfileResponse = {
   avatarUrl?: string;
-  bio?: string;
   customStatus?: string;
   gender: number;
   groupMembership?: ProfileGroupMembership;
   medals: Array<ProfileMedal>;
   registeredAt?: string;
+  signature?: string;
   uid: number;
   userGroup?: Shared.UserGroupTagInfo;
   username?: string;

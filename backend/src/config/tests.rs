@@ -368,9 +368,10 @@ base_url = "https://media.example.com"
 endpoint_url = "http://storage:9000"
 upload_proxy_path = "/uploads"
 max_attachment_file_size_bytes = 1024
-[avatars]
-public_url = "https://avatars.example.com"
-path = "/avatars"
+[discuz]
+public_url = "https://forum.example.com"
+avatar_url_path = "static/avatars/"
+avatar_dir = "/avatars"
 [auth]
 debug_auth_enabled = true
 "#;
@@ -387,7 +388,12 @@ debug_auth_enabled = true
     );
     assert_eq!(config.media.upload_proxy_path.as_deref(), Some("/uploads"));
     assert_eq!(config.media.max_attachment_file_size_bytes, 1024);
-    assert_eq!(config.avatars.as_ref().unwrap().path, "/avatars");
+    let avatars = config.avatars.as_ref().unwrap();
+    assert_eq!(avatars.path, "/avatars");
+    assert_eq!(
+        avatars.public_url,
+        "https://forum.example.com/static/avatars"
+    );
     assert!(config.auth.debug_auth_enabled);
     let mut values = base();
     values.extend([
@@ -443,6 +449,113 @@ fn preview_headers_resolve_environment_secrets_at_startup() {
     let headers = config.link_previews.headers_for("example.com").unwrap();
     assert_eq!(headers["cookie"], "session=secret");
     assert!(headers["cookie"].is_sensitive());
+}
+
+#[test]
+fn discuz_uses_the_default_directories_with_a_custom_site_root() {
+    let values = base();
+    let defaults = AppConfig::resolve(ConfigFile::default(), env(&values), false);
+    assert_eq!(
+        defaults.discuz_urls.space,
+        "https://www.shireyishunjian.com/wetty3/profile/"
+    );
+    assert_eq!(
+        defaults.discuz_urls.medals.as_str(),
+        "https://www.shireyishunjian.com/main/static/image/common/"
+    );
+
+    let file = parse("[discuz]\npublic_url = 'http://localhost:9080/'");
+    let urls = AppConfig::resolve(file, env(&values), false).discuz_urls;
+    assert_eq!(urls.space, "http://localhost:9080/wetty3/profile/");
+    assert_eq!(
+        urls.medals.as_str(),
+        "http://localhost:9080/main/static/image/common/"
+    );
+}
+
+#[test]
+fn discuz_configures_all_public_paths_relative_to_the_site() {
+    let file = parse(
+        r#"
+[discuz]
+public_url = "https://forum.example/site"
+profile_path = "space"
+medal_path = "awards/images/"
+avatar_url_path = "faces"
+avatar_dir = "/srv/avatars"
+"#,
+    );
+    let config = AppConfig::resolve(file, env(&base()), false);
+    assert_eq!(
+        config.discuz_urls.space,
+        "https://forum.example/site/space/"
+    );
+    assert_eq!(
+        config.discuz_urls.medals.as_str(),
+        "https://forum.example/site/awards/images/"
+    );
+    let avatars = config.avatars.unwrap();
+    assert_eq!(avatars.public_url, "https://forum.example/site/faces");
+    assert_eq!(avatars.path, "/srv/avatars");
+}
+
+#[test]
+fn avatar_environment_overrides_work_independently_and_without_toml() {
+    let file = || {
+        parse("[discuz]\npublic_url = 'https://forum.example'\navatar_url_path = 'faces'\navatar_dir = '/files'")
+    };
+    let mut values = base();
+    values.push(("DISCUZ_AVATAR_PATH", "/local/files"));
+    let avatars = AppConfig::resolve(file(), env(&values), false)
+        .avatars
+        .unwrap();
+    assert_eq!(avatars.public_url, "https://forum.example/faces");
+    assert_eq!(avatars.path, "/local/files");
+    assert!(
+        AppConfig::resolve(ConfigFile::default(), env(&values), false)
+            .avatars
+            .is_none()
+    );
+
+    values.push(("DISCUZ_AVATAR_PUBLIC_URL", "/local-avatars/"));
+    let avatars = AppConfig::resolve(ConfigFile::default(), env(&values), false)
+        .avatars
+        .unwrap();
+    assert_eq!(avatars.public_url, "/local-avatars");
+    assert_eq!(avatars.path, "/local/files");
+
+    values.retain(|(key, _)| *key != "DISCUZ_AVATAR_PATH");
+    let avatars = AppConfig::resolve(file(), env(&values), false)
+        .avatars
+        .unwrap();
+    assert_eq!(avatars.public_url, "/local-avatars");
+    assert_eq!(avatars.path, "/files");
+    assert!(
+        AppConfig::resolve(ConfigFile::default(), env(&values), false)
+            .avatars
+            .is_none()
+    );
+}
+
+#[test]
+fn discuz_rejects_invalid_site_urls_and_non_relative_directories() {
+    for (key, invalid) in [
+        ("public_url", "file:///tmp"),
+        ("public_url", "https://name:password@forum.example"),
+        ("public_url", "https://forum.example/?token=secret"),
+        ("public_url", "https://forum.example/#section"),
+        ("profile_path", "https://other.example/profile"),
+        ("medal_path", "../badges"),
+        ("avatar_url_path", "//cdn.example"),
+        ("medal_path", "images/?size=1"),
+        ("profile_path", ""),
+    ] {
+        let file = parse(&format!("[discuz]\n{key} = '{invalid}'"));
+        assert!(
+            std::panic::catch_unwind(|| AppConfig::resolve(file, env(&base()), false)).is_err(),
+            "{key} = {invalid}"
+        );
+    }
 }
 
 #[test]

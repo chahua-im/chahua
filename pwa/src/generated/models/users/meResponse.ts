@@ -10,6 +10,8 @@ import type { StickerPackOrderItem } from './stickerPackOrderItem';
 
 export interface MeResponse {
   avatarUrl?: string;
+  /** Public profile directory with a trailing slash. Append the target UID. */
+  forumSpaceUrl: string;
   gender: number;
   groupChatWriteRestricted?: boolean;
   muteDirectChatsByDefault: boolean;
