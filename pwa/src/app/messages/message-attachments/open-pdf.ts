@@ -1,6 +1,7 @@
 import { Directive, effect, inject, input, signal } from '@angular/core';
 import { translateSignal } from '@jsverse/transloco';
 import { Localization } from '../../i18n/localization';
+import { readAttachment } from './read-attachment';
 
 @Directive({
   selector: 'a[appOpenPdf]',
@@ -51,7 +52,14 @@ export class OpenPdf {
       const { progress, percentage } = this.showProgress(tab.document);
       const response = await fetch(url, { credentials: 'omit', signal: request.signal });
       if (!response.ok) throw new Error('PDF attachment unavailable');
-      const file = await this.readFile(response, progress, percentage);
+      const format = new Intl.NumberFormat(this.locale(), { style: 'percent' });
+      progress.max = 100;
+      const file = await readAttachment(response, this.pdfSize(), (reading) => {
+        const value = reading?.percent;
+        if (value == null) progress.removeAttribute('value');
+        else progress.value = value;
+        percentage.textContent = value == null ? '' : format.format(value / 100);
+      });
       if ((await file.slice(0, 5).text()) !== '%PDF-') throw new Error('Invalid PDF header');
       if (tab.closed || request.signal.aborted || this.appOpenPdf() !== url) return;
       const previewUrl = URL.createObjectURL(file.slice(0, file.size, 'application/pdf'));
@@ -125,38 +133,5 @@ export class OpenPdf {
     content.append(status, progress, percentage);
     document.body.replaceChildren(content);
     return { progress, percentage };
-  }
-
-  private readFile(response: Response, progress: HTMLProgressElement, percentage: HTMLSpanElement) {
-    const encoding = response.headers.get('Content-Encoding');
-    const responseSize =
-      encoding == null || encoding === 'identity' ? Number(response.headers.get('Content-Length')) : 0;
-    const total = this.pdfSize() || responseSize;
-    if (!response.body || !Number.isSafeInteger(total) || total <= 0) return response.blob();
-
-    const format = new Intl.NumberFormat(this.locale(), { style: 'percent' });
-    progress.max = 100;
-    progress.value = 0;
-    percentage.textContent = format.format(0);
-    let received = 0;
-    const body = response.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) {
-          received += chunk.byteLength;
-          if (received <= total) {
-            const value = Math.floor((received / total) * 100);
-            if (value !== progress.value) {
-              progress.value = value;
-              percentage.textContent = format.format(value / 100);
-            }
-          } else if (progress.hasAttribute('value')) {
-            progress.removeAttribute('value');
-            percentage.textContent = '';
-          }
-          controller.enqueue(chunk);
-        },
-      }),
-    );
-    return new Response(body).blob();
   }
 }
