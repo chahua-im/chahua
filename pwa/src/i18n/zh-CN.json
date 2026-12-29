@@ -603,7 +603,6 @@
     },
     "attachments": {
       "download": "下载",
-      "downloadFailed": "下载失败，请重试。",
       "locateFailed": "无法定位原消息，请重试。",
       "openFailed": "无法打开媒体，请重试。"
     },
@@ -847,7 +846,15 @@
       "previewUnavailable": "暂不支持预览此类文件，请下载后查看。",
       "pdfOpening": "正在打开 PDF…",
       "pdfOpenFailed": "无法打开 PDF，可下载原文件",
-      "videoLoadFailed": "视频加载失败"
+      "videoLoadFailed": "视频加载失败",
+      "fileTasks": "文件任务",
+      "preparingFiles": "正在准备 {{count}} 个文件",
+      "preparationFailed": "失败",
+      "saveFailed": "保存失败",
+      "retrySave": "重试保存",
+      "videoReady": "视频已就绪",
+      "fileReady": "文件已就绪",
+      "saveInSafari": "无法在这里保存此文件，请在 Safari 浏览器中打开茶话下载。"
     },
     "thread": {
       "replies": "{{ count }} 条回复"

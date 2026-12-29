@@ -11,12 +11,14 @@ import { Connection } from '../../api/connection';
 import { encodeId } from '../../api/snowflake-id';
 import { testMessage } from '../../api/testing';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
+import { SessionStore } from '../../session/session-store';
 import { type AttachmentUpload, UploadStatus } from '../upload';
 import { UploadErrorCode, UploadStage } from '../upload-error';
 import { stubWaveform } from '../voice-player/voice-player.testing';
 import { VoicePlayer } from '../voice-player/voice-player';
 import { VoicePlayback } from '../voice-player/voice-playback';
 import { VoiceBar } from '../voice-player/voice-bar';
+import { AttachmentDownloads } from './attachment-download';
 import { MediaKind } from './media-kind';
 import { MessageAttachments, type MessageAttachmentSource } from './message-attachments';
 
@@ -593,6 +595,8 @@ describe('MessageAttachments', () => {
     ['image/jpeg', MediaKind.Image],
     ['video/mp4', MediaKind.Video],
   ])('previews %s files on click without loading media in the file card', async (kind, previewKind) => {
+    const start = vi.fn();
+    TestBed.overrideProvider(AttachmentDownloads, { useValue: { start, isPending: () => false } });
     const attachment = { ...image, kind };
     const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
     const element: HTMLElement = fixture.nativeElement;
@@ -612,7 +616,20 @@ describe('MessageAttachments', () => {
     expect(navigate).toHaveBeenCalledWith(['/media'], {
       state: {
         media: [
-          { url: image.url, kind: previewKind, fileName: image.fileName, width: image.width, height: image.height },
+          {
+            url: image.url,
+            kind: previewKind,
+            origin: {
+              chatId: testMessage.chatId,
+              messageId: testMessage.id,
+              sender: testMessage.sender.name,
+              createdAt: testMessage.createdAt,
+            },
+            fileName: image.fileName,
+            width: image.width,
+            height: image.height,
+            size: image.size,
+          },
         ],
         initial: 0,
       },
@@ -625,18 +642,52 @@ describe('MessageAttachments', () => {
     const downloadClick = new MouseEvent('click', { bubbles: true, cancelable: true });
     // Exercise the Angular handler without jsdom performing a real link navigation.
     fixture.debugElement.query(By.css('.file-download')).triggerEventHandler('click', downloadClick);
-    expect(downloadClick.defaultPrevented).toBe(false);
+    expect(start).toHaveBeenCalledExactlyOnceWith(
+      downloadClick,
+      expect.objectContaining({ url: image.url, previewKind }),
+      expect.objectContaining({
+        chatId: testMessage.chatId,
+        messageId: testMessage.id,
+        createdAt: testMessage.createdAt,
+      }),
+    );
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('keeps the download on the same message after a reaction update without marking forwarded copies', async () => {
+    TestBed.overrideProvider(SessionStore, { useValue: { user: () => ({ uid: 1 }) } });
+    const fetchFile = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchFile);
+    const message = { ...testMessage, messageType: MessageType.file, attachments: [image] };
+    const fixture = await render(message);
+    const root: HTMLElement = fixture.nativeElement;
+    root.querySelector<HTMLAnchorElement>('.file-download')!.click();
+    fixture.componentRef.setInput('message', { ...message, reactions: [{ emoji: '👍', count: 1 }] });
+    fixture.detectChanges();
+    expect(root.querySelector('.file-download app-downloading-icon')).not.toBeNull();
+    const forwarded = mount({ ...message, id: encodeId('9007199254741005') });
+    expect(forwarded.nativeElement.querySelector('.file-download app-downloading-icon')).toBeNull();
+    expect(fetchFile).toHaveBeenCalledOnce();
+  });
+
   it.each(['audio/ogg', 'application/octet-stream'])('keeps %s files downloadable from the card', async (kind) => {
+    const start = vi.fn();
+    TestBed.overrideProvider(AttachmentDownloads, { useValue: { start, isPending: () => false } });
     const fixture = await render({ messageType: MessageType.file, attachments: [{ ...image, kind }] });
     const link = fixture.debugElement.query(By.css('.file-open'));
     expect((link.nativeElement as HTMLAnchorElement).download).toBe(image.fileName);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const click = new MouseEvent('click', { bubbles: true, cancelable: true });
     link.triggerEventHandler('click', click);
-    expect(click.defaultPrevented).toBe(false);
+    expect(start).toHaveBeenCalledExactlyOnceWith(
+      click,
+      expect.objectContaining({ url: image.url, fileName: image.fileName }),
+      expect.objectContaining({
+        chatId: testMessage.chatId,
+        messageId: testMessage.id,
+        createdAt: testMessage.createdAt,
+      }),
+    );
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -1051,10 +1102,24 @@ describe('MessageAttachments', () => {
     link.click();
     await fixture.whenStable();
     const state = navigate.mock.calls[0][1]!.state!;
+    const origin = {
+      chatId: testMessage.chatId,
+      messageId: testMessage.id,
+      sender: testMessage.sender.name,
+      createdAt: testMessage.createdAt,
+    };
     expect(state).toEqual({
       media: [
-        { url: '/photo.png', fileName: 'photo.png', kind: MediaKind.Image, width: 240, height: 240 },
-        { url: local.url, fileName: local.file.name, kind: MediaKind.Video, width: 240, height: 240 },
+        { url: '/photo.png', fileName: 'photo.png', kind: MediaKind.Image, width: 240, height: 240, size: 5, origin },
+        {
+          url: local.url,
+          fileName: local.file.name,
+          origin,
+          kind: MediaKind.Video,
+          width: 240,
+          height: 240,
+          size: local.file.size,
+        },
       ],
       initial: 1,
     });

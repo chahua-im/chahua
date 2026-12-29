@@ -34,6 +34,9 @@ const TEXT_PREVIEW_BYTES = 128 * 1024;
       min-height: 0;
       margin-top: calc(56px + var(--ion-safe-area-top, 0px));
     }
+    :host-context(ion-app:has(app-download-bar section)) ion-content {
+      --padding-bottom: calc(min(30dvh, 12rem) + 64px);
+    }
     pre {
       margin: 0;
       white-space: pre-wrap;

@@ -603,7 +603,6 @@
     },
     "attachments": {
       "download": "Download",
-      "downloadFailed": "Download failed. Please try again.",
       "locateFailed": "Couldn't locate the original message. Try again.",
       "openFailed": "Couldn't open the media file. Try again."
     },
@@ -847,7 +846,15 @@
       "previewUnavailable": "Preview unavailable for this file type. Download it to view its contents.",
       "pdfOpening": "Opening PDF…",
       "pdfOpenFailed": "Could not open PDF. Download the original.",
-      "videoLoadFailed": "Could not load video"
+      "videoLoadFailed": "Could not load video",
+      "fileTasks": "File tasks",
+      "preparingFiles": "Preparing {{count}} files",
+      "preparationFailed": "Failed",
+      "saveFailed": "Save failed",
+      "retrySave": "Retry save",
+      "videoReady": "Video ready",
+      "fileReady": "File ready",
+      "saveInSafari": "Can't save this file here. Open Chahua in Safari to download it."
     },
     "thread": {
       "replies": "{{ count }} replies"

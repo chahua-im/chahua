@@ -7,11 +7,10 @@ import {
   inject,
   input,
   linkedSignal,
-  signal,
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { IonIcon, IonSpinner, IonToast } from '@ionic/angular';
+import { IonIcon, IonSpinner } from '@ionic/angular';
 import { TranslocoPipe } from '@jsverse/transloco';
 import {
   chevronBackOutline,
@@ -27,15 +26,18 @@ import type { SnowflakeID } from '../../api/snowflake-id';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ModalButton } from '../../ui/modal-button';
-import { attachmentDownload } from '../message-attachments/attachment-download';
+import { AttachmentDownloads, type DownloadOrigin } from '../message-attachments/attachment-download';
+import { DownloadingIcon } from '../message-attachments/downloading-icon';
 import { FileAudio } from '../message-attachments/file-audio';
 import { isVisualMedia, MediaKind } from '../message-attachments/media-kind';
 import { TextFilePreview } from './text-file-preview';
 
 export interface ViewerMedia {
   url: string;
+  origin?: DownloadOrigin;
   kind: MediaKind;
   fileName?: string;
+  size?: number;
   state?: AttachmentState;
 }
 
@@ -47,7 +49,16 @@ export interface DraftMediaSelection {
   selector: 'app-media-viewer',
   templateUrl: './media-viewer.html',
   styleUrl: './media-viewer.scss',
-  imports: [ContentScrollbars, ModalButton, IonIcon, IonSpinner, IonToast, FileAudio, TextFilePreview, TranslocoPipe],
+  imports: [
+    ContentScrollbars,
+    ModalButton,
+    IonIcon,
+    IonSpinner,
+    DownloadingIcon,
+    FileAudio,
+    TextFilePreview,
+    TranslocoPipe,
+  ],
   host: {
     class: 'ion-page',
     '[class.file-preview]': 'filePreview()',
@@ -59,8 +70,14 @@ export class MediaViewer {
   readonly initial = input(0);
   protected readonly index = linkedSignal(() => this.initial());
   protected readonly current = computed(() => this.media()[this.index()]!);
-  protected readonly downloadFailed = signal(false);
-  protected readonly download = attachmentDownload(() => this.downloadFailed.set(true));
+  protected readonly download = inject(AttachmentDownloads);
+  private readonly destroy = inject(DestroyRef);
+
+  protected save(event: MouseEvent) {
+    const item = this.current();
+    void this.download.start(event, item, item.origin, () => !this.destroy.destroyed && this.current() === item);
+  }
+
   protected readonly filePreview = computed(() => !isVisualMedia(this.current().kind));
   protected readonly AttachmentState = AttachmentState;
   protected readonly scale = linkedSignal(() => {
@@ -68,7 +85,6 @@ export class MediaViewer {
     return 1;
   });
   protected readonly zoom = computed(() => this.scale() > 1);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   protected readonly canFullscreen = !!document.documentElement.requestFullscreen;
   protected readonly loading = linkedSignal(() => {
     this.current();
@@ -107,7 +123,10 @@ export class MediaViewer {
       const thumbnail = this.gallery()?.nativeElement.children[this.index()];
       thumbnail?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
-    inject(DestroyRef).onDestroy(() => this.video()?.nativeElement.pause());
+    this.destroy.onDestroy(() => {
+      this.video()?.nativeElement.pause();
+      if (document.fullscreenElement === document.documentElement) void document.exitFullscreen();
+    });
   }
   protected select(index: number) {
     const next = Math.max(0, Math.min(this.media().length - 1, index));
@@ -135,7 +154,8 @@ export class MediaViewer {
   }
   protected async fullscreen() {
     if (document.fullscreenElement) await document.exitFullscreen();
-    else await this.host.nativeElement.requestFullscreen();
+    // Keep the app's download panel and notices in the fullscreen subtree.
+    else await document.documentElement.requestFullscreen();
   }
   protected key(event: KeyboardEvent) {
     if (this.filePreview()) return;

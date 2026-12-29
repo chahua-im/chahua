@@ -603,7 +603,6 @@
     },
     "attachments": {
       "download": "下載",
-      "downloadFailed": "下載失敗，請重試。",
       "locateFailed": "無法定位原訊息，請重試。",
       "openFailed": "無法開啟媒體，請重試。"
     },
@@ -847,7 +846,15 @@
       "previewUnavailable": "暫不支援預覽此類檔案，請下載後查看。",
       "pdfOpening": "正在開啟 PDF…",
       "pdfOpenFailed": "無法開啟 PDF，可下載原始檔案",
-      "videoLoadFailed": "影片載入失敗"
+      "videoLoadFailed": "影片載入失敗",
+      "fileTasks": "檔案任務",
+      "preparingFiles": "正在準備 {{count}} 個檔案",
+      "preparationFailed": "失敗",
+      "saveFailed": "儲存失敗",
+      "retrySave": "重試儲存",
+      "videoReady": "影片已就緒",
+      "fileReady": "檔案已就緒",
+      "saveInSafari": "無法在此儲存這個檔案，請在 Safari 瀏覽器中開啟茶話下載。"
     },
     "thread": {
       "replies": "{{ count }} 則回覆"

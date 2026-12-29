@@ -25,7 +25,8 @@ import {
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
-import { attachmentDownload } from '../../messages/message-attachments/attachment-download';
+import { AttachmentDownloads } from '../../messages/message-attachments/attachment-download';
+import { DownloadingIcon } from '../../messages/message-attachments/downloading-icon';
 import { OpenPdf } from '../../messages/message-attachments/open-pdf';
 import { mediaKind, MediaKind } from '../../messages/message-attachments/media-kind';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
@@ -57,6 +58,7 @@ function fileRow(item: ChatAttachmentResponse) {
     IonPopover,
     IonIcon,
     IonSpinner,
+    DownloadingIcon,
     IonToast,
     LocalDatePipe,
     ContextPress,
@@ -95,7 +97,7 @@ export class ChatAttachments {
   protected readonly cursor = signal<SnowflakeID | undefined>(undefined);
   protected readonly loading = signal(false);
   protected readonly notice = signal<string | undefined>(undefined);
-  protected readonly download = attachmentDownload(() => this.notice.set('chats.attachments.downloadFailed'));
+  protected readonly download = inject(AttachmentDownloads);
   protected readonly opening = signal<ChatAttachmentResponse | undefined>(undefined);
   protected readonly error = signal(false);
   private readonly api = inject(RpcApi);
@@ -160,6 +162,15 @@ export class ChatAttachments {
     return `${item.messageId}/${item.id}`;
   }
 
+  protected origin(item: ChatAttachmentResponse) {
+    return {
+      chatId: this.chatId(),
+      messageId: item.messageId,
+      sender: item.sender?.name,
+      createdAt: item.messageCreatedAt,
+    };
+  }
+
   protected previewFile(event: MouseEvent, item: ChatAttachmentResponse, kind: MediaKind) {
     if (kind === MediaKind.Pdf) return;
     event.preventDefault();
@@ -171,9 +182,14 @@ export class ChatAttachments {
     const scope = this.scope()!;
     this.opening.set(item);
     this.notice.set(undefined);
+    const origin = this.origin(item);
     try {
       if (scope.kind === ChatAttachmentKindFilter.other) {
-        await openMediaViewer(this.router, [{ url: item.url, kind: mediaKind(item.kind), fileName: item.fileName }], 0);
+        await openMediaViewer(
+          this.router,
+          [{ url: item.url, kind: mediaKind(item.kind), fileName: item.fileName, size: item.size, origin }],
+          0,
+        );
         return;
       }
       const message = await firstValueFrom(
@@ -183,7 +199,7 @@ export class ChatAttachments {
       );
       if (this.destroy.destroyed || this.scope() !== scope) return;
       const media = message.attachments
-        .map((attachment) => ({ ...attachment, kind: mediaKind(attachment.kind) }))
+        .map((attachment) => ({ ...attachment, kind: mediaKind(attachment.kind), origin }))
         .filter((attachment) => attachment.kind === MediaKind.Image || attachment.kind === MediaKind.Video);
       const initial = media.findIndex((attachment) => attachment.id === item.id);
       if (
@@ -193,7 +209,7 @@ export class ChatAttachments {
       ) {
         this.items.update((items) => items.filter((attachment) => attachment.id !== item.id));
       } else if (message.isDeleted) {
-        await openMediaViewer(this.router, [{ ...item, kind: mediaKind(item.kind) }], 0);
+        await openMediaViewer(this.router, [{ ...item, kind: mediaKind(item.kind), origin }], 0);
       } else if (initial < 0) {
         this.items.update((items) => items.filter((attachment) => attachment !== item));
       } else {

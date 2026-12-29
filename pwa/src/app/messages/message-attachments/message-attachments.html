@@ -179,7 +179,7 @@
               [attr.download]="canPreview || pdf ? null : item.fileName"
               target="_blank"
               rel="noopener"
-              (click)="canPreview ? view(item.id ?? item.url, $event) : $event.stopPropagation()">
+              (click)="canPreview ? view(item.id ?? item.url, $event) : downloadFile($event, item, pdf)">
               <ion-icon [icon]="fileIcon"></ion-icon>
               <span class="file-info">
                 <span class="file-name" [title]="item.fileName">{{ item.fileName }}</span>
@@ -210,8 +210,12 @@
               [attr.download]="item.fileName"
               target="_blank"
               rel="noopener"
-              (click)="$event.stopPropagation()">
-              <ion-icon [icon]="downloadIcon"></ion-icon>
+              (click)="downloadFile($event, item)">
+              @if (downloads.isPending(item.url, message().id)) {
+                <app-downloading-icon />
+              } @else {
+                <ion-icon [icon]="downloadIcon"></ion-icon>
+              }
             </a>
           }
         </div>
