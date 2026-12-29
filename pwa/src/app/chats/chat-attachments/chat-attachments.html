@@ -1,6 +1,5 @@
 @let initialLoad = loading() && cursor() == null && !items().length;
 @let busy = !!opening();
-@let downloading = download.pending();
 @let video = kind() === Kind.video;
 @if (kind() === Kind.image || video) {
   <div class="media">
@@ -10,6 +9,7 @@
       }
     }
     @for (item of items(); track attachmentKey(item)) {
+      @let pending = download.isPending(item.url, item.messageId);
       <div class="tile" [class.video]="video">
         <button
           type="button"
@@ -20,7 +20,11 @@
           (click)="view(item)">
           @if (video) {
             <span class="size">{{ fileSize(item.size) }}</span>
-            <ion-icon [icon]="icons.playCircle" />
+            @if (pending) {
+              <app-downloading-icon />
+            } @else {
+              <ion-icon [icon]="icons.playCircle" />
+            }
             <span class="video-name" [title]="item.fileName">{{ item.fileName }}</span>
           } @else {
             <img
@@ -32,7 +36,9 @@
               (load)="thumbnail.classList.remove('skeleton-block')"
               (error)="thumbnail.classList.remove('skeleton-block')" />
           }
-          @if (opening() === item || downloading.includes(item)) {
+          @if (!video && pending) {
+            <span class="opening"><app-downloading-icon /></span>
+          } @else if (!pending && opening() === item) {
             <span class="opening"><ion-spinner /></span>
           }
         </button>
@@ -98,7 +104,9 @@
                 }
               </span>
             </span>
-            @if (pdf.loading() || downloading.includes(item) || opening() === item) {
+            @if (download.isPending(item.url, item.messageId)) {
+              <app-downloading-icon />
+            } @else if (pdf.loading() || opening() === item) {
               <ion-spinner />
             }
           </a>
@@ -130,8 +138,7 @@
     <ng-template>
       <ion-list>
         <ion-item
-          [disabled]="downloading.length > 0"
-          (click)="download.start($event, selected.item)"
+          (click)="download.start($event, selected.item, origin(selected.item))"
           [href]="selected.item.url"
           [download]="selected.item.fileName"
           target="_blank"

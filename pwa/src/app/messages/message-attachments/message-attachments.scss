@@ -313,7 +313,8 @@ canvas.backdrop {
     text-decoration: none;
   }
 
-  ion-icon {
+  ion-icon,
+  app-downloading-icon {
     flex-shrink: 0;
     font-size: 24px;
   }

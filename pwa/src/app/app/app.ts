@@ -39,6 +39,7 @@ import { listSelection, ListTab, type ListSelection } from '../chats/list-tabs';
 import { reducedMotion } from '../navigation/panel-animation';
 import { PanelNavigation } from '../navigation/panel-navigation';
 import { MessageOutbox } from '../messages/message-outbox';
+import { DownloadBar } from '../messages/message-attachments/download-bar';
 import { AppUpdates } from '../pwa/app-updates';
 import { NotificationPrompt } from '../pwa/notification-prompt/notification-prompt';
 import { PushNotifications } from '../pwa/push-notifications';
@@ -77,6 +78,7 @@ enum EntryState {
     IonToast,
     ChatList,
     ChatLink,
+    DownloadBar,
     NotificationPrompt,
     TranslocoPipe,
   ],

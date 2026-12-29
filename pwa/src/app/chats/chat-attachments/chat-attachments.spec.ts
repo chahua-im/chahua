@@ -7,6 +7,7 @@ import { encodeId } from '../../api/snowflake-id';
 import { testChat, testMessage, wireChat, wireMessage } from '../../api/testing';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { MediaKind } from '../../messages/message-attachments/media-kind';
+import { SessionStore } from '../../session/session-store';
 import { ChatAttachments } from './chat-attachments';
 
 const photo = {
@@ -44,7 +45,11 @@ describe('ChatAttachments media viewer', () => {
   beforeEach(() => {
     create.mockClear();
     TestBed.configureTestingModule({
-      providers: [provideRpcTesting(), provideRouter([])],
+      providers: [
+        provideRpcTesting(),
+        provideRouter([]),
+        { provide: SessionStore, useValue: { user: () => ({ uid: 1 }) } },
+      ],
     });
     vi.spyOn(TestBed.inject(Router), 'navigate').mockImplementation(create);
     peer = TestBed.inject(RpcTestPeer);
@@ -480,12 +485,23 @@ describe('ChatAttachments media viewer', () => {
     fixture.detectChanges();
     fixture.nativeElement.querySelector('a.file').click();
     expect(create).toHaveBeenCalledExactlyOnceWith(['/media'], {
-      state: { media: [{ url: item.url, fileName: item.fileName, kind: preview }], initial: 0 },
+      state: {
+        media: [
+          {
+            url: item.url,
+            fileName: item.fileName,
+            kind: preview,
+            size: item.size,
+            origin: { chatId: testChat.id, messageId: testMessage.id, createdAt: item.messageCreatedAt },
+          },
+        ],
+        initial: 0,
+      },
     });
     peer.expectNone('messages.get');
   });
 
-  it('keeps native downloads local and only fetches cross-origin data when downloading', async () => {
+  it('fetches remote attachments on demand and preserves the original file name', async () => {
     const fixture = await open();
     const component = fixture.componentInstance;
     const item = component['items']()[0];
@@ -500,22 +516,22 @@ describe('ChatAttachments media viewer', () => {
     vi.stubGlobal('URL', TestURL);
     vi.useFakeTimers();
     try {
-      const local = new MouseEvent('click', { cancelable: true });
-      await component['download'].start(local, { ...item, url: '/files/local' });
-      expect(local.defaultPrevented).toBe(false);
       expect(fetchFile).not.toHaveBeenCalled();
       const remote = new MouseEvent('click', { cancelable: true });
-      await component['download'].start(remote, item);
+      await component['download'].start(remote, item, component['origin'](item));
       expect(remote.defaultPrevented).toBe(true);
-      expect(fetchFile).toHaveBeenCalledExactlyOnceWith(item.url, { credentials: 'omit' });
+      expect(fetchFile).toHaveBeenCalledExactlyOnceWith(item.url, {
+        credentials: 'omit',
+        signal: expect.any(AbortSignal),
+      });
       expect(click).toHaveBeenCalledOnce();
       expect(click.mock.instances[0]).toMatchObject({ download: item.fileName, href: 'blob:attachment' });
       vi.advanceTimersByTime(30000);
       expect(TestURL.revokeObjectURL).toHaveBeenCalledWith('blob:attachment');
       fetchFile.mockResolvedValueOnce(new Response(null, { status: 404 }));
-      await component['download'].start(remote, item);
-      expect(component['notice']()).toBe('chats.attachments.downloadFailed');
-      expect(component['download'].pending()).toHaveLength(0);
+      await component['download'].start(remote, item, component['origin'](item));
+      expect(component['download'].tasks()[0].failed()).toBe(true);
+      expect(component['download'].isPending(item.url, item.messageId)).toBe(false);
       expect(click).toHaveBeenCalledOnce();
     } finally {
       click.mockRestore();
@@ -524,30 +540,43 @@ describe('ChatAttachments media viewer', () => {
     }
   });
 
-  it('shows the download spinner only on the chosen copy of a forwarded file', async () => {
+  it.each([
+    [ChatAttachmentKindFilter.image, photo, '.preview'],
+    [ChatAttachmentKindFilter.video, video, '.preview'],
+    [ChatAttachmentKindFilter.other, report, 'a.file'],
+  ] as const)('marks only the chosen %s copy while downloading', async (kind, file, selector) => {
     const fixture = TestBed.createComponent(ChatAttachments);
     fixture.componentRef.setInput('chatId', testChat.id);
-    fixture.componentRef.setInput('kind', ChatAttachmentKindFilter.other);
+    fixture.componentRef.setInput('kind', kind);
     fixture.detectChanges();
-    const file = { ...photo, kind: 'text/plain', fileName: 'notes.txt', sender: wireMessage.sender };
     peer.expect('attachments.listForChat').flush({
       attachments: [file, { ...file, messageId: '9007199254741005' }],
     });
     await fixture.whenStable();
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
-    const [source, forwarded] = root.querySelectorAll<HTMLElement>('a.file');
+    const [source, forwarded] = root.querySelectorAll<HTMLElement>(selector);
     const item = selectFromMenu(fixture, forwarded);
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
     try {
-      const request = fixture.componentInstance['download'].start(new MouseEvent('click'), item);
+      const request = fixture.componentInstance['download'].start(
+        new MouseEvent('click'),
+        item,
+        fixture.componentInstance['origin'](item),
+      );
       fixture.detectChanges();
-      expect(source.querySelector('ion-spinner')).toBeNull();
-      expect(forwarded.querySelector('ion-spinner')).not.toBeNull();
+      expect(source.querySelector('app-downloading-icon')).toBeNull();
+      expect(forwarded.querySelector('app-downloading-icon')).not.toBeNull();
+      expect(forwarded.querySelector('ion-spinner')).toBeNull();
+      if (kind === ChatAttachmentKindFilter.video) {
+        expect(source.querySelector('ion-icon')).not.toBeNull();
+        expect(forwarded.querySelector('ion-icon')).toBeNull();
+      }
       await request;
       fixture.detectChanges();
-      expect(forwarded.querySelector('ion-spinner')).toBeNull();
-      expect(root.querySelector('ion-toast')).toMatchObject({ isOpen: true, message: '下载失败，请重试。' });
+      expect(forwarded.querySelector('app-downloading-icon')).toBeNull();
+      if (kind === ChatAttachmentKindFilter.video) expect(forwarded.querySelector('ion-icon')).not.toBeNull();
+      expect(fixture.componentInstance['download'].tasks()[0].failed()).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }

@@ -12,11 +12,11 @@
           class="icon-button"
           [href]="current().url"
           [attr.download]="current().fileName"
-          (click)="download.start($event, current())"
+          (click)="save($event)"
           target="_blank"
           rel="noopener">
-          @if (download.pending().includes(current())) {
-            <ion-spinner />
+          @if (download.isPending(current().url, current().origin?.messageId)) {
+            <app-downloading-icon />
           } @else {
             <ion-icon [icon]="icons.downloadOutline" />
           }
@@ -35,11 +35,6 @@
       <app-modal-button class="close" (pressed)="panels.back()" />
     </div>
   </div>
-  <ion-toast
-    [isOpen]="downloadFailed()"
-    [message]="'chats.attachments.downloadFailed' | transloco"
-    [duration]="2500"
-    (didDismiss)="downloadFailed.set(false)" />
   @if (current().kind === Kind.Text && current().state !== AttachmentState.unavailable) {
     <app-text-file-preview [url]="current().url" />
   } @else if (filePreview() && current().state !== AttachmentState.unavailable) {

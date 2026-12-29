@@ -55,6 +55,8 @@ import { albumLayout } from './album-layout';
 import { FileAudio } from './file-audio';
 import { attachmentKind, mediaKind, MediaKind } from './media-kind';
 import { OpenPdf } from './open-pdf';
+import { AttachmentDownloads } from './attachment-download';
+import { DownloadingIcon } from './downloading-icon';
 
 type Attachment = MessageResponse['attachments'][number];
 type Sticker = NonNullable<MessageResponse['sticker']>;
@@ -84,6 +86,7 @@ export type MessageAttachmentSource = Pick<
     VideoPreview,
     VoicePlayer,
     FileAudio,
+    DownloadingIcon,
     OpenPdf,
     IonBadge,
     IonSpinner,
@@ -116,6 +119,18 @@ export type MessageAttachmentSource = Pick<
 export class MessageAttachments {
   private readonly router = inject(Router);
   private readonly playback = inject(VoicePlayback);
+  protected readonly downloads = inject(AttachmentDownloads);
+
+  private origin() {
+    const { chatId, id, sender, createdAt } = this.message();
+    return { chatId, messageId: id, sender: sender.name, createdAt };
+  }
+
+  protected downloadFile(event: MouseEvent, item: ReturnType<typeof this.items>[number], openingPdf = false) {
+    event.stopPropagation();
+    if (!openingPdf) void this.downloads.start(event, item, this.origin());
+  }
+
   protected async view(key: SnowflakeID | string, event: Event) {
     event.preventDefault();
     if (this.message().messageType === MessageType.sticker) return;
@@ -124,14 +139,17 @@ export class MessageAttachments {
     const media = text ? [text] : this.viewerItems();
     const initial = media.findIndex((item) => (item.id ?? item.url) === key);
     if (initial < 0 || media[initial].state === AttachmentState.unavailable) return;
+    const origin = this.origin();
     await openMediaViewer(
       this.router,
-      media.map(({ url, previewKind: kind, fileName, width, height, state }) => ({
+      media.map(({ url, previewKind: kind, fileName, width, height, size, state }) => ({
         url,
         kind,
         fileName,
         width,
         height,
+        size,
+        origin,
         state,
       })),
       initial,

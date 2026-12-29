@@ -1,6 +1,9 @@
 import { AttachmentState } from '../../../generated/models';
 import { TestBed } from '@angular/core/testing';
 import { afterAll, beforeAll, vi } from 'vitest';
+import { testMessage } from '../../api/testing';
+import { SessionStore } from '../../session/session-store';
+import { AttachmentDownloads } from '../message-attachments/attachment-download';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { MediaKind } from '../message-attachments/media-kind';
 import { MediaViewer, type ViewerMedia } from './media-viewer';
@@ -37,7 +40,12 @@ describe('MediaViewer', () => {
         disconnect = disconnect;
       },
     );
-    TestBed.configureTestingModule({ providers: [{ provide: PanelNavigation, useValue: { back: dismiss } }] });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: SessionStore, useValue: { user: () => ({ uid: 1 }) } },
+        { provide: PanelNavigation, useValue: { back: dismiss } },
+      ],
+    });
     vi.spyOn(HTMLMediaElement.prototype, 'pause')
       .mockImplementation(() => {})
       .mockClear();
@@ -86,6 +94,25 @@ describe('MediaViewer', () => {
     else expect(root.textContent).toContain('暂不支持预览');
   });
 
+  it('restores the pending indicator when reopening a video during transfer', async () => {
+    const item = {
+      ...album[1],
+      fileName: 'clip.mp4',
+      origin: { messageId: testMessage.id, createdAt: testMessage.createdAt },
+    };
+    const fetchFile = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchFile);
+    const fixture = open([item]);
+    fixture.nativeElement.querySelector('.tools a').click();
+    fixture.destroy();
+    const reopened = open([structuredClone(item)]);
+    expect(reopened.nativeElement.querySelector('.tools a app-downloading-icon')).not.toBeNull();
+    expect(fetchFile).toHaveBeenCalledOnce();
+    await reopened.whenStable();
+    reopened.detectChanges();
+    expect(reopened.nativeElement.querySelector('.tools a app-downloading-icon')).toBeNull();
+  });
+
   it('intercepts a cross-origin file download only on click and allows retrying a failed transfer', async () => {
     const item = { url: 'https://media.invalid/old.wav', fileName: 'voice.wav', kind: MediaKind.Audio };
     const fetchFile = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
@@ -98,15 +125,23 @@ describe('MediaViewer', () => {
     expect(click()).toBe(false);
     expect(click()).toBe(false);
     fixture.detectChanges();
-    expect(link.querySelector('ion-spinner')).not.toBeNull();
-    expect(fetchFile).toHaveBeenCalledExactlyOnceWith(item.url, { credentials: 'omit' });
+    expect(link.querySelector('app-downloading-icon')).not.toBeNull();
+    expect(fetchFile).toHaveBeenCalledExactlyOnceWith(item.url, {
+      credentials: 'omit',
+      signal: expect.any(AbortSignal),
+    });
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(root.querySelector('ion-toast')).toMatchObject({ isOpen: true, message: '下载失败，请重试。' });
-    expect(link.querySelector('ion-spinner')).toBeNull();
-    expect(click()).toBe(false);
+    expect(TestBed.inject(AttachmentDownloads).tasks()[0].failed()).toBe(true);
+    expect(link.querySelector('app-downloading-icon')).toBeNull();
+    fixture.destroy();
+    const reopened = open([{ ...item }]);
+    const reopenedRoot: HTMLElement = reopened.nativeElement;
+    const controls = reopenedRoot.querySelectorAll<HTMLAnchorElement>('.tools a');
+    expect(controls).toHaveLength(1);
+    controls[0].click();
     expect(fetchFile).toHaveBeenCalledTimes(2);
-    await fixture.whenStable();
+    await reopened.whenStable();
   });
 
   it('renders a bounded text preview as literal text with the complete file available to download', async () => {
