@@ -208,7 +208,7 @@ ForwardPlaceholder 枚举定义后端原因代码，placeholderLabel 返回翻�
 
 附件菜单使用原生 popover 顶层浮层，打开时按附件按钮当前位置定位，不改变输入焦点；点选媒体或文件时先关闭菜单、同步释放当前焦点，Android 上若选择前仍有输入焦点，等待至少 400ms 且 resize/scroll 静默 150ms 后触发文件输入，最长等待 1s，保持在浏览器临时用户激活时限内；其他情况直接触发文件输入。重新输入、重开菜单或重置输入区会取消尚未触发的选择器，重置也关闭菜单。菜单项继续使用 Ionic 列表组件。
 
-登录后的应用壳挂载唯一的 DownloadBar，显示[下载面板](loading-indicators.md)。AttachmentDownloads 维护跨会话的下载、取消、重试和待保存文件。详见[媒体与语音](data-flow.md#媒体与语音)。
+AttachmentDownloadUrl 为文件卡片、资料页附件菜单和查看器生成下载链接。仅 iOS 主屏幕版注入 AttachmentDownloads，维护跨会话的下载、取消、重试和待保存文件。登录后的应用壳首次需要显示[下载面板](loading-indicators.md)或下载提示时，才通过 `@defer` 加载并挂载 DownloadBar。详见[媒体与语音](data-flow.md#媒体与语音)。
 
 上传任务提交后归 MessageOutbox，编辑只借用任务引用。输入区可以继续输入和录音。VoicePlayer 不显示原生音频控制条，挂载即下载音频并解码波形，波形读取失败时仍保留可用播放。FileAudio 使用原生滑块显示和调整文件播放进度，通过消息附件提供的 dock 接入同一个 VoiceBar。录音预览、待发送预览、收藏快照与转发记录内的音频在原位播放。
 

@@ -844,6 +844,8 @@
       "pdfOpenFailed": "无法打开 PDF，可下载原文件",
       "videoLoadFailed": "视频加载失败",
       "fileTasks": "文件任务",
+      "queued": "排队中",
+      "downloadedSize": "已下载 {{size}}",
       "preparingFiles": "正在准备 {{count}} 个文件",
       "preparationFailed": "失败",
       "saveFailed": "保存失败",

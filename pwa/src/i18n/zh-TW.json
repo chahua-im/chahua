@@ -844,6 +844,8 @@
       "pdfOpenFailed": "無法開啟 PDF，可下載原始檔案",
       "videoLoadFailed": "影片載入失敗",
       "fileTasks": "檔案任務",
+      "queued": "排隊中",
+      "downloadedSize": "已下載 {{size}}",
       "preparingFiles": "正在準備 {{count}} 個檔案",
       "preparationFailed": "失敗",
       "saveFailed": "儲存失敗",

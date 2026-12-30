@@ -18,7 +18,7 @@ import { stubWaveform } from '../voice-player/voice-player.testing';
 import { VoicePlayer } from '../voice-player/voice-player';
 import { VoicePlayback } from '../voice-player/voice-playback';
 import { VoiceBar } from '../voice-player/voice-bar';
-import { AttachmentDownloads } from './attachment-download';
+import { useInstalledIOS } from './attachment-download.testing';
 import { MediaKind } from './media-kind';
 import { MessageAttachments, type MessageAttachmentSource } from './message-attachments';
 
@@ -595,8 +595,8 @@ describe('MessageAttachments', () => {
     ['image/jpeg', MediaKind.Image],
     ['video/mp4', MediaKind.Video],
   ])('previews %s files on click without loading media in the file card', async (kind, previewKind) => {
-    const start = vi.fn();
-    TestBed.overrideProvider(AttachmentDownloads, { useValue: { start, isPending: () => false } });
+    const getFile = vi.fn();
+    vi.stubGlobal('fetch', getFile);
     const attachment = { ...image, kind };
     const fixture = await render({ messageType: MessageType.file, attachments: [attachment] });
     const element: HTMLElement = fixture.nativeElement;
@@ -617,6 +617,7 @@ describe('MessageAttachments', () => {
       state: {
         media: [
           {
+            id: image.id,
             url: image.url,
             kind: previewKind,
             origin: {
@@ -637,24 +638,20 @@ describe('MessageAttachments', () => {
 
     navigate.mockClear();
     const download = element.querySelector<HTMLAnchorElement>('.file-download')!;
-    expect(download.href).toBe(image.url);
+    expect(download.getAttribute('href')).toBe(
+      '/attachments/9007199254741101/download?url=https%3A%2F%2Fexample.com%2Fphoto.jpg',
+    );
     expect(download.download).toBe(image.fileName);
     const downloadClick = new MouseEvent('click', { bubbles: true, cancelable: true });
     // Exercise the Angular handler without jsdom performing a real link navigation.
     fixture.debugElement.query(By.css('.file-download')).triggerEventHandler('click', downloadClick);
-    expect(start).toHaveBeenCalledExactlyOnceWith(
-      downloadClick,
-      expect.objectContaining({ url: image.url, previewKind }),
-      expect.objectContaining({
-        chatId: testMessage.chatId,
-        messageId: testMessage.id,
-        createdAt: testMessage.createdAt,
-      }),
-    );
+    expect(downloadClick.defaultPrevented).toBe(false);
+    expect(getFile).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('keeps the download on the same message after a reaction update without marking forwarded copies', async () => {
+  it('keeps the iOS download on the same message after a reaction update without marking forwarded copies', async () => {
+    useInstalledIOS();
     TestBed.overrideProvider(SessionStore, { useValue: { user: () => ({ uid: 1 }) } });
     const fetchFile = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
     vi.stubGlobal('fetch', fetchFile);
@@ -671,23 +668,19 @@ describe('MessageAttachments', () => {
   });
 
   it.each(['audio/ogg', 'application/octet-stream'])('keeps %s files downloadable from the card', async (kind) => {
-    const start = vi.fn();
-    TestBed.overrideProvider(AttachmentDownloads, { useValue: { start, isPending: () => false } });
+    const getFile = vi.fn();
+    vi.stubGlobal('fetch', getFile);
     const fixture = await render({ messageType: MessageType.file, attachments: [{ ...image, kind }] });
     const link = fixture.debugElement.query(By.css('.file-open'));
     expect((link.nativeElement as HTMLAnchorElement).download).toBe(image.fileName);
+    expect(link.nativeElement.getAttribute('href')).toBe(
+      '/attachments/9007199254741101/download?url=https%3A%2F%2Fexample.com%2Fphoto.jpg',
+    );
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const click = new MouseEvent('click', { bubbles: true, cancelable: true });
     link.triggerEventHandler('click', click);
-    expect(start).toHaveBeenCalledExactlyOnceWith(
-      click,
-      expect.objectContaining({ url: image.url, fileName: image.fileName }),
-      expect.objectContaining({
-        chatId: testMessage.chatId,
-        messageId: testMessage.id,
-        createdAt: testMessage.createdAt,
-      }),
-    );
+    expect(click.defaultPrevented).toBe(false);
+    expect(getFile).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -962,7 +955,9 @@ describe('MessageAttachments', () => {
       },
     });
     const download = element.querySelector<HTMLAnchorElement>('.file-download')!;
-    expect(download.getAttribute('href')).toBe(attachment.url);
+    expect(download.getAttribute('href')).toBe(
+      '/attachments/9007199254741101/download?url=' + encodeURIComponent(attachment.url),
+    );
     expect(download.download).toBe(attachment.fileName);
   });
 
@@ -1039,7 +1034,9 @@ describe('MessageAttachments', () => {
       expect(fetch).toHaveBeenCalledOnce();
       expect(createUrl.mock.calls[0][0]).toMatchObject({ type: 'application/pdf' });
       const download = element.querySelector<HTMLAnchorElement>('.file-download')!;
-      expect(download.getAttribute('href')).toBe(attachment.url);
+      expect(download.getAttribute('href')).toBe(
+        '/attachments/9007199254741101/download?url=' + encodeURIComponent(attachment.url),
+      );
       expect(download.download).toBe(attachment.fileName);
       tab.closed = true;
       vi.advanceTimersByTime(1000);

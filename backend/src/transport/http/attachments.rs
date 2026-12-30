@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{Json, State},
-    http::StatusCode,
-    response::IntoResponse,
+    extract::{Json, Path, Query, State},
+    http::{header, StatusCode},
+    response::{IntoResponse, Redirect},
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -57,6 +57,43 @@ async fn get_config(
     Json(attachments.config(&actor))
 }
 
+#[derive(serde::Deserialize)]
+struct DownloadQuery {
+    url: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/{attachment_id}/download",
+    tag = "attachments",
+    params(
+        ("attachment_id" = String, Path, description = "Attachment ID"),
+        ("url" = String, Query, description = "Exact public URL from the attachment")
+    ),
+    responses(
+        (status = 307, description = "Temporary storage URL for a download with the original filename"),
+        (status = 404, description = "Unknown, mismatched or unavailable attachment")
+    )
+)]
+async fn download_attachment(
+    State(attachments): State<Arc<AttachmentsApi>>,
+    Path(id): Path<i64>,
+    Query(query): Query<DownloadQuery>,
+    conn: DbConn,
+) -> Result<impl IntoResponse, AppError> {
+    let url =
+        conn.run(move |mut conn| async move {
+            attachments.download_url(&mut conn, id, &query.url).await
+        })
+        .await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Redirect::temporary(&url),
+    ))
+}
+
 pub fn router() -> OpenApiRouter<crate::AppState> {
-    OpenApiRouter::new().routes(routes!(post_upload_url, get_config))
+    OpenApiRouter::new()
+        .routes(routes!(post_upload_url, get_config))
+        .routes(routes!(download_attachment))
 }

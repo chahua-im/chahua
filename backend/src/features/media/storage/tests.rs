@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn uploads_use_browser_proxy_only_when_configured() {
+async fn signed_uploads_and_downloads_use_browser_proxy_only_when_configured() {
     use aws_sdk_s3::config::{Credentials, Region};
 
     let endpoint = "http://127.0.0.1:19000";
@@ -43,6 +43,25 @@ async fn uploads_use_browser_proxy_only_when_configured() {
         assert!(upload.upload_url.contains("X-Amz-Signature="));
         assert_eq!(upload.upload_headers["content-type"], "image/webp");
         assert!(!upload.upload_headers.contains_key("content-length"));
+        let filename = "记录 1+2 & 3.webp";
+        let download = store
+            .presign_download("attachments/a b+%.webp", filename)
+            .await
+            .unwrap();
+        assert!(download.starts_with(&format!(
+            "{}/local-bucket/attachments/a%20b%2B%25.webp?",
+            proxy_path.unwrap_or(endpoint),
+        )));
+        let params: BTreeMap<_, _> =
+            url::form_urlencoded::parse(download.split_once('?').unwrap().1.as_bytes()).collect();
+        assert_eq!(params["response-content-type"], "application/octet-stream");
+        assert_eq!(
+            params["response-content-disposition"],
+            attachment_content_disposition(filename)
+        );
+        assert_eq!(params["X-Amz-SignedHeaders"], "host");
+        assert_eq!(params["X-Amz-Expires"], "900");
+        assert!(params.contains_key("X-Amz-Signature"));
         assert_eq!(
             store.public_url("attachments/photo.webp"),
             "/_storage/local-bucket/attachments/photo.webp"

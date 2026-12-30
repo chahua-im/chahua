@@ -1,11 +1,14 @@
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
+import { IonPopover } from '@ionic/angular';
 import { AttachmentState, ChatAttachmentKindFilter } from '../../../generated/models';
 import { vi } from 'vitest';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { encodeId } from '../../api/snowflake-id';
 import { testChat, testMessage, wireChat, wireMessage } from '../../api/testing';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
+import { useInstalledIOS } from '../../messages/message-attachments/attachment-download.testing';
 import { MediaKind } from '../../messages/message-attachments/media-kind';
 import { SessionStore } from '../../session/session-store';
 import { ChatAttachments } from './chat-attachments';
@@ -488,6 +491,7 @@ describe('ChatAttachments media viewer', () => {
       state: {
         media: [
           {
+            id: encodeId(item.id),
             url: item.url,
             fileName: item.fileName,
             kind: preview,
@@ -501,50 +505,26 @@ describe('ChatAttachments media viewer', () => {
     peer.expectNone('messages.get');
   });
 
-  it('fetches remote attachments on demand and preserves the original file name', async () => {
+  it('links the selected attachment to the browser download in the menu without creating a queue', async () => {
     const fixture = await open();
-    const component = fixture.componentInstance;
-    const item = component['items']()[0];
-    const fetchFile = vi.fn().mockResolvedValue(new Response('test'));
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    vi.stubGlobal('fetch', fetchFile);
-    const url = URL;
-    class TestURL extends url {
-      static override createObjectURL = vi.fn(() => 'blob:attachment');
-      static override revokeObjectURL = vi.fn();
-    }
-    vi.stubGlobal('URL', TestURL);
-    vi.useFakeTimers();
-    try {
-      expect(fetchFile).not.toHaveBeenCalled();
-      const remote = new MouseEvent('click', { cancelable: true });
-      await component['download'].start(remote, item, component['origin'](item));
-      expect(remote.defaultPrevented).toBe(true);
-      expect(fetchFile).toHaveBeenCalledExactlyOnceWith(item.url, {
-        credentials: 'omit',
-        signal: expect.any(AbortSignal),
-      });
-      expect(click).toHaveBeenCalledOnce();
-      expect(click.mock.instances[0]).toMatchObject({ download: item.fileName, href: 'blob:attachment' });
-      vi.advanceTimersByTime(30000);
-      expect(TestURL.revokeObjectURL).toHaveBeenCalledWith('blob:attachment');
-      fetchFile.mockResolvedValueOnce(new Response(null, { status: 404 }));
-      await component['download'].start(remote, item, component['origin'](item));
-      expect(component['download'].tasks()[0].failed()).toBe(true);
-      expect(component['download'].isPending(item.url, item.messageId)).toBe(false);
-      expect(click).toHaveBeenCalledOnce();
-    } finally {
-      click.mockRestore();
-      vi.unstubAllGlobals();
-      vi.useRealTimers();
-    }
+    const item = selectFromMenu(fixture, fixture.nativeElement.querySelector('.preview'));
+    const menu = fixture.debugElement.query(By.directive(IonPopover)).componentInstance as IonPopover;
+    const content = menu.template.createEmbeddedView({});
+    content.detectChanges();
+    const link = (content.rootNodes[0] as HTMLElement).querySelector('ion-item')!;
+    expect(link.href).toBe('/attachments/' + second.id + '/download?url=' + encodeURIComponent(second.url));
+    expect(link.download).toBe(item.fileName);
+    content.destroy();
+    expect(fixture.componentInstance['download']).toBeUndefined();
+    expect(fixture.nativeElement.querySelector('app-downloading-icon')).toBeNull();
   });
 
   it.each([
     [ChatAttachmentKindFilter.image, photo, '.preview'],
     [ChatAttachmentKindFilter.video, video, '.preview'],
     [ChatAttachmentKindFilter.other, report, 'a.file'],
-  ] as const)('marks only the chosen %s copy while downloading', async (kind, file, selector) => {
+  ] as const)('marks only the chosen %s copy while downloading on iOS', async (kind, file, selector) => {
+    useInstalledIOS();
     const fixture = TestBed.createComponent(ChatAttachments);
     fixture.componentRef.setInput('chatId', testChat.id);
     fixture.componentRef.setInput('kind', kind);
@@ -559,7 +539,7 @@ describe('ChatAttachments media viewer', () => {
     const item = selectFromMenu(fixture, forwarded);
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
     try {
-      const request = fixture.componentInstance['download'].start(
+      const request = fixture.componentInstance['download']!.start(
         new MouseEvent('click'),
         item,
         fixture.componentInstance['origin'](item),
@@ -576,7 +556,7 @@ describe('ChatAttachments media viewer', () => {
       fixture.detectChanges();
       expect(forwarded.querySelector('app-downloading-icon')).toBeNull();
       if (kind === ChatAttachmentKindFilter.video) expect(forwarded.querySelector('ion-icon')).not.toBeNull();
-      expect(fixture.componentInstance['download'].tasks()[0].failed()).toBe(true);
+      expect(fixture.componentInstance['download']!.tasks()[0].failed()).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }

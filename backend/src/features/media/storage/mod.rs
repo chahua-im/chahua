@@ -114,11 +114,42 @@ impl MediaStore {
         if content_disposition.is_none() {
             upload_headers.remove("content-disposition");
         }
-        let upload_url = match self.config.upload_proxy_path.as_deref() {
+        Ok(PresignedUpload {
+            upload_url: self.browser_url(presigned_request.uri()),
+            upload_headers,
+        })
+    }
+
+    /// Apply download headers to this GET only. The public preview keeps its original MIME type.
+    pub async fn presign_download(
+        &self,
+        storage_key: &str,
+        filename: &str,
+    ) -> Result<String, AppError> {
+        let config = PresigningConfig::expires_in(std::time::Duration::from_secs(900))
+            .map_err(|_| AppError::Internal("Failed to configure presigned URL"))?;
+        let request = self
+            .client
+            .get_object()
+            .bucket(&self.config.bucket)
+            .key(storage_key)
+            // WebKit can display a previewable type after a cross-origin redirect despite attachment.
+            .response_content_type("application/octet-stream")
+            .response_content_disposition(attachment_content_disposition(filename))
+            .presigned(config)
+            .await
+            .map_err(|error| {
+                tracing::error!(?error, "Failed to presign attachment download");
+                AppError::Internal("Failed to generate download URL")
+            })?;
+        Ok(self.browser_url(request.uri()))
+    }
+
+    fn browser_url(&self, signed_uri: &str) -> String {
+        match self.config.upload_proxy_path.as_deref() {
             Some(prefix) => {
                 // Keep the encoded path and query intact: both participate in the signature.
-                let uri: axum::http::Uri = presigned_request
-                    .uri()
+                let uri: axum::http::Uri = signed_uri
                     .parse()
                     .expect("S3 presigner returns a valid HTTP URI");
                 format!(
@@ -127,12 +158,8 @@ impl MediaStore {
                     uri.path_and_query().unwrap()
                 )
             }
-            None => presigned_request.uri().to_string(),
-        };
-        Ok(PresignedUpload {
-            upload_url,
-            upload_headers,
-        })
+            None => signed_uri.to_owned(),
+        }
     }
 
     /// Upload an object the server already holds in memory.
@@ -321,6 +348,10 @@ pub fn test_media_store(base_url: &str) -> MediaStore {
         aws_sdk_s3::Client::from_conf(
             aws_sdk_s3::Config::builder()
                 .behavior_version_latest()
+                .region(aws_sdk_s3::config::Region::new("us-west-2"))
+                .credentials_provider(aws_sdk_s3::config::Credentials::new(
+                    "test", "test", None, None, "test",
+                ))
                 .build(),
         ),
         Arc::new(MediaConfig {

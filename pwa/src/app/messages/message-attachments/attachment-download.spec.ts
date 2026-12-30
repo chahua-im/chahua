@@ -1,13 +1,14 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Router } from '@angular/router';
 import { getPlatforms } from '@ionic/angular';
+import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
 import { vi } from 'vitest';
 import { GroupKind } from '../../../generated/models';
 import { encodeId } from '../../api/snowflake-id';
 import { ChatStore } from '../../chats/chat-store';
 import { SessionStore } from '../../session/session-store';
-import { AttachmentDownloads } from './attachment-download';
+import { provideChahuaBaseUrl } from '../../../generated/endpoints/chahua.base-url';
+import { AttachmentDownloads, AttachmentDownloadUrl, injectIOSDownloads } from './attachment-download';
 import { MediaKind } from './media-kind';
 import { DownloadBar } from './download-bar';
 
@@ -31,6 +32,9 @@ describe('AttachmentDownloads', () => {
     share.mockReset().mockResolvedValue(undefined);
     canShare.mockReset().mockReturnValue(true);
     fetchFile.mockReset().mockImplementation(async () => response());
+    // Response.blob() returns a Node Blob, which jsdom's File would stringify.
+    vi.stubGlobal('Blob', NodeBlob);
+    vi.stubGlobal('File', NodeFile);
     vi.stubGlobal('navigator', { share, canShare, userActivation: activation, userAgent: 'iPhone' });
     vi.stubGlobal('fetch', fetchFile);
     TestBed.configureTestingModule({
@@ -104,10 +108,12 @@ describe('AttachmentDownloads', () => {
     await vi.advanceTimersByTimeAsync(2000);
     vi.useRealTimers();
     fixture.detectChanges();
+    expect(root.querySelector('.transfer .bytes')?.textContent?.trim()).toBe('2 B / 4 B');
     expect(root.textContent).toContain('50%');
     root.querySelector<HTMLButtonElement>('.fold')!.click();
     fixture.detectChanges();
     expect(root.querySelector('.compact .percent')?.textContent).toBe('50%');
+    expect(root.querySelector('.compact .bytes')?.textContent?.trim()).toBe('2 B / 4 B');
     expect(root.querySelector('.compact app-downloading-icon')).not.toBeNull();
     expect(root.querySelector('.transfer')).toBeNull();
     current = false;
@@ -116,6 +122,7 @@ describe('AttachmentDownloads', () => {
     fixture.detectChanges();
     expect(share).not.toHaveBeenCalled();
     expect(root.textContent).toContain('视频已就绪');
+    expect(root.querySelector('.bytes')).toBeNull();
     const save = root.querySelector<HTMLElement>('.transfer ion-button')!;
     expect(save.textContent).toContain('保存');
     save.click();
@@ -124,6 +131,37 @@ describe('AttachmentDownloads', () => {
     await fixture.whenStable();
     expect(queue.tasks()).toHaveLength(0);
     expect(fetchFile).toHaveBeenCalledOnce();
+  });
+
+  it('updates the downloaded size between percentage changes and drops an unreliable total', async () => {
+    vi.useFakeTimers();
+    const panel = TestBed.createComponent(DownloadBar);
+    const root: HTMLElement = panel.nativeElement;
+    const body = stream();
+    const request = queue.start(click(), { ...video, size: 2 * 1024 ** 2 });
+    body.push(1024);
+    await vi.advanceTimersByTimeAsync(2000);
+    panel.detectChanges();
+    const bytes = root.querySelector('.transfer .bytes')!;
+    expect(bytes.textContent?.trim()).toBe('1.0 KB / 2.0 MB');
+    expect(root.querySelector('.percent')?.textContent).toBe('0%');
+    body.push(512);
+    await vi.advanceTimersByTimeAsync(0);
+    panel.detectChanges();
+    expect(bytes.textContent?.trim()).toBe('1.5 KB / 2.0 MB');
+    expect(root.querySelector('.percent')?.textContent).toBe('0%');
+    body.push(1024 ** 2);
+    await vi.advanceTimersByTimeAsync(0);
+    panel.detectChanges();
+    expect(bytes.textContent?.trim()).toBe('1.0 MB / 2.0 MB');
+    expect(root.querySelector('.percent')?.textContent).toBe('50%');
+    body.push(1024 ** 2);
+    await vi.advanceTimersByTimeAsync(0);
+    panel.detectChanges();
+    expect(bytes.textContent?.trim()).toBe('已下载 2.0 MB');
+    expect(root.querySelector('.percent, ion-progress-bar')).toBeNull();
+    body.finish();
+    await request;
   });
 
   it('waits for the next tap after activation expires and allows dismissing the file', async () => {
@@ -282,6 +320,9 @@ describe('AttachmentDownloads', () => {
     const ready = queue.tasks()[0];
     const { finish } = stream();
     const request = queue.start(click(), { ...video, url: '/another.mp4' });
+    const other = stream();
+    const second = queue.start(click(), { ...video, url: '/second.mp4' });
+    const waiting = queue.start(click(), { ...video, url: '/waiting.mp4' });
     user.set({ uid: 2 });
     TestBed.tick();
     expect(queue.tasks()).toHaveLength(0);
@@ -289,8 +330,85 @@ describe('AttachmentDownloads', () => {
     expect(fetchFile.mock.calls[1][1]?.signal?.aborted).toBe(true);
     activation.isActive = true;
     finish();
-    await request;
+    other.finish();
+    await Promise.all([request, second, waiting]);
+    expect(fetchFile).toHaveBeenCalledTimes(3);
     expect(share).not.toHaveBeenCalled();
+  });
+
+  it('starts two transfers, cancels a queued copy and fills the free slot in click order', async () => {
+    vi.useFakeTimers();
+    const panel = TestBed.createComponent(DownloadBar);
+    const root: HTMLElement = panel.nativeElement;
+    const first = stream();
+    const second = stream();
+    const fourth = stream();
+    const files = [1, 2, 3, 4].map((n) => ({ ...video, url: `/${n}.mp4`, size: 4 }));
+    const requests = files.map((file) => queue.start(click(), file));
+    await queue.start(click(), files[2]);
+    expect(fetchFile.mock.calls.map(([url]) => url)).toEqual(['/1.mp4', '/2.mp4']);
+    expect(queue.isPending('/3.mp4')).toBe(true);
+    first.push();
+    second.push();
+    await vi.advanceTimersByTimeAsync(2000);
+    panel.detectChanges();
+    expect(root.querySelector('.compact .percent')?.textContent).toBe('25%');
+    expect(root.querySelector('.compact .bytes')?.textContent?.trim()).toBe('4 B / 16 B');
+    root.querySelector<HTMLButtonElement>('.heading')!.click();
+    panel.detectChanges();
+    const rows = root.querySelectorAll<HTMLElement>('.transfer');
+    expect(rows[2].textContent).toContain('排队中');
+    expect(rows[2].textContent).toContain('4 B');
+    expect(rows[2].querySelector('app-downloading-icon, .percent, ion-progress-bar')).toBeNull();
+    rows[2].querySelector('ion-button')!.click();
+    await requests[2];
+    expect(queue.isPending('/3.mp4')).toBe(false);
+    expect(fetchFile).toHaveBeenCalledTimes(2);
+    document.dispatchEvent(new Event('visibilitychange'));
+    queue.cancel(queue.tasks()[0]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchFile.mock.calls.map(([url]) => url)).toEqual(['/1.mp4', '/2.mp4', '/4.mp4']);
+    panel.detectChanges();
+    expect(root.textContent).not.toContain('排队中');
+    first.finish();
+    second.finish();
+    fourth.finish(4);
+    await Promise.all(requests);
+    expect(share).not.toHaveBeenCalled();
+    expect(queue.tasks().map((task) => task.file()?.size)).toEqual([4, 4]);
+  });
+
+  it('puts retries behind earlier requests and releases slots before the share sheet closes', async () => {
+    vi.useFakeTimers();
+    const first = stream();
+    const second = stream();
+    const third = stream();
+    const fourth = stream();
+    const retry = stream();
+    const requests = [1, 2, 3, 4].map((n) => queue.start(click(), { ...video, url: `/${n}.mp4` }));
+    first.fail();
+    await requests[0];
+    const failed = queue.tasks()[0];
+    expect(failed.failed()).toBe(true);
+    const last = queue.retry(failed);
+    expect(failed.queued()).toBe(true);
+    expect(fetchFile).toHaveBeenCalledTimes(3);
+    let close!: () => void;
+    share.mockImplementationOnce(() => new Promise<void>((resolve) => (close = resolve)));
+    second.finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(share).toHaveBeenCalledOnce();
+    expect(fetchFile.mock.calls.map(([url]) => url)).toEqual(['/1.mp4', '/2.mp4', '/3.mp4', '/4.mp4']);
+    third.finish();
+    await requests[2];
+    expect(fetchFile.mock.calls.at(-1)?.[0]).toBe('/1.mp4');
+    fourth.finish();
+    retry.finish();
+    await Promise.all([requests[3], last]);
+    close();
+    await requests[1];
+    expect(share).toHaveBeenCalledOnce();
+    expect(queue.tasks()).toHaveLength(3);
   });
 
   it('allows retry on transfer failure and gives Safari instructions for an unsupported file', async () => {
@@ -322,13 +440,16 @@ describe('AttachmentDownloads', () => {
     expect(heading.title).toBe('正在准备 2 个文件');
     expect(heading.querySelector('strong')?.textContent).toBe('2');
     expect(heading.querySelector('.percent')?.textContent).toBe('25%');
+    expect(heading.querySelector('.bytes')?.textContent?.trim()).toBe('4 B / 16 B');
     expect(root.querySelector('.transfer')).toBeNull();
     heading.click();
     panel.detectChanges();
     expect(heading.textContent).toContain('文件任务 · 2');
     const rows = root.querySelectorAll<HTMLElement>('.transfer');
     expect(rows[0].textContent).toContain('50%');
+    expect(rows[0].querySelector('.bytes')?.textContent?.trim()).toBe('2 B / 4 B');
     expect(rows[1].textContent).toContain('16%');
+    expect(rows[1].querySelector('.bytes')?.textContent?.trim()).toBe('2 B / 12 B');
     rows[1].querySelector('ion-button')!.click();
     panel.detectChanges();
     expect(root.querySelector('.heading')).toBeNull();
@@ -352,13 +473,15 @@ describe('AttachmentDownloads', () => {
     });
     await vi.advanceTimersByTimeAsync(2000);
     panel.detectChanges();
-    expect(root.querySelector('.compact .percent')?.textContent).toBe('39%');
+    expect(root.querySelector('.compact .percent')?.textContent).toBe('36%');
     const [first, second, third] = transfers;
     first.body.finish(1);
     await first.request;
+    await vi.advanceTimersByTimeAsync(0);
     panel.detectChanges();
     expect(queue.tasks()).toHaveLength(2);
     expect(root.querySelector('.compact .percent')?.textContent).toBe('40%');
+    expect(root.querySelector('.compact .bytes')?.textContent?.trim()).toBe('120 B / 300 B');
     expect(queue.tasks()[0].progress()?.percent).toBe(10);
 
     second.body.fail();
@@ -411,14 +534,17 @@ describe('AttachmentDownloads', () => {
     const one = queue.start(click(), { ...video, size: 4 });
     const two = queue.start(click(), { ...video, url: '/second.mp4' });
     first.push();
+    second.push(1024);
     await vi.advanceTimersByTimeAsync(2000);
     panel.detectChanges();
     expect(root.querySelector<HTMLIonProgressBarElement>('.heading ion-progress-bar')?.type).toBe('indeterminate');
+    expect(root.querySelector('.compact .bytes')?.textContent?.trim()).toBe('已下载 1.0 KB');
     expect(root.querySelector('.percent')).toBeNull();
     first.finish();
     await one;
     panel.detectChanges();
     expect(root.querySelector('.transfer')?.textContent).toContain('保存');
+    expect(root.querySelector('.transfer .bytes')?.textContent?.trim()).toBe('已下载 1.0 KB');
     expect(root.querySelectorAll('.transfer')).toHaveLength(2);
     second.finish();
     await two;
@@ -481,8 +607,13 @@ describe('AttachmentDownloads', () => {
     void queue.start(click(), { ...video, url: '/5.mp4' });
     panel.detectChanges();
     expect(last.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
-    expect(fetchFile).toHaveBeenCalledTimes(6);
+    expect(fetchFile).toHaveBeenCalledTimes(2);
     vi.mocked(last.scrollIntoView).mockClear();
+    for (const transfer of transfers.slice(0, 4)) {
+      transfer.finish();
+      await transfer.request;
+    }
+    expect(fetchFile).toHaveBeenCalledTimes(6);
     transfers[5].finish();
     await transfers[5].request;
     panel.detectChanges();
@@ -491,7 +622,7 @@ describe('AttachmentDownloads', () => {
     queue.cancel(queue.tasks()[0]);
     panel.detectChanges();
     expect(last.scrollIntoView).toHaveBeenCalledOnce();
-    for (const transfer of transfers.slice(0, 5)) transfer.finish();
+    transfers[4].finish();
     await Promise.all(transfers.map(({ request }) => request));
   });
 
@@ -539,90 +670,29 @@ describe('AttachmentDownloads', () => {
 describe('browser attachment downloads', () => {
   const platforms = getPlatforms();
   const original = [...platforms];
-  const user = signal({ uid: 1 });
-  const file = { url: '/project.zip', kind: 'application/zip', fileName: '资料.zip', size: 4 };
-  const event = () => new MouseEvent('click', { cancelable: true });
-  const getFile = vi.fn<typeof fetch>();
-  beforeEach(() => {
-    user.set({ uid: 1 });
-    getFile.mockReset().mockImplementation(async () => new Response('data'));
-    vi.stubGlobal('fetch', getFile);
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local');
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    TestBed.configureTestingModule({ providers: [{ provide: SessionStore, useValue: { user } }] });
-  });
-  afterEach(() => {
-    platforms.splice(0, platforms.length, ...original);
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-  it.each(['desktop', 'android', 'ios'] as const)(
-    'automatically saves small files on %s without flashing a panel',
-    async (platform) => {
-      platforms.splice(0, platforms.length, platform);
-      const queue = TestBed.inject(AttachmentDownloads);
-      vi.useFakeTimers();
-      const click = event();
-      await queue.start(click, file);
-      expect(click.defaultPrevented).toBe(true);
-      expect(queue.isPending(file.url)).toBe(false);
-      expect(vi.mocked(HTMLAnchorElement.prototype.click).mock.instances[0]).toMatchObject({
-        download: file.fileName,
-        href: 'blob:local',
+  afterEach(() => platforms.splice(0, platforms.length, ...original));
+
+  it.each<ReturnType<typeof getPlatforms>>([['desktop'], ['android', 'pwa'], ['desktop', 'pwa'], ['ios']])(
+    'leaves downloads to the browser on %s without instantiating the download queue',
+    (...platform) => {
+      platforms.splice(0, platforms.length, ...platform);
+      const createQueue = vi.fn();
+      TestBed.configureTestingModule({
+        providers: [
+          provideChahuaBaseUrl('https://api.example/_api/'),
+          { provide: AttachmentDownloads, useFactory: createQueue },
+        ],
       });
-      vi.advanceTimersByTime(2001);
-      expect(queue.tasks()).toHaveLength(0);
-      vi.advanceTimersByTime(30000);
-      expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:local');
+      expect(TestBed.runInInjectionContext(injectIOSDownloads)).toBeUndefined();
+      expect(createQueue).not.toHaveBeenCalled();
+      const pipe = TestBed.runInInjectionContext(() => new AttachmentDownloadUrl());
+      const id = encodeId('9223372036854775807');
+      const url = 'https://media.example/旧照片 + %25.jpg?a=1&b=2';
+      const link = new URL(pipe.transform({ id, url }));
+      expect(link.origin + link.pathname).toBe('https://api.example/_api/attachments/9223372036854775807/download');
+      expect(link.searchParams.get('url')).toBe(url);
+      expect(pipe.transform({ id, url: 'blob:local' })).toBe('blob:local');
+      expect(pipe.transform({ url: '/avatar.jpg' })).toBe('/avatar.jpg');
     },
   );
-
-  it('leaves unnamed avatars and local blobs to the browser', async () => {
-    const queue = TestBed.inject(AttachmentDownloads);
-    for (const source of [
-      { kind: MediaKind.Image, url: 'https://example.com/avatar.jpg' },
-      { ...file, url: 'blob:draft' },
-    ]) {
-      const click = event();
-      await queue.start(click, source);
-      expect(click.defaultPrevented).toBe(false);
-    }
-    expect(getFile).not.toHaveBeenCalled();
-    expect(queue.tasks()).toHaveLength(0);
-  });
-
-  it('deduplicates across sources, survives a chat change and saves only once after the transfer', async () => {
-    const queue = TestBed.inject(AttachmentDownloads);
-    const router = TestBed.inject(Router);
-    router.resetConfig([{ path: 'chats/:id', children: [] }]);
-    await router.navigateByUrl('/chats/one');
-    let finish!: () => void;
-    getFile.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = () => resolve(new Response('data'));
-        }),
-    );
-    const request = queue.start(event(), file);
-    await router.navigateByUrl('/chats/two');
-    await queue.start(event(), { ...file, kind: MediaKind.File });
-    expect(queue.isPending(file.url)).toBe(true);
-    expect(getFile).toHaveBeenCalledOnce();
-    finish();
-    await request;
-    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledOnce();
-    expect(queue.isPending(file.url)).toBe(false);
-  });
-
-  it('ignores stale replies from a replaced account even before the cleanup effect runs', async () => {
-    const queue = TestBed.inject(AttachmentDownloads);
-    const request = queue.start(event(), file);
-    user.set({ uid: 2 });
-    await request;
-    TestBed.tick();
-    expect(URL.createObjectURL).not.toHaveBeenCalled();
-    expect(queue.isPending(file.url)).toBe(false);
-  });
 });

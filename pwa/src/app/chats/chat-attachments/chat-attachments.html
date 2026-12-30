@@ -9,7 +9,7 @@
       }
     }
     @for (item of items(); track attachmentKey(item)) {
-      @let pending = download.isPending(item.url, item.messageId);
+      @let pending = download?.isPending(item.url, item.messageId);
       <div class="tile" [class.video]="video">
         <button
           type="button"
@@ -19,7 +19,7 @@
           (contextPress)="menu.set({ item, event: $event })"
           (click)="view(item)">
           @if (video) {
-            <span class="size">{{ fileSize(item.size) }}</span>
+            <span class="size">{{ item.size | fileSize }}</span>
             @if (pending) {
               <app-downloading-icon />
             } @else {
@@ -98,13 +98,13 @@
                 @if (pdf.failed()) {
                   {{ 'messages.media.pdfOpenFailed' | transloco }}
                 } @else {
-                  {{ fileSize(item.size) }} ·
+                  {{ item.size | fileSize }} ·
                   <span>{{ item.sender?.name || item.sender?.uid }}</span>
                   · {{ item.messageCreatedAt | localDate: 'monthDay' }}
                 }
               </span>
             </span>
-            @if (download.isPending(item.url, item.messageId)) {
+            @if (download?.isPending(item.url, item.messageId)) {
               <app-downloading-icon />
             } @else if (pdf.loading() || opening() === item) {
               <ion-spinner />
@@ -138,8 +138,8 @@
     <ng-template>
       <ion-list>
         <ion-item
-          (click)="download.start($event, selected.item, origin(selected.item))"
-          [href]="selected.item.url"
+          (click)="download?.start($event, selected.item, origin(selected.item))"
+          [href]="selected.item | attachmentDownloadUrl"
           [download]="selected.item.fileName"
           target="_blank"
           rel="noopener"

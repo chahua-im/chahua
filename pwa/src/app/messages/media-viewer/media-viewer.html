@@ -10,12 +10,12 @@
       @if (current().state !== AttachmentState.unavailable) {
         <a
           class="icon-button"
-          [href]="current().url"
+          [href]="current() | attachmentDownloadUrl"
           [attr.download]="current().fileName"
           (click)="save($event)"
           target="_blank"
           rel="noopener">
-          @if (download.isPending(current().url, current().origin?.messageId)) {
+          @if (download?.isPending(current().url, current().origin?.messageId)) {
             <app-downloading-icon />
           } @else {
             <ion-icon [icon]="icons.downloadOutline" />

@@ -8,6 +8,7 @@
 
 export * from './attachmentConfigResponse';
 export * from './attachmentUploadPurpose';
+export * from './downloadAttachmentParams';
 export * from './uploadUrlRequest';
 export * from './uploadUrlResponse';
 export * from './uploadUrlResponseUploadHeaders';

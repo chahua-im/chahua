@@ -21,7 +21,11 @@
         (stackWillChange)="prepareTransition(outlet)"></ion-router-outlet>
     </ion-split-pane>
     <app-chat-link [source]="outlet.isActivated ? outlet.component : null" />
-    <app-download-bar />
+    @if (downloads; as queue) {
+      @defer (when queue.tasks().length || queue.notice()) {
+        <app-download-bar />
+      }
+    }
     <app-notification-prompt />
   } @else {
     <ion-content appScrollbars>

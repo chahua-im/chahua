@@ -25,8 +25,9 @@ import {
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
-import { AttachmentDownloads } from '../../messages/message-attachments/attachment-download';
+import { AttachmentDownloadUrl, injectIOSDownloads } from '../../messages/message-attachments/attachment-download';
 import { DownloadingIcon } from '../../messages/message-attachments/downloading-icon';
+import { FileSizePipe } from '../../messages/message-attachments/file-size.pipe';
 import { OpenPdf } from '../../messages/message-attachments/open-pdf';
 import { mediaKind, MediaKind } from '../../messages/message-attachments/media-kind';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
@@ -58,7 +59,9 @@ function fileRow(item: ChatAttachmentResponse) {
     IonPopover,
     IonIcon,
     IonSpinner,
+    AttachmentDownloadUrl,
     DownloadingIcon,
+    FileSizePipe,
     IonToast,
     LocalDatePipe,
     ContextPress,
@@ -88,16 +91,10 @@ export class ChatAttachments {
     }
     return Array.from(months, ([month, files]) => ({ month, files }));
   });
-  protected fileSize(bytes: number) {
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + ' KB';
-    if (bytes < 1024 ** 3) return (bytes / 1024 ** 2).toFixed(1) + ' MB';
-    return (bytes / 1024 ** 3).toFixed(1) + ' GB';
-  }
   protected readonly cursor = signal<SnowflakeID | undefined>(undefined);
   protected readonly loading = signal(false);
   protected readonly notice = signal<string | undefined>(undefined);
-  protected readonly download = inject(AttachmentDownloads);
+  protected readonly download = injectIOSDownloads();
   protected readonly opening = signal<ChatAttachmentResponse | undefined>(undefined);
   protected readonly error = signal(false);
   private readonly api = inject(RpcApi);
@@ -187,7 +184,16 @@ export class ChatAttachments {
       if (scope.kind === ChatAttachmentKindFilter.other) {
         await openMediaViewer(
           this.router,
-          [{ url: item.url, kind: mediaKind(item.kind), fileName: item.fileName, size: item.size, origin }],
+          [
+            {
+              id: item.id,
+              url: item.url,
+              kind: mediaKind(item.kind),
+              fileName: item.fileName,
+              size: item.size,
+              origin,
+            },
+          ],
           0,
         );
         return;

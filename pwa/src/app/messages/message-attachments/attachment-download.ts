@@ -1,10 +1,32 @@
-import { computed, DestroyRef, effect, inject, linkedSignal, Service, signal, untracked } from '@angular/core';
+import { computed, DestroyRef, effect, inject, linkedSignal, Pipe, Service, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { isPlatform } from '@ionic/angular';
-import type { SnowflakeID } from '../../api/snowflake-id';
+import { CHAHUA_BASE_URL } from '../../../generated/endpoints/chahua.base-url';
+import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { SessionStore } from '../../session/session-store';
 import { mediaKind, MediaKind } from './media-kind';
-import { type AttachmentProgress, readAttachment } from './read-attachment';
+import { type AttachmentProgress, attachmentProgress, readAttachment } from './read-attachment';
+
+const MAX_CONCURRENT_DOWNLOADS = 2;
+
+function isInstalledIOS() {
+  return isPlatform('ios') && isPlatform('pwa');
+}
+
+export function injectIOSDownloads() {
+  return isInstalledIOS() ? inject(AttachmentDownloads) : undefined;
+}
+
+@Pipe({ name: 'attachmentDownloadUrl' })
+export class AttachmentDownloadUrl {
+  private readonly base = inject(CHAHUA_BASE_URL);
+
+  transform({ id, url }: { id?: SnowflakeID; url: string }) {
+    // Avatars and local previews have no stored attachment to redirect to.
+    if (isInstalledIOS() || id == null || url.startsWith('blob:')) return url;
+    return `${this.base}/attachments/${decodeId(id)}/download?url=${encodeURIComponent(url)}`;
+  }
+}
 
 export interface DownloadOrigin {
   chatId?: SnowflakeID;
@@ -25,7 +47,8 @@ class DownloadTask {
   readonly request = new AbortController();
   readonly origin;
   readonly visible = signal(false);
-  readonly progress = signal<AttachmentProgress | undefined>(undefined);
+  readonly queued = signal(false);
+  readonly progress = signal<AttachmentProgress>({ received: 0 });
   readonly file = signal<File | undefined>(undefined);
   readonly failed = signal(false);
   readonly saveFailed = signal(false);
@@ -56,8 +79,8 @@ export class AttachmentDownloads {
   private readonly user = inject(SessionStore).user;
   private readonly uid = computed(() => this.user()?.uid);
   private readonly router = inject(Router);
-  private readonly installedIOS = isPlatform('ios') && isPlatform('pwa');
   private readonly jobs = signal<DownloadTask[]>([]);
+  private readonly waiting = new Map<DownloadTask, () => void>();
   readonly completedBytes = linkedSignal(() => {
     this.uid();
     return 0;
@@ -94,9 +117,8 @@ export class AttachmentDownloads {
 
   start(event: MouseEvent, source: DownloadSource, origin?: DownloadOrigin, stillCurrent?: () => boolean) {
     const kind = source.previewKind ?? (typeof source.kind === 'string' ? mediaKind(source.kind) : source.kind);
-    // Avatars lack a file name. Blob URLs already point at local data.
+    // Avatars lack a file name.
     if (!source.fileName && kind !== MediaKind.Video) return;
-    if (!this.installedIOS && source.url.startsWith('blob:')) return;
     event.preventDefault();
     const uid = this.uid();
     if (uid == null) return;
@@ -112,7 +134,7 @@ export class AttachmentDownloads {
     }
 
     // Never navigate an installed iOS web app to a video URL, even if sharing is unavailable.
-    if (this.installedIOS && kind === MediaKind.Video && (!navigator.share || !navigator.canShare)) {
+    if (kind === MediaKind.Video && (!navigator.share || !navigator.canShare)) {
       this.notice.set('messages.media.saveInSafari');
       return;
     }
@@ -123,7 +145,6 @@ export class AttachmentDownloads {
 
   retry(task: DownloadTask, stillCurrent?: () => boolean) {
     if (!task.failed() || !this.active(task)) return;
-    task.progress.set(undefined);
     task.failed.set(false);
     return this.transfer(task, stillCurrent);
   }
@@ -144,26 +165,27 @@ export class AttachmentDownloads {
 
   private async transfer(task: DownloadTask, stillCurrent?: () => boolean) {
     const { source } = task;
+    task.progress.set(attachmentProgress(0, source.size));
     const navigation = this.router.lastSuccessfulNavigation()?.id;
     // A later tap or key press can renew userActivation after the original gesture expires.
     const gesture = new AbortController();
     const interrupt = () => gesture.abort();
-    if (this.installedIOS) {
-      document.addEventListener('pointerdown', interrupt, { capture: true, signal: gesture.signal });
-      document.addEventListener('keydown', interrupt, { capture: true, signal: gesture.signal });
-      document.addEventListener('visibilitychange', interrupt, { signal: gesture.signal });
-    }
+    document.addEventListener('pointerdown', interrupt, { capture: true, signal: gesture.signal });
+    document.addEventListener('keydown', interrupt, { capture: true, signal: gesture.signal });
+    document.addEventListener('visibilitychange', interrupt, { signal: gesture.signal });
     const delay = setTimeout(() => this.reveal(task), 2000);
     try {
+      // Pending includes this task. Track the original tap and reveal delay even while waiting.
+      if (this.pending().size > MAX_CONCURRENT_DOWNLOADS) {
+        task.queued.set(true);
+        await new Promise<void>((resume) => this.waiting.set(task, resume));
+        if (!this.active(task)) return;
+        task.queued.set(false);
+      }
       const response = await fetch(source.url, { credentials: 'omit', signal: task.request.signal });
       if (!response.ok) throw new Error('Attachment unavailable');
       const blob = await readAttachment(response, source.size, task.progress.set);
       if (!this.active(task)) return;
-      if (!this.installedIOS) {
-        browserDownload(blob, task.fileName);
-        this.remove(task, blob.size);
-        return;
-      }
       const file = new File([blob], task.fileName, { type: blob.type });
       if (!navigator.share || !navigator.canShare?.({ files: [file] })) {
         if (task.kind === MediaKind.Video) this.notice.set('messages.media.saveInSafari');
@@ -222,12 +244,22 @@ export class AttachmentDownloads {
 
   // Only transfers belong to the batch. Saving or retrying a share does not transfer bytes again.
   private finishTransfer(bytes = 0) {
-    if (!this.pending().size) this.completedBytes.set(0);
+    const pending = this.pending().size;
+    if (!pending) this.completedBytes.set(0);
     else if (bytes) this.completedBytes.update((completed) => completed + bytes);
+
+    // Removing the oldest waiter reserves its slot before the async transfer resumes.
+    if (this.waiting.size && pending - this.waiting.size < MAX_CONCURRENT_DOWNLOADS) {
+      const [next, resume] = this.waiting.entries().next().value!;
+      this.waiting.delete(next);
+      resume();
+    }
   }
 
   private remove(task: DownloadTask, bytes = 0) {
     task.request.abort();
+    this.waiting.get(task)?.();
+    this.waiting.delete(task);
     task.file.set(undefined);
     this.jobs.update((tasks) => tasks.filter((item) => item !== task));
     this.finishTransfer(bytes);

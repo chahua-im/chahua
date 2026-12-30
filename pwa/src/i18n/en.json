@@ -844,6 +844,8 @@
       "pdfOpenFailed": "Could not open PDF. Download the original.",
       "videoLoadFailed": "Could not load video",
       "fileTasks": "File tasks",
+      "queued": "Queued",
+      "downloadedSize": "Downloaded {{size}}",
       "preparingFiles": "Preparing {{count}} files",
       "preparationFailed": "Failed",
       "saveFailed": "Save failed",
