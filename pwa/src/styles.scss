@@ -635,6 +635,14 @@ ion-modal.route-panel.panel-sidebar {
   --box-shadow: none;
 }
 
+// The sticker toolbar lives inside the composer footer, but needs the same bottom border as the info header.
+app-sidebar-frame.docked > ion-toolbar:first-of-type,
+app-sidebar-frame.docked ion-header > ion-toolbar:first-of-type {
+  --border-width: 0 0 0.55px;
+  --padding-top: 0;
+  --padding-bottom: 0;
+}
+
 // A presented sidebar can become a dialog without replaying the modal enter animation.
 ion-modal.route-panel:not(.panel-sidebar)::part(backdrop) {
   opacity: var(--backdrop-opacity);

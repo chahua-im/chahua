@@ -3,8 +3,10 @@
   display: flex;
   flex-direction: column;
   height: var(--sticker-picker-height, 260px);
-  border-top: 1px solid var(--ion-background-color-step-200, var(--ion-color-light-shade));
   background: var(--ion-background-color, #fff);
+}
+:host-context(.sticker-panel:not(.docked)) {
+  border-top: 1px solid var(--ion-background-color-step-200, var(--ion-color-light-shade));
 }
 ion-popover {
   --width: max-content;
