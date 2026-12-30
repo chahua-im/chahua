@@ -12,6 +12,8 @@ it.each([
 });
 
 it.each([
+  SystemMessageKind.group_speaking_mode_changed,
+  SystemMessageKind.member_speaking_mode_changed,
   SystemMessageKind.message_pinned,
   SystemMessageKind.message_unpinned,
   SystemMessageKind.thread_message_pinned,

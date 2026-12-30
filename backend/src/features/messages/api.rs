@@ -370,7 +370,7 @@ impl MessagesApi {
             SendMessageOutcome::Created(created) => *created,
             SendMessageOutcome::Duplicate(response) => return Ok(*response),
         };
-        created
+        let member_uids = created
             .side_effects
             .fire(&self.ws_registry, &self.push_service);
         if let Some(read) = read {
@@ -386,14 +386,8 @@ impl MessagesApi {
                     thread_id,
                 )?;
             }
-            self.broadcast_thread_send_updates(
-                conn,
-                dest_chat_id,
-                thread_id,
-                &created.member_uids,
-                uid,
-            )
-            .await;
+            self.broadcast_thread_send_updates(conn, dest_chat_id, thread_id, &member_uids, uid)
+                .await;
         }
         Ok(created.response)
     }
@@ -492,7 +486,7 @@ impl MessagesApi {
             SendMessageOutcome::Created(created) => *created,
             SendMessageOutcome::Duplicate(response) => return Ok(*response),
         };
-        created
+        let member_uids = created
             .side_effects
             .fire(&self.ws_registry, &self.push_service);
         if let Some(search) = &self.message_search {
@@ -511,7 +505,7 @@ impl MessagesApi {
                     thread_id,
                 )?;
             }
-            self.broadcast_thread_send_updates(conn, chat_id, thread_id, &created.member_uids, uid)
+            self.broadcast_thread_send_updates(conn, chat_id, thread_id, &member_uids, uid)
                 .await;
         }
         Ok(created.response)
@@ -597,7 +591,7 @@ impl MessagesApi {
                 let thread_state = super::threads::record_thread_send(
                     conn,
                     &created.response,
-                    &created.member_uids,
+                    &created.side_effects.broadcast_uids,
                     root_msg,
                     super::threads::ThreadSendOptions {
                         subscribe_mentioned_users: true,
@@ -619,12 +613,12 @@ impl MessagesApi {
             SendMessageOutcome::Duplicate(response) => return Ok(*response),
         };
         let response = send_result.response;
-        let member_uids = send_result.member_uids;
-        let msg_side_effects = send_result.side_effects;
         if read.is_none() {
             self.ws_registry.invalidate_unread(&[uid]);
         }
-        msg_side_effects.fire(&self.ws_registry, &self.push_service);
+        let member_uids = send_result
+            .side_effects
+            .fire(&self.ws_registry, &self.push_service);
         if !previews.work.is_empty() {
             self.link_previews.enqueue(LinkPreviewJob::new(
                 &send_result.inserted_message,

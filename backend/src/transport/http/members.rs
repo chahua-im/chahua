@@ -144,6 +144,7 @@ async fn delete_remove_member(
 )]
 async fn patch_member(
     actor: Actor,
+    State(metrics): State<Arc<Metrics>>,
     State(chats): State<Arc<ChatsApi>>,
     Path(MemberPath {
         chat_id,
@@ -154,7 +155,8 @@ async fn patch_member(
 ) -> Result<Json<MemberResponse>, AppError> {
     conn.run(move |mut conn| async move {
         chats
-            .update_member(&mut conn, &actor, chat_id, target_uid, body)
+            .update_member(&mut conn, &actor, chat_id, target_uid, body, &metrics)
+            .await
             .map(Json)
     })
     .await
@@ -179,6 +181,7 @@ async fn patch_member(
 )]
 async fn put_member_speaking_mode(
     actor: Actor,
+    State(metrics): State<Arc<Metrics>>,
     State(chats): State<Arc<ChatsApi>>,
     Path(MemberPath {
         chat_id,
@@ -189,7 +192,8 @@ async fn put_member_speaking_mode(
 ) -> Result<Json<crate::features::chats::dto::speaking::MemberSpeakingModeResponse>, AppError> {
     conn.run(move |mut conn| async move {
         chats
-            .update_member_speaking_mode(&mut conn, &actor, chat_id, target_uid, body)
+            .update_member_speaking_mode(&mut conn, &actor, chat_id, target_uid, body, &metrics)
+            .await
             .map(Json)
     })
     .await

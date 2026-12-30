@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel::PgConnection;
@@ -18,6 +20,7 @@ use crate::features::notifications::preferences::{
     load_chat_notification_setting, publish_chat_notification_setting,
     update_chat_notification_setting, ChatNotificationCommand,
 };
+use crate::metrics::Metrics;
 use crate::models::{GroupKind, GroupVisibility, MediaPurpose, NewGroup, NewMedia};
 use crate::utils::ids;
 use crate::utils::pagination::validate_limit;
@@ -308,14 +311,19 @@ impl ChatsApi {
         Ok(setting)
     }
 
-    pub fn update_speaking_mode(
+    pub async fn update_speaking_mode(
         &self,
         conn: &mut PgConnection,
         actor: &Actor,
         chat_id: i64,
         body: UpdateSpeakingModeRequest,
+        metrics: &Arc<Metrics>,
     ) -> Result<GroupSpeakingModeResponse, AppError> {
-        let updated = speaking::update_group_mode(conn, chat_id, actor, body.speaking_mode)?;
+        let updated = self
+            .apply_speaking_update(conn, metrics, |conn| {
+                speaking::update_group_mode(conn, chat_id, actor, body.speaking_mode)
+            })
+            .await?;
         speaking::broadcast_group_mode(conn, &self.ws_registry, chat_id)?;
         Ok(updated)
     }

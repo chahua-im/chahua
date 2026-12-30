@@ -216,7 +216,8 @@ impl MessagesApi {
             subscription_changes,
         } = committed;
         metrics.chat.record_message(params.chat_id, chat_kind);
-        sent.side_effects
+        let member_uids = sent
+            .side_effects
             .fire(&self.ws_registry, &self.push_service);
         if let Some(search) = &self.message_search {
             search.index_messages(vec![sent.response.id]);
@@ -251,12 +252,12 @@ impl MessagesApi {
                     );
                 }
             }
-            if !sent.member_uids.is_empty() {
+            if !member_uids.is_empty() {
                 self.broadcast_thread_send_updates(
                     conn,
                     params.chat_id,
                     thread_id,
-                    &sent.member_uids,
+                    &member_uids,
                     uid,
                 )
                 .await;

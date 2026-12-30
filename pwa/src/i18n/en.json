@@ -724,6 +724,18 @@
         "left": "{{ actor }} left the group",
         "added": "{{ actor }} invited {{ target }} to the group",
         "removed": "{{ actor }} removed {{ target }} from the group",
+        "groupSpeaking": {
+          "unrestricted": "{{ actor }} lifted the group posting restriction",
+          "threadsOnly": "{{ actor }} limited group posts to threads",
+          "repliesOnly": "{{ actor }} limited group posts to replies in existing threads",
+          "readOnly": "{{ actor }} made the group read-only"
+        },
+        "memberSpeaking": {
+          "unrestricted": "{{ actor }} lifted {{ target }}'s individual posting restriction",
+          "threadsOnly": "{{ actor }} limited {{ target }}'s posts to threads",
+          "repliesOnly": "{{ actor }} limited {{ target }}'s posts to replies in existing threads",
+          "readOnly": "{{ actor }} restricted {{ target }} to reading only"
+        },
         "pinned": "{{ actor }} pinned {{ message }}",
         "unpinned": "{{ actor }} unpinned {{ message }}",
         "threadPinned": "In this thread, {{ actor }} pinned {{ message }}",

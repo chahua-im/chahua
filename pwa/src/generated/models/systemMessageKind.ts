@@ -14,6 +14,8 @@ export enum SystemMessageKind {
   member_left = 'member_left',
   member_added = 'member_added',
   member_removed = 'member_removed',
+  group_speaking_mode_changed = 'group_speaking_mode_changed',
+  member_speaking_mode_changed = 'member_speaking_mode_changed',
   message_pinned = 'message_pinned',
   message_unpinned = 'message_unpinned',
   thread_message_pinned = 'thread_message_pinned',

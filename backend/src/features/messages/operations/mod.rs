@@ -236,7 +236,7 @@ pub(super) fn record_forward_send(
         let state = super::threads::record_thread_send(
             conn,
             &sent.response,
-            &sent.member_uids,
+            &sent.side_effects.broadcast_uids,
             root,
             super::threads::ThreadSendOptions {
                 subscribe_mentioned_users: false,

@@ -70,6 +70,15 @@ Clients can apply these payloads directly. Reconnect calibration uses group deta
 and the member list. The PWA shares these states across group details, member
 management and message entry points; see [PWA data flow](../../pwa/docs/data-flow.md#群发言权限).
 
+Every change to a stored group or personal speaking mode creates one system
+message in the main chat, including when promotion clears a personal restriction.
+The actor is the sender. The `group_speaking_mode_changed` and
+`member_speaking_mode_changed` messages carry the new setting in
+`systemLinks.speakingMode`. Personal notices also carry `uid` and `targetName`
+for the affected member. A stricter group setting can still apply.
+All members can see the notice, regardless of membership notice visibility.
+These historical messages never override the current permission snapshots.
+
 ## Transactions and storage
 
 Sending and editing take a transaction-scoped shared advisory lock for the chat
@@ -78,6 +87,10 @@ members take the matching exclusive lock before reading authorization state or
 locking rows. Sends may proceed concurrently; a restriction change waits for
 already-accepted writes and is observed by later writes. PostgreSQL coordinates
 these locks across backend processes; permissions are not TTL-cached.
+
+The setting and its notice commit in the same transaction under the exclusive
+chat lock. An unchanged setting creates no message. The server broadcasts
+the notice only after commit.
 
 Invite applications, reviews and member additions take the shared chat lock
 followed by an exclusive lock for the destination chat and applicant. Revoking

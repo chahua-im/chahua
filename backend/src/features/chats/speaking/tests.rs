@@ -19,6 +19,8 @@ fn connection() -> Option<PgConnection> {
 
 fn fixture() -> Option<PgConnection> {
     let mut conn = connection()?;
+    // The low-level setters expect the caller to own the moderation transaction.
+    conn.begin_test_transaction().unwrap();
     // Session-local copies retain production defaults, enums and CHECK constraints.
     // No fixtures or changes escape into the shared test database.
     conn.batch_execute(
@@ -302,8 +304,9 @@ fn database_admin_controls_promotion_demotion_and_membership_reset() {
     ));
     update_group_mode(&mut conn, 1, &Actor::for_test(1), SpeakingMode::ThreadsOnly).unwrap();
     update_member_mode(&mut conn, 1, &Actor::for_test(1), 2, SpeakingMode::ReadOnly).unwrap();
-    let promoted =
+    let (promoted, cleared) =
         update_member_role(&mut conn, 1, &Actor::for_test(1), 2, GroupRole::Admin).unwrap();
+    assert!(cleared.is_some());
     assert_eq!(promoted.speaking_mode, SpeakingMode::Unrestricted);
     assert_eq!(
         effective_mode(
@@ -314,8 +317,9 @@ fn database_admin_controls_promotion_demotion_and_membership_reset() {
         SpeakingMode::Unrestricted
     );
     assert!(send(&mut conn, None, 2).is_ok());
-    let demoted =
+    let (demoted, cleared) =
         update_member_role(&mut conn, 1, &Actor::for_test(1), 2, GroupRole::Member).unwrap();
+    assert!(cleared.is_none());
     assert_eq!(demoted.speaking_mode, SpeakingMode::Unrestricted);
     assert_eq!(
         effective_mode(
@@ -337,8 +341,8 @@ fn database_admin_controls_promotion_demotion_and_membership_reset() {
         Err(AppError::SpeakingRestricted(SpeakingMode::ThreadsOnly))
     ));
     // Another member's state is unaffected, and the setters are idempotent.
-    for _ in 0..2 {
-        let state = update_member_mode(
+    for changed in [true, false] {
+        let (state, notice) = update_member_mode(
             &mut conn,
             1,
             &Actor::for_test(1),
@@ -346,6 +350,7 @@ fn database_admin_controls_promotion_demotion_and_membership_reset() {
             SpeakingMode::RepliesOnly,
         )
         .unwrap();
+        assert_eq!(notice.is_some(), changed);
         assert_eq!(state.effective_speaking_mode, SpeakingMode::RepliesOnly);
         assert!(send(&mut conn, Some(100), 3).is_ok());
     }
@@ -372,9 +377,10 @@ fn database_constraints_and_dm_exclusion() {
     message.chat_id = 3;
     assert!(require_edit(&mut conn, &message, 1).is_ok());
     // Database constraints protect invariants even from direct SQL writers.
-    assert!(diesel::update(gm::table.find((1_i64, 1_i32)))
-        .set(gm::speaking_mode.eq(SpeakingMode::ReadOnly))
-        .execute(&mut conn)
+    assert!(conn
+        .transaction(|conn| diesel::update(gm::table.find((1_i64, 1_i32)))
+            .set(gm::speaking_mode.eq(SpeakingMode::ReadOnly))
+            .execute(conn))
         .is_err());
     assert!(diesel::update(groups::table.find(3_i64))
         .set(groups::speaking_mode.eq(SpeakingMode::ReadOnly))
@@ -542,4 +548,195 @@ async fn database_delayed_broadcasts_reload_group_member_and_role_state() {
     .unwrap();
     broadcast_member_mode(&mut conn, &registry, 1, 2).unwrap();
     assert!(receiver.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn speaking_changes_announce_once_to_all_members_even_when_membership_notices_are_hidden() {
+    use crate::features::chats::dto::{
+        members::UpdateMemberBody, speaking::UpdateSpeakingModeRequest,
+    };
+    use crate::features::messages::dto::ListMessagesQuery;
+    use crate::models::{MessageType, SystemMessageKind};
+
+    let Some(services) = crate::transport::rpc::test_support::services().await else {
+        return;
+    };
+    let mut conn = services.db.get().unwrap();
+    let chat_id = 88425;
+    conn.batch_execute(
+        "INSERT INTO groups(id, name, membership_message_visibility)
+             VALUES (88425, 'speaking announcements', 'nobody');
+         INSERT INTO group_membership(chat_id, uid, role)
+             VALUES (88425, 1, 'admin'), (88425, 2, 'member'), (88425, 3, 'member');",
+    )
+    .unwrap();
+    let mut receivers = [1, 2, 3, 4].map(|uid| {
+        let (_, mut rx) = services
+            .ws_registry
+            .register(uid, format!("speaking-notices-{uid}"));
+        while rx.try_recv().is_ok() {}
+        (uid, rx)
+    });
+
+    let actor = Actor::for_test(1);
+    let request = |speaking_mode| UpdateSpeakingModeRequest { speaking_mode };
+    let api = &services.chats;
+    let metrics = &services.metrics;
+    for mode in [
+        SpeakingMode::ThreadsOnly,
+        SpeakingMode::RepliesOnly,
+        SpeakingMode::ReadOnly,
+        SpeakingMode::ReadOnly,
+    ] {
+        api.update_speaking_mode(&mut conn, &actor, chat_id, request(mode), metrics)
+            .await
+            .unwrap();
+    }
+    for mode in [
+        SpeakingMode::ReadOnly,
+        SpeakingMode::ThreadsOnly,
+        SpeakingMode::ThreadsOnly,
+        SpeakingMode::Unrestricted,
+        SpeakingMode::RepliesOnly,
+    ] {
+        let state = api
+            .update_member_speaking_mode(&mut conn, &actor, chat_id, 2, request(mode), metrics)
+            .await
+            .unwrap();
+        assert_eq!(state.effective_speaking_mode, SpeakingMode::ReadOnly);
+    }
+    for role in [GroupRole::Admin, GroupRole::Member] {
+        api.update_member(
+            &mut conn,
+            &actor,
+            chat_id,
+            2,
+            UpdateMemberBody { role },
+            metrics,
+        )
+        .await
+        .unwrap();
+    }
+    api.update_speaking_mode(
+        &mut conn,
+        &actor,
+        chat_id,
+        request(SpeakingMode::Unrestricted),
+        metrics,
+    )
+    .await
+    .unwrap();
+
+    use SystemMessageKind::{
+        GroupSpeakingModeChanged as Group, MemberSpeakingModeChanged as Member,
+    };
+    let expected = [
+        (Group, SpeakingMode::ThreadsOnly),
+        (Group, SpeakingMode::RepliesOnly),
+        (Group, SpeakingMode::ReadOnly),
+        (Member, SpeakingMode::ReadOnly),
+        (Member, SpeakingMode::ThreadsOnly),
+        (Member, SpeakingMode::Unrestricted),
+        (Member, SpeakingMode::RepliesOnly),
+        (Member, SpeakingMode::Unrestricted),
+        (Group, SpeakingMode::Unrestricted),
+    ];
+    let history = services
+        .messages
+        .list(
+            &Actor::for_test(3),
+            chat_id,
+            ListMessagesQuery {
+                before: None,
+                around: None,
+                after: None,
+                max: None,
+                thread_id: None,
+            },
+            &mut conn,
+        )
+        .await
+        .unwrap();
+    assert!(!history.membership_message_policy.can_view);
+    assert_eq!(history.messages.len(), expected.len());
+    let unread = services
+        .unread_service
+        .count_chat_unread(&mut conn, 3, chat_id, None)
+        .unwrap();
+    assert_eq!(unread, 0);
+    let group = groups::table
+        .find(chat_id)
+        .select(crate::models::Group::as_select())
+        .first::<crate::models::Group>(&mut conn)
+        .unwrap();
+    assert_eq!(group.last_message_id, None);
+    assert_eq!(group.last_message_at, None);
+    for (uid, receiver) in &mut receivers {
+        let mut notices = Vec::new();
+        while let Ok(event) = receiver.try_recv() {
+            match &*event {
+                ServerWsMessage::Message(message) => {
+                    assert_eq!(message.message_type, MessageType::System);
+                    assert_eq!(message.sender.uid, 1);
+                    assert_eq!(message.chat_id, chat_id);
+                    assert_eq!(message.reply_root_id, None);
+                    let stored = &history.messages[notices.len()];
+                    assert_eq!(message.id, stored.id);
+                    assert_eq!(message.system_kind, stored.system_kind);
+                    assert_eq!(message.system_links, stored.system_links);
+                    let kind = message.system_kind.unwrap();
+                    let links = message.system_links.as_ref().unwrap();
+                    assert_eq!(links.uid, (kind == Member).then_some(2));
+                    assert_eq!(links.target_name.is_some(), kind == Member);
+                    notices.push((kind, links.speaking_mode.unwrap()));
+                }
+                ServerWsMessage::MemberSpeakingModeChanged(_) => assert!(*uid == 1 || *uid == 2),
+                ServerWsMessage::GroupSpeakingModeChanged(_) => assert_ne!(*uid, 4),
+                _ => {}
+            }
+        }
+        if *uid == 4 {
+            assert!(notices.is_empty());
+        } else {
+            assert_eq!(notices, expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn failed_announcement_rolls_back_the_setting_without_broadcasting() {
+    use crate::features::chats::dto::speaking::UpdateSpeakingModeRequest;
+
+    let Some(services) = crate::transport::rpc::test_support::services().await else {
+        return;
+    };
+    let mut conn = services.db.get().unwrap();
+    conn.batch_execute(
+        "INSERT INTO groups(id, name) VALUES (88426, 'failed announcement');
+         INSERT INTO group_membership(chat_id, uid, role) VALUES (88426, 1, 'admin');
+         ALTER TABLE pg_temp.messages ADD CHECK (chat_id <> 88426);",
+    )
+    .unwrap();
+    let (_, mut rx) = services.ws_registry.register(1, "speaking-rollback".into());
+    while rx.try_recv().is_ok() {}
+    let result = services
+        .chats
+        .update_speaking_mode(
+            &mut conn,
+            &Actor::for_test(1),
+            88426,
+            UpdateSpeakingModeRequest {
+                speaking_mode: SpeakingMode::ReadOnly,
+            },
+            &services.metrics,
+        )
+        .await;
+    assert!(matches!(result, Err(AppError::DbQuery(_))));
+    assert!(rx.try_recv().is_err());
+    let mode = groups::table
+        .find(88426_i64)
+        .select(groups::speaking_mode)
+        .first::<SpeakingMode>(&mut conn)
+        .unwrap();
+    assert_eq!(mode, SpeakingMode::Unrestricted);
 }

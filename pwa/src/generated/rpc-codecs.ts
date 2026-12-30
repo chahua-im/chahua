@@ -1441,6 +1441,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   SystemMessageLinks: {
     messageId: 1,
+    speakingMode: 'SpeakingMode',
   },
   ThreadDiscoveryParams: {
     chatId: 1,

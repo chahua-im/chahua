@@ -39,8 +39,8 @@ pub(super) use send::{
     write_prepared_message, MESSAGE_ID_CONFLICT,
 };
 pub use send::{
-    send_prepared_message, PreparedAttachments, PreparedForwardOrigin, PreparedMessageSend,
-    SendMessageOutcome, SendMessageResult, SendPreparedMessageDeps,
+    send_prepared_message, GroupAnnouncement, PreparedAttachments, PreparedForwardOrigin,
+    PreparedMessageSend, SendMessageOutcome, SendMessageResult, SendPreparedMessageDeps,
 };
 pub(super) use sender_read::{
     record_sender_read, PendingSenderRead, SenderReadPolicy, SenderReadPublication,

@@ -24,7 +24,8 @@ use crate::{
     },
     metrics::Metrics,
     models::{
-        Attachment, GroupKind, Message, MessageAttachment, MessageType, NewMessage, TranscodeStatus,
+        Attachment, GroupKind, Message, MessageAttachment, MessageType, NewMessage,
+        SystemMessageKind, TranscodeStatus,
     },
     schema::{attachments, groups, message_attachments, messages as messages_schema},
     services::events::ServerWsMessage,
@@ -94,10 +95,55 @@ pub struct PreparedMessageSend {
     pub forward_origin: Option<PreparedForwardOrigin>,
 }
 
+pub struct GroupAnnouncement {
+    pub chat_id: i64,
+    pub chat_kind: GroupKind,
+    pub sender_uid: i32,
+    pub system_kind: SystemMessageKind,
+    pub message: String,
+}
+
+impl GroupAnnouncement {
+    pub fn prepare(self) -> PreparedMessageSend {
+        PreparedMessageSend {
+            system_kind: Some(self.system_kind),
+            forwarded_from_message_id: None,
+            metadata: None,
+            chat_id: self.chat_id,
+            chat_kind: self.chat_kind,
+            sender_uid: self.sender_uid,
+            message: Some(self.message),
+            message_type: MessageType::System,
+            sticker_id: None,
+            reply_to_id: None,
+            reply_root_id: None,
+            client_generated_id: uuid::Uuid::new_v4().to_string(),
+            attachments: Default::default(),
+            publish_immediately: true,
+            forwarded_bundle_id: None,
+            forwarded_preview: None,
+            forward_origin: None,
+        }
+    }
+
+    /// The caller already holds the chat lock and must publish only after commit.
+    pub async fn write_locked(
+        self,
+        conn: &mut PgConnection,
+        deps: SendPreparedMessageDeps<'_>,
+    ) -> Result<PendingSideEffects, AppError> {
+        match send_prepared_message_inner(conn, deps, self.prepare(), None).await? {
+            SendMessageOutcome::Created(sent) => Ok(sent.side_effects),
+            SendMessageOutcome::Duplicate(_) => {
+                Err(AppError::Conflict("Duplicate announcement ID"))
+            }
+        }
+    }
+}
+
 pub struct SendMessageResult {
     pub inserted_message: Message,
     pub response: MessageResponse,
-    pub member_uids: Vec<i32>,
     pub side_effects: PendingSideEffects,
 }
 
@@ -377,7 +423,7 @@ async fn write_prepared_message_inner(
     let response = responses
         .next()
         .ok_or(AppError::Internal("Failed to build message response"))?;
-    let (member_uids, side_effects) = if prepared.publish_immediately {
+    let side_effects = if prepared.publish_immediately {
         let mut side_effects = build_message_side_effects(
             conn,
             &response,
@@ -389,25 +435,20 @@ async fn write_prepared_message_inner(
         side_effects.thread_notice = responses
             .next()
             .map(|msg| Arc::new(ServerWsMessage::Message(msg)));
-        let member_uids = side_effects.broadcast_uids.clone();
-        (member_uids, side_effects)
+        side_effects
     } else {
-        (
-            Vec::new(),
-            PendingSideEffects {
-                thread_notice: None,
-                ws_msg: std::sync::Arc::new(ServerWsMessage::Message(response.clone())),
-                broadcast_uids: Vec::new(),
-                push_job: None,
-                notifications: Vec::new(),
-            },
-        )
+        PendingSideEffects {
+            thread_notice: None,
+            ws_msg: std::sync::Arc::new(ServerWsMessage::Message(response.clone())),
+            broadcast_uids: Vec::new(),
+            push_job: None,
+            notifications: Vec::new(),
+        }
     };
 
     Ok(SendMessageOutcome::Created(Box::new(SendMessageResult {
         inserted_message: inserted_msg,
         response,
-        member_uids,
         side_effects,
     })))
 }

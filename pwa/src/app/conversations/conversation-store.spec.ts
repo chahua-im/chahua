@@ -686,7 +686,7 @@ describe('ConversationStore', () => {
       messages: [
         { ...wire('99'), createdAt: previous.createdAt, message: 'previous' },
         wire('100'),
-        { ...wire('101'), messageType: MessageType.system, systemKind: SystemMessageKind.message_pinned },
+        { ...wire('101'), messageType: MessageType.system, systemKind: SystemMessageKind.group_speaking_mode_changed },
       ],
       olderCursor: '99',
     });

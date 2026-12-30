@@ -208,12 +208,9 @@ impl AudioMessages {
             message.forwarded_from_message_id.is_none(),
         )?;
         side_effects.thread_notice = notice.map(|msg| Arc::new(ServerWsMessage::Message(msg)));
-        let thread = response
-            .reply_root_id
-            .map(|id| (id, side_effects.broadcast_uids.clone()));
-        side_effects.fire(&self.ws_registry, &self.push_service);
+        let member_uids = side_effects.fire(&self.ws_registry, &self.push_service);
 
-        if let Some((thread_root_id, member_uids)) = thread {
+        if let Some(thread_root_id) = response.reply_root_id {
             if let Some(root_msg) = messages::table
                 .filter(messages::id.eq(thread_root_id))
                 .filter(messages::deleted_at.is_null())

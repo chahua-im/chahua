@@ -137,90 +137,113 @@ fn require_group_admin<'a>(
     Ok((admin, mode))
 }
 
-/// Serializes a group-wide restriction change with sends and moderator actions.
-pub fn update_group_mode(
+/// The setting that actually changed, independently of the effective permission.
+/// The caller holds the transaction through the corresponding system message insert.
+pub(super) struct SpeakingChange {
+    pub chat_id: i64,
+    pub sender_uid: i32,
+    pub target_uid: Option<i32>,
+    pub mode: SpeakingMode,
+}
+
+impl SpeakingChange {
+    fn new(admin: ChatAdmin<'_>, target_uid: Option<i32>, mode: SpeakingMode) -> Self {
+        Self {
+            chat_id: admin.chat_id(),
+            sender_uid: admin.uid(),
+            target_uid,
+            mode,
+        }
+    }
+}
+
+pub(super) fn update_group_mode(
     conn: &mut PgConnection,
     chat_id: i64,
     actor: &Actor,
     mode: SpeakingMode,
-) -> Result<GroupSpeakingModeResponse, AppError> {
-    conn.transaction(|conn| {
-        lock_chat(conn, chat_id, true)?;
-        let (admin, _) = require_group_admin(conn, chat_id, actor)?;
-        let chat_id = admin.chat_id();
-        diesel::update(groups::table.find(chat_id))
-            .set(groups::speaking_mode.eq(mode))
-            .execute(conn)?;
-        Ok(GroupSpeakingModeResponse {
-            chat_id,
-            speaking_mode: mode,
-        })
-    })
+) -> Result<(GroupSpeakingModeResponse, Option<SpeakingChange>), AppError> {
+    lock_chat(conn, chat_id, true)?;
+    let (admin, previous) = require_group_admin(conn, chat_id, actor)?;
+    let state = GroupSpeakingModeResponse {
+        chat_id: admin.chat_id(),
+        speaking_mode: mode,
+    };
+    if previous == mode {
+        return Ok((state, None));
+    }
+    diesel::update(groups::table.find(admin.chat_id()))
+        .set(groups::speaking_mode.eq(mode))
+        .execute(conn)?;
+    Ok((state, Some(SpeakingChange::new(admin, None, mode))))
 }
 
 /// Changes a non-admin's restriction under the same lock as role changes.
-pub fn update_member_mode(
+pub(super) fn update_member_mode(
     conn: &mut PgConnection,
     chat_id: i64,
     actor: &Actor,
     target_uid: i32,
     mode: SpeakingMode,
-) -> Result<MemberSpeakingModeResponse, AppError> {
-    conn.transaction(|conn| {
-        lock_chat(conn, chat_id, true)?;
-        let (admin, group_mode) = require_group_admin(conn, chat_id, actor)?;
-        let chat_id = admin.chat_id();
-        let role = gm::table
-            .find((chat_id, target_uid))
-            .select(gm::role)
-            .first::<GroupRole>(conn)
-            .optional()?
-            .ok_or(AppError::NotFound("Member not found"))?;
-        if role == GroupRole::Admin {
-            return Err(AppError::BadRequest(
-                "Administrators cannot have personal speaking restrictions",
-            ));
-        }
-        diesel::update(gm::table.find((chat_id, target_uid)))
-            .set(gm::speaking_mode.eq(mode))
-            .execute(conn)?;
-        Ok(member_state(chat_id, target_uid, role, group_mode, mode))
-    })
+) -> Result<(MemberSpeakingModeResponse, Option<SpeakingChange>), AppError> {
+    lock_chat(conn, chat_id, true)?;
+    let (admin, group_mode) = require_group_admin(conn, chat_id, actor)?;
+    let chat_id = admin.chat_id();
+    let (role, previous) = gm::table
+        .find((chat_id, target_uid))
+        .select((gm::role, gm::speaking_mode))
+        .first::<(GroupRole, SpeakingMode)>(conn)
+        .optional()?
+        .ok_or(AppError::NotFound("Member not found"))?;
+    if role == GroupRole::Admin {
+        return Err(AppError::BadRequest(
+            "Administrators cannot have personal speaking restrictions",
+        ));
+    }
+    let state = member_state(chat_id, target_uid, role, group_mode, mode);
+    if previous == mode {
+        return Ok((state, None));
+    }
+    diesel::update(gm::table.find((chat_id, target_uid)))
+        .set(gm::speaking_mode.eq(mode))
+        .execute(conn)?;
+    Ok((
+        state,
+        Some(SpeakingChange::new(admin, Some(target_uid), mode)),
+    ))
 }
 
-/// Role changes and restriction changes share the same lock and transaction.
 /// Promotion clears the personal limit, so a later demotion cannot revive it.
-pub fn update_member_role(
+pub(super) fn update_member_role(
     conn: &mut PgConnection,
     chat_id: i64,
     actor: &Actor,
     target_uid: i32,
     role: GroupRole,
-) -> Result<GroupMembership, AppError> {
-    conn.transaction(|conn| {
-        lock_chat(conn, chat_id, true)?;
-        let (admin, _) = require_group_admin(conn, chat_id, actor)?;
-        let chat_id = admin.chat_id();
-        if admin.uid() == target_uid {
-            return Err(AppError::BadRequest("Cannot change your own role"));
-        }
-        let member = gm::table
-            .find((chat_id, target_uid))
-            .select(GroupMembership::as_select())
-            .first::<GroupMembership>(conn)
-            .optional()?
-            .ok_or(AppError::NotFound("Member not found"))?;
-        let mode = if role == GroupRole::Admin {
-            SpeakingMode::Unrestricted
-        } else {
-            member.speaking_mode
-        };
-        let updated = diesel::update(gm::table.find((chat_id, target_uid)))
-            .set((gm::role.eq(&role), gm::speaking_mode.eq(mode)))
-            .returning(GroupMembership::as_returning())
-            .get_result(conn)?;
-        Ok(updated)
-    })
+) -> Result<(GroupMembership, Option<SpeakingChange>), AppError> {
+    lock_chat(conn, chat_id, true)?;
+    let (admin, _) = require_group_admin(conn, chat_id, actor)?;
+    let chat_id = admin.chat_id();
+    if admin.uid() == target_uid {
+        return Err(AppError::BadRequest("Cannot change your own role"));
+    }
+    let previous = gm::table
+        .find((chat_id, target_uid))
+        .select(gm::speaking_mode)
+        .first::<SpeakingMode>(conn)
+        .optional()?
+        .ok_or(AppError::NotFound("Member not found"))?;
+    let mode = if role == GroupRole::Admin {
+        SpeakingMode::Unrestricted
+    } else {
+        previous
+    };
+    let updated = diesel::update(gm::table.find((chat_id, target_uid)))
+        .set((gm::role.eq(&role), gm::speaking_mode.eq(mode)))
+        .returning(GroupMembership::as_returning())
+        .get_result(conn)?;
+    let change = (mode != previous).then(|| SpeakingChange::new(admin, Some(target_uid), mode));
+    Ok((updated, change))
 }
 
 fn member_state(

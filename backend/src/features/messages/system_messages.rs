@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     features::messages::dto::SystemMessageLinks,
-    models::{GroupKind, MessageType},
+    models::{GroupKind, MessageType, SpeakingMode, SystemMessageKind},
 };
 
 /// Keep this literal identical to the partial-index predicate.
@@ -30,6 +30,38 @@ struct StoredSystemMessage {
 
 pub fn with_user(text: String, uid: i32) -> String {
     serde_json::json!({ "text": text, "links": { "uid": uid } }).to_string()
+}
+
+pub fn speaking_change(
+    mode: SpeakingMode,
+    target: Option<(i32, String)>,
+) -> (SystemMessageKind, String) {
+    let label = match mode {
+        SpeakingMode::Unrestricted => "Unrestricted",
+        SpeakingMode::ThreadsOnly => "Threads only",
+        SpeakingMode::RepliesOnly => "Existing thread replies only",
+        SpeakingMode::ReadOnly => "Read only",
+    };
+    let mut links = SystemMessageLinks {
+        speaking_mode: Some(mode),
+        ..Default::default()
+    };
+    let (kind, text) = match target {
+        Some((uid, name)) => {
+            let text = format!("set {name}'s individual posting permissions to “{label}”");
+            links.uid = Some(uid);
+            links.target_name = Some(name);
+            (SystemMessageKind::MemberSpeakingModeChanged, text)
+        }
+        None => (
+            SystemMessageKind::GroupSpeakingModeChanged,
+            format!("set group posting permissions to “{label}”"),
+        ),
+    };
+    (
+        kind,
+        serde_json::json!({ "text": text, "links": links }).to_string(),
+    )
 }
 
 pub fn with_message(text: &str, message_id: i64) -> String {
