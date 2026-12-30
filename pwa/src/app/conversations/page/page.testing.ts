@@ -34,7 +34,7 @@ import { VoicePlayback } from '../../messages/voice-player/voice-playback';
 import { VoicePlayer } from '../../messages/voice-player/voice-player';
 import { SessionStore } from '../../session/session-store';
 import { ChatOpenPosition } from '../../settings/chat-open-position';
-import { Preferences } from '../../settings/preferences';
+import { Preferences, SidebarMode } from '../../settings/preferences';
 import { ConversationPage } from './conversation.page';
 
 export const otherSender = { uid: 2, name: '朋友', gender: 0 };
@@ -137,6 +137,7 @@ export function setupConversationPage({ renderComposer = false } = {}) {
       },
     );
     vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+    const sidebarMode = signal(SidebarMode.Info);
     const storage = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => storage.get(key) ?? null,
@@ -180,6 +181,8 @@ export function setupConversationPage({ renderComposer = false } = {}) {
             showDmDetails: dmDetails,
             showMembershipMessages: membershipMessages,
             chatOpenPosition,
+            sidebarMode,
+            setSidebarMode: sidebarMode.set,
             pauseFollowingOnBlur,
             showDiagnosticsOnError,
           },
@@ -438,10 +441,7 @@ export function setupConversationPage({ renderComposer = false } = {}) {
   async function reenter() {
     component.ionViewWillEnter();
     const threadId = component.threadId();
-    if (threadId) {
-      for (const req of peer.match('messages.get')) req.flush({ ...wireMessage, id: decodeId(threadId) });
-      peer.expectNone('chats.getUnreadStates');
-    }
+    if (threadId) peer.expectNone('chats.getUnreadStates');
     const request = await peer.expectAsync(
       'messages.list',
       threadId
@@ -453,6 +453,11 @@ export function setupConversationPage({ renderComposer = false } = {}) {
       messages: [{ ...wireMessage, ...(threadId ? { replyRootId: decodeId(threadId) } : {}) }],
       olderCursor: wireMessage.id,
     });
+    if (threadId) {
+      const messageId = decodeId(threadId);
+      const root = await peer.expectAsync('messages.get', { chatId: wireChat.id, messageId });
+      root.flush({ ...wireMessage, id: messageId });
+    }
     await fixture.whenStable();
   }
 

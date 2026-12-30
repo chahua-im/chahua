@@ -108,6 +108,14 @@ describe('ConversationPage header', () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
+  it('returns to common groups even when Ionic reused its first page', () => {
+    vi.mocked(TestBed.inject(IonRouterOutlet).canGoBack).mockReturnValue(false);
+    component['panels'].state.set({ fromCommonGroups: true });
+    const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => {});
+    component['back']();
+    expect(back).toHaveBeenCalledOnce();
+  });
+
   it('returns a directly opened conversation to the list without leaving the app', () => {
     vi.mocked(TestBed.inject(IonRouterOutlet).canGoBack).mockReturnValue(false);
     const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => {});

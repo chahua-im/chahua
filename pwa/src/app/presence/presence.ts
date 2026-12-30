@@ -17,6 +17,12 @@ const MINUTE_MS = 60_000;
 const MAX_WATCHED_USERS = 100;
 const MAX_WATCHED_GROUPS = 4;
 
+function sameIds(a: readonly number[], b: readonly number[]) {
+  if (a.length !== b.length) return false;
+  const ids = new Set(a);
+  return b.every((id) => ids.has(id));
+}
+
 /** Absolute, server-authorized presence snapshots for the scopes visible in the application. */
 @Service()
 export class Presence {
@@ -25,6 +31,10 @@ export class Presence {
   private readonly destroy = inject(DestroyRef);
   private readonly consumers = new Map<number, PresenceScope>();
   private readonly revision = signal(0);
+  // Compare the capped subscription only. Reauthentication and privacy changes must still republish it.
+  private readonly scope = computed(() => this.collectScope(), {
+    equal: (a, b) => sameIds(a.userIds, b.userIds) && sameIds(a.chatIds, b.chatIds),
+  });
   private readonly visible = signal(!document.hidden);
   private readonly usersState = signal<ReadonlyMap<number, UserPresenceResponse>>(new Map());
   private readonly groupsState = signal<ReadonlyMap<SnowflakeID, GroupPresenceResponse>>(new Map());
@@ -55,21 +65,13 @@ export class Presence {
       const interval = setInterval(() => this.clock.set(Date.now()), MINUTE_MS);
       onCleanup(() => clearInterval(interval));
     });
+    const account = computed(() => this.session.user()?.uid);
     effect(() => {
-      const uid = this.session.user()?.uid;
-      if (uid === this.sessionUid) return;
+      const uid = account();
+      const connected = this.connection.connected();
+      if (uid !== this.sessionUid || !connected) this.clear();
       this.sessionUid = uid;
-      this.clear();
-      this.revision.update((revision) => revision + 1);
-    });
-    effect(() => {
-      const scope = this.scope();
-      if (!this.connection.connected() || this.sessionUid == null) {
-        this.clear();
-        if (this.connection.connected()) this.publish({ userIds: [], chatIds: [] });
-        return;
-      }
-      this.publish(this.visible() ? scope : { userIds: [], chatIds: [] });
+      if (connected) this.publish(uid != null && this.visible() ? this.scope() : { userIds: [], chatIds: [] });
     });
     this.connection.events$.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event.type === ServerWsMessageType.presenceSnapshot) this.receive(event.payload);
@@ -146,7 +148,7 @@ export class Presence {
     );
   }
 
-  private scope() {
+  private collectScope() {
     this.revision();
     const userIds = new Set<number>();
     const chatIds = new Set<SnowflakeID>();

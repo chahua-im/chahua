@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom, Subject } from 'rxjs';
 import { vi } from 'vitest';
-import { SpeakingMode, type ThreadSubscriptionStatusResponse } from '../../../generated/models';
+import { SpeakingMode, type MessageResponse, type ThreadSubscriptionStatusResponse } from '../../../generated/models';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { encodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { testChat, testMessage, testUser, wireChat, wireMessage } from '../../api/testing';
@@ -22,8 +22,10 @@ describe('ConversationThread', () => {
   let thread: ConversationThread;
   let peer: RpcTestPeer;
   let inbox: ChatStore;
+  const windowMessages = signal<MessageResponse[]>([]);
 
   beforeEach(() => {
+    windowMessages.set([]);
     subscription.set({ subscribed: false, archived: false, muted: false });
     TestBed.configureTestingModule({
       providers: [
@@ -31,7 +33,7 @@ describe('ConversationThread', () => {
         { provide: SessionStore, useValue: { user: signal(testUser) } },
         { provide: BlockedGroupMessages, useValue: { hides: () => false } },
         { provide: ConversationNavigation, useValue: { isOpen: () => true } },
-        { provide: ConversationStore, useValue: { items: signal([]) } },
+        { provide: ConversationStore, useValue: { items: windowMessages } },
         {
           provide: ChatStore,
           useValue: {
@@ -69,6 +71,28 @@ describe('ConversationThread', () => {
       threadInfo: { replyCount },
     });
   }
+
+  it('keeps the restored title while refreshing a root displaced by the 50th reply', async () => {
+    const root = { ...testMessage, id: rootId, threadInfo: { replyCount: 49 } };
+    const replies = Array.from({ length: 50 }, (_, i) => ({
+      ...testMessage,
+      id: encodeId(String(101 + i)),
+      replyRootId: rootId,
+    }));
+    windowMessages.set([root, ...replies.slice(0, 49)]);
+    await thread.loadThreadRoot();
+    expect(thread.threadRoot()).toBe(root);
+    peer.expectNone('messages.get');
+    windowMessages.set(replies);
+    TestBed.tick();
+    expect(thread.threadRoot()).toBe(root);
+    respondWithRoot(50);
+    await Promise.resolve();
+    expect(thread['topicMessageCount']()).toBe(51);
+    windowMessages.set(replies.slice(1));
+    TestBed.tick();
+    peer.expectNone('messages.get');
+  });
 
   it('keeps the latest reply count when the root read started before the last reply disappeared', async () => {
     const loading = thread.loadThreadRoot();

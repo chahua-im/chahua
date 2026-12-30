@@ -10,6 +10,7 @@ import {
   NavigationEnd,
   NavigationError,
   provideRouter,
+  RedirectCommand,
   Router,
   UrlSerializer,
   withRouterConfig,
@@ -19,10 +20,15 @@ import { ModalController, type Animation, type AnimationBuilder } from '@ionic/a
 import { filter, firstValueFrom } from 'rxjs';
 import { routes } from '../../app.routes';
 import { PanelNavigation, panelPaths } from '../../navigation/panel-navigation';
+import { Preferences, SidebarMode } from '../../settings/preferences';
 import { ChatStore } from '../chat-store';
 import { ChatLink } from './chat-link';
 import { SidebarFrame } from '../../layout/sidebar-frame';
-import { ConversationNavigation } from '../../conversations/conversation-navigation';
+import {
+  commonGroupTransition,
+  ConversationNavigation,
+  MessageNavigation,
+} from '../../conversations/conversation-navigation';
 import { DraftStore } from '../../conversations/draft-store';
 import { encodeId } from '../../api/snowflake-id';
 
@@ -38,12 +44,14 @@ describe('Panel route history', () => {
   let router: Router;
   let panels: PanelNavigation;
   beforeEach(() => {
+    const sidebarMode = signal(SidebarMode.Info);
     TestBed.configureTestingModule({
       providers: [
         provideRouter(testRoutes, withRouterConfig({ canceledNavigationResolution: 'computed' })),
         provideLocationMocks(),
         { provide: UrlSerializer, useClass: PanelUrlSerializer },
         { provide: ChatStore, useValue: { get: () => ({}) } },
+        { provide: Preferences, useValue: { sidebarMode, setSidebarMode: sidebarMode.set } },
         { provide: DraftStore, useValue: {} },
         { provide: ModalController, useValue: { getTop: async () => undefined } },
       ],
@@ -51,6 +59,320 @@ describe('Panel route history', () => {
     router = TestBed.inject(Router);
     router.setUpLocationChangeListener();
     panels = TestBed.inject(PanelNavigation);
+  });
+
+  it('restores just the overview across desktop conversations without adding history or a narrow modal', async () => {
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create('/chats/chat/100');
+    expect(panels.sidebar()).toBe(true);
+    expect(panels.paths()).toEqual(['/chats/chat/100/info']);
+    await panels.updatePage(DetailView.Members);
+    expect(router.url).toBe('/chats/chat/100?info=members');
+    await expectHistoryNavigation(() => panels.back(), '/chats/chat/100');
+    expect(panels.sidebar()).toBe(true);
+    await router.navigateByUrl('/chats/chat/200/thread/300');
+    expect(panels.paths()).toEqual(['/chats/chat/200/thread/300/info']);
+    expect(panels.covered()).toBe(false);
+    panels.largeScreen.set(false);
+    expect(panels.paths()).toEqual([]);
+    await router.navigateByUrl('/chats/chat/200/thread/300/info');
+    await expectHistoryNavigation(() => panels.close(), '/chats/chat/200/thread/300');
+    panels.largeScreen.set(true);
+    expect(panels.sidebar()).toBe(true);
+    await panels.close();
+    await router.navigateByUrl('/chats/chat/100');
+    expect(panels.sidebar()).toBe(false);
+    await router.navigateByUrl('/chats/chat/200?info');
+    expect(panels.sidebar()).toBe(true);
+    await router.navigateByUrl('/chats/chat/100');
+    expect(panels.sidebar()).toBe(false);
+  });
+
+  it.each([SidebarMode.Info, SidebarMode.Stickers])(
+    'only carries an active %s panel across breakpoints',
+    async (mode) => {
+      const preferences = TestBed.inject(Preferences);
+      preferences.setSidebarMode(mode);
+      panels.largeScreen.set(true);
+      await RouterTestingHarness.create('/chats/chat/100');
+      const visible = () => (mode === SidebarMode.Info ? panels.paths().length > 0 : panels.stickersOpen());
+      expect(visible()).toBe(true);
+      panels.largeScreen.set(false);
+      expect(visible()).toBe(false);
+      panels.largeScreen.set(true);
+      expect(visible()).toBe(true);
+      if (mode === SidebarMode.Info) {
+        await panels.close();
+        panels.toggleInfo();
+      } else {
+        panels.setStickers(false);
+        panels.setStickers(true);
+      }
+      for (const wide of [false, true, false]) {
+        panels.largeScreen.set(wide);
+        expect(visible()).toBe(true);
+        expect(router.url).toBe('/chats/chat/100');
+      }
+      if (mode === SidebarMode.Info) await panels.back();
+      else panels.setStickers(false);
+      expect(visible()).toBe(false);
+      expect(preferences.sidebarMode()).toBe(mode);
+      panels.largeScreen.set(true);
+      expect(visible()).toBe(true);
+      await router.navigateByUrl('/chats/chat/200');
+      expect(visible()).toBe(true);
+      panels.largeScreen.set(false);
+      expect(visible()).toBe(false);
+    },
+  );
+
+  it('dismisses a manually opened sidebar that became a modal before Back leaves the chat', async () => {
+    panels.largeScreen.set(true);
+    const prefs = TestBed.inject(Preferences);
+    prefs.setSidebarMode(SidebarMode.None);
+    await RouterTestingHarness.create('/chats/chat/100');
+    const chat = '/chats/chat/200';
+    await router.navigateByUrl(chat);
+    panels.toggleInfo();
+    panels.largeScreen.set(false);
+    const location = TestBed.inject(Location);
+    expect(panels.covered()).toBe(true);
+    location.back();
+    await vi.waitFor(() => {
+      expect(panels.covered()).toBe(false);
+      expect(location.path()).toBe(chat);
+    });
+    expect(router.url).toBe(chat);
+    expect(prefs.sidebarMode()).toBe(SidebarMode.Info);
+    await expectHistoryNavigation(() => location.back(), '/chats/chat/100');
+  });
+
+  it.each(['button', 'browser'])(
+    'returns to the remembered parent after shrinking inside a child (%s)',
+    async (back) => {
+      panels.largeScreen.set(true);
+      await RouterTestingHarness.create('/chats/chat/100');
+      await panels.updatePage(DetailView.Members);
+      const members = router.url;
+      panels.largeScreen.set(false);
+      const location = TestBed.inject(Location);
+      if (back === 'button') await panels.back();
+      else location.back();
+      await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100?info'));
+      expect(panels.paths()).toEqual(['/chats/chat/100/info']);
+      expect(panels.covered()).toBe(true);
+      await expectHistoryNavigation(() => location.forward(), members);
+      await panels.close();
+      await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100'));
+      expect(panels.paths()).toEqual([]);
+      expect(TestBed.inject(Preferences).sidebarMode()).toBe(SidebarMode.Info);
+    },
+  );
+
+  it('keeps the chat beneath a resized overview and preserves Forward through the selected invite tab', async () => {
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create('/chats/chat/100');
+    const chat = '/chats/chat/200';
+    await router.navigateByUrl(chat);
+    await panels.updatePage(DetailView.Invites);
+    await panels.replacePage(chat + '/info', DetailView.Review);
+    expect(router.url).toBe(chat + '?info=review');
+    panels.largeScreen.set(false);
+    const location = TestBed.inject(Location);
+    await expectHistoryNavigation(() => location.back(), chat + '?info');
+    await expectHistoryNavigation(() => location.back(), chat);
+    expect(panels.paths()).toEqual([]);
+    await expectHistoryNavigation(() => location.back(), '/chats/chat/100');
+    await expectHistoryNavigation(() => location.forward(), chat);
+    await expectHistoryNavigation(() => location.forward(), chat + '?info');
+    await expectHistoryNavigation(() => location.forward(), chat + '?info=review');
+  });
+
+  it('does not turn Forward to an ordinary conversation into an overview after resizing', async () => {
+    panels.largeScreen.set(true);
+    const chat = '/chats/chat/100';
+    await RouterTestingHarness.create(chat);
+    await panels.updatePage(DetailView.Members);
+    await router.navigateByUrl(chat);
+    const location = TestBed.inject(Location);
+    await expectHistoryNavigation(() => location.back(), chat + '?info=members');
+    panels.largeScreen.set(false);
+    await expectHistoryNavigation(() => location.forward(), chat);
+    expect(panels.paths()).toEqual([]);
+  });
+
+  async function restoreSidebarOverview() {
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create('/chats/chat/100');
+    const chat = '/chats/chat/200';
+    await router.navigateByUrl(chat);
+    await panels.updatePage(DetailView.Members);
+    const location = TestBed.inject(Location);
+    panels.largeScreen.set(false);
+    await expectHistoryNavigation(() => location.back(), chat + '?info');
+    panels.largeScreen.set(true);
+    return { chat, location };
+  }
+
+  it('reuses the chat entry when reselecting it at the restored sidebar overview', async () => {
+    const { chat, location } = await restoreSidebarOverview();
+    await router.navigateByUrl(chat);
+    await vi.waitFor(() => expect(router.url).toBe(chat));
+    await expectHistoryNavigation(() => location.back(), '/chats/chat/100');
+    await expectHistoryNavigation(() => location.forward(), chat);
+    location.forward();
+    await vi.waitFor(() => expect(router.url).toBe(chat + '?info=members'));
+  });
+
+  it('does not bounce Back to a later message navigation in the same chat', async () => {
+    const { chat, location } = await restoreSidebarOverview();
+    const info = new MessageNavigation(encodeId('200'), undefined, encodeId('300'));
+    await router.navigateByUrl(chat, { info });
+    expect(router.lastSuccessfulNavigation()?.extras.info).toBe(info);
+    await expectHistoryNavigation(() => location.back(), chat + '?info');
+    expect(panels.state()['panelDepth']).toBe(1);
+    await expectHistoryNavigation(() => location.back(), chat);
+    await expectHistoryNavigation(() => location.back(), '/chats/chat/100');
+  });
+
+  it('stops at the unavailable page if access is lost while opening the sidebar parent', async () => {
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create('/chats/chat/100');
+    router.resetConfig([
+      {
+        path: 'chats/chat/:id',
+        component: ReadingPage,
+        resolve: { chatAccess: () => new RedirectCommand(router.parseUrl('/chats/unavailable')) },
+        runGuardsAndResolvers: 'always',
+      },
+      { path: 'chats/unavailable', component: ReadingPage },
+    ]);
+    expect(await panels.updatePage(DetailView.Threads)).toBe(false);
+    expect(router.url).toBe('/chats/unavailable');
+    expect(panels.paths()).toEqual([]);
+  });
+
+  it.each(['browser', 'button'])('remembers active use of a default info sidebar after %s Back', async (back) => {
+    panels.largeScreen.set(true);
+    const chat = '/chats/chat/100';
+    await RouterTestingHarness.create(chat);
+    const writes = vi.spyOn(TestBed.inject(Preferences), 'setSidebarMode');
+    await panels.updatePage(DetailView.Members);
+    if (back === 'browser') TestBed.inject(Location).back();
+    else await panels.back();
+    await vi.waitFor(() => expect(router.url).toBe(chat));
+    panels.largeScreen.set(false);
+    expect(panels.paths()).toEqual([chat + '/info']);
+    await panels.back();
+    expect(panels.paths()).toEqual([]);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it('skips the extra overview in both directions on wide screens', async () => {
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create('/chats/chat/100');
+    const chat = '/chats/chat/200';
+    await router.navigateByUrl(chat);
+    await panels.updatePage(DetailView.Members);
+    const location = TestBed.inject(Location);
+    location.back();
+    await vi.waitFor(() => expect(router.url).toBe(chat));
+    await expectHistoryNavigation(() => location.back(), '/chats/chat/100');
+    await expectHistoryNavigation(() => location.forward(), chat);
+    location.forward();
+    await vi.waitFor(() => expect(router.url).toBe(chat + '?info=members'));
+  });
+
+  it('closes a resized sidebar flow directly, without restoring the implicit overview', async () => {
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create('/chats/chat/100');
+    await panels.updatePage(DetailView.Members);
+    panels.largeScreen.set(false);
+    await expectHistoryNavigation(() => panels.close(), '/chats/chat/100');
+    expect(panels.paths()).toEqual([]);
+    panels.largeScreen.set(true);
+    expect(panels.sidebar()).toBe(true);
+  });
+
+  it('keeps the open preference if a sidebar edit rejects exit and closes the whole nested sidebar on confirmation', async () => {
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create('/chats/chat/100');
+    const leave = vi.fn().mockResolvedValue(false);
+    panels.registerLeaveCheck('/chats/chat/100/info', leave);
+    expect(await panels.close()).toBe(false);
+    expect(panels.sidebar()).toBe(true);
+    leave.mockResolvedValue(true);
+    await panels.updatePage(DetailView.Members);
+    await router.navigateByUrl('/profile/2/group/100');
+    const current = router.url;
+    leave.mockClear().mockResolvedValue(false);
+    await panels.close();
+    await vi.waitFor(() => expect(leave).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(TestBed.inject(Location).path()).toBe(current));
+    expect(TestBed.inject(Preferences).sidebarMode()).toBe(SidebarMode.Info);
+    leave.mockResolvedValue(true);
+    await expectHistoryNavigation(() => panels.close(), '/chats/chat/100');
+    expect(panels.paths()).toEqual([]);
+    await router.navigateByUrl('/chats/chat/200');
+    expect(panels.sidebar()).toBe(false);
+  });
+
+  it('switches out of nested info before showing stickers and restores real info history on Forward', async () => {
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create('/chats/chat/100');
+    await panels.updatePage(DetailView.Members);
+    await expectHistoryNavigation(() => panels.setStickers(true), '/chats/chat/100');
+    expect(panels.stickersOpen()).toBe(true);
+    expect(panels.paths()).toEqual([]);
+    expect(TestBed.inject(Preferences).sidebarMode()).toBe(SidebarMode.Stickers);
+    TestBed.inject(Location).forward();
+    await vi.waitFor(() => expect(router.url).toBe('/chats/chat/100?info=members'));
+    expect(panels.sidebar()).toBe(true);
+    expect(panels.stickersOpen()).toBe(false);
+    await expectHistoryNavigation(() => panels.back(), '/chats/chat/100');
+    expect(panels.stickersOpen()).toBe(true);
+    await router.navigateByUrl('/sticker/123');
+    expect(panels.stickersOpen()).toBe(true);
+    await expectHistoryNavigation(() => panels.back(), '/chats/chat/100');
+    await router.navigateByUrl('/chats/chat/200/thread/300');
+    expect(panels.stickersOpen()).toBe(true);
+    panels.setStickers(false);
+    await router.navigateByUrl('/chats/chat/100');
+    expect(panels.paths()).toEqual([]);
+    expect(panels.stickersOpen()).toBe(false);
+  });
+
+  it('leaves the preference unchanged when switching to stickers would discard a rejected edit', async () => {
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create('/chats/chat/100');
+    await panels.updatePage(DetailView.Management);
+    const leave = vi.fn().mockResolvedValue(false);
+    panels.registerLeaveCheck('/chats/chat/100/info', leave);
+    panels.setStickers(true);
+    await vi.waitFor(() => expect(leave).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(TestBed.inject(Location).path()).toBe('/chats/chat/100?info=management'));
+    expect(panels.stickersOpen()).toBe(false);
+    expect(TestBed.inject(Preferences).sidebarMode()).toBe(SidebarMode.Info);
+    leave.mockResolvedValue(true);
+    await expectHistoryNavigation(() => panels.setStickers(true), '/chats/chat/100');
+    expect(panels.stickersOpen()).toBe(true);
+  });
+
+  it('pairs the common group transition with history Back and Forward, excluding the current group', async () => {
+    await RouterTestingHarness.create('/chats/chat/100?profile=2/group/100/common-groups');
+    const source = router.url;
+    const navigation = TestBed.inject(ConversationNavigation);
+    const motion = () => commonGroupTransition(router.lastSuccessfulNavigation());
+    await navigation.openCommonGroup(encodeId('200'));
+    expect(motion()).toBe('forward');
+    expect(panels.state()['fromCommonGroups']).toBe(true);
+    await expectHistoryNavigation(() => TestBed.inject(Location).back(), source);
+    expect(motion()).toBe('back');
+    await expectHistoryNavigation(() => TestBed.inject(Location).forward(), '/chats/chat/200');
+    expect(motion()).toBe('forward');
+    await expectHistoryNavigation(() => TestBed.inject(Location).back(), source);
+    await navigation.openCommonGroup(encodeId('100'));
+    expect(motion()).toBeUndefined();
   });
 
   async function expectHistoryNavigation(action: () => unknown, expectedUrl: string) {
@@ -443,6 +765,48 @@ describe('Panel route history', () => {
     expect(panels.paths().at(-1)).toBe('/settings/privacy');
   });
 
+  it.each(['back', 'browser', 'close', 'result'])(
+    'exits search above a resized active overview via %s',
+    async (action) => {
+      const chat = '/chats/chat/100';
+      const prefs = TestBed.inject(Preferences);
+      prefs.setSidebarMode(SidebarMode.None);
+      panels.largeScreen.set(true);
+      await RouterTestingHarness.create(chat);
+      panels.toggleInfo();
+      await router.navigateByUrl(chat + '/search');
+      expect(router.url).toBe(chat + '?info&search');
+      panels.largeScreen.set(false);
+      if (action === 'result')
+        await TestBed.inject(ConversationNavigation).open(encodeId('100'), undefined, encodeId('200'));
+      else if (action === 'close') await expectHistoryNavigation(() => panels.close(), chat);
+      else {
+        const location = TestBed.inject(Location);
+        await expectHistoryNavigation(() => (action === 'browser' ? location.back() : panels.back()), chat);
+        expect(panels.paths()).toEqual([chat + '/info']);
+        expect(panels.covered()).toBe(true);
+        await expectHistoryNavigation(() => location.forward(), chat + '?info&search');
+        await expectHistoryNavigation(() => panels.close(), chat);
+      }
+      expect(panels.paths()).toEqual([]);
+      expect(prefs.sidebarMode()).toBe(SidebarMode.Info);
+    },
+  );
+
+  it('preserves the active overview beneath search if leaving the chat is rejected', async () => {
+    const chat = '/chats/chat/100';
+    TestBed.inject(Preferences).setSidebarMode(SidebarMode.None);
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create(chat);
+    panels.toggleInfo();
+    await router.navigateByUrl(chat + '/search');
+    panels.largeScreen.set(false);
+    panels.registerLeaveCheck(chat, () => false);
+    expect(await router.navigateByUrl('/chats/chat/200')).toBe(false);
+    await expectHistoryNavigation(() => panels.back(), chat);
+    expect(panels.paths()).toEqual([chat + '/info']);
+  });
+
   it('keeps media payload in history state and closes just the viewer', async () => {
     await RouterTestingHarness.create('/chats/chat/100');
     await router.navigateByUrl('/chats/chat/100/info');
@@ -452,6 +816,41 @@ describe('Panel route history', () => {
     expect((TestBed.inject(Location).getState() as { media: unknown }).media).toEqual(media);
     expect(router.url).not.toContain('signed-private-url');
     await expectHistoryNavigation(() => panels.close(), parent);
+  });
+
+  it.each(['before', 'during'])('keeps the active info overview when shrinking %s avatar preview', async (when) => {
+    const chat = '/chats/chat/100';
+    const location = TestBed.inject(Location);
+    const prefs = TestBed.inject(Preferences);
+    prefs.setSidebarMode(SidebarMode.None);
+    panels.largeScreen.set(true);
+    await RouterTestingHarness.create(chat);
+    panels.toggleInfo();
+    if (when === 'before') panels.largeScreen.set(false);
+    await router.navigate(['/media'], { state: { media: [{ url: 'avatar' }], initial: 0 } });
+    const preview = chat + '?info&media';
+    expect(router.url).toBe(preview);
+    panels.largeScreen.set(false);
+    await expectHistoryNavigation(() => location.back(), chat);
+    expect(panels.paths()).toEqual([chat + '/info']);
+    await expectHistoryNavigation(() => location.forward(), preview);
+    await expectHistoryNavigation(() => panels.close(), chat);
+    expect(panels.paths()).toEqual([chat + '/info']);
+    await panels.back();
+    expect(panels.paths()).toEqual([]);
+    expect(prefs.sidebarMode()).toBe(SidebarMode.Info);
+  });
+
+  it('does not open a default info overview after shrinking during avatar preview', async () => {
+    panels.largeScreen.set(true);
+    const chat = '/chats/chat/100';
+    await RouterTestingHarness.create(chat);
+    await router.navigate(['/media'], { state: { media: [{ url: 'avatar' }], initial: 0 } });
+    panels.largeScreen.set(false);
+    await expectHistoryNavigation(() => panels.close(), chat);
+    expect(panels.paths()).toEqual([]);
+    panels.largeScreen.set(true);
+    expect(panels.sidebar()).toBe(true);
   });
 
   it('closes a local picker on browser Back without leaving its parent page', async () => {

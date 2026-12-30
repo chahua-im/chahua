@@ -163,7 +163,7 @@ export class ConversationPage implements OnDestroy {
     transform: parseMessageId,
   });
 
-  private readonly panels = inject(PanelNavigation);
+  protected readonly panels = inject(PanelNavigation);
   protected readonly session = inject(SessionStore);
   protected readonly preferences = inject(Preferences);
   protected readonly conversation = inject(ConversationStore);
@@ -298,6 +298,8 @@ export class ConversationPage implements OnDestroy {
     chatId: this.id(),
     threadId: this.threadId(),
     threadRoot: this.thread.threadRoot(),
+    rootStatus: this.thread.rootStatus(),
+    retryRoot: () => this.thread.loadThreadRoot(),
     forwardTopic: this.thread.canForwardTopic() ? () => this.thread.openTopicForward() : undefined,
   }));
 
@@ -343,8 +345,10 @@ export class ConversationPage implements OnDestroy {
       if (chatId !== this.id()) return;
       this.thread.invalidateRootRead();
       this.editor.invalidateReplyLookup();
-      if (requiresMessagePurge(reason)) this.clearMessagePreviews();
-      else this.reads.invalidateReadCoverage();
+      if (requiresMessagePurge(reason)) {
+        this.clearMessagePreviews();
+        if (this.scope.isCurrent()) void this.thread.loadThreadRoot();
+      } else this.reads.invalidateReadCoverage();
     });
     effect((onCleanup) => {
       const id = this.id();
@@ -372,7 +376,10 @@ export class ConversationPage implements OnDestroy {
       if (kind === ChatChangeKind.MessagePurge && this.scope.isCurrent()) void this.pinBar.loadPins();
       if (threadId == null || threadId === this.threadId()) {
         if (kind === ChatChangeKind.Removed) this.clearMessagePreviews();
-        if (kind === ChatChangeKind.Restored && this.scope.isCurrent()) this.history.restoreConversation();
+        if (kind === ChatChangeKind.Restored && this.scope.isCurrent()) {
+          void this.thread.loadThreadRoot();
+          this.history.restoreConversation();
+        }
       }
       if ((threadId ?? undefined) !== this.threadId()) return;
       if (kind === ChatChangeKind.Read) {
@@ -430,7 +437,8 @@ export class ConversationPage implements OnDestroy {
       this.selection.cancelSelection();
       return;
     }
-    if (this.outlet?.canGoBack()) {
+    // Ionic can reuse a group at the bottom of its stack even though browser history has the list.
+    if (this.outlet?.canGoBack() || this.panels.state()?.['fromCommonGroups']) {
       void this.nav.back();
     } else {
       void this.nav.navigateBack(this.threadId() ? ['/chats/chat', decodeId(this.id())] : ['/chats'], {

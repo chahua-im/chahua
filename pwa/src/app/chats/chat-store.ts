@@ -188,6 +188,7 @@ export class ChatStore {
       return { version, result: of(hit.profile), membershipPending: groupId != null || uid !== this.mentionAccount() };
 
     const result = this.usersApi.get({ uid, groupId }).pipe(
+      takeUntilDestroyed(this.destroyRef),
       filter(() => this.profiles().cached === cached),
       // Group membership and management rights must be checked for every new panel.
       tap(({ groupMembership, commonGroupCount, ...profile }) => {
@@ -196,7 +197,8 @@ export class ChatStore {
         if (cached.size > 128) cached.delete(cached.keys().next().value!);
       }),
       finalize(() => pending.delete(key)),
-      share(),
+      // A sidebar can close and reopen before the same RPC returns.
+      share({ resetOnRefCountZero: false }),
     );
     const read = { version, result, membershipPending: false };
     pending.set(key, read);
@@ -617,7 +619,6 @@ export class ChatStore {
       if (markedUnread) this.markedUnreadKey = undefined;
       if (this.revokedChats.has(chatId) || (threadId != null && !this.isAccessible(chatId))) continue;
       const regainedAccess = accessible && this.inaccessible().has(key);
-      const restored = regainedAccess && threadId == null;
       if (!accessible) {
         if (this.isAccessible(chatId, threadId)) {
           this.removeAccess(chatId, threadId);
@@ -631,7 +632,7 @@ export class ChatStore {
           next.delete(key);
           return next;
         });
-        if (restored) {
+        if (threadId == null) {
           this.accessWatches.get(chatId)?.();
           this.accessWatches.delete(chatId);
         }
@@ -656,7 +657,7 @@ export class ChatStore {
       }
       const state = { lastReadMessageId, unreadCount, unreadMentions, unreadReactions };
       reads.update((entries) => new Map(entries).set(key, { state, dirty: false }));
-      if (restored) this.changed(ChatChangeKind.Restored, chatId);
+      if (regainedAccess) this.changed(ChatChangeKind.Restored, chatId, threadId);
       if (rewound) this.changes.next({ kind: ChatChangeKind.Read, chatId, threadId, rewound: true });
       else
         this.changed(
@@ -1337,9 +1338,9 @@ export class ChatStore {
     this.fresh.clear();
     this.detailsFresh.clear();
   }
-  ensure(id: SnowflakeID): Promise<void> {
+  ensure(id: SnowflakeID, active?: () => boolean): Promise<void> {
     if (this.fresh.has(id)) return Promise.resolve();
-    return this.ensureDetails(id);
+    return this.ensureDetails(id, active);
   }
   acceptJoinedChat(chat: GroupInfoResponse, version: number) {
     if (!this.isAccessible(chat.id) || (this.accessVersions().get(chat.id) ?? 0) > version) return;

@@ -44,8 +44,9 @@ export class EscapeNavigation {
     const overlay = Array.from(this.document.querySelectorAll<Overlay>(overlays))
       .filter((element) => element.overlayIndex > 0 && !element.classList.contains('overlay-hidden'))
       .at(-1);
+    const sidebar = overlay?.matches('ion-modal.panel-sidebar');
     const popover = Array.from(this.document.querySelectorAll<HTMLElement>('[popover="auto"]:popover-open'))
-      .filter((element) => !overlay || overlay.matches('ion-modal.panel-sidebar') || overlay.contains(element))
+      .filter((element) => !overlay || sidebar || overlay.contains(element))
       .at(-1);
     if (popover) {
       popover.hidePopover();
@@ -53,10 +54,11 @@ export class EscapeNavigation {
     }
     const entries = [...this.entries]
       .filter(
-        ({ element }) =>
+        ({ element, priority }) =>
           element.isConnected &&
-          !element.closest('[hidden], .ion-page-hidden, .ion-hide, .overlay-hidden') &&
-          (overlay ? overlay.contains(element) : !element.closest(overlays)),
+          !element.closest('[hidden], .ion-page-hidden, .ion-hide, .ion-display-none, .overlay-hidden') &&
+          (overlay?.contains(element) ||
+            ((!overlay || (sidebar && priority === EscapePriority.Suggestion)) && !element.closest(overlays))),
       )
       .sort((a, b) => b.priority - a.priority);
     for (const entry of entries) {

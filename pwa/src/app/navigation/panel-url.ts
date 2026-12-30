@@ -36,7 +36,7 @@ export function panelParent(path: string): string | undefined {
   return settingsNode(path)?.parent;
 }
 
-function conversationBase(url: UrlTree) {
+export function conversationBase(url: UrlTree) {
   const path = '/' + (url.root.children['primary']?.segments.map((part) => part.toString()).join('/') ?? '');
   return /^\/chats\/chat\/\d+(?:\/thread\/\d+)?$/.test(path) ? path : undefined;
 }

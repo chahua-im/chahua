@@ -282,7 +282,7 @@ export class ChatListStore {
         return;
       }
       if (kind === ChatChangeKind.Restored) {
-        this.refreshChats();
+        if (threadId == null) this.refreshChats();
         void this.invalidateThreads();
         return;
       }

@@ -31,12 +31,12 @@ import {
 import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
 import { filter, map, TimeoutError } from 'rxjs';
 import { encodeId } from '../api/snowflake-id';
-import { MessageNavigation } from '../conversations/conversation-navigation';
+import { commonGroupTransition, MessageNavigation } from '../conversations/conversation-navigation';
 import { ConversationPage } from '../conversations/page/conversation.page';
 import { ChatLink } from '../chats/chat-link/chat-link';
 import { ChatList } from '../chats/chat-list/chat-list';
 import { listSelection, ListTab, type ListSelection } from '../chats/list-tabs';
-import { reducedMotion } from '../navigation/panel-animation';
+import { commonGroupPage, reducedMotion } from '../navigation/panel-animation';
 import { PanelNavigation } from '../navigation/panel-navigation';
 import { MessageOutbox } from '../messages/message-outbox';
 import { DownloadBar } from '../messages/message-attachments/download-bar';
@@ -167,11 +167,15 @@ export class App {
 
   protected prepareTransition(outlet: IonRouterOutlet) {
     outlet.animated = !this.splitPaneVisible() && !reducedMotion();
+    const navigation = this.router.currentNavigation();
+    const group = this.panels.fullScreenPage() && commonGroupTransition(navigation);
     // Finish Ionic's page visibility cleanup even when Safari already played the transition.
     outlet.animation =
-      this.browserTransition() && this.router.currentNavigation()?.trigger === 'popstate'
+      this.browserTransition() && navigation?.trigger === 'popstate'
         ? (baseEl, options) => iosTransitionAnimation(baseEl, options).duration(0)
-        : iosTransitionAnimation;
+        : group
+          ? commonGroupPage(group)
+          : iosTransitionAnimation;
   }
 
   protected async escapeKey() {

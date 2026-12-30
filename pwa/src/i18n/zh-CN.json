@@ -588,6 +588,7 @@
       "recalled": "原消息已撤回",
       "replies": "{{ count }} 条回复",
       "openFailed": "无法打开话题，请重试。",
+      "unavailable": "你已无法访问此话题。",
       "noParticipants": "暂无参与者信息"
     },
     "unavailable": {

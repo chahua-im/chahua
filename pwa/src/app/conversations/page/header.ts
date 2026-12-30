@@ -3,7 +3,6 @@ import {
   afterRenderEffect,
   computed,
   DestroyRef,
-  effect,
   inject,
   linkedSignal,
   signal,
@@ -39,13 +38,11 @@ export class ConversationHeader {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
-  private readonly wide = window.matchMedia('(min-width: 1200px)');
-  readonly largeScreen = signal(this.wide.matches);
-  readonly sidebarOpen = computed(() => this.panels.sidebar());
+  readonly largeScreen = this.panels.largeScreen;
+  readonly sidebarOpen = this.panels.sidebar;
   readonly stickerSidebarOpen = computed(
     () => this.largeScreen() && !this.selection.selecting() && !!this.view.composer()?.stickersVisible(),
   );
-
   constructor(
     private readonly view: Pick<
       ConversationView,
@@ -55,15 +52,9 @@ export class ConversationHeader {
     private readonly thread: ConversationThread,
     private readonly selection: MessageSelection,
   ) {
-    const resize = () => {
-      if (this.wide.matches && this.collapsed().info) void this.view.actionsMenu().dismiss();
-      this.largeScreen.set(this.wide.matches);
-    };
-    effect(() => {
-      if (this.sidebarOpen()) untracked(() => this.view.composer()?.closeStickers());
+    afterRenderEffect(() => {
+      if (this.largeScreen()) void this.view.actionsMenu().dismiss();
     });
-    this.wide.addEventListener('change', resize);
-    this.destroyRef.onDestroy(() => this.wide.removeEventListener('change', resize));
     afterNextRender(() => this.observeToolbar());
     afterRenderEffect(() => {
       this.chatTitle();
@@ -76,22 +67,19 @@ export class ConversationHeader {
     });
   }
 
-  stickersOpened() {
-    if (this.largeScreen() && this.sidebarOpen()) void this.panels.close();
-  }
-
   readonly infoIcon = informationCircleOutline;
 
   details() {
-    this.view.composer()?.closeStickers();
-    if (this.sidebarOpen()) void this.panels.close();
-    else
+    if (this.largeScreen()) this.panels.toggleInfo();
+    else {
+      this.view.composer()?.closeStickers();
       void this.router.navigate([
         '/chats/chat',
         decodeId(this.scope.id()),
         ...(this.scope.threadId() ? ['thread', decodeId(this.scope.threadId()!)] : []),
         'info',
       ]);
+    }
   }
 
   readonly toolbarIcons = {

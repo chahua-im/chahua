@@ -592,7 +592,8 @@
 
   <app-message-composer
     [dockStickers]="header.largeScreen()"
-    (stickersOpened)="header.stickersOpened()"
+    [stickersOpen]="scope.active() && scope.accessible() && panels.stickersOpen()"
+    (stickersChange)="panels.setStickers($event)"
     [hidden]="selection.selecting()"
     [style.--context-light]="editor.composerContextColors()?.light"
     [style.--context-dark]="editor.composerContextColors()?.dark"

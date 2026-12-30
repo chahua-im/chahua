@@ -116,6 +116,32 @@ describe('presence', () => {
     }
   });
 
+  it('keeps the same watch when a sidebar duplicates the header scope or changes its order', () => {
+    const { presence, events, watchPresence, user } = createPresenceHarness();
+    const first = encodeId('100');
+    const second = encodeId('200');
+    const releaseHeader = presence.watch({ userIds: [2, 3], chatIds: [first, second] });
+    TestBed.tick();
+    const [requestId] = watchPresence.mock.lastCall!;
+    const releaseSidebar = presence.watch({ userIds: [3, 2], chatIds: [second, first] });
+    TestBed.tick();
+    releaseHeader();
+    TestBed.tick();
+    expect(watchPresence).toHaveBeenCalledOnce();
+    events.next({
+      type: 'presenceSnapshot',
+      payload: { requestId, users: [{ uid: 2, online: true }], groups: [] },
+    });
+    expect(presence.user(2)?.online).toBe(true);
+    user.set({ uid: 9 });
+    TestBed.tick();
+    expect(watchPresence).toHaveBeenCalledTimes(2);
+    expect(presence.user(2)).toBeUndefined();
+    releaseSidebar();
+    TestBed.tick();
+    expect(watchPresence.mock.lastCall!.slice(1, 3)).toEqual([[], []]);
+  });
+
   it('replaces exact cached activity with a private bucket and rejects an older response', () => {
     const { presence, events, watchPresence, resync } = createPresenceHarness();
     presence.watch({ userIds: [2] });

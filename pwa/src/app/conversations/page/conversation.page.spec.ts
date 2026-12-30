@@ -1,10 +1,11 @@
 import { LinkPreviewInputStatus } from '../../../generated/models';
 import { AccountStorage } from '../../storage/account-storage';
 import { signal } from '@angular/core';
+import { Preferences, SidebarMode } from '../../settings/preferences';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
-import { IonTextarea, iosTransitionAnimation, ToastController } from '@ionic/angular';
+import { IonPopover, IonTextarea, iosTransitionAnimation, ToastController } from '@ionic/angular';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 import { timeOutline } from 'ionicons/icons';
@@ -12,6 +13,9 @@ import { RpcTestPeer } from '../../api/rpc-testing';
 import { RpcConnectionFailure } from '../../api/rpc-transport';
 import { RpcErrorCode } from '../../api/rpc-error';
 import { StickerPicker } from '../../messages/sticker-picker/sticker-picker';
+import { StickerUpdates } from '../../messages/sticker-updates';
+import { SidebarFrame } from '../../layout/sidebar-frame';
+import { MessageComposer } from '../../messages/message-composer/message-composer';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { DiscardChanges, DiscardReason } from '../../navigation/discard-changes';
 import {
@@ -297,8 +301,22 @@ describe('ConversationPage', () => {
   });
   async function openStickers() {
     fixture.nativeElement.querySelector('.sticker-button').click();
+    return loadStickers();
+  }
+
+  const wireSticker = {
+    id: '101',
+    createdAt: testMessage.createdAt,
+    emoji: '🙂',
+    name: 'Smile',
+    isFavorited: true,
+    media: { id: '102', contentType: 'image/webp', size: 20, url: 'https://media.invalid/sticker' },
+  };
+
+  async function loadStickers(stickers: (typeof wireSticker)[] = []) {
+    await fixture.whenStable();
     fixture.detectChanges();
-    peer.expect('stickers.listFavorites').flush({ stickers: [] });
+    peer.expect('stickers.listFavorites').flush({ stickers });
     peer.expect('stickers.listSubscribedPacks').flush({ packs: [] });
     peer.expect('stickers.listOwnedPacks').flush({ packs: [] });
     await fixture.whenStable();
@@ -409,10 +427,8 @@ describe('ConversationPage', () => {
     component['editor'].updateDraft('保留草稿');
     libraryScroll.scrollTop = 120;
     libraryScroll.dispatchEvent(new Event('scroll'));
-    const wide = component['header']['wide'];
     for (const matches of [true, false, true]) {
-      Object.assign(wide, { matches });
-      wide.dispatchEvent(new Event('change'));
+      component['header'].largeScreen.set(matches);
       // JSDOM has no layout; simulate scrollTop being clamped during the layout change.
       libraryScroll.scrollTop = 0;
       fixture.detectChanges();
@@ -433,24 +449,270 @@ describe('ConversationPage', () => {
     expect(fixture.nativeElement.classList.contains('details-open')).toBe(false);
   });
 
-  it('shares the right column with the information panel, including history navigation', async () => {
-    component['header'].largeScreen.set(true);
+  it('keeps the picker mounted until the frame finishes leaving and ignores a late finish after reopening', async () => {
+    const picker = await openStickers();
     const panels = TestBed.inject(PanelNavigation);
-    const paths = signal([`/chats/chat/${wireChat.id}/info`]);
-    Object.defineProperty(panels, 'paths', { value: paths });
-    panels.largeScreen.set(true);
-    const close = vi.spyOn(panels, 'close').mockImplementation(async () => {
-      paths.set([]);
-      return true;
-    });
+    const holdFrame = () => {
+      const frame = fixture.debugElement.query(By.directive(SidebarFrame));
+      const element: HTMLElement = frame.nativeElement;
+      // JSDOM has no animate.leave. Retain the frame like Angular does during the animation.
+      const instance: SidebarFrame = frame.componentInstance;
+      const hold = vi.spyOn(element, 'remove').mockImplementation(() => {});
+      panels.setStickers(false);
+      fixture.detectChanges();
+      hold.mockRestore();
+      expect(element.querySelector('app-sticker-picker')).toBe(picker.nativeElement);
+      return () => {
+        instance.skipNextAnimation();
+        instance['animate']({ target: element, animationComplete: () => element.remove() }, false);
+      };
+    };
+    const finish = holdFrame();
+    panels.setStickers(true);
     fixture.detectChanges();
+    finish();
+    expect(fixture.nativeElement.querySelector('app-sticker-picker')).toBe(picker.nativeElement);
+    peer.expectNone('stickers.listFavorites');
+    holdFrame()();
+    expect(picker.nativeElement.parentNode).toBeNull();
+  });
+
+  it('switches from the default info sidebar to stickers and remembers closing the drawer', async () => {
+    const panels = TestBed.inject(PanelNavigation);
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    const chat = `/chats/chat/${wireChat.id}`;
+    await router.navigateByUrl(chat);
+    panels.largeScreen.set(true);
+    const mode = TestBed.inject(Preferences).sidebarMode;
+    fixture.detectChanges();
+    expect(panels.sidebar()).toBe(true);
+    expect(mode()).toBe(SidebarMode.Info);
     await openStickers();
-    expect(close).toHaveBeenCalledOnce();
+    expect(panels.sidebar()).toBe(false);
+    expect(mode()).toBe(SidebarMode.Stickers);
     expect(component['composer']()!.stickersVisible()).toBe(true);
-    paths.set([`/chats/chat/${wireChat.id}/info`]);
+    fixture.nativeElement.querySelector('.sticker-panel ion-toolbar app-modal-button button').click();
+    fixture.detectChanges();
+    expect(mode()).toBe(SidebarMode.None);
+    expect(panels.sidebar()).toBe(false);
+    expect(component['composer']()!.stickersVisible()).toBe(false);
+    expect(router.url).toBe(chat);
+  });
+
+  it('moves the open sticker grid and its pending reads to the new composer, including on Back', async () => {
+    const panels = TestBed.inject(PanelNavigation);
+    panels.largeScreen.set(true);
+    const previous = vi.spyOn(component['composer']()!, 'sticker').mockReturnValue(true);
+    fixture.nativeElement.querySelector('.sticker-button').click();
+    await fixture.whenStable();
+    const picker = fixture.debugElement.query(By.directive(StickerPicker));
+    const favorites = peer.expect('stickers.listFavorites');
+    peer.expect('stickers.listSubscribedPacks').flush({ packs: [] });
+    peer.expect('stickers.listOwnedPacks').flush({ packs: [] });
+    const next = TestBed.createComponent(MessageComposer);
+    next.componentRef.setInput('chatId', encodeId(otherConversationId));
+    next.componentRef.setInput('dockStickers', true);
+    next.componentRef.setInput('stickersOpen', true);
+    const send = vi.spyOn(next.componentInstance, 'sticker').mockReturnValue(true);
+    next.detectChanges();
+    component['scope'].active.set(false);
+    fixture.detectChanges();
+    favorites.flush({ stickers: [wireSticker] });
+    await vi.waitFor(() => expect(next.nativeElement.querySelector('.sticker-item')).not.toBeNull());
+    expect(next.nativeElement.querySelector('app-sticker-picker')).toBe(picker.nativeElement);
+    const tile = next.nativeElement.querySelector('.sticker-item');
+    tile.click();
+    expect(send).toHaveBeenCalledOnce();
+    expect(previous).not.toHaveBeenCalled();
+    next.destroy();
+    component['scope'].active.set(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.sticker-item')).toBe(tile);
+    tile.click();
+    expect(previous).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+    peer.expectNone('stickers.listFavorites');
+  });
+
+  it('shows a linked info page without rewriting the sticker preference', async () => {
+    const panels = TestBed.inject(PanelNavigation);
+    panels.largeScreen.set(true);
+    await openStickers();
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    await router.navigateByUrl(`/chats/chat/${wireChat.id}?info=`);
     fixture.detectChanges();
     expect(component['composer']()!.stickersVisible()).toBe(false);
+    expect(component['header'].sidebarOpen()).toBe(true);
+    expect(TestBed.inject(Preferences).sidebarMode()).toBe(SidebarMode.Stickers);
+    panels.largeScreen.set(false);
+    fixture.detectChanges();
+    await panels.close();
+    fixture.detectChanges();
+    expect(component['composer']()!.stickersVisible()).toBe(false);
+    peer.expectNone('stickers.listFavorites');
+    panels.largeScreen.set(true);
+    await loadStickers();
+    expect(component['composer']()!.stickersVisible()).toBe(true);
+  });
+
+  it.each(['default', 'manual'])(
+    'dismisses the %s sticker sidebar menu on resize and reuses the grid only within this chat',
+    async (mode) => {
+      vi.spyOn(IonPopover.prototype, 'isOpen', 'set').mockImplementation(() => {});
+      const panels = TestBed.inject(PanelNavigation);
+      const router = TestBed.inject(Router);
+      const prefs = TestBed.inject(Preferences);
+      prefs.setSidebarMode(mode === 'default' ? SidebarMode.Stickers : SidebarMode.None);
+      router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+      panels.largeScreen.set(true);
+      await router.navigateByUrl(`/chats/chat/${wireChat.id}`);
+      if (mode === 'manual') panels.setStickers(true);
+      const picker = await loadStickers([wireSticker]);
+      const instance: StickerPicker = picker.componentInstance;
+      await vi.waitFor(() => expect(picker.nativeElement.querySelector('.sticker-item')).not.toBeNull());
+      const tile = picker.nativeElement.querySelector('.sticker-item');
+      tile.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      fixture.detectChanges();
+      expect(instance['menu']()).toBeDefined();
+      for (const wide of [false, true, false]) {
+        panels.largeScreen.set(wide);
+        fixture.detectChanges();
+        expect(instance['menu']()).toBeUndefined();
+        expect(picker.nativeElement.querySelector('.sticker-item')).toBe(tile);
+        const visible = wide || mode === 'manual';
+        expect(fixture.nativeElement.querySelector('app-sticker-picker')).toBe(visible ? picker.nativeElement : null);
+        expect(prefs.sidebarMode()).toBe(SidebarMode.Stickers);
+      }
+      peer.expectNone('stickers.listFavorites');
+      await router.navigateByUrl(`/chats/chat/${otherConversationId}`);
+      fixture.detectChanges();
+      expect(picker.nativeElement.parentNode).toBeNull();
+      expect(panels.stickersOpen()).toBe(false);
+    },
+  );
+
+  it.each(['resize', 'edit'])('coalesces reconnects while %s hides the sticker sidebar', async (reason) => {
+    const reconnect = new Subject<void>();
+    Object.assign(TestBed.inject(StickerUpdates), { reconnect });
+    const panels = TestBed.inject(PanelNavigation);
+    const router = TestBed.inject(Router);
+    TestBed.inject(Preferences).setSidebarMode(SidebarMode.Stickers);
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    panels.largeScreen.set(true);
+    await router.navigateByUrl(`/chats/chat/${wireChat.id}`);
+    const picker = await loadStickers([wireSticker]);
+    await vi.waitFor(() => expect(picker.nativeElement.querySelector('.sticker-item')).not.toBeNull());
+    const tile = picker.nativeElement.querySelector('.sticker-item');
+    if (reason === 'edit') await component['editor'].startEdit(testMessage);
+    else panels.largeScreen.set(false);
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-sticker-picker')).toBeNull();
+    reconnect.next();
+    reconnect.next();
+    await fixture.whenStable();
+    peer.expectNone('stickers.listFavorites');
+    peer.expectNone('stickers.listSubscribedPacks');
+    peer.expectNone('stickers.listOwnedPacks');
+    if (reason === 'edit') component['editor'].cancelEdit();
+    else panels.largeScreen.set(true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.sticker-item')).toBe(tile);
+    await loadStickers([wireSticker]);
+    expect(fixture.nativeElement.querySelector('.sticker-item')).toBe(tile);
+    reconnect.next();
+    await loadStickers();
+    await vi.waitFor(() => expect(picker.nativeElement.querySelector('.sticker-item')).toBeNull());
+  });
+
+  it.each(['search', 'pack'])('retains a restored sticker library after an explicit %s action', async (action) => {
+    const panels = TestBed.inject(PanelNavigation);
+    const router = TestBed.inject(Router);
+    const prefs = TestBed.inject(Preferences);
+    prefs.setSidebarMode(SidebarMode.Stickers);
+    const writes = vi.spyOn(prefs, 'setSidebarMode');
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    panels.largeScreen.set(true);
+    await router.navigateByUrl(`/chats/chat/${wireChat.id}`);
+    const picker = await loadStickers();
+    const button = action === 'search' ? '.search-trigger' : '.pack-tabs .pack-tab';
+    picker.nativeElement.querySelector(button).click();
+    if (action === 'search') peer.expect('stickers.searchShortcuts').flush({ emojis: [], maxAgeSeconds: 86400 });
+    await fixture.whenStable();
+    for (const wide of [false, true, false]) {
+      panels.largeScreen.set(wide);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('app-sticker-picker')).toBe(picker.nativeElement);
+    }
+    expect(writes).not.toHaveBeenCalled();
+    peer.expectNone('stickers.listFavorites');
+  });
+
+  it.each(['input', 'submit'])('recognizes search %s in a library carried over from another chat', async (action) => {
+    const panels = TestBed.inject(PanelNavigation);
+    const router = TestBed.inject(Router);
+    const prefs = TestBed.inject(Preferences);
+    prefs.setSidebarMode(SidebarMode.Stickers);
+    const writes = vi.spyOn(prefs, 'setSidebarMode');
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    panels.largeScreen.set(true);
+    await router.navigateByUrl(`/chats/chat/${wireChat.id}`);
+    const picker = await loadStickers();
+    const root: HTMLElement = picker.nativeElement;
+    root.querySelector<HTMLButtonElement>('.search-trigger')!.click();
+    peer.expect('stickers.searchShortcuts').flush({ emojis: ['🍵'], maxAgeSeconds: 86400 });
+    await fixture.whenStable();
+    await router.navigateByUrl(`/chats/chat/${otherConversationId}`);
+    fixture.detectChanges();
+    if (action === 'input') {
+      root.querySelector('ion-searchbar')!.dispatchEvent(new CustomEvent('ionInput', { detail: { value: 'tea' } }));
+      peer.expectNone('stickers.search');
+    } else {
+      root.querySelector<HTMLButtonElement>('.search-shortcuts button')!.click();
+      (await peer.expectAsync('stickers.search')).flush({ stickers: [], hasMore: false });
+    }
+    panels.largeScreen.set(false);
+    fixture.detectChanges();
+    expect(panels.stickersOpen()).toBe(true);
+    expect(fixture.nativeElement.querySelector('app-sticker-picker')).toBe(root);
+    expect(writes).not.toHaveBeenCalled();
+    peer.expectNone('stickers.listFavorites');
+  });
+
+  it('keeps the same picker through preview and resize, and leaves the narrow input uncovered on focus', async () => {
+    const panels = TestBed.inject(PanelNavigation);
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: 'chats/chat/:id', children: [] }]);
+    const chat = `/chats/chat/${wireChat.id}`;
+    panels.largeScreen.set(true);
+    await router.navigateByUrl(chat + '?info=members');
+    fixture.detectChanges();
+    const picker = await openStickers();
+    expect(router.url).toBe(chat);
+    await router.navigateByUrl(chat + '?sticker=101');
+    fixture.detectChanges();
+    expect(panels.covered()).toBe(true);
+    await router.navigateByUrl(chat);
+    for (const wide of [true, false, true, false]) {
+      panels.largeScreen.set(wide);
+      fixture.detectChanges();
+      expect(panels.covered()).toBe(false);
+      expect(component['header'].sidebarOpen()).toBe(false);
+      expect(fixture.debugElement.query(By.directive(StickerPicker)).componentInstance).toBe(picker.componentInstance);
+    }
+    peer.expectNone('stickers.listFavorites');
+    fixture.debugElement.query(By.directive(IonTextarea)).triggerEventHandler('ionFocus');
+    fixture.detectChanges();
+    expect(panels.paths()).toEqual([]);
+    expect(panels.stickersOpen()).toBe(false);
+    expect(TestBed.inject(Preferences).sidebarMode()).toBe(SidebarMode.Stickers);
+    panels.largeScreen.set(true);
+    expect(panels.stickersOpen()).toBe(true);
+    component['header'].details();
+    expect(TestBed.inject(Preferences).sidebarMode()).toBe(SidebarMode.Info);
+    expect(panels.sidebar()).toBe(true);
   });
 
   it('applies live restrictions without replacing the composer or draft, and resumes after restoration', async () => {

@@ -53,7 +53,7 @@ import { DetailListSkeleton } from '../detail-list-skeleton';
     @if (groups()?.length) {
       <ion-list>
         @for (group of groups(); track group.id) {
-          <ion-item [button]="true" [detail]="true" (click)="navigation.open(group.id)">
+          <ion-item [button]="true" [detail]="true" (click)="navigation.openCommonGroup(group.id)">
             <app-chat-avatar
               class="outlined"
               slot="start"

@@ -62,6 +62,7 @@ export class StickerSearch {
     private readonly resetScroll: () => void,
     private readonly beginRead: () => Map<SnowflakeID, StickerSummary>,
     private readonly endRead: (overrides: Map<SnowflakeID, StickerSummary>) => void,
+    private readonly interacted: () => void,
   ) {
     effect(() => {
       this.uid();
@@ -76,6 +77,7 @@ export class StickerSearch {
 
   input(bar: IonSearchbar, value = bar.value ?? '', event?: Event) {
     if (event instanceof InputEvent && event.isComposing) return;
+    this.interacted();
     const limited = limitEmojiTerms(value);
     if (limited !== value) bar.value = limited;
     this.change(limited);
@@ -105,6 +107,11 @@ export class StickerSearch {
 
   submit(term?: string) {
     if (term != null) this.change(term);
+    this.interacted();
+    this.runSearch();
+  }
+
+  private runSearch() {
     if (!this.canSubmit()) return;
     clearTimeout(this.timer);
     this.error.set(false);
@@ -120,7 +127,7 @@ export class StickerSearch {
     for (const request of this.pending.values()) request.refresh = true;
     if (!this.active() && !this.stale()) {
       clearTimeout(this.timer);
-      this.timer = setTimeout(() => this.submit(), 250);
+      this.timer = setTimeout(() => this.runSearch(), 250);
     }
   }
 
@@ -172,7 +179,7 @@ export class StickerSearch {
       if (this.pending.get(q) === request) this.pending.delete(q);
       if (current()) {
         this.active.set(undefined);
-        if (request.refresh && this.term() === q) this.submit();
+        if (request.refresh && this.term() === q) this.runSearch();
       }
     }
   }
