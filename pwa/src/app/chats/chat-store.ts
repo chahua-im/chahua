@@ -1908,7 +1908,11 @@ export class ChatStore {
     return action;
   }
 
+  isArchiving(chatId: SnowflakeID) {
+    return this.pendingStateWrites().get(chatId)?.archived != null;
+  }
   setArchived(chatId: SnowflakeID, archived: boolean) {
+    if (this.isArchiving(chatId)) return Promise.resolve();
     return this.changeChatState(
       chatId,
       { archived },
@@ -1972,7 +1976,7 @@ export class ChatStore {
     const version = this.snapshot();
     const pending = { ...this.pendingStateWrites().get(chatId) };
     for (const key of stateFields) if (key in state) pending[key] = version;
-    this.pendingStateWrites().set(chatId, pending);
+    this.pendingStateWrites.update((writes) => new Map(writes).set(chatId, pending));
     this.applyChatState(chatId, state, version);
     const applyCurrent = (next: ChatState | undefined) => {
       const patch: ChatState = {};
@@ -1992,17 +1996,21 @@ export class ChatStore {
       // Advance the version even for 204 responses to reject reads begun mid-save.
       applyCurrent(confirmed ?? state);
       this.changed(ChatChangeKind.Read, chatId);
-      this.changed(ChatChangeKind.Membership, chatId);
+      // A notification save must not confirm a concurrent optimistic archive.
+      if (state.archived != null) this.changed(ChatChangeKind.Membership, chatId);
     } catch (error) {
       if (!this.destroyRef.destroyed && this.session.user()?.uid === uid) applyCurrent(previous);
       throw error;
     } finally {
       if (this.session.user()?.uid === uid) {
-        const pending = this.pendingStateWrites().get(chatId);
-        if (pending) {
+        this.pendingStateWrites.update((writes) => {
+          const pending = { ...writes.get(chatId) };
           for (const key of stateFields) if (pending[key] === version) delete pending[key];
-          if (!Object.keys(pending).length) this.pendingStateWrites().delete(chatId);
-        }
+          const next = new Map(writes);
+          if (Object.keys(pending).length) next.set(chatId, pending);
+          else next.delete(chatId);
+          return next;
+        });
       }
     }
   }

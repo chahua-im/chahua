@@ -1,77 +1,54 @@
-@if (loading() || signature() || medals().length || profile()?.registeredAt || group()?.name) {
+@let date = profile()?.registeredAt;
+@let tag = loading() ? undefined : group();
+@let status = profile()?.customStatus?.trim();
+@let signature = profile()?.signature?.trim();
+@let showIntro = loading() || status || signature;
+@let showForum = loading() || date || tag?.name || medals().length;
+@if (showIntro || showForum) {
   <ion-list [inset]="true">
-    @if (signature() || loading()) {
+    @if (showIntro) {
       <ion-item>
-        <app-profile-description label="chats.details.signature" [text]="signature()" />
+        <app-profile-description class="intro" [customStatus]="status" [text]="signature" />
       </ion-item>
     }
-    @if (medals().length || loading()) {
-      <ion-item [button]="!loading()" [detail]="false" (click)="!loading() && medalsOpen.set(!medalsOpen())">
-        <span class="summary" [class.expanded]="medalsOpen()">
-          @if (medals().length) {
-            @let images = gallery().images;
-            <span class="title">{{ 'chats.details.medals' | transloco }}</span>
-            @if (images.length) {
-              <span class="gallery">
-                @for (medal of images; track medal.id) {
-                  <span>
-                    <img
-                      loading="lazy"
-                      [src]="medal.imageUrl"
-                      [title]="medal.name"
-                      referrerpolicy="no-referrer"
-                      (error)="imageFailed(medal.imageUrl!)" />
-                    @if (medalsOpen()) {
-                      {{ medal.name }}
-                    }
-                  </span>
-                }
-              </span>
-            }
-            @if (medalsOpen() || !images.length) {
-              <small>{{ 'chats.details.medalCount' | transloco: { count: medals().length } }}</small>
-            } @else if (medals().length > images.length) {
-              <small>+{{ medals().length - images.length }}</small>
-            }
-            @if (medalsOpen() && gallery().tags.length) {
-              <span class="medal-tags">
-                @for (medal of gallery().tags; track medal.id) {
-                  <span class="tag">{{ medal.name }}</span>
-                }
-              </span>
-            }
-          } @else {
-            <span class="title skeleton-line" style="width: 3em"></span>
-            <span class="gallery">
-              @for (slot of [0, 1, 2, 3]; track slot) {
-                <span class="skeleton-block medal-placeholder"></span>
-              }
+    @if (showForum) {
+      <ion-item>
+        <div #forum class="forum" [class.stacked]="stacked()">
+          @if (date) {
+            <span class="registration">
+              {{ 'chats.details.registeredAt' | transloco: { date: (date | localDate: 'yearMonth') } }}
             </span>
-          }
-          @if (!loading()) {
-            <ion-icon [icon]="medalsOpen() ? icons.chevronDownOutline : icons.chevronForwardOutline" />
-          }
-        </span>
-      </ion-item>
-    }
-    @if (loading() || profile()?.registeredAt || group()?.name) {
-      <ion-item>
-        <div class="forum">
-          @if (profile()?.registeredAt; as date) {
-            <span>{{ 'chats.details.registeredAt' | transloco: { date: (date | localDate: 'yearMonth') } }}</span>
           } @else if (loading()) {
-            <span class="skeleton-line" style="width: 46%"></span>
-          } @else {
-            <span>{{ 'chats.details.forumGroup' | transloco }}</span>
+            <span class="registration skeleton-line" style="width: 46%"></span>
+          } @else if (tag?.name) {
+            <span class="registration">{{ 'chats.details.forumGroup' | transloco }}</span>
           }
-          @if (loading() && !group()?.name) {
-            <span class="skeleton-block tag-placeholder"></span>
-          } @else if (group(); as tag) {
-            @if (tag.name) {
+          @if (tag?.name) {
+            <span class="group">
               <span class="tag" [style.--light]="tag.chatGroupColor" [style.--dark]="tag.chatGroupColorDark">
                 {{ tag.name }}
               </span>
-            }
+            </span>
+          } @else if (loading()) {
+            <span class="group"><span class="skeleton-block tag-placeholder"></span></span>
+          }
+          @if (medals().length || loading()) {
+            <span #gallery class="medals">
+              @for (medal of medals(); track medal.id) {
+                @if (medal.imageUrl && !failedImages().has(medal.imageUrl)) {
+                  <img
+                    loading="lazy"
+                    [src]="medal.imageUrl"
+                    [title]="medal.name"
+                    referrerpolicy="no-referrer"
+                    (error)="imageFailed(medal.imageUrl)" />
+                } @else {
+                  <span class="tag">{{ medal.name }}</span>
+                }
+              } @empty {
+                <span class="skeleton-block medal-placeholder"></span>
+              }
+            </span>
           }
         </div>
       </ion-item>

@@ -925,6 +925,60 @@ describe('ChatListStore', () => {
     peer.expectNone('chats.list');
   });
 
+  it('keeps an in-flight preview repair when a mute event confirms the same archive state', async () => {
+    const chatSettings = { showMembershipMessages: true };
+    expectChats().flush({ chatSettings, chats: [{ ...wireChat, lastMessage: wireMessage }] });
+    await settle();
+    messages.acceptChange({ type: ServerWsMessageType.messageDeleted, payload: { ...testMessage, isDeleted: true } });
+    await settle();
+    const row = expectChats({ limit: 1, chatId: wireChat.id, archived: false });
+    const mutedUntil = '9999-12-31T23:59:59Z';
+    events.next({
+      type: ServerWsMessageType.chatArchiveStateChanged,
+      payload: { chatId: testChat.id, archived: false, mutedUntil },
+    });
+    row.flush({ chatSettings, chats: [{ ...wireChat, lastMessage: { ...wireMessage, id: '100' } }] });
+    await settle();
+    peer.expectNone('chats.list');
+    expect(query.items()[0]).toMatchObject({ mutedUntil, lastMessage: { id: encodeId('100') } });
+  });
+
+  it('leaves failed repairs alone on mute and transfers only the moved chat on archive changes', async () => {
+    const chatSettings = { showMembershipMessages: true };
+    const other = { ...wireChat, id: '9007199254740995' };
+    expectChats().flush({ chatSettings, chats: [wireChat, other] });
+    await settle();
+    for (const chat of [wireChat, other]) {
+      messages.acceptChange({
+        type: ServerWsMessageType.messagesBulkDeleted,
+        payload: { chatId: encodeId(chat.id), complete: true, messageIds: [], threadRootIds: [] },
+      });
+    }
+    await settle();
+    for (const chat of [wireChat, other])
+      expectChats({ limit: 1, chatId: chat.id, archived: false }).error(RpcErrorCode.Internal);
+    await settle();
+    const notify = (archived: boolean) =>
+      events.next({ type: ServerWsMessageType.chatArchiveStateChanged, payload: { chatId: testChat.id, archived } });
+    notify(false);
+    await settle();
+    peer.expectNone('chats.list');
+    notify(true);
+    notify(false);
+    await settle();
+    expectChats({ limit: 1, chatId: wireChat.id, archived: false }).flush({ chatSettings, chats: [wireChat] });
+    await settle();
+    peer.expectNone('chats.list');
+    expect(query.error()).toBe(ChatListError.Row);
+    const retry = query.retry();
+    (await peer.expectAsync('chats.list', { limit: 1, chatId: other.id, archived: false })).flush({
+      chatSettings,
+      chats: [other],
+    });
+    await retry;
+    expect(query.error()).toBeUndefined();
+  });
+
   it.each(['retry', 'refresh'])('does not duplicate a failed recall row read on %s', async (action) => {
     const chatSettings = { showMembershipMessages: true };
     expectChats().flush({

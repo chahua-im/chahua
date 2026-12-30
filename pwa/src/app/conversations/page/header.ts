@@ -1,8 +1,7 @@
 import {
-  afterNextRender,
   afterRenderEffect,
   computed,
-  DestroyRef,
+  type EffectCleanupRegisterFn,
   inject,
   linkedSignal,
   signal,
@@ -10,7 +9,6 @@ import {
 } from '@angular/core';
 import { Router } from '@angular/router';
 import {
-  arrowRedoOutline,
   chatbubbles,
   chevronBack,
   ellipsisVertical,
@@ -36,7 +34,6 @@ export class ConversationHeader {
   private readonly navigation = inject(ConversationNavigation);
   private readonly chatInfo = inject(ChatStore);
   private readonly router = inject(Router);
-  private readonly destroyRef = inject(DestroyRef);
 
   readonly largeScreen = this.panels.largeScreen;
   readonly sidebarOpen = this.panels.sidebar;
@@ -53,15 +50,14 @@ export class ConversationHeader {
     private readonly selection: MessageSelection,
   ) {
     afterRenderEffect(() => {
-      if (this.largeScreen()) void this.view.actionsMenu().dismiss();
+      if (this.largeScreen() || this.scope.threadId()) void this.view.actionsMenu().dismiss();
     });
-    afterNextRender(() => this.observeToolbar());
+    afterRenderEffect((onCleanup) => {
+      if (!this.scope.threadId()) this.observeToolbar(onCleanup);
+    });
     afterRenderEffect(() => {
+      if (this.scope.threadId()) return;
       this.chatTitle();
-      this.scope.threadId();
-      this.thread.threadRoot();
-      this.showMute();
-      this.thread.canForwardTopic();
       this.largeScreen();
       untracked(() => this.measureToolbar());
     });
@@ -85,7 +81,6 @@ export class ConversationHeader {
   readonly toolbarIcons = {
     chatbubbles,
     searchOutline,
-    forwardOutline: arrowRedoOutline,
     notificationsOutline,
     notificationsOffOutline,
     chevronBack,
@@ -98,22 +93,15 @@ export class ConversationHeader {
 
   private readonly collapsedCount = signal(0);
   readonly collapsed = computed(() => {
-    const info = !this.largeScreen() && this.collapsedCount() > 0;
-    const count = this.collapsedCount() - Number(info);
-    const canForward = this.thread.canForwardTopic();
-    const searchFromEnd = canForward ? 2 : 1;
-    return {
-      info,
-      forward: canForward && count >= 1,
-      search: count >= searchFromEnd,
-      thread: count > searchFromEnd,
-    };
+    const count = this.scope.threadId() ? 0 : this.collapsedCount();
+    const wide = this.largeScreen();
+    return { info: !wide && count > 0, search: count >= (wide ? 1 : 2) };
   });
 
   private headingWidth(text: HTMLElement) {
     const range = document.createRange();
     const name = text.querySelector('.conversation-name')!;
-    range.selectNodeContents(name.querySelector('app-message-preview') ?? name);
+    range.selectNodeContents(name);
     const nameWidth = range.getBoundingClientRect().width;
     const status = text.querySelector('.conversation-subtitle, app-user-presence, app-group-presence');
     const counts = status?.querySelector<HTMLElement>('.group-counts');
@@ -129,11 +117,13 @@ export class ConversationHeader {
   }
 
   private measureToolbar() {
+    if (this.scope.threadId()) return;
     const text = this.view.titleText()?.nativeElement;
     const title = text?.parentElement;
     const actions = this.view.toolbarActions()?.nativeElement;
     if (!text || !title || !actions?.offsetWidth) return;
-    const width = (element: HTMLElement) => {
+    const buttonWidth = (selector: string) => {
+      const element = actions.querySelector<HTMLElement>(selector)!;
       const style = getComputedStyle(element);
       return element.offsetWidth + (parseFloat(style.marginLeft) || 0) + (parseFloat(style.marginRight) || 0);
     };
@@ -143,18 +133,13 @@ export class ConversationHeader {
     const heading = this.headingWidth(text);
     const available =
       title.clientWidth + actions.offsetWidth - avatar.offsetWidth - gap - (wide ? Math.min(heading, 320) : heading);
-    const widths = Array.from(actions.querySelectorAll<HTMLElement>('ion-button:not(.overflow-action)'), width);
-    const fixed = actions.querySelectorAll('.parent-chat-button, .mute-action').length;
-    let required = widths.reduce((total, value) => total + value, 0);
-    // The sidebar toggle stays at the far right even when every shortcut is hidden.
-    const end = wide ? widths.length - 1 : widths.length;
-    let visible = end;
-    if (required > available) {
-      if (!wide) required += width(actions.querySelector<HTMLElement>('.overflow-action')!);
-      while (visible > fixed && required > available) required -= widths[--visible];
+    const shortcuts = buttonWidth('.mute-action') + buttonWidth('.search-action');
+    let count = 0;
+    if (shortcuts + buttonWidth('.info-action') > available) {
+      count = !wide && shortcuts + buttonWidth('.overflow-action') > available ? 2 : 1;
     }
-    if (!wide && visible === end && this.collapsedCount()) void this.view.actionsMenu().dismiss();
-    this.collapsedCount.set(end - visible);
+    if (!wide && !count && this.collapsedCount()) void this.view.actionsMenu().dismiss();
+    this.collapsedCount.set(count);
   }
 
   readonly muteBusy = linkedSignal({ source: () => this.scope.entryKey(), computation: () => false });
@@ -205,7 +190,7 @@ export class ConversationHeader {
     };
   });
 
-  private observeToolbar() {
+  private observeToolbar(onCleanup: EffectCleanupRegisterFn) {
     const toolbar = this.view.toolbar()?.nativeElement;
     const text = this.view.titleText()?.nativeElement;
     const actions = this.view.toolbarActions()?.nativeElement;
@@ -217,7 +202,7 @@ export class ConversationHeader {
     // Presence can change its intrinsic width without resizing the clipped heading.
     const contents = new MutationObserver(() => this.measureToolbar());
     contents.observe(text, { childList: true, characterData: true, subtree: true });
-    this.destroyRef.onDestroy(() => {
+    onCleanup(() => {
       resize.disconnect();
       contents.disconnect();
     });

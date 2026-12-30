@@ -503,9 +503,6 @@
     "details": {
       "empty": "暂无内容",
       "groupDescription": "群简介",
-      "signature": "签名",
-      "medals": "勋章",
-      "medalCount": "{{ count }} 枚",
       "registeredAt": "注册时间：{{ date }}",
       "forumGroup": "论坛用户组",
       "joinedAt": "{{ date }}加入本群",
@@ -525,7 +522,6 @@
       "subscribe": "订阅",
       "archivedNotifications": "话题归档期间自动静音，取消归档后恢复原通知设置。",
       "archive": "归档",
-      "invite": "邀请",
       "unfriend": "解除好友",
       "leaveGroup": "退群",
       "unblock": "解除拉黑",
@@ -651,7 +647,6 @@
     "collapseBlocked": "收起已屏蔽的消息",
     "actions": {
       "openThread": "进入话题",
-      "parentChat": "前往所属聊天",
       "search": "搜索",
       "mute": "静音",
       "unmute": "取消静音",

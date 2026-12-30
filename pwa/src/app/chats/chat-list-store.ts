@@ -81,6 +81,8 @@ interface QueryState {
   archived: boolean;
   showMembershipMessages: boolean;
   ids: WritableSignal<SnowflakeID[]>;
+  /** Confirmed moves to replay when a head read replaces the loaded window. */
+  archiveMoves?: Map<SnowflakeID, boolean>;
   cursor: WritableSignal<SnowflakeID | undefined>;
   loading: WritableSignal<boolean>;
   loadingMore: WritableSignal<boolean>;
@@ -255,6 +257,7 @@ export class ChatListStore {
         return;
       }
       if (kind === ChatChangeKind.Removed || kind === ChatChangeKind.MessagePurge) {
+        if (kind === ChatChangeKind.Removed) this.membershipStates.delete(threadId ?? chatId);
         const removedThreads = new Set(
           [this.activeThreads.state, this.archivedThreads.state]
             .flatMap((state) => state.ids())
@@ -262,6 +265,7 @@ export class ChatListStore {
         );
         for (const { state } of this.queries.values()) {
           if (kind === ChatChangeKind.Removed && !threadId) {
+            state.archiveMoves?.delete(chatId);
             state.ids.update((ids) => ids.filter((id) => id !== chatId));
             state.pendingRows.delete(chatId);
             this.clearRowError(state, chatId);
@@ -449,6 +453,7 @@ export class ChatListStore {
     query.cancel.complete();
     query.cancel = new Subject();
     query.requests.clear();
+    query.archiveMoves = undefined;
     query.loading.set(false);
     query.loadingMore.set(false);
   }
@@ -486,7 +491,6 @@ export class ChatListStore {
           const recentVersion = query.recentVersion;
           if (mode === ListFetch.Load) {
             if (!(await this.readFromHead(query, generation)) || generation !== query.generation) return;
-            query.dirty.set(false);
             query.recovery.settle(true);
             this.flushRows(query);
           } else if (mode === ListFetch.Recent) {
@@ -526,7 +530,10 @@ export class ChatListStore {
         finishPreviewRead();
         if (generation === query.generation) {
           query.requests.delete(mode);
-          if (mode === ListFetch.Load) query.loading.set(false);
+          if (mode === ListFetch.Load) {
+            query.archiveMoves = undefined;
+            query.loading.set(false);
+          }
           if (mode === ListFetch.More) query.loadingMore.set(false);
           if (
             mode === ListFetch.Load &&
@@ -584,6 +591,8 @@ export class ChatListStore {
 
   /** Applies each page before reading the next, up to the depth already loaded or the tail. */
   private async readFromHead(query: QueryState, generation: number) {
+    const moves = new Map<SnowflakeID, boolean>();
+    query.archiveMoves = moves;
     const depth = query.ids().length;
     const show = this.session.user()?.showMembershipMessages ?? true;
     const filterChanged = query.showMembershipMessages !== show;
@@ -613,7 +622,16 @@ export class ChatListStore {
     } while (cursor && loaded < depth);
     for (const page of pages) apply(page);
     query.showMembershipMessages = show;
-    query.ids.set([...read].filter(([id, version]) => this.chatInfo.acceptsSnapshot(id, version)).map(([id]) => id));
+    const ids = new Set<SnowflakeID>();
+    for (const [id, version] of read) if (this.chatInfo.acceptsSnapshot(id, version)) ids.add(id);
+    for (const [id, belongs] of moves) {
+      if (!belongs) ids.delete(id);
+      else if (query.ids().includes(id)) ids.add(id);
+      // The page may already have supplied a previously unknown chat's preview.
+      else if (!query.pendingRows.has(id)) query.pendingRows.set(id, ++this.rowRevision);
+    }
+    query.ids.set([...ids]);
+    query.dirty.set(false);
     return true;
   }
 
@@ -708,12 +726,26 @@ export class ChatListStore {
         }
         return;
       }
-    } else if ([...this.queries.values()].some(({ state }) => state.ids().includes(chatId))) {
+    } else {
       const archived = this.chatInfo.chatState(chatId)?.archived;
-      for (const { state: query } of this.queries.values()) {
-        query.ids.update((ids) => [
-          ...new Set([...ids.filter((id) => id !== chatId), ...(archived === query.archived ? [chatId] : [])]),
-        ]);
+      if (archived == null) return;
+      const source = this.queries.get(!archived)!.state;
+      const target = this.queries.get(archived)!.state;
+      const fromSource = source.ids().includes(chatId);
+      const inTarget = target.ids().includes(chatId);
+      source.archiveMoves?.set(chatId, false);
+      target.archiveMoves?.set(chatId, true);
+      if (fromSource) source.ids.update((ids) => ids.filter((id) => id !== chatId));
+      if (fromSource && !inTarget) target.ids.update((ids) => [...ids, chatId]);
+      // Transfer any outstanding preview repair. A read against the old view can no longer settle it.
+      const repair = source.pendingRows.has(chatId) || target.pendingRows.has(chatId);
+      this.finishRow(source, chatId);
+      // Mute events also carry the archive state. Keep the current view's pending or failed read intact.
+      if (inTarget && !fromSource) return;
+      // A cold view will get its own page on activation. A cached view needs just the missing row.
+      if (repair || (!fromSource && !target.dirty())) {
+        target.pendingRows.set(chatId, ++this.rowRevision);
+        this.flushRows(target, [chatId]);
       }
       return;
     }
@@ -734,7 +766,7 @@ export class ChatListStore {
       if (listedOnly && !query.ids().includes(id)) continue;
       if (!supersede && query.pendingRows.has(id)) continue;
       query.pendingRows.set(id, revision);
-      this.flushRows(query);
+      this.flushRows(query, [id]);
     }
   }
 
@@ -764,12 +796,12 @@ export class ChatListStore {
     });
   }
 
-  /** Reconcile one row without touching the loaded page boundary or other rows. */
-  private flushRows(query: QueryState | ThreadQuery) {
+  /** A single-row event must not retry unrelated failed reads. */
+  private flushRows(query: QueryState | ThreadQuery, ids: Iterable<SnowflakeID> = query.pendingRows.keys()) {
     const visible = () => !document.hidden && ('generation' in query ? query.consumers.size > 0 : query.consumers > 0);
     const dirty = () => ('generation' in query ? query.dirty() : query.dirty);
     if (!visible() || dirty()) return;
-    for (const id of query.pendingRows.keys()) {
+    for (const id of ids) {
       if (query.rowRequests.has(id)) continue;
       let revision: number | undefined;
       const finishPreviewRead = this.chatInfo.trackListPreviewRead();
@@ -846,7 +878,7 @@ export class ChatListStore {
           query.rowRequests.delete(id);
           const pending = query.pendingRows.get(id);
           // Accepting a stale preview can queue a new revision before this request settles.
-          if (pending != null && pending !== revision) this.flushRows(query);
+          if (pending != null && pending !== revision) this.flushRows(query, [id]);
         });
       query.rowRequests.set(id, request);
     }

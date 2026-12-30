@@ -50,8 +50,7 @@ describe('ConversationPage header', () => {
     expect(subtitle.textContent.trim()).toBe('新的群名称');
   });
 
-  it('offers search without parent-chat navigation in a regular conversation', () => {
-    expect(fixture.nativeElement.querySelector('.parent-chat-button')).toBeNull();
+  it('offers search in a regular conversation', () => {
     const button = [...fixture.nativeElement.querySelectorAll('ion-header ion-button')].find(
       (element) => element.querySelector('ion-icon')?.icon === component['header'].toolbarIcons.searchOutline,
     );
@@ -61,13 +60,8 @@ describe('ConversationPage header', () => {
     expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id, 'search']);
   });
 
-  it('offers topic forwarding only while the topic holds at most 100 messages', async () => {
+  it('offers forwarding in the topic panel only while the topic holds at most 100 messages', async () => {
     await openThread();
-    const forwardButton = () =>
-      [...fixture.nativeElement.querySelectorAll('ion-header ion-button')].find(
-        (element: HTMLElement) =>
-          element.querySelector('ion-icon')?.icon === component['header'].toolbarIcons.forwardOutline,
-      );
     const update = (replyCount: number) =>
       events.next({
         type: ServerWsMessageType.threadUpdate,
@@ -80,23 +74,14 @@ describe('ConversationPage header', () => {
       });
     update(99);
     fixture.detectChanges();
-    expect(forwardButton()).toBeDefined();
-    forwardButton()!.click();
+    const forward = component.detailsContext().forwardTopic;
+    expect(forward).toBeDefined();
+    forward!();
     expect(component['thread'].topicForwardOpen()).toBe(true);
     component['thread'].topicForwardOpen.set(false);
     update(100);
     fixture.detectChanges();
-    expect(forwardButton()).toBeUndefined();
-    const resize = mockToolbar();
-    expect(resize(280)).toEqual(['parent-chat-button', 'overflow-action']);
-    const popover: HTMLElement = fixture.nativeElement.querySelector(':scope > ion-popover');
-    popover.dispatchEvent(new CustomEvent('ionMount'));
-    const header = component['header'];
-    expect(toolbarMenuIcons(popover)).toEqual([
-      component['thread'].threadAction()!.icon,
-      header.toolbarIcons.searchOutline,
-      header.infoIcon,
-    ]);
+    expect(component.detailsContext().forwardTopic).toBeUndefined();
   });
 
   it('goes back through real history from the mobile header', () => {
@@ -169,21 +154,6 @@ describe('ConversationPage header', () => {
     await fixture.whenStable();
     expect(navigate).not.toHaveBeenCalled();
     expect(component['positioning'].returnMessageIds()).toEqual([reply.id]);
-  });
-
-  it('keeps the parent chat on the right when the toolbar collapses and opens the root message', async () => {
-    await openThread();
-    const resize = mockToolbar();
-    const navigate = vi.spyOn(TestBed.inject(NavController), 'navigateForward').mockResolvedValue(true);
-    const button = fixture.nativeElement.querySelector('.toolbar-actions .parent-chat-button') as HTMLElement;
-    expect(button.querySelector('app-parent-chat-icon')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('ion-buttons[slot="start"] .parent-chat-button')).toBeNull();
-    expect(resize(180)).toEqual(['parent-chat-button', 'overflow-action']);
-    expect(fixture.nativeElement.querySelector('.toolbar-actions .parent-chat-button')).toBe(button);
-    button.click();
-    expect(navigate).toHaveBeenCalledWith(['/chats/chat', wireChat.id], {
-      info: new MessageNavigation(testChat.id, undefined, encodeId('100')),
-    });
   });
 
   function toolbarMenuIcons(popover: HTMLElement) {
@@ -284,54 +254,38 @@ describe('ConversationPage header', () => {
     expect(resize(200)).toEqual(['mute-action', 'overflow-action']);
   });
 
-  it('hides desktop topic shortcuts from right to left while keeping the sidebar toggle last', async () => {
-    await openThread();
-    current().subscriptions.set(new Map([[encodeId('100'), { subscribed: true, archived: false, muted: false }]]));
-    component['header'].largeScreen.set(true);
-    fixture.detectChanges();
-    const resize = mockToolbar(1000);
-    const fixed = ['parent-chat-button', 'mute-action'];
-    const shortcuts = ['thread-action', 'search-action', 'forward-action'];
-    // 320 for the heading, 40 for the avatar and gap, 132 for three fixed buttons.
-    for (const count of [3, 2, 1, 0, 1, 2, 3]) {
-      expect(resize(492 + count * 44)).toEqual([...fixed, ...shortcuts.slice(0, count), 'info-action']);
-    }
-    expect(resize(300)).toEqual([...fixed, 'info-action']);
-  });
-
-  it('folds topic actions from the right, preserving parent chat and any available mute action', async () => {
-    await openThread();
-    const resize = mockToolbar();
-    const parent = 'parent-chat-button';
-    const more = 'overflow-action';
-    const actions = ['thread-action', 'search-action', 'forward-action', 'info-action'];
-    expect(resize(520)).toEqual([parent, ...actions]);
-    const subscribe = (archived: boolean) => {
-      current().subscriptions.set(new Map([[encodeId('100'), { subscribed: true, archived, muted: archived }]]));
+  it.each([false, true])(
+    'keeps only mute, the current subscription action and info in topics (wide: %s)',
+    async (wide) => {
+      component['header'].largeScreen.set(wide);
       fixture.detectChanges();
-    };
-    subscribe(false);
-    const fixed = [parent, 'mute-action'];
-    expect(resize(504)).toEqual([...fixed, ...actions]);
-    const popover: HTMLElement = fixture.nativeElement.querySelector(':scope > ion-popover');
-    popover.dispatchEvent(new CustomEvent('ionMount'));
-    const header = component['header'];
-    const icons = [
-      component['thread'].threadAction()!.icon,
-      header.toolbarIcons.searchOutline,
-      header.toolbarIcons.forwardOutline,
-      header.infoIcon,
-    ];
-    for (const count of [3, 2, 1, 0, 1, 2, 3]) {
-      expect(resize(360 + count * 44)).toEqual([...fixed, ...actions.slice(0, count), more]);
-      expect(toolbarMenuIcons(popover)).toEqual(icons.slice(count));
-    }
-    expect(resize(200)).toEqual([...fixed, more]);
-    subscribe(true);
-    expect(resize(260)).toEqual([parent, more]);
-    expect(toolbarMenuIcons(popover)[0]).toBe(component['thread'].threadAction()!.icon);
-    expect(resize(520)).toEqual([parent, ...actions]);
-  });
+      const resize = mockToolbar(1000);
+      expect(resize(200)).toEqual(['mute-action', wide ? 'info-action' : 'overflow-action']);
+      await openThread();
+      const actions: HTMLElement = fixture.nativeElement.querySelector('.toolbar-actions');
+      const threadAction = actions.querySelector<HTMLElement>('.thread-action')!;
+      expect(resize(200)).toEqual(['thread-action', 'info-action']);
+      expect(threadAction.title).toBe('订阅话题');
+      expect(actions.querySelector('.sidebar-icon') != null).toBe(wide);
+
+      const { subscriptions } = current();
+      for (const muted of [false, true]) {
+        subscriptions.set(new Map([[encodeId('100'), { subscribed: true, archived: false, muted }]]));
+        fixture.detectChanges();
+        expect(actions.querySelector<HTMLElement>('.mute-action')!.title).toBe(muted ? '取消静音' : '静音');
+        expect(threadAction.title).toBe('归档话题');
+        for (const width of [200, 1600]) {
+          expect(resize(width)).toEqual(['mute-action', 'thread-action', 'info-action']);
+        }
+      }
+
+      subscriptions.set(new Map([[encodeId('100'), { subscribed: true, archived: true, muted: true }]]));
+      fixture.detectChanges();
+      expect(resize(200)).toEqual(['thread-action', 'info-action']);
+      expect(threadAction.title).toBe('取消归档话题');
+      expect(actions.querySelector('.search-action, .overflow-action')).toBeNull();
+    },
+  );
 
   it('shares mute updates with the list and reflects websocket changes without another detail request', async () => {
     const muting = component['header'].toggleMute();

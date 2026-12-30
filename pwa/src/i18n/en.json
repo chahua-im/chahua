@@ -503,9 +503,6 @@
     "details": {
       "empty": "No content yet",
       "groupDescription": "Group description",
-      "signature": "Signature",
-      "medals": "Medals",
-      "medalCount": "{{ count }} medals",
       "registeredAt": "Registered: {{ date }}",
       "forumGroup": "Forum group",
       "joinedAt": "Joined this group on {{ date }}",
@@ -525,7 +522,6 @@
       "subscribe": "Subscribe",
       "archivedNotifications": "Archived threads are muted. Unarchiving restores your previous notification setting.",
       "archive": "Archive",
-      "invite": "Invite",
       "unfriend": "Remove friend",
       "leaveGroup": "Leave group",
       "unblock": "Unblock",
@@ -651,7 +647,6 @@
     "collapseBlocked": "Collapse blocked messages",
     "actions": {
       "openThread": "Open topic",
-      "parentChat": "Go to parent chat",
       "search": "Search",
       "mute": "Mute",
       "unmute": "Unmute",

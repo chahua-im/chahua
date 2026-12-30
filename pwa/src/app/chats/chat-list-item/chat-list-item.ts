@@ -41,6 +41,7 @@ export interface ChatListEntry extends ChatAvatarData {
 }
 
 export interface ChatListAction {
+  disabled?: boolean;
   label: string;
   icon: string;
   color?: string;
@@ -108,7 +109,7 @@ export class ChatListItem {
   protected async perform(action: ChatListAction, event: Event) {
     event.preventDefault();
     event.stopPropagation();
-    if (this.pendingAction()) return;
+    if (action.disabled || this.pendingAction()) return;
     this.pendingAction.set({
       label: action.label,
       indicator: action.showPendingIndicator === false ? undefined : { unreadCount: this.entry().unreadCount },

@@ -1,42 +1,42 @@
-.forum,
-small {
+.forum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  margin-block: 8px;
   font-size: var(--app-font-caption);
   color: var(--ion-color-medium);
 }
-.summary,
-.forum {
+.registration {
+  align-content: center;
+  margin-inline-end: auto;
+  max-width: calc(60% - 6px);
+}
+.group {
   display: flex;
-  width: 100%;
   align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding-block: 8px;
-  ion-icon {
-    font-size: 17px;
-    flex: none;
-    color: var(--ion-color-medium);
-  }
+  max-width: 40%;
+  order: 1;
 }
-.summary {
-  --size: clamp(21px, 7vw, 27px);
-  min-height: 52px;
-  .title {
-    text-align: start;
-    margin-inline-end: auto;
-  }
-}
-.gallery {
+.medals {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 5px;
-  img {
-    display: block;
-    object-fit: contain;
-  }
+  margin-inline-start: auto;
+  max-width: 100%;
 }
-.gallery img,
+.stacked .medals {
+  order: 2;
+}
+.medals img,
 .medal-placeholder {
-  width: var(--size);
-  height: var(--size);
+  width: clamp(21px, 7vw, 27px);
+  aspect-ratio: 1;
+  object-fit: contain;
 }
 .medal-placeholder {
   border-radius: 50%;
@@ -45,35 +45,6 @@ small {
   width: 4em;
   height: calc(1lh + 6px);
   border-radius: 5px;
-  margin-inline-start: auto;
-}
-.expanded {
-  flex-wrap: wrap;
-  padding-block: 14px;
-}
-.expanded .gallery,
-.medal-tags {
-  order: 1;
-  flex-basis: 100%;
-  padding-top: 6px;
-  overflow-wrap: anywhere;
-  font-size: var(--app-font-caption);
-}
-.medal-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.expanded .gallery {
-  --size: 44px;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px 8px;
-  padding-bottom: 16px;
-  text-align: center;
-  img {
-    margin: 0 auto 5px;
-  }
 }
 .tag {
   --group: light-dark(var(--light, var(--ion-color-medium)), var(--dark, var(--light, var(--ion-color-medium))));
@@ -83,8 +54,4 @@ small {
   border-radius: 5px;
   font-weight: 500;
   overflow-wrap: anywhere;
-}
-.forum .tag {
-  margin-inline-start: auto;
-  max-width: 50%;
 }

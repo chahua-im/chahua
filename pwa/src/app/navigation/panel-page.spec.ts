@@ -413,7 +413,7 @@ describe('Retained panel activation', () => {
     const el: HTMLElement = fixture.nativeElement;
     const overview = el.querySelector('app-chat-details ion-content');
     expect(overview?.querySelector('.profile-avatar.skeleton-block')).not.toBeNull();
-    expect(overview?.querySelectorAll('.medal-placeholder')).toHaveLength(4);
+    expect(overview?.querySelector('.forum .medal-placeholder')).not.toBeNull();
     expect(el.querySelector('.loading-status')).toBeNull();
     peer.expect('users.get', { uid: 2 }).error(1503);
     await fixture.whenStable();

@@ -228,6 +228,7 @@
                   {
                     label: (row.chat.archived ? 'chats.content.unarchive' : 'chats.content.archive') | transloco,
                     icon: row.chat.archived ? unarchiveIcon : archiveIcon,
+                    disabled: row.archiving,
                     run: row.toggleArchived,
                   },
                 ]"

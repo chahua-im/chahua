@@ -67,7 +67,7 @@ it('flushes the real cached list hierarchy before returning, without activating 
             showAllAvatars: signal(false),
           },
         },
-        { provide: ChatStore, useValue: { isMuted: () => false } },
+        { provide: ChatStore, useValue: { isMuted: () => false, isArchiving: () => false } },
         {
           provide: ChatListStore,
           useValue: {
