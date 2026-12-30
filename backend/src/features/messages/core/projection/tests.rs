@@ -65,6 +65,7 @@ fn deleted_message_response_redaction_preserves_metadata_only() {
             uid: Some(42),
             message_id: Some(99),
             thread_interval_days: Some(7),
+            ..Default::default()
         }),
         forwarded_from: None,
         can_jump_to_original_reply: None,

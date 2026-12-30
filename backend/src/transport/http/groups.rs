@@ -15,6 +15,7 @@ use crate::features::chats::dto::groups::{
     MuteBody, MuteResponse, UpdateChatBody,
 };
 use crate::features::chats::ChatsApi;
+use crate::metrics::Metrics;
 use crate::transport::http::extractors::DbConn;
 
 #[derive(serde::Deserialize)]
@@ -240,6 +241,7 @@ async fn put_notification_setting(
 )]
 async fn put_speaking_mode(
     actor: Actor,
+    State(metrics): State<Arc<Metrics>>,
     State(chats): State<Arc<ChatsApi>>,
     Path(ChatIdPath { chat_id }): Path<ChatIdPath>,
     conn: DbConn,
@@ -247,7 +249,8 @@ async fn put_speaking_mode(
 ) -> Result<Json<crate::features::chats::dto::speaking::GroupSpeakingModeResponse>, AppError> {
     conn.run(move |mut conn| async move {
         chats
-            .update_speaking_mode(&mut conn, &actor, chat_id, body)
+            .update_speaking_mode(&mut conn, &actor, chat_id, body, &metrics)
+            .await
             .map(Json)
     })
     .await

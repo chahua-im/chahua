@@ -724,6 +724,18 @@
         "left": "{{ actor }} 退出了群聊",
         "added": "{{ actor }} 邀请 {{ target }} 加入了群聊",
         "removed": "{{ actor }} 将 {{ target }} 移出了群聊",
+        "groupSpeaking": {
+          "unrestricted": "{{ actor }} 解除了全群发言限制",
+          "threadsOnly": "{{ actor }} 将全群发言权限设为「仅限话题内发言」",
+          "repliesOnly": "{{ actor }} 将全群发言权限设为「仅回复已有话题」",
+          "readOnly": "{{ actor }} 开启了全群禁言"
+        },
+        "memberSpeaking": {
+          "unrestricted": "{{ actor }} 解除了 {{ target }} 的个人发言限制",
+          "threadsOnly": "{{ actor }} 将 {{ target }} 的发言权限设为「仅限话题内发言」",
+          "repliesOnly": "{{ actor }} 将 {{ target }} 的发言权限设为「仅回复已有话题」",
+          "readOnly": "{{ actor }} 禁言了 {{ target }}"
+        },
         "pinned": "{{ actor }} 置顶了{{ message }}",
         "unpinned": "{{ actor }} 取消置顶了{{ message }}",
         "threadPinned": "{{ actor }} 在本话题中置顶了{{ message }}",

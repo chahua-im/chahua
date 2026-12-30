@@ -229,6 +229,8 @@ pub enum SystemMessageKind {
     MemberLeft,
     MemberAdded,
     MemberRemoved,
+    GroupSpeakingModeChanged,
+    MemberSpeakingModeChanged,
     MessagePinned,
     MessageUnpinned,
     ThreadMessagePinned,

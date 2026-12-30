@@ -116,7 +116,14 @@ pub async fn update_speaking_mode(
     let mut conn = services.db.get()?;
     services
         .chats
-        .update_speaking_mode(&mut conn, &actor, params.chat_id, params.body)
+        .update_speaking_mode(
+            &mut conn,
+            &actor,
+            params.chat_id,
+            params.body,
+            &services.metrics,
+        )
+        .await
 }
 
 pub async fn list_members(
@@ -179,7 +186,15 @@ pub async fn update_member(
     let mut conn = services.db.get()?;
     services
         .chats
-        .update_member(&mut conn, &actor, params.chat_id, params.uid, params.body)
+        .update_member(
+            &mut conn,
+            &actor,
+            params.chat_id,
+            params.uid,
+            params.body,
+            &services.metrics,
+        )
+        .await
 }
 
 pub async fn update_member_speaking_mode(
@@ -189,11 +204,15 @@ pub async fn update_member_speaking_mode(
 ) -> Result<MemberSpeakingModeResponse, AppError> {
     let actor = context.actor()?;
     let mut conn = services.db.get()?;
-    services.chats.update_member_speaking_mode(
-        &mut conn,
-        &actor,
-        params.chat_id,
-        params.uid,
-        params.body,
-    )
+    services
+        .chats
+        .update_member_speaking_mode(
+            &mut conn,
+            &actor,
+            params.chat_id,
+            params.uid,
+            params.body,
+            &services.metrics,
+        )
+        .await
 }

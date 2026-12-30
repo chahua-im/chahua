@@ -1,6 +1,6 @@
 import { toMessagePreview } from '../message-change';
 import { AttachmentState } from '../../../generated/models';
-import { LinkPreviewStatus, SystemMessageKind } from '../../../generated/models';
+import { LinkPreviewStatus, SpeakingMode, SystemMessageKind } from '../../../generated/models';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TranslocoService } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
@@ -50,6 +50,48 @@ describe('MessagePreview', () => {
   ] as const)('renders the system phrase %s with its actor', (systemKind, message, expected) => {
     expect(render({ messageType: MessageType.system, systemKind, message })).toBe(expected);
     expect(fixture.nativeElement.classList.contains('action')).toBe(true);
+  });
+
+  it.each([
+    [SpeakingMode.readOnly, '开启了全群禁言', '禁言了 小花'],
+    [SpeakingMode.threadsOnly, '将全群发言权限设为「仅限话题内发言」', '将 小花 的发言权限设为「仅限话题内发言」'],
+    [SpeakingMode.repliesOnly, '将全群发言权限设为「仅回复已有话题」', '将 小花 的发言权限设为「仅回复已有话题」'],
+    [SpeakingMode.unrestricted, '解除了全群发言限制', '解除了 小花 的个人发言限制'],
+  ] as const)('renders group and individual %s changes from structured data', (speakingMode, group, member) => {
+    const notice = { messageType: MessageType.system, message: 'fallback' };
+    expect(
+      render({ ...notice, systemKind: SystemMessageKind.group_speaking_mode_changed, systemLinks: { speakingMode } }),
+    ).toBe(`测试用户 ${group}`);
+    expect(
+      render({
+        ...notice,
+        systemKind: SystemMessageKind.member_speaking_mode_changed,
+        systemLinks: { speakingMode, uid: 42, targetName: '小花' },
+      }),
+    ).toBe(`测试用户 ${member}`);
+    expect(fixture.nativeElement.querySelector('a')).toBeNull();
+  });
+
+  it('keeps the individual restriction distinct from the group rule when switching languages', async () => {
+    fixture.componentRef.setInput('interactive', true);
+    fixture.componentRef.setInput('groupId', encodeId('123'));
+    const transloco = TestBed.inject(TranslocoService);
+    const notice = {
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.member_speaking_mode_changed,
+      systemLinks: { uid: 42, targetName: "O'Brien <b>花</b>", speakingMode: SpeakingMode.unrestricted },
+    };
+    for (const [locale, phrase] of [
+      ['zh-CN', "解除了 O'Brien <b>花</b> 的个人发言限制"],
+      ['en', "lifted O'Brien <b>花</b>'s individual posting restriction"],
+      ['zh-TW', "解除了 O'Brien <b>花</b> 的個人發言限制"],
+    ]) {
+      await firstValueFrom(transloco.load(locale));
+      transloco.setActiveLang(locale);
+      expect(render(notice)).toBe(`测试用户 ${phrase}`);
+      expect(fixture.nativeElement.querySelector('b')).toBeNull();
+      expect(fixture.nativeElement.querySelectorAll('a')[1].getAttribute('href')).toBe('/profile/42/group/123');
+    }
   });
 
   it('preserves the full target name as text, including spaces and markup', () => {

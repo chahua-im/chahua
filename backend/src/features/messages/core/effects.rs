@@ -35,8 +35,12 @@ pub struct PendingSideEffects {
 }
 
 impl PendingSideEffects {
-    /// Fire WS broadcast and push notification. Call after transaction commit.
-    pub fn fire(self, ws_registry: &Arc<ConnectionRegistry>, push_service: &Arc<PushService>) {
+    /// Broadcast after commit and return the recipients for any thread updates.
+    pub fn fire(
+        self,
+        ws_registry: &Arc<ConnectionRegistry>,
+        push_service: &Arc<PushService>,
+    ) -> Vec<i32> {
         ws_registry.broadcast_with_notice(&self.broadcast_uids, self.ws_msg, self.thread_notice);
         if let Some(job) = self.push_job {
             push_service.enqueue(job);
@@ -56,6 +60,7 @@ impl PendingSideEffects {
         for (msg, uids) in batched {
             ws_registry.broadcast_to_uids(&uids, msg);
         }
+        self.broadcast_uids
     }
 }
 
@@ -228,26 +233,17 @@ pub fn build_message_side_effects(
     notify_mentions: bool,
 ) -> Result<PendingSideEffects, AppError> {
     let ws_msg = Arc::new(ServerWsMessage::Message(response.clone()));
-    if response
+    let member_uids: Vec<i32> = if response
         .system_kind
         .is_some_and(|kind| kind.is_membership())
     {
-        let broadcast_uids = group_membership::table
+        group_membership::table
             .inner_join(groups::table)
             .filter(groups::id.eq(chat_id))
             .filter(system_messages::membership_allowed())
             .select(group_membership::uid)
-            .load(conn)?;
-        return Ok(PendingSideEffects {
-            thread_notice: None,
-            ws_msg,
-            broadcast_uids,
-            push_job: None,
-            notifications: Vec::new(),
-        });
-    }
-
-    let member_uids: Vec<i32> = {
+            .load(conn)?
+    } else {
         use crate::schema::group_membership as gm_dsl;
         group_membership::table
             .filter(gm_dsl::chat_id.eq(chat_id))
@@ -255,11 +251,19 @@ pub fn build_message_side_effects(
             .load(conn)?
     };
 
-    let is_system_message = matches!(response.message_type, MessageType::System);
+    if matches!(response.message_type, MessageType::System) {
+        return Ok(PendingSideEffects {
+            thread_notice: None,
+            ws_msg,
+            broadcast_uids: member_uids,
+            push_job: None,
+            notifications: Vec::new(),
+        });
+    }
     let member_set: std::collections::HashSet<i32> = member_uids.iter().copied().collect();
     // Persisted mention rows and the push job's mention list must agree: both are
     // member-filtered and exclude the sender. Derive the list once.
-    let mentioned_member_uids: Vec<i32> = if is_system_message || !notify_mentions {
+    let mentioned_member_uids: Vec<i32> = if !notify_mentions {
         Vec::new()
     } else if response
         .metadata
@@ -284,17 +288,13 @@ pub fn build_message_side_effects(
     // A reply to someone's message rides the mention pipeline as a kind='reply'
     // row. Apply the same filters as mentions (member, not the sender); replying
     // to a system message notifies no one.
-    let reply_target_uid: Option<i32> = if is_system_message {
-        None
-    } else {
-        response
-            .reply_to_message
-            .as_ref()
-            .filter(|target| !matches!(target.message_type, MessageType::System))
-            .map(|target| target.sender.uid)
-            .filter(|uid| *uid != sender_uid && member_set.contains(uid))
-    };
-    let push_job = if enqueue_push && !is_system_message {
+    let reply_target_uid = response
+        .reply_to_message
+        .as_ref()
+        .filter(|target| !matches!(target.message_type, MessageType::System))
+        .map(|target| target.sender.uid)
+        .filter(|uid| *uid != sender_uid && member_set.contains(uid));
+    let push_job = if enqueue_push {
         let sender_username =
             load_username_by_uid(conn, sender_uid)?.unwrap_or_else(|| "Someone".to_string());
         // Senders never receive their own push, so the sender is the DM recipient's peer.

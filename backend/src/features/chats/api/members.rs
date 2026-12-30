@@ -18,7 +18,7 @@ use crate::features::authorization::{Actor, ChatAdmin, ChatMember};
 use crate::features::identity::user::lookup_user_profiles;
 use crate::features::messages::bulk_delete::{BulkDeleteJob, DeleteScope};
 use crate::features::messages::core::{
-    send_prepared_message, PreparedMessageSend, SendMessageOutcome,
+    send_prepared_message, GroupAnnouncement, SendMessageOutcome,
 };
 use crate::metrics::Metrics;
 use crate::models::{
@@ -27,53 +27,16 @@ use crate::models::{
 use crate::schema::{group_membership, groups};
 use crate::services::background::BackgroundJob;
 
-pub(super) struct MembershipAnnouncement {
-    pub chat_id: i64,
-    pub chat_kind: GroupKind,
-    pub sender_uid: i32,
-    pub system_kind: SystemMessageKind,
-    pub message: String,
-}
-
 impl ChatsApi {
     /// Announces a committed membership change. A missing announcement never rolls it back.
     pub(super) async fn announce_membership(
         &self,
         conn: &mut PgConnection,
-        announcement: MembershipAnnouncement,
+        announcement: GroupAnnouncement,
         metrics: &Arc<Metrics>,
     ) {
-        let MembershipAnnouncement {
-            chat_id,
-            chat_kind,
-            sender_uid,
-            system_kind,
-            message,
-        } = announcement;
-        if let Ok(SendMessageOutcome::Created(send_result)) = send_prepared_message(
-            conn,
-            self.message_deps(metrics),
-            PreparedMessageSend {
-                system_kind: Some(system_kind),
-                forwarded_from_message_id: None,
-                metadata: None,
-                chat_id,
-                chat_kind,
-                sender_uid,
-                message: Some(message),
-                message_type: crate::models::MessageType::System,
-                sticker_id: None,
-                reply_to_id: None,
-                reply_root_id: None,
-                client_generated_id: uuid::Uuid::new_v4().to_string(),
-                attachments: Default::default(),
-                publish_immediately: true,
-                forwarded_bundle_id: None,
-                forwarded_preview: None,
-                forward_origin: None,
-            },
-        )
-        .await
+        if let Ok(SendMessageOutcome::Created(send_result)) =
+            send_prepared_message(conn, self.message_deps(metrics), announcement.prepare()).await
         {
             let send_result = *send_result;
             send_result
@@ -161,7 +124,7 @@ impl ChatsApi {
             .unwrap_or_else(|| "Someone".to_string());
         self.announce_membership(
             conn,
-            MembershipAnnouncement {
+            GroupAnnouncement {
                 chat_id,
                 chat_kind: kind,
                 sender_uid: uid,
@@ -283,7 +246,7 @@ impl ChatsApi {
         };
         self.announce_membership(
             conn,
-            MembershipAnnouncement {
+            GroupAnnouncement {
                 chat_id,
                 chat_kind: kind,
                 sender_uid,
@@ -314,15 +277,20 @@ impl ChatsApi {
     }
 
     /// Broadcasts both speaking restrictions and visibility policy after a role change.
-    pub fn update_member(
+    pub async fn update_member(
         &self,
         conn: &mut PgConnection,
         actor: &Actor,
         chat_id: i64,
         target_uid: i32,
         body: UpdateMemberBody,
+        metrics: &Arc<Metrics>,
     ) -> Result<MemberResponse, AppError> {
-        let member = speaking::update_member_role(conn, chat_id, actor, target_uid, body.role)?;
+        let member = self
+            .apply_speaking_update(conn, metrics, |conn| {
+                speaking::update_member_role(conn, chat_id, actor, target_uid, body.role)
+            })
+            .await?;
         speaking::broadcast_member_mode(conn, &self.ws_registry, chat_id, target_uid)?;
         crate::features::messages::system_messages::publish_policy(
             &self.ws_registry,
@@ -349,16 +317,20 @@ impl ChatsApi {
         })
     }
 
-    pub fn update_member_speaking_mode(
+    pub async fn update_member_speaking_mode(
         &self,
         conn: &mut PgConnection,
         actor: &Actor,
         chat_id: i64,
         target_uid: i32,
         body: UpdateSpeakingModeRequest,
+        metrics: &Arc<Metrics>,
     ) -> Result<MemberSpeakingModeResponse, AppError> {
-        let updated =
-            speaking::update_member_mode(conn, chat_id, actor, target_uid, body.speaking_mode)?;
+        let updated = self
+            .apply_speaking_update(conn, metrics, |conn| {
+                speaking::update_member_mode(conn, chat_id, actor, target_uid, body.speaking_mode)
+            })
+            .await?;
         speaking::broadcast_member_mode(conn, &self.ws_registry, chat_id, target_uid)?;
         Ok(updated)
     }

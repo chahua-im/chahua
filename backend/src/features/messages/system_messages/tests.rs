@@ -334,6 +334,27 @@ fn preserves_user_names_and_stable_destinations() {
 }
 
 #[test]
+fn speaking_notices_preserve_the_setting_and_member_name_separately_from_fallback_text() {
+    let name = "小花 <b>O'Brien</b>";
+    let (kind, stored) = speaking_change(SpeakingMode::ReadOnly, Some((42, name.into())));
+    assert_eq!(kind, SystemMessageKind::MemberSpeakingModeChanged);
+    let (text, links) = decode(&MessageType::System, Some(stored));
+    assert!(text.unwrap().contains(name));
+    assert_eq!(
+        serde_json::to_value(links).unwrap(),
+        serde_json::json!({ "uid": 42, "targetName": name, "speakingMode": "readOnly" })
+    );
+
+    let (kind, stored) = speaking_change(SpeakingMode::Unrestricted, None);
+    assert_eq!(kind, SystemMessageKind::GroupSpeakingModeChanged);
+    let (_, links) = decode(&MessageType::System, Some(stored));
+    assert_eq!(
+        serde_json::to_value(links).unwrap(),
+        serde_json::json!({ "speakingMode": "unrestricted" })
+    );
+}
+
+#[test]
 fn message_ids_round_trip_without_javascript_precision_loss() {
     let id = 9_007_199_254_740_993;
     let (text, links) = decode(

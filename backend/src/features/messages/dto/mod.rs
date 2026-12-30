@@ -134,6 +134,12 @@ pub struct ForwardMessageBody {
 pub struct SystemMessageLinks {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uid: Option<i32>,
+    /// Name of the affected member when the speaking restriction changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_name: Option<String>,
+    /// The new group or personal setting, before combining restrictions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaking_mode: Option<crate::models::SpeakingMode>,
     #[serde(
         default,
         with = "crate::serde_i64_string::opt",

@@ -16,7 +16,8 @@ use crate::errors::AppError;
 use crate::features::authorization::{Action, Actor, ChatAdmin};
 use crate::features::identity::authentication::Principal;
 use crate::features::messages::core::{
-    authorize_message_send, send_prepared_message, PreparedMessageSend, SendMessageOutcome,
+    authorize_message_send, send_prepared_message, GroupAnnouncement, PreparedMessageSend,
+    SendMessageOutcome,
 };
 use crate::metrics::Metrics;
 use crate::models::{
@@ -38,7 +39,6 @@ use super::super::{
     chat, db, groups::load_group_info, invite_requirements, invites as invite_service, policy,
     TargetedInviteOutcome,
 };
-use super::members::MembershipAnnouncement;
 use super::ChatsApi;
 pub(super) use join_requests::{close_join_request_for_member, publish_join_requests_changed};
 
@@ -584,7 +584,7 @@ impl ChatsApi {
     ) {
         self.announce_membership(
             conn,
-            MembershipAnnouncement {
+            GroupAnnouncement {
                 chat_id,
                 chat_kind,
                 sender_uid: uid,

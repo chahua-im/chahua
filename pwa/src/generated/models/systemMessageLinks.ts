@@ -6,12 +6,17 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { SnowflakeID } from './snowflakeID';
+import type { SpeakingMode } from './speakingMode';
 
 /**
  * Stable destinations and context for the target named in a system message.
  */
 export interface SystemMessageLinks {
   messageId?: SnowflakeID;
+  /** The new group or personal setting, before combining restrictions. */
+  speakingMode?: SpeakingMode;
+  /** Name of the affected member when the speaking restriction changed. */
+  targetName?: string;
   /** Whole days from the root (started) or previous published reply (revived) to the triggering reply. */
   threadIntervalDays?: number;
   uid?: number;
