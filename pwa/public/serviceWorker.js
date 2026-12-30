@@ -393,8 +393,22 @@ const diagnostics = development
   self.addEventListener('push', (event) => {
     if (event.data) event.waitUntil(enqueue(() => receive(event.data.json())));
   });
+  let notificationWake;
   self.addEventListener('message', (event) => {
     const data = event.data;
+    if (data?.type === 'CHAHUA_CHECK_RESUME') {
+      event.waitUntil(
+        (async () => {
+          const wake = await notificationWake;
+          event.source.postMessage({
+            type: 'CHAHUA_RESUME_CHECKED',
+            nonce: data.nonce,
+            allowReload: !wake || wake.id !== event.source.id || wake.at < data.hiddenAt,
+          });
+        })(),
+      );
+      return;
+    }
     if (data?.type === 'CHAHUA_DIAGNOSTICS') {
       if (event.ports?.[0] && (data.action === 'snapshot' || data.action === 'clear')) {
         event.waitUntil(
@@ -444,13 +458,23 @@ const diagnostics = development
   // Keep the legacy handler before Angular until old notifications without onActionClick expire.
   self.addEventListener('notificationclick', (event) => {
     const data = event.notification.data;
-    if ((!development && data?.onActionClick) || !validId(data?.chatId)) return;
+    if (!validId(data?.chatId)) return;
+    // Angular focuses the most recent client before delivering NOTIFICATION_CLICK.
+    // Remember that client before focus can trigger a foreground update.
+    const angular = !development && data.onActionClick;
+    const at = Date.now();
+    const targetClient = self.clients
+      .matchAll({ type: 'window' })
+      .then((clients) =>
+        angular ? clients[0] : (clients.find((client) => client.visibilityState === 'visible') ?? clients[0]),
+      );
+    notificationWake = targetClient.then((client) => client && { id: client.id, at });
+    if (angular) return;
     event.stopImmediatePropagation();
     event.notification.close();
     event.waitUntil(
       (async () => {
-        const clients = await self.clients.matchAll({ type: 'window' });
-        const client = clients.find((client) => client.visibilityState === 'visible') ?? clients[0];
+        const client = await targetClient;
         if (client) {
           await client.focus();
           client.postMessage({ type: 'NOTIFICATION_CLICK', data: { action: event.action, notification: { data } } });

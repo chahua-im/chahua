@@ -93,7 +93,20 @@ describe('App', () => {
     expect(updates.setInteractive).toHaveBeenLastCalledWith(true);
   });
 
-  it('returns to automatic updates when a logged-in app navigates to landing', async () => {
+  it('offers only immediate update and dismisses the timed toast without reloading', () => {
+    const updates = { promptOpen: signal(true), setInteractive: vi.fn(), reload: vi.fn(), dismiss: vi.fn() };
+    TestBed.overrideProvider(AppUpdates, { useValue: updates });
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const toast: HTMLIonToastElement = fixture.nativeElement.querySelector('ion-toast');
+    expect(toast.duration).toBe(5000);
+    expect(toast.buttons).toEqual([{ text: '立即更新', handler: updates.reload }]);
+    toast.dispatchEvent(new CustomEvent('didDismiss'));
+    expect(updates.dismiss).toHaveBeenCalledOnce();
+    expect(updates.reload).not.toHaveBeenCalled();
+  });
+
+  it('hides the update prompt when a logged-in app navigates to landing', async () => {
     TestBed.overrideComponent(App, { set: { template: '' } });
     const router = TestBed.inject(Router);
     router.resetConfig([
@@ -372,11 +385,14 @@ describe('App', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.entry-indicator ion-spinner')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('.entry-status').textContent.trim()).toBe('');
+    const updates = TestBed.inject(AppUpdates);
+    expect(updates.setInteractive).toHaveBeenLastCalledWith(false);
     finish(true);
     await navigation;
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('.entry-status')).toBeNull();
     expect(fixture.nativeElement.querySelector('ion-split-pane')).not.toBeNull();
+    expect(updates.setInteractive).toHaveBeenLastCalledWith(true);
   });
 
   it('owns startup loading and clears a transient error when retrying', async () => {

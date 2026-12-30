@@ -1,7 +1,7 @@
 <ion-app>
   @if (landingPage() && session.token()) {
     <ion-router-outlet [swipeGesture]="false" />
-  } @else if (session.user() && !openingLink()) {
+  } @else if (interactive()) {
     <ion-split-pane when="md" contentId="main" (ionSplitPaneVisible)="splitPaneVisible.set($event.detail.visible)">
       <ion-menu contentId="main" [swipeGesture]="false">
         @if (splitPaneVisible()) {
@@ -48,7 +48,8 @@
   }
   <ion-toast
     [isOpen]="updates.promptOpen()"
-    [message]="updateReady()"
-    [buttons]="updateButtons()"
+    [message]="'app.updateReady' | transloco"
+    [buttons]="[{ text: 'app.updateNow' | transloco, handler: updates.reload }]"
+    [duration]="5000"
     (didDismiss)="updates.dismiss()" />
 </ion-app>

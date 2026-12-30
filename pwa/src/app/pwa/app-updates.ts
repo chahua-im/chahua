@@ -4,6 +4,7 @@ import { SwUpdate } from '@angular/service-worker';
 import { firstValueFrom, from, map, of, ReplaySubject, switchMap, timeout } from 'rxjs';
 import { AlertController } from '@ionic/angular';
 import { TranslocoService } from '@jsverse/transloco';
+import { Connection } from '../api/connection';
 import { MessageOutbox } from '../messages/message-outbox';
 import { appVersion } from '../app-version';
 
@@ -57,8 +58,14 @@ export class AppUpdates {
 
   setInteractive(value: boolean) {
     this.interactive.set(value);
-    window.chahuaUpdates?.setInteractive(value);
+    if (value && window.chahuaUpdates) window.chahuaUpdates.reloadOnResume = this.reloadOnResume;
   }
+
+  private readonly reloadOnResume = async () => {
+    const connection = this.injector.get(Connection);
+    if (!connection.browserOnline() || !connection.connected() || connection.checkingConnection()) return;
+    await this.reload();
+  };
 
   readonly dismiss = () => this.dismissedVersion.set(this.latestVersion());
 
@@ -78,9 +85,10 @@ export class AppUpdates {
     const outbox = this.injector.get(MessageOutbox);
     if (outbox.hasVolatileChanges()) {
       this.confirmingReload = true;
+      this.dismiss();
       try {
         const text = this.injector.get(TranslocoService);
-        const updating = this.available() || !!this.latestVersion();
+        const updating = this.available();
         const alert = await this.injector.get(AlertController).create({
           header: text.translate(updating ? 'app.updateNow' : 'app.entry.reload'),
           message: text.translate('app.updatePendingMessages'),

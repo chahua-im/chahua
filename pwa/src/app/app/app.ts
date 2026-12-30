@@ -28,7 +28,7 @@ import {
   iosTransitionAnimation,
   isPlatform,
 } from '@ionic/angular';
-import { translateSignal, TranslocoPipe } from '@jsverse/transloco';
+import { TranslocoPipe } from '@jsverse/transloco';
 import { filter, map, TimeoutError } from 'rxjs';
 import { encodeId } from '../api/snowflake-id';
 import { commonGroupTransition, MessageNavigation } from '../conversations/conversation-navigation';
@@ -120,6 +120,7 @@ export class App {
   protected readonly openingLink = computed(
     () => !!this.session.user() && !this.router.lastSuccessfulNavigation() && !!this.router.currentNavigation(),
   );
+  protected readonly interactive = computed(() => !this.landingPage() && !!this.session.user() && !this.openingLink());
   private readonly slow = signal(false);
   private readonly error = signal<EntryState | undefined>(undefined);
   protected readonly entryState = computed(() => {
@@ -133,13 +134,6 @@ export class App {
   private initializationEpoch = 0;
   private slowTimer?: ReturnType<typeof setTimeout>;
   protected readonly updates = inject(AppUpdates);
-  protected readonly updateReady = translateSignal('app.updateReady');
-  private readonly updateLater = translateSignal('app.updateLater');
-  private readonly updateNow = translateSignal('app.updateNow');
-  protected readonly updateButtons = computed(() => [
-    { text: this.updateLater(), role: 'cancel' },
-    { text: this.updateNow(), handler: this.updates.reload },
-  ]);
   protected readonly splitPaneVisible = signal(false);
 
   constructor() {
@@ -156,7 +150,7 @@ export class App {
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event instanceof NavigationEnd) void this.panels.dismissTransientOverlays();
     });
-    afterRenderEffect(() => this.updates.setInteractive(!this.landingPage() && !!this.session.user()));
+    afterRenderEffect(() => this.updates.setInteractive(this.interactive()));
     this.session.restoreToken();
     if ((!this.session.token() && !isDevMode()) || (this.landingPage() && !isPlatform('pwa'))) {
       this.loading.set(false);

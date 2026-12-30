@@ -300,6 +300,7 @@ export class MessageComposer {
     () => new Map([...this.currentMentions().values()].map((m) => [m.uid, m.username ?? ''])),
   );
   private readonly attachmentMenu = viewChild<ElementRef<HTMLDivElement>>('attachmentMenu');
+  protected readonly pickingAttachment = signal(false);
   private cancelAttachmentPicker?: () => void;
   protected openAttachments(menu: HTMLDivElement, button: HTMLButtonElement) {
     if (this.attachmentsLocked() || this.writeDisabled()) return;
@@ -318,10 +319,12 @@ export class MessageComposer {
     const active = this.host.nativeElement.ownerDocument.activeElement;
     const closingKeyboard = isPlatform('android') && active?.matches('textarea, input');
     if (active instanceof HTMLElement) active.blur();
-    if (!closingKeyboard) {
+    const openPicker = () => {
+      // Returning from a native picker can make the page visible before change or cancel fires.
+      this.pickingAttachment.set(true);
       picker.click();
-      return;
-    }
+    };
+    if (!closingKeyboard) return openPicker();
 
     // Android WebView can retain the IME-sized window if another Activity opens
     // during keyboard dismissal. Let its resize animation finish first.
@@ -338,7 +341,7 @@ export class MessageComposer {
     };
     const open = () => {
       cleanup();
-      picker.click();
+      openPicker();
     };
     const resized = () => {
       window.clearTimeout(idle);
@@ -523,6 +526,11 @@ export class MessageComposer {
   hasUnsavedAttachments() {
     return this.uploads().length > 0;
   }
+  hasUnsavedMedia() {
+    return (
+      this.pickingAttachment() || this.voiceActive() || this.hasUnsavedAttachments() || !!this.draftUploads?.length
+    );
+  }
   hasAttachmentEdits() {
     const original = this.editing()?.attachments ?? [];
     return (
@@ -542,6 +550,7 @@ export class MessageComposer {
   }
   private resetCurrent() {
     this.cancelAttachmentPicker?.();
+    this.pickingAttachment.set(false);
     const menu = this.attachmentMenu()?.nativeElement;
     if (menu?.matches(':popover-open')) menu.hidePopover();
     for (const upload of this.uploads()) upload.dispose();
@@ -556,6 +565,7 @@ export class MessageComposer {
     this.unsupported.set(false);
   }
   protected files(event: Event, purpose: AttachmentUploadPurpose) {
+    this.pickingAttachment.set(false);
     const input = event.target as HTMLInputElement;
     const files = Array.from(input.files ?? []);
     input.value = '';
