@@ -98,6 +98,27 @@ describe('StickerDiscovery', () => {
     return { fixture, discovery: fixture.componentInstance };
   }
 
+  it('keeps an empty ranking during refresh and clears it when the query changes', async () => {
+    api.getPacks.mockReturnValueOnce(of({ ...page, packs: [] }));
+    const { fixture, discovery } = await render();
+    const empty = fixture.nativeElement.querySelector('ion-content .ion-text-center');
+    expect(empty.textContent).toContain('暂无贴纸包上榜');
+    const refresh = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(refresh);
+    const pending = discovery['load']();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('ion-content .ion-text-center')).toBe(empty);
+    refresh.next({ ...page, packs: [] });
+    await pending;
+    const search = new Subject<StickerPackDiscoveryResponse>();
+    api.getPacks.mockReturnValueOnce(search);
+    discovery['query'].set('Tea');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('ion-content .ion-text-center')).toBeNull();
+    search.next(page);
+    await fixture.whenStable();
+  });
+
   it('applies remote subscription changes over a stale search and reconciles after reconnect', async () => {
     const events$ = new Subject<ServerWsMessage>();
     const resync$ = new Subject<ResyncReason>();

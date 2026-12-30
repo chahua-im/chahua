@@ -28,6 +28,7 @@ function query<T>(items: T[]) {
   return {
     items: signal(items),
     recovering: signal(false),
+    hasSnapshot: signal(true),
     loading: signal(false),
     loadingMore: signal(false),
     error,

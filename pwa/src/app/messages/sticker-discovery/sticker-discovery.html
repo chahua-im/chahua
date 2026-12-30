@@ -134,7 +134,7 @@
         <ion-infinite-scroll-content />
       </ion-infinite-scroll>
     }
-  } @else if (!error() && loaded() && !loading() && !packs().length) {
+  } @else if (!error() && loaded() && matchesDisplayed() && !packs().length) {
     <div class="ion-padding ion-text-center">
       <p>{{ (query().trim() ? 'stickers.discovery.empty' : 'stickers.discovery.noPacks') | transloco }}</p>
       @if (query().trim()) {

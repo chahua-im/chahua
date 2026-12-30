@@ -375,25 +375,28 @@ export class ChatListContent {
   protected readonly showHistoryEntry = computed(
     () => this.list().tab === ListTab.Friends && !this.list().archived && !this.list().requestHistory,
   );
-  readonly recovering = computed(
-    () =>
-      (this.showChats() && this.chatQuery().recovering()) ||
-      (this.showThreads() && this.threads().recovering()) ||
-      (this.showRequests() && this.friendRequests().recovering()),
+  protected readonly showJoinRequests = computed(
+    () => this.list().tab === ListTab.Messages && !this.list().archived && !this.list().requestHistory,
   );
-  protected readonly loading = computed(() => {
-    return (
-      (this.showChats() && this.chatQuery().loading()) ||
-      (this.showThreads() && this.threads().loading()) ||
-      (this.showRequests() && this.friendRequests().loading())
-    );
-  });
-  protected readonly ready = linkedSignal({
+  private readonly sources = computed(() => [
+    ...(this.showChats() ? [this.chatQuery()] : []),
+    ...(this.showThreads() ? [this.threads()] : []),
+    ...(this.showRequests() ? [this.friendRequests()] : []),
+  ]);
+  readonly recovering = computed(() => this.sources().some((query) => query.recovering()));
+  protected readonly loading = computed(() => this.sources().some((query) => query.loading()));
+  private readonly settled = linkedSignal({
     source: () => {
       const { tab, archived, requestHistory } = this.list();
       return `${tab}/${archived}/${requestHistory}/${this.showThreads()}`;
     },
     computation: () => false,
+  });
+  protected readonly ready = computed(() => {
+    if (!this.settled()) return false;
+    // A failed first read settles the group without confirming an empty list.
+    if (!this.sources().some((query) => query.loading() && !query.hasSnapshot())) return true;
+    return !!this.rows().length || (this.showRequests() && !!this.requestRows().length);
   });
   protected readonly hasMore = computed(
     () => (this.showChats() && this.chatQuery().hasMore()) || (this.showThreads() && !!this.threads().hasMore()),
@@ -540,8 +543,9 @@ export class ChatListContent {
       });
     });
     effect(() => {
-      // Reveal each list selection once all its sources have settled; later refreshes keep it mounted.
-      if (this.active() && !this.ready() && !this.loading()) this.ready.set(true);
+      if (!this.active() || this.settled() || this.loading()) return;
+      if (this.showJoinRequests() && this.joinRequests.initialLoad()) return;
+      this.settled.set(true);
     });
     effect(() => {
       if (this.refreshing() && !this.loading()) {
@@ -552,8 +556,7 @@ export class ChatListContent {
   }
 
   protected refresh() {
-    const { tab, archived, requestHistory } = this.list();
-    if (tab === ListTab.Messages && !archived && !requestHistory && this.joinRequests.error()) {
+    if (this.showJoinRequests() && this.joinRequests.error()) {
       this.joinRequests.refresh();
     }
     for (const query of this.countQueries()) query.refresh();

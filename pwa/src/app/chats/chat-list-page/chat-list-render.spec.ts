@@ -34,6 +34,7 @@ it('flushes the real cached list hierarchy before returning, without activating 
   const activate = vi.fn(() => () => {});
   const common = {
     recovering: signal(false),
+    hasSnapshot: signal(true),
     loading: signal(false),
     loadingMore: signal(false),
     hasMore: signal(false),

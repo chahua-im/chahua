@@ -337,7 +337,7 @@
       <ion-button fill="clear" [disabled]="!search.canSubmit()" (click)="search.submit()">
         {{ 'stickers.search.submit' | transloco }}
       </ion-button>
-      @if (search.loading() && search.results()?.length) {
+      @if (search.loading() && (!search.stale() || search.results()?.length)) {
         <ion-progress-bar type="indeterminate" />
       }
     </div>
@@ -353,14 +353,14 @@
           @for (emoji of shortcutEmojis(); track emoji) {
             <button type="button" (click)="search.submit(emoji)">{{ emoji }}</button>
           } @empty {
-            @if (shortcuts.loading()) {
+            @if (waitingShortcuts()) {
               @for (slot of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; track slot) {
                 <span class="skeleton-block"></span>
               }
             }
           }
         </div>
-        @if (search.recent().length) {
+        @if (search.recent().length && !waitingShortcuts()) {
           <div class="recent-heading">
             {{ 'stickers.search.recent' | transloco }}
             <ion-button size="small" fill="clear" (click)="search.clearRecent()">
@@ -388,7 +388,7 @@
               <app-sticker-media [media]="sticker.media" />
             </button>
           } @empty {
-            @if (search.loading()) {
+            @if (search.loading() && search.stale()) {
               @for (slot of [0, 1, 2, 3, 4, 5, 6, 7]; track slot) {
                 <span class="sticker-skeleton"><span class="skeleton-block"></span></span>
               }

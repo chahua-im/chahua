@@ -141,12 +141,19 @@ describe('StartChat', () => {
     const avatar = profile.querySelector('app-chat-avatar');
     const name = profile.querySelector('h2');
     const validity = fixture.nativeElement.querySelector('.invite-validity');
+    const action = fixture.nativeElement.querySelector('.invite-submit.skeleton-block');
+    expect(action.disabled).toBe(true);
+    expect(action.textContent.trim()).toBe('');
+    expect(fixture.nativeElement.querySelector('.invite-verification')).toBeNull();
     peer.expect('invites.getByCode', { inviteCode: 'join-code' }).flush(preview());
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.invite-profile')).toBe(profile);
     expect(profile.querySelector('app-chat-avatar')).toBe(avatar);
     expect(profile.querySelector('h2')).toBe(name);
     expect(fixture.nativeElement.querySelector('.invite-validity')).toBe(validity);
+    expect(fixture.nativeElement.querySelector('ion-button.invite-submit')).toBe(action);
+    expect(action.classList.contains('skeleton-block')).toBe(false);
+    expect(action.disabled).toBe(false);
     expect(fixture.nativeElement.textContent).toContain(details.name);
     expect(fixture.nativeElement.textContent).not.toContain('查看邀请');
     peer.expectNone('invites.redeem');
@@ -314,6 +321,7 @@ describe('StartChat', () => {
     peer.expect('invites.getByCode').error(-32603);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-load-error')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.invite-submit, .invite-validity')).toBeNull();
     fixture.nativeElement.querySelector('app-load-error ion-button').click();
     fixture.detectChanges();
     peer.expect('invites.getByCode', { inviteCode: 'join-code' }).flush(preview());

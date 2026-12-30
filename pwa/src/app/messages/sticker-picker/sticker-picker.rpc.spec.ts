@@ -219,7 +219,8 @@ describe('StickerPicker selection during RPC requests', () => {
     try {
       open();
       const first = rpc.expect('stickers.searchShortcuts', {});
-      expect(items()).toEqual(['🍵']);
+      expect(items()).toEqual([]);
+      expect(fixture.nativeElement.querySelectorAll('.search-shortcuts .skeleton-block')).toHaveLength(12);
       picker.closeSearch();
       open();
       rpc.expectNone('stickers.searchShortcuts');
@@ -260,6 +261,38 @@ describe('StickerPicker selection during RPC requests', () => {
     expect(picker['shortcuts'].loading()).toBe(false);
     expect(picker['shortcutEmojis']()).toEqual(['🍵', '👩‍💻']);
     rpc.expectNone('stickers.search');
+  });
+
+  it('falls back to favorites after the first public shortcut request fails', async () => {
+    const { fixture, rpc } = await render();
+    const picker = fixture.componentInstance;
+    picker['openSearch']();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.search-shortcuts button')).toBeNull();
+    rpc.expect('stickers.searchShortcuts').error(RpcErrorCode.Unavailable);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.search-shortcuts .skeleton-block')).toBeNull();
+    expect(picker['shortcutEmojis']()).toEqual(['🍵']);
+  });
+
+  it('preserves a known empty result while refreshing the same search', async () => {
+    const { fixture, rpc } = await render();
+    const search = fixture.componentInstance['search'];
+    search.submit('🍵');
+    (await rpc.expectAsync('stickers.search')).flush({ stickers: [], hasMore: false });
+    await waitForSearch(fixture);
+    const root: HTMLElement = fixture.nativeElement;
+    const empty = root.querySelector('.sticker-search .empty');
+    expect(empty).not.toBeNull();
+    search.submit();
+    const refresh = await rpc.expectAsync('stickers.search');
+    fixture.detectChanges();
+    expect(root.querySelector('.sticker-search .sticker-skeleton')).toBeNull();
+    expect(root.querySelector('.sticker-search .empty')).toBe(empty);
+    refresh.flush({ stickers: [wireSticker], hasMore: false });
+    await waitForSearch(fixture);
+    expect(root.querySelector('.sticker-search .sticker-item')).not.toBeNull();
   });
 
   it('searches only the first page, sends a global result, and restores the library', async () => {

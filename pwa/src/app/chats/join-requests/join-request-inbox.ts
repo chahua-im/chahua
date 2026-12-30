@@ -34,6 +34,9 @@ export class JoinRequestInbox {
   private revision = 0;
   readonly chats = computed(() => (this.result()?.uid === this.uid() ? this.result()?.chats : undefined));
   readonly error = computed(() => this.errorUid() != null && this.errorUid() === this.uid());
+  readonly initialLoad = computed(
+    () => this.started() && this.connection.connected() && this.managed.hasAny() && !this.chats() && !this.error(),
+  );
   readonly count = computed(() => this.chats()?.reduce((total, chat) => total + chat.count, 0) ?? 0);
 
   constructor() {

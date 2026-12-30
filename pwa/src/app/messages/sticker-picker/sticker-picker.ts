@@ -387,6 +387,11 @@ export class StickerPicker {
   protected readonly shortcutEmojis = computed(() =>
     this.shortcuts.select(this.contents().get(undefined)?.stickers ?? []),
   );
+  protected readonly waitingShortcuts = computed(
+    () =>
+      this.shortcuts.initialLoad() ||
+      (!this.shortcutEmojis().length && this.libraryLoading() && !this.contents().has(undefined)),
+  );
   protected readonly search = new StickerSearch(
     () => {
       const viewport = this.searchScroll()?.nativeElement;
