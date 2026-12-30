@@ -16,6 +16,18 @@ const DM_DETAILS_KEY = 'showDmDetails';
 const COLOR_MODE_KEY = 'chahua.preferences.colorMode';
 const LOCALE_KEY = 'chahua.preferences.locale';
 const ERROR_DIAGNOSTICS_KEY = 'chahua.preferences.showDiagnosticsOnError';
+const SIDEBAR_KEY = 'chahua.preferences.sidebar';
+
+export enum SidebarMode {
+  None = 'none',
+  Info = 'info',
+  Stickers = 'stickers',
+}
+
+function readSidebarMode() {
+  const value = window.localStorage.getItem(SIDEBAR_KEY);
+  return value === SidebarMode.None || value === SidebarMode.Stickers ? value : SidebarMode.Info;
+}
 
 @Service()
 export class Preferences {
@@ -23,6 +35,17 @@ export class Preferences {
   private readonly storage = inject(AccountStorage);
   private readonly fontSize = signal(readChatFontSize());
   readonly chatFontSize = this.fontSize.asReadonly();
+  private readonly sidebar = signal(readSidebarMode());
+  readonly sidebarMode = this.sidebar.asReadonly();
+
+  setSidebarMode(mode: SidebarMode) {
+    this.sidebar.set(mode);
+    try {
+      window.localStorage.setItem(SIDEBAR_KEY, mode);
+    } catch {
+      // Keep the layout usable for this session when storage is full.
+    }
+  }
 
   setChatFontSize(value: ChatFontSize) {
     window.localStorage.setItem('chahua.preferences.chatFontSize', String(value));

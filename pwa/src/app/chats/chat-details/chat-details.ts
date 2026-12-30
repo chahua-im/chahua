@@ -253,6 +253,7 @@ export class ChatDetails {
   readonly friendRequest = input<FriendRequestHistoryEntry>();
   readonly currentConversation = input(false);
   readonly threadId = input<SnowflakeID>();
+  readonly threadUnavailable = input(false);
   readonly threadRoot = input<MessageResponse | MessagePreviewData>();
   protected readonly visibleRoot = computed(() => {
     const root = this.threadRoot();
@@ -530,7 +531,7 @@ export class ChatDetails {
   protected readonly overviewVisited = linkedSignal({ source: this.scope, computation: () => false });
   protected readonly page = linkedSignal<DetailPage>(() => {
     this.scope();
-    return this.view();
+    return this.threadUnavailable() ? DetailView.Info : this.view();
   });
   protected readonly currentSection = computed(() => detailSection(this.page()));
   protected readonly waitingForManagement = computed(() => {
@@ -704,14 +705,14 @@ export class ChatDetails {
         untracked(() => void this.loadFriendReadReceiptSettings());
     });
     effect(() => {
-      if (!this.panelActive()) return;
+      if (!this.panelActive() || this.threadUnavailable()) return;
       this.scope();
       if (this.threadId() && !this.subscription()) untracked(() => this.loadSubscription());
       else this.subscriptionError.set(false);
     });
     effect(() => {
       this.id();
-      if (this.panelActive()) untracked(() => void this.load());
+      if (this.panelActive() && !this.threadUnavailable()) untracked(() => void this.load());
     });
   }
   protected async loadProfile() {
@@ -758,7 +759,10 @@ export class ChatDetails {
     this.loading.set(true);
     this.error.set(false);
     try {
-      await this.store.ensureDetails(id, () => !this.destroy.destroyed && this.panelActive() && this.id() === id);
+      const active = () => !this.destroy.destroyed && this.panelActive() && this.id() === id;
+      const chat = this.store.get(id);
+      if (chat?.kind === GroupKind.dm && chat.peer && this.store.chatState(id)) await this.store.ensure(id, active);
+      else await this.store.ensureDetails(id, active);
     } catch {
       if (version === this.loadVersion && !this.destroy.destroyed) this.error.set(true);
     } finally {

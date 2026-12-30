@@ -1,4 +1,4 @@
-import { panelModalAnimation, switchPages } from './panel-animation';
+import { commonGroupPage, panelModalAnimation, switchPages } from './panel-animation';
 
 function modal(width: number, height: number, panelWidth: number, panelHeight: number) {
   const host = document.createElement('div');
@@ -51,5 +51,19 @@ describe('Panel motion', () => {
     expect(panelModalAnimation(host, true, 'page').getDuration()).toBeLessThanOrEqual(1);
     expect(switchPages(host, document.createElement('div'), false)).toBeUndefined();
     expect(host.classList.contains('sliding-out')).toBe(false);
+  });
+
+  it.each(['forward', 'back'] as const)('moves the common list and the group together on %s', (direction) => {
+    const host = modal(390, 844, 390, 844);
+    const enteringEl = document.createElement('div');
+    const leavingEl = document.createElement('div');
+    const list = panelModalAnimation(host, direction === 'back', 'commonGroup');
+    const group = commonGroupPage(direction)(host, { enteringEl, leavingEl });
+    const edge = direction === 'forward' ? 1 : 0;
+    expect(list.getKeyframes()[edge]['transform']).toBe('translateX(-100%)');
+    expect(group.getKeyframes()[1 - edge]['transform']).toBe('translateX(30%)');
+    expect(group.elements).toEqual([direction === 'forward' ? enteringEl : leavingEl]);
+    expect(group.getDuration()).toBe(list.getDuration());
+    expect(group.getEasing()).toBe(list.getEasing());
   });
 });

@@ -1,10 +1,29 @@
-import { createAnimation } from '@ionic/angular';
+import { createAnimation, type AnimationBuilder } from '@ionic/angular';
 
 export function reducedMotion() {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }
 
 const easing = 'cubic-bezier(0.32, 0.72, 0, 1)';
+const pageDuration = 240;
+
+export function commonGroupPage(direction: 'forward' | 'back'): AnimationBuilder {
+  return (_base, { enteringEl, leavingEl }) => {
+    const forward = direction === 'forward';
+    // The panel covers the rest of the screen while the group moves underneath it.
+    const animation = createAnimation()
+      .addElement(forward ? enteringEl : leavingEl!)
+      .duration(pageDuration)
+      .easing(easing)
+      .fromTo(
+        'transform',
+        forward ? 'translateX(30%)' : 'translateX(0)',
+        forward ? 'translateX(0)' : 'translateX(30%)',
+      );
+    if (forward) animation.beforeRemoveClass('ion-page-invisible');
+    return animation;
+  };
+}
 
 /** A page covers its parent on entry and reveals it on return. */
 export function panelSlide(element: HTMLElement, entering: boolean, backwards: boolean) {
@@ -22,14 +41,20 @@ export function panelSlide(element: HTMLElement, entering: boolean, backwards: b
     );
 }
 
-export type PanelMotion = 'page' | 'task' | 'child';
+const panelEdge = {
+  page: 'translateX(100%)',
+  task: 'translateY(100%)',
+  child: 'translateX(100%)',
+  commonGroup: 'translateX(-100%)',
+};
+export type PanelMotion = keyof typeof panelEdge;
 
 /** Measure the presented wrapper: Ionic also uses viewport height to decide whether a modal is inset. */
 export function panelModalAnimation(element: HTMLElement, entering: boolean, motion: PanelMotion) {
   const root = element.shadowRoot!;
   const wrapper = root.querySelector<HTMLElement>('.modal-wrapper')!;
   const centered = wrapper.offsetWidth < element.clientWidth || wrapper.offsetHeight < element.clientHeight;
-  const start = centered ? 'scale(0.96)' : motion === 'task' ? 'translateY(100%)' : 'translateX(100%)';
+  const start = centered ? 'scale(0.96)' : panelEdge[motion];
   const end = centered ? 'scale(1)' : 'translate(0)';
   const duration = centered
     ? entering
@@ -37,7 +62,7 @@ export function panelModalAnimation(element: HTMLElement, entering: boolean, mot
       : 140
     : motion === 'child' || (motion === 'task' && !entering)
       ? 200
-      : 240;
+      : pageDuration;
   const animation = createAnimation()
     .addElement(wrapper)
     .duration(reducedMotion() ? 0 : duration)

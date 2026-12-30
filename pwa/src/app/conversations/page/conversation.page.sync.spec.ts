@@ -32,6 +32,7 @@ import { Message } from '../../messages/message/message';
 import { VoicePlayback, type VoiceDock } from '../../messages/voice-player/voice-playback';
 import { VoicePlayer } from '../../messages/voice-player/voice-player';
 import { stubWaveform } from '../../messages/voice-player/voice-player.testing';
+import { PanelPage } from '../../navigation/panel-page';
 import { ConversationNavigation, ConversationTargetKind } from '../conversation-navigation';
 import { ConversationError, LoadResult, PageDirection } from '../conversation-store';
 import { DraftStore } from '../draft-store';
@@ -152,7 +153,84 @@ describe('ConversationPage sync', () => {
     expect(fixture.nativeElement.querySelector('app-message')).not.toBeNull();
   });
 
-  it('discards a held thread root on revocation without affecting a different thread', async () => {
+  it('waits for the cached conversation to activate before reading its root on Back', async () => {
+    fixture.componentRef.setInput('threadId', '100');
+    const scope = component['scope'];
+    scope.active.set(false);
+    const panel = TestBed.createComponent(PanelPage);
+    panel.componentRef.setInput('path', `/chats/chat/${wireChat.id}/thread/100/info`);
+    panel.componentRef.setInput('source', component);
+    await panel.componentInstance['load']();
+    const inputs = panel.componentInstance['inputs'];
+    expect(inputs()['panelLoading']).toBe(true);
+    expect(inputs()['retryPanel']).toBeUndefined();
+    peer.expectNone('messages.get');
+    scope.entryVersion.update((v) => v + 1);
+    scope.active.set(true);
+    const read = component['thread'].loadThreadRoot();
+    expect(inputs()['panelLoading']).toBe(true);
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' }).flush({ ...wireMessage, id: '100' });
+    await read;
+    expect(inputs()['threadRoot']).toBe(component.detailsContext().threadRoot);
+    expect(inputs()['panelLoading']).toBeFalsy();
+    expect(inputs()['retryPanel']).toBeUndefined();
+  });
+
+  it.each(['success', 'edited', 'retry'])(
+    'shares the pending thread root with its information panel (%s)',
+    async (scenario) => {
+      const rootId = encodeId('100');
+      fixture.componentRef.setInput('threadId', '100');
+      component['conversation'].reset(testChat.id, rootId);
+      const loading = component['thread'].loadThreadRoot();
+      const params = { chatId: wireChat.id, messageId: '100' };
+      const read = peer.expect('messages.get', params);
+      const panel = TestBed.createComponent(PanelPage);
+      panel.componentRef.setInput('path', `/chats/chat/${wireChat.id}/thread/100/info`);
+      panel.componentRef.setInput('source', component);
+      const preload = panel.componentInstance['load']();
+      const inputs = panel.componentInstance['inputs'];
+      expect(inputs()['panelLoading']).toBe(true);
+      peer.expectNone('messages.get');
+      const root = { ...wireMessage, id: '100', message: 'original' };
+      if (scenario === 'edited') component['thread'].replaceRoot({ ...testMessage, id: rootId, message: 'edited' });
+      if (scenario === 'retry') read.error(RpcErrorCode.Unavailable);
+      else read.flush(root);
+      await Promise.all([loading, preload]);
+      if (scenario === 'retry') {
+        const retry = (inputs()['retryPanel'] as () => Promise<void>)();
+        peer.expect('messages.get', params).flush(root);
+        await retry;
+      }
+      expect(inputs()['retryPanel']).toBeUndefined();
+      expect(inputs()['panelLoading']).toBeFalsy();
+      expect(inputs()['threadRoot']).toBe(component.detailsContext().threadRoot);
+      expect(component.detailsContext().threadRoot?.message).toBe(scenario === 'edited' ? 'edited' : 'original');
+      component['thread'].clearRoot();
+      expect(inputs()['threadRoot']).toBeUndefined();
+    },
+  );
+
+  it('reloads the current root after a visibility reset and rejects the old read', async () => {
+    const sync = TestBed.inject(MessageSync);
+    const params = { chatId: wireChat.id, messageId: '100' };
+    fixture.componentRef.setInput('threadId', '100');
+    component['conversation'].reset(testChat.id, encodeId('100'));
+    const pending = component['thread'].loadThreadRoot();
+    const stale = peer.expect('messages.get', params);
+    sync['resets'].next({ chatId: testChat.id, reason: MessageSyncResetReason.visibilityChanged, cursor: 'new' });
+    const fresh = peer.expect('messages.get', params);
+    peer.expect('pins.listForThread', { chatId: wireChat.id, threadRootId: '100' }).flush({ pins: [] });
+    (await peer.expectAsync('messages.list')).flush({ messages: [], chatSettings: { showMembershipMessages: true } });
+    stale.flush({ ...wireMessage, id: '100', message: 'stale' });
+    await pending;
+    expect(component.detailsContext().threadRoot).toBeUndefined();
+    fresh.flush({ ...wireMessage, id: '100', message: 'fresh' });
+    await Promise.resolve();
+    expect(component.detailsContext().threadRoot?.message).toBe('fresh');
+  });
+
+  it('discards a held thread root on revocation and rereads it only when that thread is restored', async () => {
     const chats = TestBed.inject(ChatStore);
     const rootId = encodeId('100');
     fixture.componentRef.setInput('threadId', '100');
@@ -177,10 +255,30 @@ describe('ConversationPage sync', () => {
     chats['acceptReadStates']([{ ...state, threadId: rootId }]);
     expect(component['thread'].threadRoot()).toBeUndefined();
     expect(component['thread'].canSendMessage()).toBe(false);
+    const panel = TestBed.createComponent(PanelPage);
+    panel.componentRef.setInput('path', `/chats/chat/${wireChat.id}/thread/100/info`);
+    panel.componentRef.setInput('source', component);
+    await panel.componentInstance['load']();
+    const inputs = panel.componentInstance['inputs'];
+    expect(inputs()['panelLoading']).toBeFalsy();
+    expect(inputs()['threadUnavailable']).toBe(true);
+    expect(inputs()['retryPanel']).toBeUndefined();
     held.flush({ ...wireMessage, id: '100', message: 'stale root' });
     await loading;
+    const restore = vi.spyOn(component['history'], 'restoreConversation').mockImplementation(() => {});
+    chats['acceptReadStates']([{ ...state, accessible: true }]);
+    expect(restore).not.toHaveBeenCalled();
+    peer.expectNone('messages.get');
     chats['acceptReadStates']([{ ...state, threadId: rootId, accessible: true }]);
     expect(component['thread'].threadRoot()).toBeUndefined();
+    expect(inputs()['threadUnavailable']).toBeFalsy();
+    expect(inputs()['panelLoading']).toBe(true);
+    expect(restore).toHaveBeenCalledOnce();
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' }).flush({ ...wireMessage, id: '100' });
+    await Promise.resolve();
+    expect(component['thread'].threadRoot()?.message).toBe(testMessage.message);
+    expect(inputs()['panelLoading']).toBeFalsy();
+    expect(inputs()['threadRoot']).toBe(component['thread'].threadRoot());
   });
 
   it('distinguishes new threads, existing replies and editing the root under replies-only restrictions', () => {
@@ -1796,8 +1894,7 @@ describe('ConversationPage sync', () => {
     readState.mockReturnValue(undefined);
     TestBed.inject(ChatStore).unreadSync.invalidate({ chatId: testChat.id, threadId: encodeId('100') });
     component.ionViewWillEnter();
-    if (component.threadId())
-      peer.match('messages.get').forEach((req) => req.flush({ ...wireMessage, id: decodeId(component.threadId()!) }));
+    peer.expectNone('messages.get');
     flushRead(await threadRead(), '101', 1, '2');
     await new Promise((resolve) => setTimeout(resolve, 0));
     peer.expect('messages.list', { chatId: wireChat.id, max: 50, around: '101', threadId: '100' }).flush({
@@ -1809,6 +1906,15 @@ describe('ConversationPage sync', () => {
     });
     await settleMetadata();
     await fixture.whenStable();
+    // The replacement no longer contains the root. Keep the cached title until the shared read finishes.
+    expect(component.detailsContext().threadRoot?.message).toBe(testMessage.message);
+    peer.expect('messages.get', { chatId: wireChat.id, messageId: '100' }).flush({
+      ...wireMessage,
+      id: '100',
+      message: 'refreshed title',
+    });
+    await fixture.whenStable();
+    expect(component.detailsContext().threadRoot?.message).toBe('refreshed title');
     expect(readState).toHaveBeenLastCalledWith(testChat.id, encodeId('100'));
     expect(component['timeline'].entryReadId()).toBe(encodeId('101'));
     expect(component['timeline'].firstUnreadId()).toBe(encodeId('102'));

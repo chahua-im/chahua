@@ -15,6 +15,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { createAnimation, IonModal } from '@ionic/angular';
 import { fromEvent, map } from 'rxjs';
+import { commonGroupTransition } from '../../conversations/conversation-navigation';
 import { isInfoSidebar, PanelNavigation, panelIdentity } from '../../navigation/panel-navigation';
 import { PanelPage } from '../../navigation/panel-page';
 import { panelDefinition, PanelKind } from '../../navigation/panel-definitions';
@@ -110,11 +111,12 @@ export class ChatLink {
   protected readonly panelEnter = (element: HTMLElement) => this.panelAnimation(element, true);
   protected readonly panelLeave = (element: HTMLElement) => this.panelAnimation(element, false);
   private panelAnimation(element: HTMLElement, entering: boolean) {
+    const group = this.compact() && commonGroupTransition(this.router.lastSuccessfulNavigation());
     const animation = this.displayed().sidebar
       ? entering
         ? SidebarFrame.enterModal(element)
         : SidebarFrame.leaveModal(element)
-      : panelModalAnimation(element, entering, this.sheet() ? 'task' : 'page');
+      : panelModalAnimation(element, entering, group ? 'commonGroup' : this.sheet() ? 'task' : 'page');
     return this.panels.nativeTransition() ? animation.duration(0) : animation;
   }
   protected readonly mediaEnter = (element: HTMLElement) => this.mediaAnimation(element, true);
@@ -133,13 +135,17 @@ export class ChatLink {
   protected readonly displayed = linkedSignal<PanelPresentation, PanelPresentation>({
     source: () => ({
       paths: this.panelPaths(),
-      sidebar: this.largeScreen() && isInfoSidebar(this.panelPaths()),
+      sidebar: this.panels.largeScreen() && isInfoSidebar(this.panelPaths()),
     }),
     computation: (next, previous) => (next.paths.length ? next : (previous?.value ?? next)),
   });
   protected readonly rendered = linkedSignal<string[], { target: string[]; paths: string[]; leaving?: string }>({
     source: () => this.displayed().paths,
     computation: (target, previous) => {
+      // Replacing the conversation also replaces its sidebar, without a subpage transition.
+      const first = previous?.source[0];
+      if (first && target.length && this.displayed().sidebar && panelIdentity(first) !== panelIdentity(target[0]))
+        return { target, paths: target };
       const from = previous?.source.at(-1);
       const leaving =
         from && panelIdentity(from) !== panelIdentity(target.at(-1) ?? '') ? panelIdentity(from) : undefined;
@@ -198,7 +204,7 @@ export class ChatLink {
         }
         if (this.panels.media()) await mediaModal.present();
         else await mediaModal.dismiss();
-        if (!this.panelPaths().length) await modal.dismiss();
+        if (!this.panelPaths().length && !(await modal.dismiss())) this.clearClosed();
       });
     });
   }

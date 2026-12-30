@@ -46,11 +46,25 @@ export class SidebarFrame {
   static readonly leaveModal = (element: HTMLElement) =>
     slide(element.shadowRoot!.querySelector('.modal-wrapper')!, false);
   private finishAnimation?: () => void;
+  private skipNext = false;
+  // Projected directives can be destroyed while Angular still displays the leaving DOM.
+  afterLeave?: () => void;
+
+  // An open sticker grid moving between chat pages stays in the same screen position.
+  skipNextAnimation() {
+    this.finishAnimation?.();
+    this.skipNext = true;
+  }
 
   protected animate(event: AnimationCallbackEvent, entering: boolean) {
     this.finishAnimation?.();
-    if (this.overlay() || reducedMotion()) {
+    const complete = () => {
       event.animationComplete();
+      if (!entering) this.afterLeave?.();
+    };
+    if (this.skipNext || this.overlay() || reducedMotion()) {
+      this.skipNext = false;
+      complete();
       return;
     }
     const element = event.target as HTMLElement;
@@ -58,7 +72,7 @@ export class SidebarFrame {
     this.finishAnimation = () => {
       animation.destroy();
       this.finishAnimation = undefined;
-      event.animationComplete();
+      complete();
     };
     animation.onFinish(this.finishAnimation, { oneTimeCallback: true });
     void animation.play();

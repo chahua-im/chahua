@@ -149,6 +149,7 @@ describe('Message composer upload ownership', () => {
     fixture.componentRef.setInput('chatId', testChat.id);
     fixture.detectChanges();
     composer = fixture.componentInstance;
+    composer.stickersChange.subscribe((open) => fixture.componentRef.setInput('stickersOpen', open));
     submitted = vi.fn();
     composer.submitted.subscribe(submitted);
   });
@@ -674,7 +675,7 @@ describe('Message composer upload ownership', () => {
 
   it.each([false, true])('sends stickers independently and preserves the draft (docked: %s)', (docked) => {
     fixture.componentRef.setInput('dockStickers', docked);
-    composer['panel'].set(composer['Panel'].Stickers);
+    fixture.componentRef.setInput('stickersOpen', true);
     const upload = add();
     composer.text.set('保留草稿');
     const sticker: StickerSummary = {
@@ -698,10 +699,10 @@ describe('Message composer upload ownership', () => {
     (docked) => {
       fixture.componentRef.setInput('dockStickers', docked);
       fixture.detectChanges();
-      composer['panel'].set(composer['Panel'].Stickers);
+      fixture.componentRef.setInput('stickersOpen', true);
       composer['outside']({ target: document.body } as unknown as Event);
       expect(composer.stickersVisible()).toBe(docked);
-      composer['panel'].set(composer['Panel'].Stickers);
+      fixture.componentRef.setInput('stickersOpen', true);
       fixture.debugElement.query(By.css('ion-textarea')).triggerEventHandler('ionFocus');
       expect(composer.stickersVisible()).toBe(docked);
       composer.closeStickers();

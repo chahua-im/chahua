@@ -143,8 +143,9 @@ export class StickerLibraryScroll {
     }
   }
 
-  private restoreScrollAnchor() {
-    const scroll = this.view.viewport()!.nativeElement;
+  restoreScrollAnchor() {
+    const scroll = this.view.viewport()?.nativeElement;
+    if (!scroll) return;
     const section =
       this.view.sections()[this.view.groups().findIndex((group) => group.id === this.view.activeId())]?.nativeElement;
     if (!section) return;

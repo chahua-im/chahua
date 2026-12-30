@@ -588,6 +588,7 @@
       "recalled": "原訊息已收回",
       "replies": "{{ count }} 則回覆",
       "openFailed": "無法開啟話題，請重試。",
+      "unavailable": "你已無法存取此話題。",
       "noParticipants": "尚無參與者資訊"
     },
     "unavailable": {

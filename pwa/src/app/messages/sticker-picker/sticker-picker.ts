@@ -194,6 +194,7 @@ export class StickerPicker {
   readonly grouped = input(false);
   readonly sendToConversation = input<(sticker: StickerSummary) => boolean>();
   readonly selected = output<StickerSummary>();
+  readonly interacted = output<void>();
   protected readonly icons = { heart, cubeOutline, addOutline, searchOutline, settingsOutline };
   protected readonly decodeId = decodeId;
   protected readonly session = inject(SessionStore);
@@ -247,6 +248,8 @@ export class StickerPicker {
   private readonly swipePrefetchExpiresAt = new Map<SnowflakeID, number>();
   private readonly libraryReads = new Set<Map<SnowflakeID, StickerPackSummary>>();
   private libraryVersion = 0;
+  private librarySuspended = false;
+  private refreshOnResume = false;
   private selectionVersion = 0;
   private stickerReadSubscriptions?: Map<SnowflakeID, boolean>;
   private favoritesLoaded = false;
@@ -391,9 +394,11 @@ export class StickerPicker {
     },
     () => this.beginFavoriteRead(),
     (overrides) => this.favoriteReads.delete(overrides),
+    () => this.interacted.emit(),
   );
 
   protected openSearch() {
+    this.interacted.emit();
     this.cancelGesture();
     this.search.change('');
     void this.shortcuts.refresh();
@@ -423,12 +428,47 @@ export class StickerPicker {
     tabs: this.packTabs,
     tabIds: this.tabIds,
     select: (id) => {
-      if (id !== this.activeId()) this.beginSelection();
+      if (id !== this.activeId()) {
+        this.interacted.emit();
+        this.beginSelection();
+      }
       this.activeId.set(id);
     },
     approach: (id) => this.requestGroup(id),
     resize: () => this.cancelGesture(),
   });
+
+  resetLibraryInteraction() {
+    this.cancelGesture();
+    this.longPressed = false;
+    this.menu.set(undefined);
+  }
+
+  suspendLibrary() {
+    this.librarySuspended = true;
+    this.resetLibraryInteraction();
+  }
+
+  resumeLibrary() {
+    this.librarySuspended = false;
+    if (this.refreshOnResume) {
+      this.refreshOnResume = false;
+      this.refreshAfterReconnect();
+    }
+    // Moving the grid into a new composer resets scrollTop before its docked width is applied.
+    afterNextRender(() => this.scroll.restoreScrollAnchor(), { injector: this.injector });
+  }
+
+  private refreshAfterReconnect() {
+    if (this.librarySuspended) {
+      this.refreshOnResume = true;
+      return;
+    }
+    this.search.refresh();
+    if (this.stickerId() != null) void this.openSticker(this.stickerId()!);
+    else if (this.packId() != null) void this.openPack(this.packId()!);
+    else void this.load(true);
+  }
 
   protected scrollPacks(event: WheelEvent) {
     const mode = event.deltaMode;
@@ -512,12 +552,7 @@ export class StickerPicker {
       if (detail) this.contents.update((contents) => new Map(contents).set(id, applyPackChange(detail, change)));
       if (stale && visible) this.requestGroup(id, 'refresh');
     });
-    this.updates.reconnect.pipe(takeUntilDestroyed()).subscribe(() => {
-      this.search.refresh();
-      if (this.stickerId() != null) void this.openSticker(this.stickerId()!);
-      else if (this.packId() != null) void this.openPack(this.packId()!);
-      else void this.load(true);
-    });
+    this.updates.reconnect.pipe(takeUntilDestroyed()).subscribe(() => this.refreshAfterReconnect());
     this.updates.favoriteChanged.pipe(takeUntilDestroyed()).subscribe((sticker) => {
       this.setFavorite(sticker, sticker.isFavorited);
       if (!sticker.isFavorited)
@@ -706,6 +741,7 @@ export class StickerPicker {
   }
 
   protected selectFavorites() {
+    this.interacted.emit();
     this.cancelGesture();
     if (this.grouped()) return this.jumpToGroup();
     return this.openFavorites();
@@ -970,6 +1006,7 @@ export class StickerPicker {
     }
   }
   protected selectPack(id: SnowflakeID) {
+    this.interacted.emit();
     this.cancelGesture();
     if (this.grouped()) return this.jumpToGroup(id);
     const sticker = this.stickerId();

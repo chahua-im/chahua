@@ -39,7 +39,9 @@
       <app-modal-button class="close-button" slot="fixed" [disabled]="busy()" (pressed)="close()" />
     }
   }
-  @if (overviewVisited() || page() === View.Info) {
+  @if (threadUnavailable()) {
+    <app-load-error compact [retryable]="false" [message]="'chats.threads.unavailable' | transloco" />
+  } @else if (overviewVisited() || page() === View.Info) {
     @if (chat() || person() || waitingHeader) {
       <div class="profile ion-text-center ion-padding">
         <div class="profile-avatar" [class.skeleton-block]="waitingHeader">

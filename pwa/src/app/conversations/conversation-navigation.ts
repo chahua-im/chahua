@@ -1,11 +1,19 @@
 import { inject, Service } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NavigationSkipped, NavigationSkippedCode, RedirectCommand, Router, type CanActivateFn } from '@angular/router';
+import {
+  NavigationSkipped,
+  NavigationSkippedCode,
+  RedirectCommand,
+  Router,
+  type CanActivateFn,
+  type Navigation,
+} from '@angular/router';
 import { ModalController } from '@ionic/angular';
 import { Subject } from 'rxjs';
 import { decodeId, encodeId, type SnowflakeID } from '../api/snowflake-id';
 import { dismissChatOverlays } from '../chats/dismiss-chat-overlays';
-import { panelPaths } from '../navigation/panel-url';
+import { DetailView } from '../chats/chat-details/detail-view';
+import { conversationBase, panelPaths } from '../navigation/panel-url';
 
 export enum ConversationTargetKind {
   Resume,
@@ -21,6 +29,23 @@ export type ConversationTarget =
 
 export function conversationRoute(chatId: SnowflakeID, threadId?: SnowflakeID) {
   return ['/chats/chat', decodeId(chatId), ...(threadId ? ['thread', decodeId(threadId)] : [])];
+}
+
+// History restores URLs without the transient origin carried by a group click.
+export function commonGroupTransition(navigation: Navigation | null) {
+  if (navigation?.extras?.info !== DetailView.CommonGroups && navigation?.trigger !== 'popstate') return;
+  const from = navigation.previousNavigation?.finalUrl;
+  const to = navigation.finalUrl;
+  if (!from || !to) return;
+  const source = conversationBase(from);
+  const target = conversationBase(to);
+  if (source === target) return;
+  const before = panelPaths(from);
+  const after = panelPaths(to);
+  const list = '?view=' + DetailView.CommonGroups;
+  if (target && !after.length && before.at(-1)?.endsWith(list)) return 'forward';
+  if (source && !before.length && after.at(-1)?.endsWith(list)) return 'back';
+  return;
 }
 
 export function parseMessageId(id: unknown) {
@@ -99,8 +124,21 @@ export class ConversationNavigation {
     return this.router.navigate([...conversationRoute(chatId), 'search']);
   }
 
-  async open(chatId: SnowflakeID, threadId?: SnowflakeID, messageId?: SnowflakeID) {
-    const opened = await this.navigate(chatId, threadId ?? undefined, messageId);
+  open(chatId: SnowflakeID, threadId?: SnowflakeID, messageId?: SnowflakeID) {
+    return this.finishOpening(this.navigate(chatId, threadId ?? undefined, messageId));
+  }
+
+  openCommonGroup(chatId: SnowflakeID) {
+    return this.finishOpening(
+      this.router.navigate(conversationRoute(chatId), {
+        info: DetailView.CommonGroups,
+        state: { fromCommonGroups: true },
+      }),
+    );
+  }
+
+  private async finishOpening(navigation: Promise<boolean>) {
+    const opened = await navigation;
     if (opened) await dismissChatOverlays(this.modals);
     return opened;
   }

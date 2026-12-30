@@ -9,7 +9,7 @@ import { ChatOpenPosition } from './chat-open-position';
 import { ColorMode } from './color-mode';
 import { SessionStore } from '../session/session-store';
 import { testUser } from '../api/testing';
-import { Preferences } from './preferences';
+import { Preferences, SidebarMode } from './preferences';
 
 describe('Preferences', () => {
   beforeEach(async () => {
@@ -28,6 +28,27 @@ describe('Preferences', () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it('defaults to info and remembers each desktop sidebar choice across restarts', () => {
+    expect(TestBed.inject(Preferences).sidebarMode()).toBe(SidebarMode.Info);
+    for (const mode of [SidebarMode.None, SidebarMode.Stickers, SidebarMode.Info]) {
+      TestBed.inject(Preferences).setSidebarMode(mode);
+      TestBed.resetTestingModule();
+      expect(TestBed.inject(Preferences).sidebarMode()).toBe(mode);
+    }
+  });
+
+  it('still opens and closes the sidebar for this session when storage is full', () => {
+    const preferences = TestBed.inject(Preferences);
+    const full = () => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    };
+    vi.spyOn(localStorage, 'setItem').mockImplementation(full);
+    preferences.setSidebarMode(SidebarMode.None);
+    expect(preferences.sidebarMode()).toBe(SidebarMode.None);
+    preferences.setSidebarMode(SidebarMode.Info);
+    expect(preferences.sidebarMode()).toBe(SidebarMode.Info);
+  });
 
   it('persists message font size and restores the platform default for invalid storage', async () => {
     const preferences = TestBed.inject(Preferences);

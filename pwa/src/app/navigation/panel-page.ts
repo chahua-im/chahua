@@ -26,6 +26,7 @@ import { StartChat } from '../chats/start-chat/start-chat';
 import { ChatStore } from '../chats/chat-store';
 import { ChatListStore } from '../chats/chat-list-store';
 import { ConversationPage } from '../conversations/page/conversation.page';
+import { ThreadRootStatus } from '../conversations/page/thread';
 import { ModalButton } from '../ui/modal-button';
 import { MediaViewer, type DraftMediaSelection, type ViewerMedia } from '../messages/media-viewer/media-viewer';
 import { StickerPicker } from '../messages/sticker-picker/sticker-picker';
@@ -101,25 +102,34 @@ export class PanelPage {
     undefined,
   );
   protected readonly failed = signal(false);
+  private detailsContext(props: Record<string, unknown>) {
+    const source = this.source();
+    if (!(source instanceof ConversationPage)) return;
+    const context = source.detailsContext();
+    return context.chatId === props['chatId'] && context.threadId === props['threadId'] ? context : undefined;
+  }
+
   protected readonly inputs = computed<Record<string, unknown>>(() => {
     let props = this.content()?.props ?? {};
     if (this.content()?.component === ChatDetails || this.content()?.component === StartChat)
       props = { ...props, panelPath: panelIdentity(this.path()) };
     if (this.content()?.component === ChatDetails) {
       props = { ...props, panelActive: this.active() };
-      if (this.failed()) props = { ...props, panelLoading: false, retryPanel: () => this.load() };
-    }
-    const source = this.source();
-    if (this.content()?.component === ChatDetails && source instanceof ConversationPage) {
-      const context = source.detailsContext();
-      if (props['chatId'] === context.chatId && props['threadId'] === context.threadId) {
+      const context = this.detailsContext(props);
+      if (context) {
         props = {
           ...props,
-          threadRoot: context.threadRoot ?? props['threadRoot'],
+          threadRoot: context.threadRoot,
           forwardTopic: context.forwardTopic,
         };
-      }
+        if (context.threadId) {
+          props['panelLoading'] = context.rootStatus === ThreadRootStatus.Loading;
+          props['threadUnavailable'] = context.rootStatus === ThreadRootStatus.Unavailable;
+          if (context.rootStatus === ThreadRootStatus.Failed) props['retryPanel'] = context.retryRoot;
+        }
+      } else if (this.failed()) props = { ...props, panelLoading: false, retryPanel: () => this.load() };
     }
+    const source = this.source();
     if (this.content()?.component === StickerPicker && source instanceof ConversationPage) {
       const chatId = source.id();
       const threadId = source.threadId();
@@ -209,20 +219,18 @@ export class PanelPage {
           props['profileReadVersion'] = read.version;
           props['membershipPending'] = read.membershipPending;
         }
-      } else if (definition.content === PanelContent.ChatDetails) {
-        if (params['id'] && params['threadId']) {
-          const source = this.source();
-          const context = source instanceof ConversationPage ? source.detailsContext() : undefined;
-          props['threadRoot'] =
-            context && context.chatId === props['chatId'] && context.threadId === props['threadId']
-              ? context.threadRoot
-              : undefined;
-          props['threadRoot'] ??= await firstValueFrom(
-            this.api.messages
-              .get({ chatId: encodeId(params['id']), messageId: encodeId(params['threadId']) })
-              .pipe(takeUntilDestroyed(this.destroy)),
-          );
-        }
+      } else if (
+        definition.content === PanelContent.ChatDetails &&
+        params['id'] &&
+        params['threadId'] &&
+        !this.detailsContext(props)
+      ) {
+        // Only standalone topic panels own their root request.
+        props['threadRoot'] = await firstValueFrom(
+          this.api.messages
+            .get({ chatId: encodeId(params['id']), messageId: encodeId(params['threadId']) })
+            .pipe(takeUntilDestroyed(this.destroy)),
+        );
       } else if (definition.content === PanelContent.Media) {
         const history = (this.loadedMediaState = this.panels.state());
         const state = history as {

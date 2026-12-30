@@ -106,7 +106,7 @@ describe('Panel preloading', () => {
     peer.expectNone('messages.get');
   });
 
-  it.each(['known', 'missing', 'other-thread', 'other-chat'] as const)(
+  it.each(['known', 'other-thread', 'other-chat'] as const)(
     'uses the source thread root only for its own scope (%s)',
     async (scope) => {
       const fixture = TestBed.createComponent(PanelPage);
@@ -114,7 +114,7 @@ describe('Panel preloading', () => {
         detailsContext: signal({
           chatId: scope === 'other-chat' ? encodeId('999') : testMessage.chatId,
           threadId: scope === 'other-thread' ? encodeId('999') : testMessage.id,
-          threadRoot: scope === 'missing' ? undefined : testMessage,
+          threadRoot: testMessage,
           forwardTopic: vi.fn(),
         }),
       });
@@ -143,9 +143,7 @@ describe('Panel preloading', () => {
       const inputs = fixture.componentInstance['inputs']();
       expect(inputs['panelLoading']).toBeFalsy();
       expect(inputs['threadRoot']).toEqual(scope === 'known' ? testMessage : fetchedRoot);
-      expect(inputs['forwardTopic']).toBe(
-        scope === 'known' || scope === 'missing' ? source.detailsContext().forwardTopic : undefined,
-      );
+      expect(inputs['forwardTopic']).toBe(scope === 'known' ? source.detailsContext().forwardTopic : undefined);
       const supported = reflectComponentType(ChatDetails)!.inputs.map((input) => input.templateName);
       expect(Object.keys(inputs).every((key) => supported.includes(key))).toBe(true);
       if (scope === 'known') {

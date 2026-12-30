@@ -87,6 +87,26 @@ describe('Escape layer ownership', () => {
     }
   });
 
+  it('dismisses suggestions beside the sidebar first, but never through a blocking modal', async () => {
+    const sidebar = overlay();
+    sidebar.classList.add('panel-sidebar');
+    const suggestion = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const conversation = vi.fn(() => true);
+    escape.register(root, suggestion, EscapePriority.Suggestion);
+    escape.register(root, conversation, EscapePriority.Conversation);
+    const dialog = overlay();
+    await press();
+    expect(dialog.dismiss).toHaveBeenCalledOnce();
+    expect(suggestion).not.toHaveBeenCalled();
+    dialog.remove();
+    await press();
+    expect(suggestion).toHaveBeenCalledOnce();
+    expect(sidebar.dismiss).not.toHaveBeenCalled();
+    await press();
+    expect(sidebar.dismiss).toHaveBeenCalledExactlyOnceWith(undefined, 'escape');
+    expect(conversation).not.toHaveBeenCalled();
+  });
+
   it('allows an edit inside the top panel to consume Escape without dismissing it', async () => {
     const panel = overlay();
     const editor = testDocument.createElement('div');

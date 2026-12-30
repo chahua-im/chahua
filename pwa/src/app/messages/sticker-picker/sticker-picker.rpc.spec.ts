@@ -183,9 +183,12 @@ describe('StickerPicker selection during RPC requests', () => {
   function setupSearch() {
     const rpc = peer();
     const endRead = vi.fn();
-    const search = TestBed.runInInjectionContext(() => new StickerSearch(vi.fn(), () => new Map(), endRead));
+    const interacted = vi.fn();
+    const search = TestBed.runInInjectionContext(
+      () => new StickerSearch(vi.fn(), () => new Map(), endRead, interacted),
+    );
     TestBed.tick();
-    return { rpc, search, endRead };
+    return { rpc, search, endRead, interacted };
   }
 
   function waitForResults(search: StickerSearch) {
@@ -521,6 +524,24 @@ describe('StickerPicker selection during RPC requests', () => {
     reopened.flush({ stickers: [], hasMore: false });
     await waitForResults(search);
     expect(search.results()).toEqual([]);
+  });
+
+  it('counts only the user submission when results refresh during and after a search', async () => {
+    const { rpc, search, interacted } = setupSearch();
+    const empty = { stickers: [], hasMore: false };
+    search.submit('🍵');
+    const first = await rpc.expectAsync('stickers.search');
+    search.refresh();
+    first.flush(empty);
+    (await rpc.expectAsync('stickers.search')).flush(empty);
+    await waitForResults(search);
+    vi.useFakeTimers();
+    search.refresh();
+    await vi.advanceTimersByTimeAsync(250);
+    vi.useRealTimers();
+    rpc.expect('stickers.search').flush(empty);
+    await waitForResults(search);
+    expect(interacted).toHaveBeenCalledOnce();
   });
 
   it('does not apply a pending result or its refresh to an unsubmitted draft', async () => {

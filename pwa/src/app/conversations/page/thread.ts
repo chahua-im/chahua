@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { archiveOffOutline } from '../../ui/archive-off-outline';
 import { archiveOutline, notificationsOutline } from 'ionicons/icons';
 import { finalize, firstValueFrom, shareReplay, type Observable } from 'rxjs';
-import { type MessageResponse, type ThreadUpdatePayload } from '../../../generated/models';
+import type { MessagePreview, MessageResponse, ThreadUpdatePayload } from '../../../generated/models';
 import { RpcApi } from '../../../generated/rpc-api';
 import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
@@ -18,6 +18,18 @@ import { type ConversationEntry, type ConversationScope } from './scope';
 export enum ThreadError {
   Load = 1,
   Update,
+}
+
+export enum ThreadRootStatus {
+  Loading,
+  Ready,
+  Failed,
+  Unavailable,
+}
+
+interface ThreadRootState {
+  status: ThreadRootStatus;
+  message?: MessageResponse | MessagePreview;
 }
 
 enum ThreadActionKind {
@@ -48,14 +60,32 @@ export class ConversationThread {
     const root = this.threadRoot();
     return root && this.scope.isGroup() && this.blocks.hides(root);
   });
-  readonly threadRoot = computed(() => {
+  private readonly currentRoot = computed(() => {
     if (!this.scope.accessible()) return undefined;
     const rootId = this.scope.threadId();
     if (!rootId) return undefined;
-    const root =
+    return (
       this.conversation.items().find((message) => message.id === rootId) ??
       this.chatInfo.threadSummary(rootId)?.threadRootMessage ??
-      this.loadedThreadRoot();
+      this.loadedThreadRoot()
+    );
+  });
+  // A restored range may contain the root only until the fresh page replaces it.
+  private readonly rootState = linkedSignal({
+    source: () => this.scope.entryKey(),
+    computation: (entry, previous): ThreadRootState => {
+      if (!entry.threadId || !this.scope.accessible()) return { status: ThreadRootStatus.Unavailable };
+      const message = this.currentRoot();
+      if (message) return { status: ThreadRootStatus.Ready, message };
+      return {
+        status: ThreadRootStatus.Loading,
+        message: previous?.source === entry ? previous.value.message : undefined,
+      };
+    },
+  });
+  readonly rootStatus = computed(() => this.rootState().status);
+  readonly threadRoot = computed(() => {
+    const root = this.rootState().message;
     // A separately fetched root can arrive after its recall, outside the current window.
     if (!root || root.isDeleted || !this.rootRecalled()) return root;
     return 'chatId' in root ? redactDeletedMessage(root) : redactDeletedPreview(root);
@@ -91,7 +121,13 @@ export class ConversationThread {
     return count != null && count > 0 && count <= MAX_FORWARD_MESSAGES;
   });
 
-  constructor(private readonly scope: ConversationScope) {}
+  constructor(private readonly scope: ConversationScope) {
+    effect(() => {
+      const { status, message } = this.rootState();
+      if (message && status === ThreadRootStatus.Loading && this.scope.active())
+        untracked(() => void this.loadThreadRoot());
+    });
+  }
 
   openTopicForward() {
     if (this.canForwardTopic()) this.topicForwardOpen.set(true);
@@ -106,6 +142,7 @@ export class ConversationThread {
     this.threadRootRead = undefined;
     this.threadRootUpdate = undefined;
     this.loadedThreadRoot.set(undefined);
+    this.rootState.set({ status: this.scope.accessible() ? ThreadRootStatus.Loading : ThreadRootStatus.Unavailable });
   }
 
   onRecall(ids: ReadonlySet<SnowflakeID>) {
@@ -125,7 +162,10 @@ export class ConversationThread {
 
   async loadThreadRoot() {
     const entry = this.scope.entryKey();
-    if (!entry.threadId || !this.scope.accessible() || this.threadRoot()) return;
+    if (!entry.threadId || !this.scope.active()) return;
+    const state = this.rootState();
+    if (state.status === ThreadRootStatus.Unavailable || state.status === ThreadRootStatus.Ready) return;
+    if (state.status === ThreadRootStatus.Failed) this.rootState.set({ ...state, status: ThreadRootStatus.Loading });
     const previousUpdate = this.threadRootUpdate;
     const version = this.threadRootVersion;
     try {
@@ -144,7 +184,12 @@ export class ConversationThread {
         );
       }
     } catch {
-      /* The conversation can remain usable when the root is unavailable. */
+      if (
+        version === this.threadRootVersion &&
+        this.scope.isCurrent(entry) &&
+        this.rootStatus() === ThreadRootStatus.Loading
+      )
+        this.rootState.update((state) => ({ ...state, status: ThreadRootStatus.Failed }));
     }
   }
 

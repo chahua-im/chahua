@@ -1,11 +1,28 @@
 import { DOCUMENT, Location } from '@angular/common';
-import { computed, inject, Service, signal } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { NavigationEnd, NavigationStart, RedirectCommand, Router, type CanActivateFn } from '@angular/router';
-import { filter, fromEvent, map, merge } from 'rxjs';
+import { computed, inject, Injector, Service, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import {
+  NavigationCancel,
+  NavigationCancellationCode,
+  NavigationEnd,
+  NavigationStart,
+  RedirectCommand,
+  Router,
+  type CanActivateFn,
+} from '@angular/router';
+import { first, fromEvent, merge } from 'rxjs';
 
+import { Preferences, SidebarMode } from '../settings/preferences';
 import { panelDefinition, PanelKind } from './panel-definitions';
-import { appendPanel, clearPanelParameters, panelIdentity, panelParent, panelPaths, setPanelPaths } from './panel-url';
+import {
+  appendPanel,
+  clearPanelParameters,
+  conversationBase,
+  panelIdentity,
+  panelParent,
+  panelPaths,
+  setPanelPaths,
+} from './panel-url';
 export { panelIdentity, panelPaths } from './panel-url';
 
 const overlayEvents = ['Modal', 'Popover', 'Alert', 'ActionSheet', 'Loading'].flatMap((kind) => [
@@ -30,15 +47,38 @@ export class PanelNavigation {
   private readonly router = inject(Router);
   private readonly location = inject(Location);
   private readonly document = inject(DOCUMENT);
-  private readonly currentUrl = toSignal(
-    this.router.events.pipe(
-      filter((event) => event instanceof NavigationEnd),
-      map(() => this.router.url),
-    ),
-    { initialValue: this.router.url },
-  );
-  readonly paths = computed(() => panelPaths(this.router.parseUrl(this.currentUrl())));
-  readonly largeScreen = signal(false);
+  private readonly injector = inject(Injector);
+  private get preferences() {
+    return this.injector.get(Preferences);
+  }
+  private readonly currentUrl = signal(this.router.url);
+  readonly largeScreen = signal(window.matchMedia?.('(min-width: 1200px)').matches ?? false);
+  private readonly url = computed(() => this.router.parseUrl(this.currentUrl()));
+  readonly conversation = computed(() => conversationBase(this.url()));
+  private readonly explicitPaths = computed(() => panelPaths(this.url()));
+  private readonly routedInfo = computed(() => panelDefinition(this.explicitPaths()[0] ?? '')?.kind === PanelKind.Info);
+  // A choice made in this conversation survives resizing. A device default is wide-only.
+  private readonly activePanel = signal<SidebarMode | undefined>(undefined);
+  private readonly layout = computed(() => {
+    if (this.routedInfo()) return SidebarMode.Info;
+    return (
+      this.activePanel() ??
+      (this.largeScreen() && this.conversation() ? this.preferences.sidebarMode() : SidebarMode.None)
+    );
+  });
+  readonly stickersOpen = computed(() => this.layout() === SidebarMode.Stickers);
+
+  // A layout overview has no history entry until the first detail page opens.
+  private readonly layoutOverview = computed(() => {
+    const chat = this.conversation();
+    if (chat && !this.explicitPaths().length && this.layout() === SidebarMode.Info) return chat + '/info';
+    return;
+  });
+  readonly paths = computed(() => {
+    const overview = this.layoutOverview();
+    return overview ? [overview] : this.explicitPaths();
+  });
+
   readonly fullScreenPage = signal(false);
   readonly showBack = computed(() => this.fullScreenPage() || this.paths().length > 1);
   readonly showClose = computed(() => !this.fullScreenPage() || this.paths().length > 1);
@@ -48,7 +88,7 @@ export class PanelNavigation {
   readonly state = signal<Record<string, unknown>>(this.location.getState() as Record<string, unknown>);
   private readonly leaveChecks = new Map<string, () => boolean | Promise<boolean>>();
   private readonly overlayChanges = signal(0);
-  private closing = false;
+  private closing?: { sidebar?: SidebarMode };
   readonly backwards = signal(false);
   readonly nativeTransition = signal(false);
 
@@ -69,9 +109,13 @@ export class PanelNavigation {
       }
       if (event instanceof NavigationEnd) {
         const next = this.location.getState() as Record<string, unknown>;
-        const paths = panelPaths(this.router.parseUrl(event.urlAfterRedirects));
+        const target = this.router.parseUrl(event.urlAfterRedirects);
+        const paths = panelPaths(target);
         const depth = Number(next?.['panelDepth'] ?? 0);
         const previousDepth = Number(this.state()?.['panelDepth'] ?? 0);
+        if (depth === 1 && this.skipSidebarParent(next['sidebarParent'])) return;
+        if (conversationBase(target) !== this.conversation()) this.activePanel.set(undefined);
+        this.currentUrl.set(event.urlAfterRedirects);
         this.backwards.set(
           depth !== previousDepth
             ? depth < previousDepth
@@ -82,6 +126,17 @@ export class PanelNavigation {
         previousPaths = paths;
       }
     });
+  }
+
+  private skipSidebarParent(parent: unknown) {
+    if (!parent || !this.largeScreen() || this.router.currentNavigation()?.trigger !== 'popstate') return false;
+    // A later visit to the same chat can also have depth zero. Only the original
+    // entry and its own children establish which way to skip the duplicate overview.
+    const from = this.state();
+    if (from?.['sidebarParent'] === parent) this.location.back();
+    else if (from?.['sidebarOrigin'] === parent) this.location.forward();
+    else return false;
+    return true;
   }
 
   coversMessages(viewport?: HTMLElement): boolean {
@@ -117,10 +172,31 @@ export class PanelNavigation {
     return () => this.leaveChecks.delete(path);
   }
 
+  private selectLayout(mode: SidebarMode) {
+    if (this.largeScreen()) this.preferences.setSidebarMode(mode);
+    this.activePanel.set(mode === SidebarMode.None ? undefined : mode);
+  }
+
+  useStickerLibrary() {
+    if (this.stickersOpen()) this.activePanel.set(SidebarMode.Stickers);
+  }
+
+  toggleInfo() {
+    if (this.sidebar()) void this.close();
+    else this.selectLayout(SidebarMode.Info);
+  }
+
+  setStickers(open: boolean) {
+    const mode = open ? SidebarMode.Stickers : SidebarMode.None;
+    // Leave a routed info page through the same discard checks and history as its close button.
+    if (open && this.sidebar()) void this.close(mode);
+    else this.selectLayout(mode);
+  }
+
   async canNavigate(next: string) {
     const navigation = this.router.currentNavigation();
-    const closing = this.closing && navigation?.trigger === 'popstate';
-    this.closing = false;
+    const closing = navigation?.trigger === 'popstate' ? this.closing : undefined;
+    this.closing = undefined;
     if (navigation?.trigger === 'popstate') {
       const overlays = this.document.querySelectorAll<
         HTMLIonModalElement | HTMLIonPopoverElement | HTMLIonAlertElement | HTMLIonActionSheetElement
@@ -137,6 +213,38 @@ export class PanelNavigation {
     }
     const before = this.paths();
     const target = this.router.parseUrl(next);
+    // Reselecting the chat at its restored sidebar overview should return to
+    // the existing chat entry and keep the detail page available on Forward.
+    if (
+      navigation?.trigger === 'imperative' &&
+      !navigation.extras.info &&
+      !navigation.extras.replaceUrl &&
+      this.sidebar() &&
+      this.depth() === 1 &&
+      this.state()?.['sidebarParent'] &&
+      this.currentUrl() === next + '?info'
+    ) {
+      // Let the router finish restoring the canceled navigation before moving history.
+      this.router.events
+        .pipe(
+          first((event): event is NavigationCancel => event instanceof NavigationCancel && event.id === navigation.id),
+        )
+        .subscribe((event) => {
+          if (event.code === NavigationCancellationCode.GuardRejected) this.location.back();
+        });
+      return false;
+    }
+    // A manually opened sidebar can become a modal without pushing a new URL.
+    // Dismiss it before leaving this chat, but allow Forward into its children.
+    if (
+      navigation?.trigger === 'popstate' &&
+      !this.largeScreen() &&
+      this.layoutOverview() &&
+      conversationBase(target) !== this.conversation()
+    ) {
+      await this.close();
+      return false;
+    }
     if (closing) clearPanelParameters(target);
     const after = panelPaths(target);
     const retained = new Set(after.map(panelIdentity));
@@ -149,6 +257,21 @@ export class PanelNavigation {
       )
         return false;
     }
+    // Query-only panels retain the underlying editor; changing the primary page does not.
+    const currentPage = this.currentUrl().split(/[?#]/)[0];
+    const nextPage = next.split(/[?#]/)[0];
+    if (currentPage !== nextPage && (await this.leaveChecks.get(currentPage)?.()) === false) return false;
+    if (closing?.sidebar != null) this.selectLayout(closing.sidebar);
+    if (!this.largeScreen() && !after.length && this.routedInfo() && this.activePanel() === SidebarMode.Info) {
+      // Back from a panel pushed over the layout overview returns to the bare chat URL.
+      // An explicit close or a message jump exits the whole flow.
+      const returningToOverview =
+        !closing &&
+        navigation?.trigger === 'popstate' &&
+        before.length > 1 &&
+        this.state()?.['previousPanelPage'] === before[0];
+      if (!returningToOverview) this.activePanel.set(undefined);
+    }
     // A copied link can already contain panels at the beginning of this history flow.
     // Redirect before activation so closing never briefly reveals that original chain.
     if (closing && this.router.serializeUrl(target) !== next) {
@@ -157,10 +280,6 @@ export class PanelNavigation {
         state: { ...navigation?.extras.state, panelDepth: 0 },
       });
     }
-    // Query-only panels retain the underlying editor; changing the primary page does not.
-    const currentPage = this.currentUrl().split(/[?#]/)[0];
-    const nextPage = next.split(/[?#]/)[0];
-    if (currentPage !== nextPage && (await this.leaveChecks.get(currentPage)?.()) === false) return false;
     return true;
   }
 
@@ -170,7 +289,7 @@ export class PanelNavigation {
     const current = this.router.parseUrl(this.router.url);
     const hasSource = this.router.navigated;
     const target = hasSource ? current : this.router.parseUrl(this.fallback(path));
-    const paths = hasSource ? panelPaths(current) : [];
+    const paths = hasSource ? [...this.paths()] : [];
     if (!paths.length) {
       const parents: string[] = [];
       let parent = panelParent(path);
@@ -188,7 +307,7 @@ export class PanelNavigation {
       state: {
         ...(hasSource ? (this.location.getState() as object) : {}),
         ...navigation?.extras.state,
-        previousPanelPage: undefined,
+        previousPanelPage: hasSource ? this.layoutOverview() : undefined,
         panelDepth: hasSource ? this.depth() + (navigation?.extras.replaceUrl ? 0 : 1) : 0,
       },
     });
@@ -213,22 +332,35 @@ export class PanelNavigation {
     return this.setPage(path, view, true);
   }
 
-  private setPage(path: string | undefined, view: string | number, replaceUrl = false) {
+  private async setPage(path: string | undefined, view: string | number, replaceUrl = false) {
     const paths = [...this.paths()];
     const index = paths.findIndex((entry) => path != null && panelIdentity(entry) === panelIdentity(path));
-    if (index < 0) return Promise.resolve(false);
+    if (index < 0) return false;
+    const overview = this.layoutOverview();
+    if (!replaceUrl && overview) {
+      const origin = crypto.randomUUID();
+      this.location.replaceState(this.router.url, '', { ...this.state(), sidebarOrigin: origin });
+      // Access checks can redirect a successful navigation to the unavailable page.
+      if (!(await this.navigate(paths, false, 1, origin)) || this.explicitPaths()[0] !== overview) return false;
+    }
     const url = this.router.parseUrl(paths[index]);
     url.queryParams = { ...url.queryParams, view };
     paths[index] = this.router.serializeUrl(url);
-    return this.navigate(paths, replaceUrl, this.depth() + (replaceUrl ? 0 : 1));
+    const opened = await this.navigate(paths, replaceUrl, this.depth() + (replaceUrl ? 0 : 1));
+    if (opened && overview && this.explicitPaths()[0] === paths[0]) this.activePanel.set(SidebarMode.Info);
+    return opened;
   }
 
   back() {
-    if (this.depth() > 0) {
-      this.location.back();
+    const paths = [...this.paths()];
+    if (this.layoutOverview() || (this.sidebar() && paths.length === 1 && paths[0] === panelIdentity(paths[0])))
+      return this.close();
+    const depth = this.depth();
+    if (depth > 0) {
+      if (this.largeScreen() && depth === 2 && this.state()?.['sidebarParent']) this.location.historyGo(-2);
+      else this.location.back();
       return Promise.resolve(true);
     }
-    const paths = [...this.paths()];
     const last = paths.pop();
     // The URL already contains the actual settings ancestors. Only an internal detail view
     // needs its own overview restored; inserting semantic parents here changes the source chain.
@@ -236,29 +368,45 @@ export class PanelNavigation {
     return this.navigate(paths, true);
   }
 
-  close() {
+  async close(next = SidebarMode.None): Promise<boolean> {
     if (this.media()) return this.back();
+    const sidebar = this.sidebar();
     if (this.depth() > 0) {
-      if (this.closing) return Promise.resolve(true);
-      this.closing = true;
+      if (this.closing) return true;
+      this.closing = { sidebar: sidebar ? next : undefined };
       this.location.historyGo(-this.depth());
-      return Promise.resolve(true);
+      return true;
     }
-    return this.navigate([], true);
+    if (this.layoutOverview()) {
+      const path = this.paths()[0];
+      if ((await this.leaveChecks.get(path)?.()) === false || this.paths()[0] !== path) return false;
+      this.selectLayout(next);
+      return true;
+    }
+    const closed = await this.navigate([], true);
+    if (closed && sidebar) this.selectLayout(next);
+    return closed;
   }
 
   private depth() {
-    return this.paths().length ? Number((this.location.getState() as { panelDepth?: number }).panelDepth ?? 0) : 0;
+    return this.paths().length ? Number(this.state()?.['panelDepth'] ?? 0) : 0;
   }
 
-  private navigate(paths: string[], replaceUrl = false, depth = replaceUrl ? 0 : this.depth() + 1) {
+  private navigate(
+    paths: string[],
+    replaceUrl = false,
+    depth = replaceUrl ? 0 : this.depth() + 1,
+    sidebarParent?: string,
+  ) {
     const url = this.router.parseUrl(this.router.url);
     setPanelPaths(url, paths);
     return this.router.navigateByUrl(url, {
       replaceUrl,
       state: {
         ...(this.location.getState() as object),
-        previousPanelPage: replaceUrl ? undefined : this.paths().at(-1),
+        previousPanelPage: replaceUrl ? (depth ? this.state()?.['previousPanelPage'] : undefined) : this.paths().at(-1),
+        sidebarOrigin: undefined,
+        sidebarParent: depth ? (sidebarParent ?? this.state()?.['sidebarParent']) : undefined,
         panelDepth: depth,
       },
     });

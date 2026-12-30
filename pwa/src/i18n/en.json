@@ -588,6 +588,7 @@
       "recalled": "Original message recalled",
       "replies": "{{ count }} replies",
       "openFailed": "Couldn't open the thread. Try again.",
+      "unavailable": "You no longer have access to this thread.",
       "noParticipants": "No participants yet"
     },
     "unavailable": {

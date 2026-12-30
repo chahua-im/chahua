@@ -219,13 +219,32 @@ describe('ChatDetails', () => {
     const rows = root.querySelectorAll<HTMLElement>('app-common-groups ion-item');
     expect(rows).toHaveLength(2);
     expect(rows[0]).toBe(row);
-    const navigate = vi.spyOn(TestBed.inject(ConversationNavigation), 'open').mockResolvedValue(true);
+    const navigate = vi.spyOn(TestBed.inject(ConversationNavigation), 'openCommonGroup').mockResolvedValue(true);
     rows[1].click();
     expect(navigate).toHaveBeenCalledWith(encodeId(secondGroup.id));
     fixture.componentInstance['back']();
     fixture.detectChanges();
     expect(fixture.componentInstance['page']()).toBe(DetailView.Info);
     expect(root.querySelector('ion-item:has(ion-note)')).toBe(entry);
+  });
+
+  it.each(['listed', 'summary', 'stale'])('only reuses complete, fresh DM data (%s)', async (source) => {
+    const store = TestBed.inject(ChatStore);
+    const dm = { ...testChat, kind: GroupKind.dm, peer: target };
+    if (source === 'summary') store.remember([dm]);
+    else store.acceptChats([dm], store.snapshot());
+    if (source === 'stale') store.invalidate();
+    const fixture = createDetails();
+    fixture.componentRef.setInput('chatId', dm.id);
+    fixture.detectChanges();
+    if (source === 'listed') peer.expectNone('groups.get');
+    else peer.expect('groups.get', { chatId: wireChat.id }).flush({ ...wireChat, kind: GroupKind.dm, peer: target });
+    (await peer.expectAsync('friends.getRelationship', { uid: 2 })).flush({ peerUid: 2, isFriend: true });
+    peer.expect('users.get', { uid: 2 }).flush({ ...target, medals: [], commonGroupCount: 3 });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('共同群聊');
+    expect(fixture.componentInstance['notificationStatus']()).toBeDefined();
   });
 
   it('checks a cached DM profile without reusing the count, and hides the entry when there are no groups', async () => {
@@ -1617,6 +1636,29 @@ describe('ChatDetails', () => {
     await retry;
     expect(fixture.componentInstance['error']()).toBe(false);
     peer.expectNone('threads.listForChat');
+  });
+
+  it('reuses a pending profile read when the last panel closes and reopens', async () => {
+    const store = TestBed.inject(ChatStore);
+    const first = store.getProfile(target.uid).result.subscribe();
+    const request = peer.expect('users.get', { uid: target.uid });
+    first.unsubscribe();
+
+    const reopened = firstValueFrom(store.getProfile(target.uid).result);
+    peer.expectNone('users.get');
+    request.flush({ ...target, medals: [], commonGroupCount: 3 });
+    expect((await reopened).commonGroupCount).toBe(3);
+    expect(store.getProfile(target.uid).membershipPending).toBe(true);
+  });
+
+  it('retries a profile read that failed while no panel was open', async () => {
+    const store = TestBed.inject(ChatStore);
+    const first = store.getProfile(target.uid).result.subscribe();
+    first.unsubscribe();
+    peer.expect('users.get', { uid: target.uid }).error(RpcErrorCode.Unavailable);
+    const retry = firstValueFrom(store.getProfile(target.uid).result);
+    peer.expect('users.get', { uid: target.uid }).flush({ ...target, medals: [], commonGroupCount: 1 });
+    expect((await retry).commonGroupCount).toBe(1);
   });
 
   it('shares in-flight reads and caches only the forum profile for five minutes per account', async () => {

@@ -68,7 +68,7 @@ import { isVisualMedia, mediaKind, MediaKind } from '../message-attachments/medi
 import { OpenPdf } from '../message-attachments/open-pdf';
 import { openDraftMediaViewer } from '../media-viewer/media-viewer';
 import type { MessageContent } from '../message/message';
-import { StickerPicker } from '../sticker-picker/sticker-picker';
+import { StickerLibrary } from './sticker-library';
 import { AttachmentUploads, AttachmentUpload, UploadStatus } from '../upload';
 import { UploadProgress } from '../upload-progress/upload-progress';
 import { UploadFailure } from '../upload-failure';
@@ -101,10 +101,6 @@ export interface Composition {
   sticker?: StickerSummary;
   uploads?: AttachmentUpload[];
   mentions?: MentionInfo[];
-}
-enum Panel {
-  None,
-  Stickers,
 }
 interface MentionRange {
   query: string;
@@ -152,7 +148,7 @@ function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
     IonList,
     IonItem,
     IonLabel,
-    StickerPicker,
+    StickerLibrary,
     VoiceRecorder,
   ],
   host: {
@@ -171,7 +167,8 @@ export class MessageComposer {
   readonly disabled = input(false);
   readonly placeholder = input<string>();
   readonly dockStickers = input(false);
-  readonly stickersOpened = output<void>();
+  readonly stickersOpen = input(false);
+  readonly stickersChange = output<boolean>();
   readonly relationship = input<FriendRelationshipResponse>();
   readonly restriction = input<SpeakingMode>();
   readonly groupChatWriteRestricted = input(false);
@@ -221,16 +218,16 @@ export class MessageComposer {
   private readonly attachmentUploads = inject(AttachmentUploads);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly voice = viewChild(VoiceRecorder);
-  protected readonly Panel = Panel;
   protected readonly Purpose = AttachmentUploadPurpose;
-  protected readonly panel = signal(Panel.None);
-  readonly stickersVisible = computed(() => this.panel() === Panel.Stickers && !this.writeDisabled());
+  readonly stickersVisible = computed(
+    () => this.stickersOpen() && !this.writeDisabled() && !this.editing() && !this.forwarding() && !this.voiceActive(),
+  );
   protected readonly dragDepth = signal(0);
   readonly voiceActive = signal(false);
   private readonly destroy = inject(DestroyRef);
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly textarea = viewChild(IonTextarea);
-  private readonly stickerPicker = viewChild(StickerPicker);
+  private readonly library = viewChild(StickerLibrary);
   private draftUploads?: AttachmentUpload[];
   protected readonly uploads = signal<AttachmentUpload[]>([]);
   protected readonly borrowedUploads = linkedSignal(() => this.editingUploads());
@@ -307,7 +304,7 @@ export class MessageComposer {
   protected openAttachments(menu: HTMLDivElement, button: HTMLButtonElement) {
     if (this.attachmentsLocked() || this.writeDisabled()) return;
     this.cancelAttachmentPicker?.();
-    this.panel.set(Panel.None);
+    if (!this.dockStickers()) this.closeStickers();
     const rect = button.getBoundingClientRect();
     menu.style.left = `${rect.left}px`;
     menu.style.top = `${rect.top}px`;
@@ -415,7 +412,7 @@ export class MessageComposer {
     };
   }
   stickerPreview(stickerId: SnowflakeID, packId?: SnowflakeID) {
-    return this.stickerPicker()?.stickerPreview(stickerId, packId);
+    return this.library()?.picker?.stickerPreview(stickerId, packId);
   }
   protected readonly useVoice = computed(
     () =>
@@ -426,26 +423,24 @@ export class MessageComposer {
         !this.existing().length &&
         !this.selectedUploads().length),
   );
-  protected async togglePanel(panel: Panel) {
+  protected async toggleStickers() {
     if (this.writeDisabled()) return;
-    this.panel.set(this.panel() === panel ? Panel.None : panel);
-    if (this.panel() !== Panel.None) {
-      this.stickersOpened.emit();
-      if (!this.dockStickers()) (await this.textarea()?.getInputElement())?.blur();
-    }
+    const open = !this.stickersVisible();
+    this.stickersChange.emit(open);
+    if (open && !this.dockStickers()) (await this.textarea()?.getInputElement())?.blur();
   }
   closeStickers() {
-    this.panel.set(Panel.None);
+    if (this.stickersOpen()) this.stickersChange.emit(false);
   }
   protected outside(event: Event) {
     const target = event.target as HTMLElement;
     if (
       !this.dockStickers() &&
-      this.panel() !== Panel.None &&
+      this.stickersVisible() &&
       !this.host.nativeElement.contains(target) &&
       !target.closest('ion-modal,ion-popover,ion-alert,ion-action-sheet')
     )
-      this.panel.set(Panel.None);
+      this.closeStickers();
   }
   constructor() {
     afterRenderEffect({
@@ -466,13 +461,10 @@ export class MessageComposer {
     }, EscapePriority.Suggestion);
     registerEscape(() => {
       if (!this.stickersVisible()) return false;
-      if (this.stickerPicker()?.closeSearch()) return true;
+      if (this.library()?.picker?.closeSearch()) return true;
       this.closeStickers();
       return true;
     }, EscapePriority.Sidebar);
-    effect(() => {
-      if (this.forwarding()) this.panel.set(Panel.None);
-    });
     let previousChat: SnowflakeID | undefined;
     effect(() => {
       const chatId = this.chatId();
@@ -557,7 +549,6 @@ export class MessageComposer {
     this.borrowedUploads.set([]);
     this.existing.set([]);
     this.voice()?.reset();
-    this.panel.set(Panel.None);
     this.dragDepth.set(0);
     this.closeMentionSuggestions();
     this.mixedAttachments.set(false);
@@ -568,7 +559,7 @@ export class MessageComposer {
     const input = event.target as HTMLInputElement;
     const files = Array.from(input.files ?? []);
     input.value = '';
-    this.panel.set(Panel.None);
+    if (!this.dockStickers()) this.closeStickers();
     for (const file of files) this.addFile(file, purpose);
   }
 
@@ -916,7 +907,7 @@ export class MessageComposer {
   }
   sticker(sticker: StickerSummary) {
     if (!this.canWrite() || !this.canSendSticker()) return false;
-    if (!this.dockStickers()) this.panel.set(Panel.None);
+    if (!this.dockStickers()) this.closeStickers();
     this.submitted.emit({ messageType: MessageType.sticker, attachmentIds: [], sticker });
     return true;
   }

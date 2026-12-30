@@ -268,8 +268,8 @@ button:disabled {
 .sticker-panel.docked {
   padding-bottom: var(--ion-safe-area-bottom, 0px);
 
-  app-sticker-picker {
-    --sticker-picker-height: auto;
+  [appStickerLibrary] {
+    --sticker-picker-height: 100%;
     flex: 1;
     min-height: 0;
   }

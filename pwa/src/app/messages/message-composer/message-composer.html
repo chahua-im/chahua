@@ -195,8 +195,8 @@
             class="sticker-button"
             [disabled]="writeDisabled()"
             [attr.title]="windows ? 'Emoji: Win + .' : macOS ? 'Emoji: fn + E' : null"
-            [class.selected]="panel() === Panel.Stickers"
-            (click)="togglePanel(Panel.Stickers)">
+            [class.selected]="stickersVisible()"
+            (click)="toggleStickers()">
             <ion-icon [icon]="icons.happyOutline" />
           </button>
         }
@@ -206,7 +206,7 @@
       <app-voice-recorder
         [disabled]="writeDisabled()"
         [(active)]="voiceActive"
-        (activeChange)="$event && panel.set(Panel.None)"
+        (activeChange)="$event && !dockStickers() && closeStickers()"
         (submitted)="sendVoice($event)"
         (discarded)="discardVoice()" />
     } @else {
@@ -233,7 +233,7 @@
         </ion-buttons>
       </ion-toolbar>
     }
-    <app-sticker-picker [embedded]="true" [grouped]="dockStickers()" (selected)="sticker($event)" />
+    <div appStickerLibrary [grouped]="dockStickers()" (selected)="sticker($event)"></div>
   </app-sidebar-frame>
 }
 

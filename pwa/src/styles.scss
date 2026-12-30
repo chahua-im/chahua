@@ -634,6 +634,12 @@ ion-modal.route-panel.panel-sidebar {
   --border-radius: 0;
   --box-shadow: none;
 }
+
+// A presented sidebar can become a dialog without replaying the modal enter animation.
+ion-modal.route-panel:not(.panel-sidebar)::part(backdrop) {
+  opacity: var(--backdrop-opacity);
+}
+
 app-panel-page[hidden] {
   display: none;
 }
