@@ -1,5 +1,6 @@
 use super::*;
 use crate::models::{ForwardPlaceholder, TranscodeStatus};
+use crate::schema::message_attachments;
 use crate::utils::ids::{self, IdGen};
 use chrono::Utc;
 
@@ -127,18 +128,21 @@ fn attribution_preserves_root_author_and_complete_nested_reply_preview() {
     )]);
     let attachments = HashMap::from([(
         2,
-        vec![Attachment {
-            id: 20,
-            uploader_uid: Some(7),
-            file_name: "image.png".into(),
-            kind: "image/png".into(),
-            external_reference: "image".into(),
-            size: 10,
-            created_at: Utc::now(),
-            deleted_at: None,
-            width: Some(10),
-            height: Some(10),
-        }],
+        vec![(
+            Attachment {
+                id: 20,
+                uploader_uid: Some(7),
+                file_name: "image.png".into(),
+                kind: "image/png".into(),
+                external_reference: "image".into(),
+                size: 10,
+                created_at: Utc::now(),
+                deleted_at: None,
+                width: Some(10),
+                height: Some(10),
+            },
+            false,
+        )],
     )]);
     let info = origins
         .info_for(&forwarded, &avatars, &profiles, &stickers, &attachments)
@@ -628,7 +632,7 @@ async fn database_forward_holds_source_lock_until_copy_transaction_ends() {
                                  size, created_at, file_name)
          VALUES (-76102, 76100, 'image/png', 'old.png', 1, NOW(), 'old.png'),
                 (-76103, 76100, 'image/png', 'new.png', 1, NOW(), 'new.png');
-         INSERT INTO message_attachments(message_id, attachment_id, position) VALUES (-76101, -76102, 0);
+         INSERT INTO message_attachments(message_id, attachment_id, position, spoilered) VALUES (-76101, -76102, 0, true);
          COMMIT;
          BEGIN;",
     ).unwrap();
@@ -681,6 +685,10 @@ async fn database_forward_holds_source_lock_until_copy_transaction_ends() {
     let copied_file = &prepared.attachments.forward_references()[0].file_name;
     assert_eq!(prepared.message.as_deref(), Some("old caption"));
     assert_eq!(copied_file, "old.png");
+    assert!(matches!(&prepared.attachments,
+        crate::features::messages::core::PreparedAttachments::ForwardReferences { spoilered_ids, .. }
+        if spoilered_ids == &[-76102]
+    ));
     conn.batch_execute("ROLLBACK").unwrap();
 
     // After the forwarding transaction ends, the edit succeeds and the

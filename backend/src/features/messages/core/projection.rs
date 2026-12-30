@@ -131,13 +131,13 @@ pub fn build_mention_info(
 }
 
 pub(in crate::features::messages) fn attachment_previews(
-    map: &std::collections::HashMap<i64, Vec<Attachment>>,
+    map: &std::collections::HashMap<i64, Vec<(Attachment, bool)>>,
     message_id: i64,
 ) -> Vec<MessagePreviewAttachment> {
     map.get(&message_id)
         .map(|atts| {
             atts.iter()
-                .map(|a| MessagePreviewAttachment {
+                .map(|(a, _)| MessagePreviewAttachment {
                     kind: a.kind.clone(),
                     file_name: Some(a.file_name.clone()),
                 })

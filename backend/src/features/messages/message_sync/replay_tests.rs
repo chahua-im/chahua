@@ -228,25 +228,31 @@ async fn edits_retain_linked_tombstones_but_never_reattach_deleted_uploads() {
         )?;
         let actor = crate::features::authorization::Actor::for_test(AUTHOR);
         let member = crate::features::authorization::ChatMember::authorize(conn, &actor, CHAT)?;
-        let edit = |conn: &mut diesel::PgConnection, ids: Vec<String>| {
+        let edit = |conn: &mut diesel::PgConnection, ids: Vec<String>, spoilered_attachment_ids| {
             futures::executor::block_on(MessageEditor {
                     restricted_user_group_ids: &[], media: &service.media, avatars: &service.avatars,
                     ws_registry: &registry, message_search: &None, link_previews: &previews,
                 }.edit(
                 &member, CHAT + 1,
-                UpdateMessageBody { message: "edited caption".into(), attachment_ids: ids, metadata: None },
+                UpdateMessageBody { message: "edited caption".into(), spoilered_attachment_ids, attachment_ids: ids, metadata: None },
                 conn,
             ))
         };
-        let response = edit(conn, vec![(CHAT + 11).to_string(), (CHAT + 12).to_string()])?;
+        let ids = vec![(CHAT + 11).to_string(), (CHAT + 12).to_string()];
+        let response = edit(conn, ids.clone(), Some(vec![ids[1].clone()]))?;
+        assert!(!response.attachments[0].spoilered);
+        assert!(response.attachments[1].spoilered);
+        assert!(edit(conn, ids.clone(), None)?.attachments[1].spoilered);
+        let response = edit(conn, ids, Some(vec![]))?;
+        assert!(!response.attachments[1].spoilered);
         assert_eq!(response.attachments.len(), 2);
         assert_eq!(response.attachments[0].state, AttachmentState::Unavailable);
         assert_eq!(response.attachments[1].state, AttachmentState::Available);
         assert!(response.is_edited);
-        assert!(edit(conn, vec![(CHAT + 13).to_string()]).is_err());
-        let response = edit(conn, vec![(CHAT + 12).to_string()])?;
+        assert!(edit(conn, vec![(CHAT + 13).to_string()], None).is_err());
+        let response = edit(conn, vec![(CHAT + 12).to_string()], None)?;
         assert_eq!(response.attachments.len(), 1);
-        assert!(edit(conn, vec![(CHAT + 11).to_string(), (CHAT + 12).to_string()]).is_err());
+        assert!(edit(conn, vec![(CHAT + 11).to_string(), (CHAT + 12).to_string()], None).is_err());
         use crate::schema::{attachments, message_attachments};
         let removed = attachments::table.find(CHAT + 11)
             .select(attachments::deleted_at)

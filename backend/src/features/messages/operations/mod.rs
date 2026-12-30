@@ -7,9 +7,9 @@ use diesel::PgConnection;
 use super::all_mentions;
 use super::core::{
     attach_metadata, insert_attachment_links, load_username_by_uid, parse_attachment_ids,
-    project_message_id_conflict, record_sender_read, sync_edited_message_mentions,
-    validate_message, SendMessageResult, SenderReadPolicy, SenderReadPublication,
-    MESSAGE_ID_CONFLICT,
+    parse_spoilered_ids, project_message_id_conflict, record_sender_read,
+    sync_edited_message_mentions, validate_message, SendMessageResult, SenderReadPolicy,
+    SenderReadPublication, MESSAGE_ID_CONFLICT,
 };
 use super::message_search::MessageSearchService;
 use super::message_visibility::{history_query, MessageVisibility};
@@ -19,6 +19,7 @@ use crate::features::authorization::ChatMember;
 use crate::features::chats::members::check_membership;
 use crate::features::identity::avatars::AvatarService;
 use crate::features::identity::user::load_chat_settings_for_chat;
+use crate::features::media::attachments::load_message_attachment_links;
 use crate::features::media::link_previews::{LinkPreviewJob, LinkPreviewService};
 use crate::features::media::storage::MediaStore;
 use crate::features::messages::dto::{
@@ -346,17 +347,21 @@ impl MessageEditor<'_> {
                     .for_update()
                     .select(crate::models::Attachment::as_select())
                     .load::<crate::models::Attachment>(conn)?;
-                let existing_ids = message_attachments::table
-                    .filter(message_attachments::message_id.eq(message_id))
-                    .select(message_attachments::attachment_id)
-                    .load::<i64>(conn)?;
+                let existing = load_message_attachment_links(conn, message_id)?;
+                let spoilered_ids = match &body.spoilered_attachment_ids {
+                    Some(raw) => parse_spoilered_ids(raw, &attachment_ids, &message.message_type)?,
+                    None => existing
+                        .iter()
+                        .filter_map(|&(id, spoilered)| spoilered.then_some(id))
+                        .collect(),
+                };
                 let linked_ids = message_attachments::table
                     .filter(message_attachments::attachment_id.eq_any(&attachment_ids))
                     .select(message_attachments::attachment_id)
                     .load::<i64>(conn)?;
                 if requested.len() != attachment_ids.len()
                     || requested.iter().any(|attachment| {
-                        !existing_ids.contains(&attachment.id)
+                        !existing.iter().any(|(id, _)| *id == attachment.id)
                             && (attachment.deleted_at.is_some()
                                 || linked_ids.contains(&attachment.id)
                                 || attachment.uploader_uid != Some(uid))
@@ -375,7 +380,7 @@ impl MessageEditor<'_> {
                         .filter(message_attachments::message_id.eq(message_id)),
                 )
                 .execute(conn)?;
-                insert_attachment_links(conn, message_id, &attachment_ids)?;
+                insert_attachment_links(conn, message_id, &attachment_ids, &spoilered_ids)?;
                 let mut previews = crate::features::media::link_previews::prepare_edit(
                     &body.message,
                     body.metadata.as_ref(),

@@ -179,3 +179,16 @@ fn message_text_limit_counts_stored_utf8_bytes() {
         }
     }
 }
+
+#[test]
+fn masks_are_a_unique_subset_of_visual_media() {
+    use super::parse_spoilered_ids;
+    let ids = &[10, 20];
+    assert_eq!(
+        parse_spoilered_ids(&["20".into()], ids, &MessageType::Text).unwrap(),
+        vec![20]
+    );
+    assert!(parse_spoilered_ids(&["20".into()], ids, &MessageType::File).is_err());
+    assert!(parse_spoilered_ids(&["30".into()], ids, &MessageType::Text).is_err());
+    assert!(parse_spoilered_ids(&["20".into(), "20".into()], ids, &MessageType::Text).is_err());
+}

@@ -11,6 +11,7 @@ use crate::{
         media::{
             attachments::{
                 dto::{AttachmentResponse, AttachmentSnapshot},
+                load_message_attachment_links,
                 snapshots::load_attachment_responses,
             },
             storage::MediaStore,
@@ -25,9 +26,7 @@ use crate::{
         },
     },
     models::{Group, Media, Message, MessageType, NewSavedMessage, SavedMessage, Sticker},
-    schema::{
-        group_membership, groups, media, message_attachments, messages, saved_messages, stickers,
-    },
+    schema::{group_membership, groups, media, messages, saved_messages, stickers},
     utils::ids::{self, IdGen},
 };
 
@@ -84,7 +83,7 @@ fn saved_message_row_to_response(
     } = parsed;
     let attachments = attachments
         .into_iter()
-        .filter_map(|snapshot| attachment_responses.get(&snapshot.id).cloned())
+        .filter_map(|snapshot| snapshot.resolve(attachment_responses))
         .collect();
     let metadata = metadata.map(|metadata| {
         crate::features::media::link_previews::project_stored_metadata(metadata, media, Utc::now())
@@ -226,15 +225,10 @@ fn load_attachment_snapshots(
         return Ok(Vec::new());
     }
 
-    let ids = message_attachments::table
-        .filter(message_attachments::message_id.eq(message.id))
-        .order(message_attachments::position.asc())
-        .select(message_attachments::attachment_id)
-        .load::<i64>(conn)?;
-
-    Ok(ids
+    let links = load_message_attachment_links(conn, message.id)?;
+    Ok(links
         .into_iter()
-        .map(|id| AttachmentSnapshot { id })
+        .map(|(id, spoilered)| AttachmentSnapshot { id, spoilered })
         .collect())
 }
 

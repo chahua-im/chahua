@@ -40,10 +40,17 @@
 @if (!forwarding() && attachmentCount) {
   <div appScrollbars class="uploads">
     @for (item of existing(); track item.id) {
-      <div class="upload">
-        <ng-container
-          [ngTemplateOutlet]="attachmentPreview"
-          [ngTemplateOutletContext]="{ $implicit: item.kind, url: item.url }" />
+      <div
+        class="upload"
+        [appContextPress]="!attachmentsLocked()"
+        (contextPress)="mediaMenu.set({ item: item.id, event: $event })">
+        @if (spoilered().has(item.id)) {
+          <app-media-spoiler [url]="item.url" [video]="mediaKind(item.kind) === MediaKind.Video" />
+        } @else {
+          <ng-container
+            [ngTemplateOutlet]="attachmentPreview"
+            [ngTemplateOutletContext]="{ $implicit: item.kind, url: item.url }" />
+        }
         @if (!attachmentsLocked()) {
           <button type="button" class="upload-remove" (click)="removeExisting(item.id)">
             <ion-icon [icon]="icons.closeOutline" />
@@ -66,7 +73,10 @@
           <span>{{ fileName }}</span>
         </span>
       </ng-template>
-      <div class="upload">
+      <div
+        class="upload"
+        [appContextPress]="!attachmentsLocked() && upload.purpose === Purpose.media"
+        (contextPress)="mediaMenu.set({ item: upload, event: $event })">
         @if (preview && kind === MediaKind.Audio) {
           <app-file-audio class="compact" [src]="preview.url" />
         } @else if (preview && kind === MediaKind.Pdf) {
@@ -94,7 +104,9 @@
             [disabled]="!preview || state.id == null || !canViewAttachment(kind)"
             [title]="fileName"
             (click)="openAttachmentPreview(state.id!)">
-            @if (kind === MediaKind.Image || kind === MediaKind.Video) {
+            @if (spoilered().has(upload)) {
+              <app-media-spoiler [url]="preview?.url ?? upload.url" [video]="kind === MediaKind.Video" />
+            } @else if (kind === MediaKind.Image || kind === MediaKind.Video) {
               <ng-container
                 [ngTemplateOutlet]="attachmentPreview"
                 [ngTemplateOutletContext]="{
@@ -126,6 +138,26 @@
       </div>
     }
   </div>
+}
+@if (mediaMenu(); as selected) {
+  <ion-popover
+    [isOpen]="true"
+    [event]="selected.event"
+    reference="event"
+    [arrow]="false"
+    [dismissOnSelect]="true"
+    (didDismiss)="mediaMenu.set(undefined)">
+    <ng-template>
+      <ion-list lines="none">
+        <ion-item [button]="true" [detail]="false" (click)="toggleSpoiler(selected.item)">
+          {{
+            (spoilered().has(selected.item) ? 'messages.composer.unhideMedia' : 'messages.composer.hideMedia')
+              | transloco
+          }}
+        </ion-item>
+      </ion-list>
+    </ng-template>
+  </ion-popover>
 }
 @if (!forwarding() && tooMany()) {
   <p class="ion-padding-horizontal">{{ 'messages.composer.tooManyAttachments' | transloco }}</p>

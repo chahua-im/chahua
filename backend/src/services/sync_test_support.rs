@@ -99,6 +99,10 @@ impl SyncFixture {
             "../../migrations/2026-12-30-065000-0000_exclude_system_messages_from_inbox/up.sql"
         ))
         .unwrap();
+        conn.batch_execute(include_str!(
+            "../../migrations/2026-12-30-080519-0000_add_message_attachment_spoilered/up.sql"
+        ))
+        .unwrap();
         Some(fixture)
     }
 

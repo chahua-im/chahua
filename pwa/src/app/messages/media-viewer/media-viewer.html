@@ -7,7 +7,7 @@
       <span class="file-title" [title]="current().fileName">{{ current().fileName }}</span>
     }
     <div class="tools">
-      @if (current().state !== AttachmentState.unavailable) {
+      @if (!masked() && current().state !== AttachmentState.unavailable) {
         <a
           class="icon-button"
           [href]="current() | attachmentDownloadUrl"
@@ -64,6 +64,8 @@
           @for (item of [current()]; track item) {
             @if (item.state === AttachmentState.unavailable) {
               <div class="load-error">{{ 'messages.media.unavailable' | transloco }}</div>
+            } @else if (masked()) {
+              <app-media-spoiler [url]="item.url" [video]="item.kind === Kind.Video" (click)="reveal($event)" />
             } @else if (failed()) {
               <div class="load-error">
                 <span>
@@ -79,7 +81,7 @@
                 #video
                 [src]="item.url"
                 controls
-                autoplay
+                [autoplay]="!revealedHere()"
                 playsinline
                 preload="metadata"
                 (loadedmetadata)="loading.set(false)"
@@ -97,7 +99,7 @@
           }
         </div>
       </div>
-      @if (current().state !== AttachmentState.unavailable && loading() && !failed()) {
+      @if (!masked() && current().state !== AttachmentState.unavailable && loading() && !failed()) {
         <ion-spinner class="media-loading" />
       }
       @if (media().length > 1) {
@@ -117,6 +119,8 @@
           <button class="thumbnail" [class.selected]="index === this.index()" type="button" (click)="select(index)">
             @if (item.state === AttachmentState.unavailable) {
               <span class="thumbnail-unavailable">{{ 'messages.media.unavailable' | transloco }}</span>
+            } @else if (reveals.masked(item.origin?.messageId, item)) {
+              <app-media-spoiler [url]="item.url" [video]="item.kind === Kind.Video" />
             } @else if (item.kind === Kind.Video) {
               <video [src]="item.url" muted playsinline preload="metadata"></video>
               <ion-icon [icon]="icons.play" />

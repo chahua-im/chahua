@@ -14,6 +14,7 @@ export interface AttachmentResponse {
   id: SnowflakeID;
   kind: string;
   size: number;
+  spoilered?: boolean;
   state?: AttachmentState;
   url: string;
   width?: number;

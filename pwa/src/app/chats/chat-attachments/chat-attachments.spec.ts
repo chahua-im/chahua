@@ -88,6 +88,37 @@ describe('ChatAttachments media viewer', () => {
     fixture.detectChanges();
     return fixture;
   }
+  it('reveals a masked photo before fetching its album', async () => {
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    try {
+      const masked = { ...photo, spoilered: true };
+      const fixture = await open([masked]);
+      const root: HTMLElement = fixture.nativeElement;
+      root.querySelector<HTMLElement>('app-media-spoiler')!.click();
+      fixture.detectChanges();
+      peer.expectNone('messages.get');
+      expect(root.querySelector('app-media-spoiler')).toBeNull();
+      expect(root.querySelector('img')?.src).toBe(photo.url);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('settles each thumbnail placeholder independently on load or failure', async () => {
     const fixture = await open();
     const grid: HTMLElement = fixture.nativeElement.querySelector('.media');

@@ -47,6 +47,8 @@ pub struct CreateMessageBody {
     /// Uploaded attachment IDs in display order; allocation-time order is replaced.
     #[serde(default)]
     pub attachment_ids: Vec<String>,
+    /// Subset of attachmentIds to mask. On edit, omission preserves retained masks and [] clears them.
+    pub spoilered_attachment_ids: Option<Vec<String>>,
     #[serde(default)]
     pub metadata: Option<MessageMetadataInput>,
 }
@@ -59,6 +61,8 @@ pub struct UpdateMessageBody {
     /// Complete attachment selection in display order, including retained uploads.
     #[serde(default)]
     pub attachment_ids: Vec<String>,
+    /// Subset of attachmentIds to mask. On edit, omission preserves retained masks and [] clears them.
+    pub spoilered_attachment_ids: Option<Vec<String>>,
     #[serde(default)]
     pub metadata: Option<MessageMetadataInput>,
 }

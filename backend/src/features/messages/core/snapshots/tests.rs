@@ -57,7 +57,7 @@ fn unavailable_forwarded_snapshots_project_tombstones_without_source_lookup() {
     assert!(matches!(
         build_forwarded_message_snapshot(
             &source,
-            vec![attachment.clone()],
+            vec![(attachment.clone(), false)],
             &HashMap::new(),
             None,
             None,
@@ -69,9 +69,18 @@ fn unavailable_forwarded_snapshots_project_tombstones_without_source_lookup() {
     let mut snapshot =
         build_forwarded_message_snapshot(&source, Vec::new(), &HashMap::new(), None, None).unwrap();
     snapshot.attachments = vec![
-        AttachmentSnapshot { id: 3 },
-        AttachmentSnapshot { id: 999 },
-        AttachmentSnapshot { id: 3 },
+        AttachmentSnapshot {
+            spoilered: true,
+            id: 3,
+        },
+        AttachmentSnapshot {
+            spoilered: false,
+            id: 999,
+        },
+        AttachmentSnapshot {
+            spoilered: false,
+            id: 3,
+        },
     ];
     let item = ForwardedBundlePayloadItem::MessageSnapshot { snapshot };
     let preview = super::preview_snapshot_from_item(&item, &HashMap::new(), &|id| {
@@ -100,6 +109,8 @@ fn unavailable_forwarded_snapshots_project_tombstones_without_source_lookup() {
         &HashMap::from([(3, projected)]),
     );
     assert_eq!(response.attachments.len(), 2);
+    assert!(response.attachments[0].spoilered);
+    assert!(!response.attachments[1].spoilered);
     assert_eq!(response.attachments[0].state, AttachmentState::Unavailable);
     assert_eq!(
         response.attachments[0].url,
@@ -123,7 +134,7 @@ fn forwarded_sticker_writes_name_and_reads_id_only_records() {
     });
     let snapshot = build_forwarded_message_snapshot(
         &source,
-        vec![attachment("image/png")],
+        vec![(attachment("image/png"), false)],
         &HashMap::from([(1, forwarded_sticker_snapshot())]),
         None,
         None,
@@ -259,7 +270,16 @@ fn forwarded_internal_reply_preview_comes_from_selected_snapshot() {
             original_created_at: Utc::now(),
             sticker: None,
             reply: None,
-            attachments: vec![AttachmentSnapshot { id: 3 }, AttachmentSnapshot { id: 999 }],
+            attachments: vec![
+                AttachmentSnapshot {
+                    spoilered: false,
+                    id: 3,
+                },
+                AttachmentSnapshot {
+                    spoilered: false,
+                    id: 999,
+                },
+            ],
             metadata: None,
             mention_uids: Vec::new(),
         },
@@ -307,7 +327,10 @@ fn forwarded_preview_items_are_compact_and_limited() {
             original_created_at: Utc::now(),
             sticker: Some(forwarded_sticker_snapshot()),
             reply,
-            attachments: vec![AttachmentSnapshot { id: id * 10 }],
+            attachments: vec![AttachmentSnapshot {
+                spoilered: false,
+                id: id * 10,
+            }],
             metadata: None,
             mention_uids,
         },

@@ -341,6 +341,7 @@ diesel::table! {
         message_id -> Int8,
         attachment_id -> Int8,
         position -> Int2,
+        spoilered -> Bool,
     }
 }
 

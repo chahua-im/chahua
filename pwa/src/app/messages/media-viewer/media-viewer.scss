@@ -82,11 +82,15 @@
   touch-action: none;
 }
 .canvas {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: max(100%, var(--media-width, 100%));
   height: max(100%, var(--media-height, 100%));
+}
+.canvas app-media-spoiler {
+  cursor: pointer;
 }
 .canvas img,
 .canvas video {

@@ -185,13 +185,16 @@ canvas.backdrop {
   overflow: hidden;
 }
 
+app-media-spoiler {
+  cursor: pointer;
+}
 // Each frame reserves its size up front, so the placeholder fills it without moving the row.
 .media-skeleton {
   position: absolute;
   inset: 0;
 }
 
-.media-frame:has(.loaded, .media-error) .media-skeleton {
+.media-frame:has(.loaded, .media-error, app-media-spoiler) .media-skeleton {
   display: none;
 }
 

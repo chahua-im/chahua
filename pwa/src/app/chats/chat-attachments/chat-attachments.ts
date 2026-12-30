@@ -24,6 +24,8 @@ import {
 } from '../../../generated/models';
 import { LocalDatePipe } from '../../i18n/local-date.pipe';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
+import { MediaReveals } from '../../messages/media-reveals';
+import { MediaSpoiler } from '../../messages/media-spoiler';
 import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
 import { AttachmentDownloadUrl, injectIOSDownloads } from '../../messages/message-attachments/attachment-download';
 import { DownloadingIcon } from '../../messages/message-attachments/downloading-icon';
@@ -65,6 +67,7 @@ function fileRow(item: ChatAttachmentResponse) {
     IonToast,
     LocalDatePipe,
     ContextPress,
+    MediaSpoiler,
     DetailEmpty,
     OpenPdf,
     LoadError,
@@ -76,6 +79,7 @@ export class ChatAttachments {
   readonly threadId = input<SnowflakeID>();
   protected readonly Kind = ChatAttachmentKindFilter;
   protected readonly MediaKind = MediaKind;
+  protected readonly reveals = inject(MediaReveals);
   protected readonly menu = signal<{ item: ChatAttachmentResponse; event: MouseEvent } | undefined>(undefined);
   readonly kind = input(ChatAttachmentKindFilter.image);
   protected readonly items = signal<ChatAttachmentResponse[]>([]);

@@ -3,9 +3,25 @@ use std::collections::{HashMap, HashSet};
 use diesel::prelude::*;
 
 use crate::{
-    errors::AppError, features::media::attachments::dto::AttachmentResponse,
-    features::media::storage::MediaStore, models::Attachment, schema::attachments,
+    errors::AppError,
+    features::media::attachments::dto::{AttachmentResponse, AttachmentSnapshot},
+    features::media::storage::MediaStore,
+    models::Attachment,
+    schema::attachments,
 };
+
+impl AttachmentSnapshot {
+    // The same file may be used in several snapshots with different masks.
+    pub(in crate::features) fn resolve(
+        &self,
+        rows: &HashMap<i64, AttachmentResponse>,
+    ) -> Option<AttachmentResponse> {
+        Some(AttachmentResponse {
+            spoilered: self.spoilered,
+            ..rows.get(&self.id)?.clone()
+        })
+    }
+}
 
 /// Resolves all distinct attachment IDs for a snapshot, including deleted rows.
 pub(in crate::features) fn load_attachment_responses(
@@ -28,6 +44,7 @@ pub(in crate::features) fn load_attachment_responses(
                 row.id,
                 AttachmentResponse {
                     id: row.id,
+                    spoilered: false,
                     url: media.public_url(&row.external_reference),
                     state: row.deleted_at.is_some().into(),
                     kind: row.kind,

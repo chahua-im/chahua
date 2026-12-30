@@ -224,8 +224,8 @@ fn saved_attachment_snapshots_resolve_current_rows_in_capture_order() {
                 size, width, height, deleted_at, created_at) VALUES
              (1, 'image/png', 'first', 'first.png', 123, 320, 240, now(), now()),
              (2, 'image/jpeg', 'second', 'second.jpg', 456, 640, 480, NULL, now());
-             INSERT INTO message_attachments(message_id, attachment_id, position) VALUES
-             (10, 1, 0), (10, 2, 1);",
+             INSERT INTO message_attachments(message_id, attachment_id, position, spoilered) VALUES
+             (10, 1, 0, false), (10, 2, 1, true);",
         )?;
         let mut source = message_for_save();
         source.has_attachments = true;
@@ -233,7 +233,7 @@ fn saved_attachment_snapshots_resolve_current_rows_in_capture_order() {
         let snapshots = super::load_attachment_snapshots(conn, &source)?;
         assert_eq!(
             serde_json::to_value(&snapshots).unwrap(),
-            json!([{"id":"1"}, {"id":"2"}])
+            json!([{"id":"1"}, {"id":"2","spoilered":true}])
         );
         let mut row = saved_row();
         row.snapshot_attachments = serde_json::to_value(&snapshots).unwrap();
@@ -262,6 +262,8 @@ fn saved_attachment_snapshots_resolve_current_rows_in_capture_order() {
             (Some(320), Some(240))
         );
         assert_eq!(response.attachments[0].file_name, "first.png");
+        assert!(!response.attachments[0].spoilered);
+        assert!(response.attachments[1].spoilered);
         assert!(!serde_json::to_string(&response)
             .unwrap()
             .contains("externalReference"));

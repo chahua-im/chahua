@@ -18,7 +18,11 @@
         [style.height.px]="frame?.height"
         [style.--preview-ratio]="frame || single() ? null : item.width + ' / ' + item.height">
         <span class="media-skeleton skeleton-block"></span>
+        @let masked =
+          item.state !== AttachmentState.unavailable &&
+          (staticPreview() ? item.spoilered : reveals.masked(message().id, item));
         @if (
+          !masked &&
           item.state !== AttachmentState.unavailable &&
           single() &&
           item.kind === MediaKind.Image &&
@@ -28,6 +32,8 @@
         }
         @if (item.state === AttachmentState.unavailable) {
           <div class="media-error unavailable">{{ 'messages.media.unavailable' | transloco }}</div>
+        } @else if (masked) {
+          <app-media-spoiler [url]="item.url" [video]="item.kind === MediaKind.Video" (click)="reveal(item, $event)" />
         } @else if (failed().has(item.id ?? item.url)) {
           <div class="media-error">
             <span>
@@ -86,7 +92,7 @@
             type="button"
             [disabled]="!availableViewerItems().length && !showAlbumFailures()"
             (pointerdown)="$event.stopPropagation()"
-            (click)="more(item.id ?? item.url, $event)">
+            (click)="masked && !showAlbumFailures() ? reveal(item, $event) : more(item.id ?? item.url, $event)">
             @if (showAlbumFailures()) {
               <ion-icon [icon]="failureIcon" />
             }
@@ -259,6 +265,11 @@
             <div class="upload-tile">
               @if (item.state === AttachmentState.unavailable) {
                 <div class="media-error unavailable">{{ 'messages.media.unavailable' | transloco }}</div>
+              } @else if (reveals.masked(message().id, item)) {
+                <app-media-spoiler
+                  [url]="item.url"
+                  [video]="item.kind === MediaKind.Video"
+                  (click)="reveal(item, $event)" />
               } @else if (item.kind === MediaKind.Image) {
                 <img [src]="item.url" />
               } @else {

@@ -74,6 +74,26 @@ pub fn parse_attachment_ids(raw_ids: &[String]) -> Result<Vec<i64>, AppError> {
     Ok(parsed)
 }
 
+pub(in crate::features::messages) fn parse_spoilered_ids(
+    raw: &[String],
+    attachment_ids: &[i64],
+    message_type: &MessageType,
+) -> Result<Vec<i64>, AppError> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = parse_attachment_ids(raw)?;
+    // validate_message requires every attachment on text messages to be visual media.
+    if !matches!(message_type, MessageType::Text)
+        || ids.iter().any(|id| !attachment_ids.contains(id))
+    {
+        return Err(AppError::BadRequest(
+            "Invalid spoilered attachment selection",
+        ));
+    }
+    Ok(ids)
+}
+
 pub(in crate::features::messages) fn validate_text_size(
     text: Option<&str>,
 ) -> Result<(), AppError> {

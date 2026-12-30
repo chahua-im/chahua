@@ -125,7 +125,7 @@ fn load_forwarded_sticker_snapshots(
 fn load_forwarded_attachment_snapshots(
     conn: &mut PgConnection,
     source_messages: &[&Message],
-) -> Result<std::collections::HashMap<i64, Vec<Attachment>>, AppError> {
+) -> Result<std::collections::HashMap<i64, Vec<(Attachment, bool)>>, AppError> {
     let message_ids: Vec<i64> = source_messages
         .iter()
         .filter(|m| m.has_attachments)
@@ -135,14 +135,17 @@ fn load_forwarded_attachment_snapshots(
         return Ok(std::collections::HashMap::new());
     }
 
-    let attachments: Vec<(i64, Attachment)> = message_attachments::table
+    let attachments: Vec<(i64, (Attachment, bool))> = message_attachments::table
         .inner_join(attachments::table)
         .filter(message_attachments::message_id.eq_any(message_ids))
         .order((
             message_attachments::message_id.asc(),
             message_attachments::position.asc(),
         ))
-        .select((message_attachments::message_id, Attachment::as_select()))
+        .select((
+            message_attachments::message_id,
+            (Attachment::as_select(), message_attachments::spoilered),
+        ))
         .load(conn)?;
 
     let mut by_message_id = std::collections::HashMap::new();
@@ -269,14 +272,14 @@ pub(in crate::features::messages) fn capture_forwarded_thread_reply_counts(
 
 fn build_forwarded_message_snapshot(
     source_message: &Message,
-    attachments: Vec<Attachment>,
+    attachments: Vec<(Attachment, bool)>,
     sticker_snapshots: &HashMap<i64, ForwardedStickerSnapshot>,
     reply: Option<ForwardedReplySnapshot>,
     forwarded_thread_reply_count: Option<i64>,
 ) -> Result<ForwardedMessageSnapshot, AppError> {
     if attachments
         .iter()
-        .any(|attachment| attachment.deleted_at.is_some())
+        .any(|(attachment, _)| attachment.deleted_at.is_some())
     {
         return Err(AppError::BadRequest(
             "Messages with unavailable attachments cannot be forwarded",
@@ -304,7 +307,10 @@ fn build_forwarded_message_snapshot(
         reply,
         attachments: attachments
             .into_iter()
-            .map(|attachment| AttachmentSnapshot { id: attachment.id })
+            .map(|(attachment, spoilered)| AttachmentSnapshot {
+                id: attachment.id,
+                spoilered,
+            })
             .collect(),
         metadata: snapshot_link_metadata(source_message).map(Box::new),
         mention_uids: source_message
@@ -417,7 +423,7 @@ pub(in crate::features::messages) fn capture_forwarded_bundle_items(
         .take(FORWARDED_PREVIEW_LIMIT)
         .filter_map(|message| attachment_snapshots.get(&message.id))
         .flatten()
-        .map(|attachment| (attachment.id, attachment.kind.clone()))
+        .map(|(attachment, _)| (attachment.id, attachment.kind.clone()))
         .collect();
     let sticker_snapshots = load_forwarded_sticker_snapshots(conn, &stable_sources)?;
     let thread_reply_counts = capture_forwarded_thread_reply_counts(conn, source_messages)?;

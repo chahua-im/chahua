@@ -376,7 +376,7 @@ pub(super) fn forwarded_bundle_item_response(
             attachments: snapshot
                 .attachments
                 .iter()
-                .filter_map(|attachment| attachments.get(&attachment.id).cloned())
+                .filter_map(|attachment| attachment.resolve(attachments))
                 .collect(),
             metadata: snapshot.metadata.as_deref().cloned().map(|metadata| {
                 link_previews::project_stored_metadata(metadata, media, Utc::now())

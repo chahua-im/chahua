@@ -21,6 +21,7 @@ import { decodeId, encodeId, type SnowflakeID } from '../api/snowflake-id';
 import { mockRealtime, testChat, testMessage, testUser, wireMessage } from '../api/testing';
 import { ChatStore } from '../chats/chat-store';
 import { SessionStore } from '../session/session-store';
+import { MediaReveals } from './media-reveals';
 import { MessageDelivery } from './message-delivery';
 import { MessageOutbox } from './message-outbox';
 import { UploadStatus, type AttachmentUpload } from './upload';
@@ -392,6 +393,34 @@ describe('MessageOutbox', () => {
     expect(outbox.items()).toEqual([]);
   });
 
+  it('resolves masked uploads to exact wire IDs and supports a mask-only edit', async () => {
+    const media = upload();
+    const id = '9100000000000000019';
+    const item = outbox.enqueue(testChat.id, undefined, '', {
+      ...text,
+      uploads: [media.item],
+      spoilered: [media.item],
+    });
+    expect(item.message().attachments[0].spoilered).toBe(true);
+    const reveals = TestBed.inject(MediaReveals);
+    reveals.reveal(undefined, item.message().attachments[0]);
+    media.finish(encodeId(id));
+    const create = await peer.expectAsync('messages.send');
+    expect(create.params?.['spoileredAttachmentIds']).toEqual([id]);
+    const attachment = { id, url: '/media/one', fileName: 'one.jpg', kind: 'image/jpeg', size: 4 };
+    create.flush({ ...accepted(item), message: '', attachments: [{ ...attachment, spoilered: true }] });
+    await vi.waitFor(() => expect(item.confirmed()?.attachments[0].spoilered).toBe(true));
+    const original = item.confirmed()!;
+    expect(reveals.masked(original.id, original.attachments[0])).toBe(false);
+    outbox.release([original]);
+    const edit = outbox.enqueueEdit(original, undefined, '', { ...text, attachmentIds: [encodeId(id)], spoilered: [] });
+    expect(edit.message().attachments[0].spoilered).toBe(false);
+    const patch = await peer.expectAsync('messages.edit');
+    expect(patch.params?.['spoileredAttachmentIds']).toEqual([]);
+    patch.flush({ ...accepted(item), message: '', isEdited: true, attachments: [attachment] });
+    await edit.operation;
+  });
+
   it('lets text pass uploads and queues ready attachments behind a create', async () => {
     const media = upload();
     const attachment = outbox.enqueue(testChat.id, undefined, '', { ...text, uploads: [media.item] });
@@ -634,6 +663,21 @@ describe('MessageOutbox', () => {
       peer.expect('messages.edit').flush({ ...accepted(first), message: 'edited', isEdited: true }),
     );
     await Promise.all([first.operation, second.operation]);
+  });
+
+  it('keeps an explicit clear when a caption supersedes an unsuccessful mask edit', async () => {
+    const photo = { id: '7', url: '/photo', fileName: 'photo.jpg', kind: 'image/jpeg', size: 4 };
+    const original = { ...testMessage, attachments: [{ ...photo, id: encodeId(photo.id), spoilered: true }] };
+    const selected = { ...text, attachmentIds: [encodeId(photo.id)] };
+    const item = outbox.enqueueEdit(original, undefined, 'one', { ...selected, spoilered: [] });
+    const first = peer.expect('messages.edit');
+    outbox.edit(item, 'two', selected);
+    expect(item.message().attachments[0].spoilered).toBe(false);
+    first.error(RpcErrorCode.Unavailable);
+    const latest = await peer.expectAsync('messages.edit');
+    expect(latest.params?.['spoileredAttachmentIds']).toEqual([]);
+    latest.flush({ ...wireMessage, message: 'two', isEdited: true, attachments: [photo] });
+    await item.operation;
   });
 
   it('coalesces edits, ignores older acknowledgements and releases only the final range', async () => {

@@ -393,6 +393,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     messageType: 'MessageType',
     metadata: 'MessageMetadataInput',
     replyToId: 1,
+    spoileredAttachmentIds: [1],
     stickerId: 1,
   },
   CreatePinBody: {
@@ -958,6 +959,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     chatId: 1,
     messageId: 1,
     metadata: 'MessageMetadataInput',
+    spoileredAttachmentIds: [1],
   },
   MessagesForwardOneParams: {
     chatId: 1,
@@ -1006,6 +1008,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     messageType: 'MessageType',
     metadata: 'MessageMetadataInput',
     replyToId: 1,
+    spoileredAttachmentIds: [1],
     stickerId: 1,
     threadId: 1,
   },
@@ -1015,6 +1018,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
     messageType: 'MessageType',
     metadata: 'MessageMetadataInput',
     replyToId: 1,
+    spoileredAttachmentIds: [1],
     stickerId: 1,
   },
   MyInviteJoinRequestQuery: {
@@ -1597,6 +1601,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   UpdateMessageBody: {
     attachmentIds: [1],
     metadata: 'MessageMetadataInput',
+    spoileredAttachmentIds: [1],
   },
   UpdateNotificationSettingRequest: {
     mode: 'NotificationSettingMode',
