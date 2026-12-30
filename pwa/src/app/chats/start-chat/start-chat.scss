@@ -33,6 +33,11 @@
   width: calc(100% - 32px);
 }
 
+.invite-submit.skeleton-block {
+  --background: transparent;
+  border-radius: var(--border-radius);
+}
+
 .invite-verification {
   max-width: 32rem;
   margin-inline: auto;

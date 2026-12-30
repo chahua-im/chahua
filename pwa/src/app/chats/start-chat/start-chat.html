@@ -136,15 +136,19 @@
         </ion-list>
       }
     }
-    @if (kind() === Kind.Create || !previewIssue()) {
+    @let waitingInvite = kind() === Kind.Join && pending() === Action.Lookup && !preview();
+    @if (kind() === Kind.Create || preview() || waitingInvite) {
       <ion-button
         [class.ion-margin]="kind() === Kind.Create"
         [class.invite-submit]="kind() === Kind.Join"
+        [class.skeleton-block]="waitingInvite"
         expand="block"
         [disabled]="busy() || (kind() === Kind.Create ? !values().name.trim() : !previewValid())"
         (click)="submit()">
         <span class="action-content" [class.busy]="pending() === Action.Submit">
-          <span class="action-label">{{ submitLabel() | transloco }}</span>
+          @if (!waitingInvite) {
+            <span class="action-label">{{ submitLabel() | transloco }}</span>
+          }
           @if (pending() === Action.Submit) {
             <ion-spinner />
           }

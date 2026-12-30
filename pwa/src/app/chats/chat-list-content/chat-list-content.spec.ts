@@ -111,6 +111,7 @@ describe('ChatListContent', () => {
   };
   const chats = {
     items: signal<ChatData[]>([]),
+    hasSnapshot: signal(true),
     loading: signal(false),
     loadingMore: signal(false),
     loadedThrough: signal(-Infinity),
@@ -146,6 +147,7 @@ describe('ChatListContent', () => {
   function query<T>(items: T[]) {
     return {
       items: signal(items),
+      hasSnapshot: signal(true),
       loading: signal(false),
       error: signal(false),
       activate: vi.fn(() => vi.fn()),
@@ -256,6 +258,7 @@ describe('ChatListContent', () => {
     });
     outbox.items.set([]);
     metadata.isArchiving.set(false);
+    chats.hasSnapshot.set(true);
     chats.items.set([{ ...testChat, lastMessage }]);
     chats.error.set(undefined);
     chats.loading.set(false);
@@ -270,6 +273,7 @@ describe('ChatListContent', () => {
     inbox.markThreadRead.mockReset().mockResolvedValue(undefined);
     inbox.setThreadArchived.mockReset().mockResolvedValue(undefined);
     requests.items.set([]);
+    requests.loading.set(false);
     history.items.set([]);
     requests.error.set(false);
     inbox.decideRequest.mockReset().mockResolvedValue();
@@ -746,13 +750,75 @@ describe('ChatListContent', () => {
   });
 
   it('keeps navigation entries visible alongside the initial list skeleton', async () => {
+    chats.hasSnapshot.set(false);
     chats.items.set([]);
+    fixture.componentRef.setInput('selection', { ...fixture.componentInstance['list'](), tab: ListTab.Groups });
     chats.loading.set(true);
     counts.chats.loading.set(true);
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('ion-content ion-item')).not.toBeNull();
     expect(fixture.nativeElement.textContent).toContain('已归档');
     expect(fixture.nativeElement.querySelector('.chat-skeleton-row')).not.toBeNull();
+  });
+
+  it('keeps the archive entry first when a pending join request arrives', () => {
+    const entries = () => fixture.nativeElement.querySelectorAll('app-chat-list-item');
+    const archive = entries()[0];
+    expect(archive.textContent).toContain('已归档');
+    fixture.componentInstance['joinRequests']['result'].set({
+      uid: testUser.uid,
+      chats: [{ chatId: testChat.id, chatName: testChat.name!, count: 3 }],
+    });
+    fixture.detectChanges();
+    expect(entries()[0]).toBe(archive);
+    expect(entries()[1].textContent).toContain('入群申请');
+  });
+
+  it('keeps a confirmed empty list during refresh and retry', () => {
+    chats.items.set([]);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const empty = root.querySelector('ion-list > ion-item');
+    expect(empty?.textContent).toContain('暂无会话');
+    chats.loading.set(true);
+    fixture.detectChanges();
+    expect(root.querySelector('.chat-skeleton-row')).toBeNull();
+    expect(root.querySelector('ion-list > ion-item')).toBe(empty);
+    chats.loading.set(false);
+    chats.error.set(ChatListError.Load);
+    fixture.detectChanges();
+    chats.refresh.mockImplementationOnce(() => {
+      chats.error.set(undefined);
+      chats.loading.set(true);
+    });
+    root.querySelector<HTMLElement>('app-load-error ion-button')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector('.chat-skeleton-row')).toBeNull();
+    expect(root.textContent).toContain('暂无会话');
+  });
+
+  it.each(['manual', 'automatic'])('keeps the list unknown during a %s retry of a failed first read', (mode) => {
+    chats.items.set([]);
+    chats.hasSnapshot.set(false);
+    chats.error.set(ChatListError.Load);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const retry = () => {
+      chats.error.set(undefined);
+      chats.loading.set(true);
+    };
+    if (mode === 'manual') {
+      chats.refresh.mockImplementationOnce(retry);
+      root.querySelector<HTMLElement>('app-load-error ion-button')!.click();
+    } else retry();
+    fixture.detectChanges();
+    expect(root.querySelector('.chat-skeleton-row')).not.toBeNull();
+    expect(root.textContent).not.toContain('暂无会话');
+    chats.hasSnapshot.set(true);
+    chats.loading.set(false);
+    fixture.detectChanges();
+    expect(root.querySelector('.chat-skeleton-row')).toBeNull();
+    expect(root.textContent).toContain('暂无会话');
   });
 
   it('shows the archive entry in every category and the request entry only in friends', async () => {
@@ -1064,6 +1130,19 @@ describe('ChatListContent', () => {
       requests.items.set([incoming]);
       fixture.detectChanges();
       await fixture.whenStable();
+    });
+
+    it.each([false, true])('keeps request-only rows through background reads (history: %s)', async (requestHistory) => {
+      const query = requestHistory ? history : requests;
+      query.items.set([incoming]);
+      fixture.componentRef.setInput('selection', { ...fixture.componentInstance['list'](), requestHistory });
+      await fixture.whenStable();
+      const row = requestList().queryAll(By.directive(ChatListItem)).at(-1)!.nativeElement;
+      expect(row.textContent).toContain('小李');
+      query.loading.set(true);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.chat-skeleton-row')).toBeNull();
+      expect(requestList().queryAll(By.directive(ChatListItem)).at(-1)!.nativeElement).toBe(row);
     });
 
     function requestList() {

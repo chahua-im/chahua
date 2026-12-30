@@ -12,16 +12,6 @@
       </ion-item>
     }
     @if (!list().archived && !list().requestHistory) {
-      @if (list().tab === ListTab.Messages && joinRequests.count()) {
-        <app-chat-list-item
-          [button]="true"
-          (selected)="openJoinRequests()"
-          [entry]="{
-            title: ('chats.invites.requests' | transloco),
-            icon: requestsIcon,
-            unreadCount: joinRequests.count(),
-          }" />
-      }
       <app-chat-list-item
         [button]="true"
         (selected)="openList.emit({ tab: list().tab, archived: true, requestHistory: false })"
@@ -32,6 +22,16 @@
           unreadCount: archivedUnreadCount(),
           unreadColor: 'medium',
         }"></app-chat-list-item>
+      @if (showJoinRequests() && joinRequests.count()) {
+        <app-chat-list-item
+          [button]="true"
+          (selected)="openJoinRequests()"
+          [entry]="{
+            title: ('chats.invites.requests' | transloco),
+            icon: requestsIcon,
+            unreadCount: joinRequests.count(),
+          }" />
+      }
       @if (showHistoryEntry()) {
         <app-chat-list-item
           [button]="true"
@@ -43,7 +43,7 @@
           }"></app-chat-list-item>
       }
     }
-    @if (!refreshing() && (!ready() || (loading() && !rows().length))) {
+    @if (!refreshing() && !ready()) {
       @for (row of [0, 1, 2, 3, 4, 5, 6, 7]; track row) {
         <ion-item
           class="chat-entry chat-skeleton-row"
@@ -129,7 +129,7 @@
           </app-chat-list-item>
         }
       }
-      @if (!list().requestHistory && (rows().length || !loading())) {
+      @if (!list().requestHistory) {
         @for (row of rows(); track row.key) {
           @switch (row.kind) {
             @case (ListRowKind.Thread) {
@@ -257,7 +257,6 @@
           }
         } @empty {
           @if (
-            !loading() &&
             !(showChats() && chatQuery().error()) &&
             !(showThreads() && threads().error()) &&
             (!showRequests() || !friendRequests().items().length)

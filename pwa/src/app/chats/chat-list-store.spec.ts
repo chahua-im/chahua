@@ -1593,6 +1593,18 @@ describe('ChatListStore', () => {
     await loading;
   });
 
+  it('only confirms a snapshot when a head read succeeds, including after a foreground retry', async () => {
+    expectChats().error(RpcErrorCode.Unavailable);
+    await settle();
+    expect(query.hasSnapshot()).toBe(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(query.loading()).toBe(true);
+    expect(query.hasSnapshot()).toBe(false);
+    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
+    await settle();
+    expect(query.hasSnapshot()).toBe(true);
+  });
+
   it('keeps the list through a foreground resync and reloads it after a reconnect', async () => {
     expectChats().flush(structuredClone({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] }));
     await settle();
@@ -1634,6 +1646,7 @@ describe('ChatListStore', () => {
     current.error(RpcErrorCode.Unavailable);
     await settle();
     expect(query.recovering()).toBe(false);
+    expect(query.hasSnapshot()).toBe(true);
     selectQuery(true);
     expect(query.loading()).toBe(true);
     expect(query.recovering()).toBe(false);

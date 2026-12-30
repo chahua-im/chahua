@@ -1,4 +1,4 @@
-import { inject, Service, signal } from '@angular/core';
+import { computed, inject, Service, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import type { StickerSummary } from '../../../generated/models';
 import { RpcApi } from '../../../generated/rpc-api';
@@ -13,9 +13,10 @@ const key = (emoji: string) => emoji.replaceAll('\ufe0f', '');
 export class StickerShortcuts {
   private readonly api = inject(RpcApi);
   private readonly recents = inject(PickerRecents);
-  private readonly candidates = signal<readonly string[]>([]);
+  private readonly candidates = signal<readonly string[] | undefined>(undefined);
   private expiresAt = 0;
   readonly loading = signal(false);
+  readonly initialLoad = computed(() => this.loading() && !this.candidates());
 
   async refresh() {
     if (this.loading() || Date.now() < this.expiresAt) return;
@@ -26,6 +27,7 @@ export class StickerShortcuts {
       this.expiresAt = Date.now() + maxAgeSeconds * 1000;
     } catch {
       // Keep the last public list through disconnects.
+      this.candidates.update((current) => current ?? []);
       this.expiresAt = Date.now() + 60_000;
     } finally {
       this.loading.set(false);
@@ -34,6 +36,7 @@ export class StickerShortcuts {
 
   select(favorites: readonly StickerSummary[]) {
     const ranked = this.candidates();
+    if (!ranked) return [];
     const pool = ranked.length ? ranked : favorites.flatMap((item) => extractEmojiSequences(item.emoji));
     const available = new Map(pool.map((emoji) => [key(emoji), emoji]));
     const picks: string[] = [];

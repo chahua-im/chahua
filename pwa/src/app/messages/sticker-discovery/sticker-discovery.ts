@@ -117,7 +117,7 @@ export class StickerDiscovery {
   private readonly displayedQuery = signal('');
   protected readonly displayedSort = signal(StickerPackSort.trending);
   private readonly displayedOffset = signal<number | undefined>(undefined);
-  private readonly matchesDisplayed = computed(
+  protected readonly matchesDisplayed = computed(
     () => this.query().trim() === this.displayedQuery() && this.sort() === this.displayedSort(),
   );
   protected readonly nextOffset = computed(() => (this.matchesDisplayed() ? this.displayedOffset() : undefined));

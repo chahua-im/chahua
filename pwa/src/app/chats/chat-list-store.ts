@@ -44,20 +44,21 @@ export enum ChatListError {
 }
 /** A cancelled read leaves the reconnect refresh pending until a current head read settles. */
 class ListRecovery {
-  private hasSnapshot = false;
+  readonly hasSnapshot = signal(false);
   readonly pending = signal(false);
 
   mark() {
-    this.pending.set(this.hasSnapshot);
+    this.pending.set(this.hasSnapshot());
   }
 
   settle(success: boolean) {
-    if (success) this.hasSnapshot = true;
+    if (success) this.hasSnapshot.set(true);
     this.pending.set(false);
   }
 }
 
 export interface ChatQuery {
+  readonly hasSnapshot: Signal<boolean>;
   readonly recovering: Signal<boolean>;
   readonly items: Signal<ChatListItem[]>;
   readonly loading: Signal<boolean>;
@@ -407,6 +408,7 @@ export class ChatListStore {
           .filter((chat) => chat.archived === archived)
           .sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '')),
       ),
+      hasSnapshot: state.recovery.hasSnapshot.asReadonly(),
       recovering: computed(() => state.loading() && state.recovery.pending()),
       loading: state.loading.asReadonly(),
       ...errors,
@@ -991,7 +993,13 @@ export class ChatListStore {
       [],
       (success) => recovery.settle(success),
     );
-    return { ...query, items: value, recovery, recovering: computed(() => query.loading() && recovery.pending()) };
+    return {
+      ...query,
+      items: value,
+      recovery,
+      hasSnapshot: recovery.hasSnapshot.asReadonly(),
+      recovering: computed(() => query.loading() && recovery.pending()),
+    };
   }
 
   private threadCache(archived: boolean) {
@@ -1007,6 +1015,7 @@ export class ChatListStore {
             return thread?.archived === archived ? [thread] : [];
           }),
         ),
+        hasSnapshot: state.recovery.hasSnapshot.asReadonly(),
         recovering: computed(() => state.loading() && state.recovery.pending()),
         loading: state.loading.asReadonly(),
         ...errors,
