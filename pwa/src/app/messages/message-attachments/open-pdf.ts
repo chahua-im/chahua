@@ -54,8 +54,10 @@ export class OpenPdf {
       if (!response.ok) throw new Error('PDF attachment unavailable');
       const format = new Intl.NumberFormat(this.locale(), { style: 'percent' });
       progress.max = 100;
-      const file = await readAttachment(response, this.pdfSize(), (reading) => {
-        const value = reading?.percent;
+      let previous: number | undefined;
+      const file = await readAttachment(response, this.pdfSize(), ({ percent: value }) => {
+        if (value === previous) return;
+        previous = value;
         if (value == null) progress.removeAttribute('value');
         else progress.value = value;
         percentage.textContent = value == null ? '' : format.format(value / 100);

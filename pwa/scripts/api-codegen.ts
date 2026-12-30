@@ -105,6 +105,7 @@ const cursorFields: Record<string, string[]> = {
   ListSavedMessagesResponse: ['nextCursor'],
 };
 const pathIds = new Set([
+  'attachment_id',
   'chat_id',
   'message_id',
   'thread_id',

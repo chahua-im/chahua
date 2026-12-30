@@ -148,6 +148,7 @@
         item.previewKind === MediaKind.Video ||
         (item.previewKind === MediaKind.Text && !staticPreview());
       @let pdf = item.previewKind === MediaKind.Pdf && !staticPreview();
+      @let downloadUrl = item | attachmentDownloadUrl;
       <div class="file-frame" [hidden]="index >= visibleItems().length">
         <div class="file">
           @if (item.state === AttachmentState.unavailable) {
@@ -156,15 +157,7 @@
               <span class="file-info">
                 <span class="file-name" [title]="item.fileName">{{ item.fileName }}</span>
                 @if (item.size != null) {
-                  <small>
-                    @if (item.size < 1024) {
-                      {{ item.size }} B
-                    } @else if (item.size < 1024 * 1024) {
-                      {{ (item.size / 1024).toFixed(1) }} KB
-                    } @else {
-                      {{ (item.size / (1024 * 1024)).toFixed(1) }} MB
-                    }
-                  </small>
+                  <small>{{ item.size | fileSize }}</small>
                 }
                 <small>{{ 'messages.media.unavailable' | transloco }}</small>
               </span>
@@ -175,7 +168,7 @@
               [appOpenPdf]="pdf ? item.url : undefined"
               [pdfSize]="item.size"
               class="file-open"
-              [href]="item.url"
+              [href]="canPreview || pdf ? item.url : downloadUrl"
               [attr.download]="canPreview || pdf ? null : item.fileName"
               target="_blank"
               rel="noopener"
@@ -188,15 +181,7 @@
                 } @else if (pdfPreview.failed()) {
                   <small>{{ 'messages.media.pdfOpenFailed' | transloco }}</small>
                 } @else if (item.size != null) {
-                  <small>
-                    @if (item.size < 1024) {
-                      {{ item.size }} B
-                    } @else if (item.size < 1024 * 1024) {
-                      {{ (item.size / 1024).toFixed(1) }} KB
-                    } @else {
-                      {{ (item.size / (1024 * 1024)).toFixed(1) }} MB
-                    }
-                  </small>
+                  <small>{{ item.size | fileSize }}</small>
                 }
               </span>
             </a>
@@ -206,12 +191,12 @@
           } @else if (item.state !== AttachmentState.unavailable) {
             <a
               class="file-download"
-              [href]="item.url"
+              [href]="downloadUrl"
               [attr.download]="item.fileName"
               target="_blank"
               rel="noopener"
               (click)="downloadFile($event, item)">
-              @if (downloads.isPending(item.url, message().id)) {
+              @if (downloads?.isPending(item.url, message().id)) {
                 <app-downloading-icon />
               } @else {
                 <ion-icon [icon]="downloadIcon"></ion-icon>

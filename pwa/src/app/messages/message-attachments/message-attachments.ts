@@ -55,8 +55,9 @@ import { albumLayout } from './album-layout';
 import { FileAudio } from './file-audio';
 import { attachmentKind, mediaKind, MediaKind } from './media-kind';
 import { OpenPdf } from './open-pdf';
-import { AttachmentDownloads } from './attachment-download';
+import { AttachmentDownloadUrl, injectIOSDownloads } from './attachment-download';
 import { DownloadingIcon } from './downloading-icon';
+import { FileSizePipe } from './file-size.pipe';
 
 type Attachment = MessageResponse['attachments'][number];
 type Sticker = NonNullable<MessageResponse['sticker']>;
@@ -86,7 +87,9 @@ export type MessageAttachmentSource = Pick<
     VideoPreview,
     VoicePlayer,
     FileAudio,
+    AttachmentDownloadUrl,
     DownloadingIcon,
+    FileSizePipe,
     OpenPdf,
     IonBadge,
     IonSpinner,
@@ -119,7 +122,7 @@ export type MessageAttachmentSource = Pick<
 export class MessageAttachments {
   private readonly router = inject(Router);
   private readonly playback = inject(VoicePlayback);
-  protected readonly downloads = inject(AttachmentDownloads);
+  protected readonly downloads = injectIOSDownloads();
 
   private origin() {
     const { chatId, id, sender, createdAt } = this.message();
@@ -128,7 +131,7 @@ export class MessageAttachments {
 
   protected downloadFile(event: MouseEvent, item: ReturnType<typeof this.items>[number], openingPdf = false) {
     event.stopPropagation();
-    if (!openingPdf) void this.downloads.start(event, item, this.origin());
+    if (!openingPdf) void this.downloads?.start(event, item, this.origin());
   }
 
   protected async view(key: SnowflakeID | string, event: Event) {
@@ -142,7 +145,8 @@ export class MessageAttachments {
     const origin = this.origin();
     await openMediaViewer(
       this.router,
-      media.map(({ url, previewKind: kind, fileName, width, height, size, state }) => ({
+      media.map(({ id, url, previewKind: kind, fileName, width, height, size, state }) => ({
+        id,
         url,
         kind,
         fileName,

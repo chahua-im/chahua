@@ -40,6 +40,7 @@ import { commonGroupPage, reducedMotion } from '../navigation/panel-animation';
 import { PanelNavigation } from '../navigation/panel-navigation';
 import { MessageOutbox } from '../messages/message-outbox';
 import { DownloadBar } from '../messages/message-attachments/download-bar';
+import { injectIOSDownloads } from '../messages/message-attachments/attachment-download';
 import { AppUpdates } from '../pwa/app-updates';
 import { NotificationPrompt } from '../pwa/notification-prompt/notification-prompt';
 import { PushNotifications } from '../pwa/push-notifications';
@@ -84,6 +85,7 @@ enum EntryState {
   ],
 })
 export class App {
+  protected readonly downloads = injectIOSDownloads();
   private readonly router = inject(Router);
   private readonly nav = inject(NavController);
   private readonly panels = inject(PanelNavigation);

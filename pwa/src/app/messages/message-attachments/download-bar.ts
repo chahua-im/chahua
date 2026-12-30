@@ -8,13 +8,16 @@ import { Localization } from '../../i18n/localization';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { AttachmentDownloads } from './attachment-download';
 import { DownloadingIcon } from './downloading-icon';
+import { FileSizePipe } from './file-size.pipe';
 import { MediaKind } from './media-kind';
+import { attachmentProgress } from './read-attachment';
 
 @Component({
   selector: 'app-download-bar',
   imports: [
     ContentScrollbars,
     DownloadingIcon,
+    FileSizePipe,
     IonButton,
     IonIcon,
     IonProgressBar,
@@ -64,6 +67,13 @@ import { MediaKind } from './media-kind';
               }
             }
             @if (collapsed && state.active) {
+              <span class="bytes">
+                @if (state.total != null) {
+                  {{ state.received | fileSize }} / {{ state.total | fileSize }}
+                } @else {
+                  {{ 'messages.media.downloadedSize' | transloco: { size: (state.received | fileSize) } }}
+                }
+              </span>
               @if (state.percent != null) {
                 <span class="percent">{{ state.percent }}%</span>
               }
@@ -84,13 +94,21 @@ import { MediaKind } from './media-kind';
                   </button>
                 }
                 @let ready = !!task.file();
-                @let percent = task.progress()?.percent;
+                @let progress = task.progress();
+                @let percent = progress.percent;
                 <div class="details">
                   <div class="name" [title]="task.fileName">{{ task.fileName }}</div>
                   @if (sources().get(task); as source) {
                     <span class="source" [title]="source">{{ source }}</span>
                   }
-                  @if (task.saveFailed()) {
+                  @if (task.queued()) {
+                    <span>
+                      {{ 'messages.media.queued' | transloco }}
+                      @if (progress.total != null) {
+                        · {{ progress.total | fileSize }}
+                      }
+                    </span>
+                  } @else if (task.saveFailed()) {
                     <span class="failed">{{ 'messages.media.saveFailed' | transloco }}</span>
                   } @else if (task.failed()) {
                     <span class="failed">{{ 'messages.media.preparationFailed' | transloco }}</span>
@@ -98,8 +116,17 @@ import { MediaKind } from './media-kind';
                     <span>{{
                       (task.kind === Kind.Video ? 'messages.media.videoReady' : 'messages.media.fileReady') | transloco
                     }}</span>
-                  } @else if (percent != null) {
-                    <ion-progress-bar [value]="percent / 100" />
+                  } @else {
+                    <span class="bytes">
+                      @if (progress.total != null) {
+                        {{ progress.received | fileSize }} / {{ progress.total | fileSize }}
+                      } @else {
+                        {{ 'messages.media.downloadedSize' | transloco: { size: (progress.received | fileSize) } }}
+                      }
+                    </span>
+                    @if (percent != null) {
+                      <ion-progress-bar [value]="percent / 100" />
+                    }
                   }
                 </div>
                 @if (queue.sharing() === task) {
@@ -111,9 +138,9 @@ import { MediaKind } from './media-kind';
                     <ion-button fill="clear" [disabled]="!!queue.sharing()" (click)="queue.save(task)">
                       {{ (task.saveFailed() ? 'messages.media.retrySave' : 'common.save') | transloco }}
                     </ion-button>
-                  } @else if (percent != null) {
+                  } @else if (!task.queued() && percent != null) {
                     <span class="percent">{{ percent }}%</span>
-                  } @else {
+                  } @else if (!task.queued()) {
                     <app-downloading-icon />
                   }
                   <ion-button fill="clear" color="medium" (click)="queue.cancel(task)">
@@ -166,6 +193,9 @@ import { MediaKind } from './media-kind';
       color: var(--ion-color-primary);
       gap: 5px;
       padding-inline: 10px;
+    }
+    .compact .bytes {
+      margin-inline: 3px;
     }
     .compact .percent {
       min-width: 4ch;
@@ -225,6 +255,7 @@ import { MediaKind } from './media-kind';
       flex: 1;
       margin-inline-end: 8px;
     }
+    .bytes,
     .source,
     .name {
       display: block;
@@ -232,6 +263,7 @@ import { MediaKind } from './media-kind';
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .bytes,
     .details span {
       font-size: var(--app-font-caption);
       color: var(--ion-color-medium);
@@ -314,13 +346,13 @@ export class DownloadBar {
       ready: tasks.filter((task) => task.file() && !task.saveFailed()).length,
     };
     let received = this.queue.completedBytes();
-    let total = received;
+    let total: number | undefined = received;
     for (const task of active) {
       const progress = task.progress();
-      if (!progress) return { ...status, percent: undefined };
       received += progress.received;
-      total += progress.total;
+      if (progress.total == null) total = undefined;
+      else if (total != null) total += progress.total;
     }
-    return { ...status, percent: total ? Math.floor((received / total) * 100) : undefined };
+    return { ...status, ...attachmentProgress(received, total) };
   });
 }

@@ -53,6 +53,15 @@ impl AttachmentsApi {
             .await
     }
 
+    pub async fn download_url(
+        &self,
+        conn: &mut PgConnection,
+        id: i64,
+        public_url: &str,
+    ) -> Result<String, AppError> {
+        self.service.download_url(conn, id, public_url).await
+    }
+
     /// Lists attachments for a chat member, newest message first. A page can
     /// exceed the requested limit to keep each message's attachments together.
     pub fn list_for_chat(

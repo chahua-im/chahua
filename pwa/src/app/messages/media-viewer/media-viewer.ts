@@ -26,13 +26,18 @@ import type { SnowflakeID } from '../../api/snowflake-id';
 import { ContentScrollbars } from '../../scrolling/content-scrollbars';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { ModalButton } from '../../ui/modal-button';
-import { AttachmentDownloads, type DownloadOrigin } from '../message-attachments/attachment-download';
+import {
+  AttachmentDownloadUrl,
+  type DownloadOrigin,
+  injectIOSDownloads,
+} from '../message-attachments/attachment-download';
 import { DownloadingIcon } from '../message-attachments/downloading-icon';
 import { FileAudio } from '../message-attachments/file-audio';
 import { isVisualMedia, MediaKind } from '../message-attachments/media-kind';
 import { TextFilePreview } from './text-file-preview';
 
 export interface ViewerMedia {
+  id?: SnowflakeID;
   url: string;
   origin?: DownloadOrigin;
   kind: MediaKind;
@@ -54,6 +59,7 @@ export interface DraftMediaSelection {
     ModalButton,
     IonIcon,
     IonSpinner,
+    AttachmentDownloadUrl,
     DownloadingIcon,
     FileAudio,
     TextFilePreview,
@@ -70,12 +76,12 @@ export class MediaViewer {
   readonly initial = input(0);
   protected readonly index = linkedSignal(() => this.initial());
   protected readonly current = computed(() => this.media()[this.index()]!);
-  protected readonly download = inject(AttachmentDownloads);
+  protected readonly download = injectIOSDownloads();
   private readonly destroy = inject(DestroyRef);
 
   protected save(event: MouseEvent) {
     const item = this.current();
-    void this.download.start(event, item, item.origin, () => !this.destroy.destroyed && this.current() === item);
+    void this.download?.start(event, item, item.origin, () => !this.destroy.destroyed && this.current() === item);
   }
 
   protected readonly filePreview = computed(() => !isVisualMedia(this.current().kind));

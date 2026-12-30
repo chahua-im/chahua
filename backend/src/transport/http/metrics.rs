@@ -178,6 +178,7 @@ fn canonical_api(method: &Method, path: Option<&str>) -> &'static str {
         ("GET", "/chats/{chat_id}/attachments") => "attachments.listForChat",
         ("POST", "/attachments/upload-url") => "attachments.createUploadUrl",
         ("GET", "/attachments/config") => "attachments.getConfig",
+        ("GET", "/attachments/{attachment_id}/download") => "attachments.download",
         ("GET", "/group") => "groups.list",
         ("POST", "/group") => "groups.create",
         ("GET", "/group/{chat_id}") => "groups.get",

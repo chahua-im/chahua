@@ -10,6 +10,7 @@ import { TimeoutError } from 'rxjs';
 import { testUser } from '../api/testing';
 import { RpcError, RpcErrorCode, RpcTransportError } from '../api/rpc-error';
 import { ListTab } from '../chats/list-tabs';
+import { AttachmentDownloads } from '../messages/message-attachments/attachment-download';
 import { PushNotifications } from '../pwa/push-notifications';
 import { AppUpdates } from '../pwa/app-updates';
 import { SessionStore } from '../session/session-store';
@@ -265,6 +266,32 @@ describe('App', () => {
       }
       expect(scroll).not.toHaveBeenCalled();
     });
+  });
+
+  it.each([
+    { platform: ['ios', 'pwa'], mounted: true },
+    { platform: ['ios'], mounted: false },
+    { platform: ['android', 'pwa'], mounted: false },
+    { platform: ['desktop'], mounted: false },
+  ] as const)('loads the download bar on demand only on installed iOS ($platform)', async ({ platform, mounted }) => {
+    const platforms = getPlatforms();
+    const original = platforms.splice(0, platforms.length, ...platform);
+    try {
+      const notice = signal<string | undefined>(undefined);
+      const createQueue = vi.fn(() => ({ tasks: signal([]), notice, attention: signal(undefined) }));
+      TestBed.overrideProvider(AttachmentDownloads, { useFactory: createQueue });
+      session.user.set(testUser);
+      const fixture = TestBed.createComponent(App);
+      await fixture.whenStable();
+      expect(fixture.nativeElement.querySelector('ion-split-pane')).not.toBeNull();
+      expect(createQueue).toHaveBeenCalledTimes(mounted ? 1 : 0);
+      expect(fixture.nativeElement.querySelector('app-download-bar')).toBeNull();
+      notice.set('messages.media.saveInSafari');
+      await fixture.whenStable();
+      expect(!!fixture.nativeElement.querySelector('app-download-bar')).toBe(mounted);
+    } finally {
+      platforms.splice(0, platforms.length, ...original);
+    }
   });
 
   it('starts notifications after an authenticated session is ready', async () => {

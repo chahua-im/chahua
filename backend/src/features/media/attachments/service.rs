@@ -89,6 +89,20 @@ impl Attachments {
         })
     }
 
+    pub(super) async fn download_url(
+        &self,
+        conn: &mut PgConnection,
+        id: i64,
+        public_url: &str,
+    ) -> Result<String, AppError> {
+        // A download link requires the same public URL already shared with the
+        // recipient (including snapshots). An attachment ID alone grants no access.
+        let (key, filename) = db::download_source(conn, id)?
+            .filter(|(key, _)| self.storage.public_url(key) == public_url)
+            .ok_or(AppError::NotFound("Attachment not found"))?;
+        self.storage.presign_download(&key, &filename).await
+    }
+
     pub(super) fn list_for_chat(
         &self,
         conn: &mut PgConnection,

@@ -1,6 +1,9 @@
 import { AttachmentState } from '../../../generated/models';
 import { TestBed } from '@angular/core/testing';
 import { afterAll, beforeAll, vi } from 'vitest';
+import { By } from '@angular/platform-browser';
+import { encodeId } from '../../api/snowflake-id';
+import { useInstalledIOS } from '../message-attachments/attachment-download.testing';
 import { testMessage } from '../../api/testing';
 import { SessionStore } from '../../session/session-store';
 import { AttachmentDownloads } from '../message-attachments/attachment-download';
@@ -94,7 +97,25 @@ describe('MediaViewer', () => {
     else expect(root.textContent).toContain('暂不支持预览');
   });
 
-  it('restores the pending indicator when reopening a video during transfer', async () => {
+  it('hands the original file to the browser while retaining the video preview URL', () => {
+    const fetchFile = vi.fn();
+    vi.stubGlobal('fetch', fetchFile);
+    const item = { ...album[1], id: encodeId('9007199254741101'), fileName: '短片.mp4' };
+    const fixture = open([item]);
+    const link = fixture.debugElement.query(By.css('.tools a'));
+    expect(link.nativeElement.getAttribute('href')).toBe(
+      '/attachments/9007199254741101/download?url=' + encodeURIComponent(item.url),
+    );
+    expect(link.nativeElement.download).toBe(item.fileName);
+    expect(fixture.nativeElement.querySelector('video').src).toBe(item.url);
+    const event = new MouseEvent('click', { cancelable: true });
+    link.triggerEventHandler('click', event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(fetchFile).not.toHaveBeenCalled();
+  });
+
+  it('restores the pending indicator when reopening a video during transfer on iOS', async () => {
+    useInstalledIOS();
     const item = {
       ...album[1],
       fileName: 'clip.mp4',
@@ -113,7 +134,8 @@ describe('MediaViewer', () => {
     expect(reopened.nativeElement.querySelector('.tools a app-downloading-icon')).toBeNull();
   });
 
-  it('intercepts a cross-origin file download only on click and allows retrying a failed transfer', async () => {
+  it('intercepts a cross-origin file download only on click and allows retrying a failed transfer on iOS', async () => {
+    useInstalledIOS();
     const item = { url: 'https://media.invalid/old.wav', fileName: 'voice.wav', kind: MediaKind.Audio };
     const fetchFile = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
     vi.stubGlobal('fetch', fetchFile);

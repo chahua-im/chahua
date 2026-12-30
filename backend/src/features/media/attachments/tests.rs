@@ -87,3 +87,59 @@ fn legacy_upload_url_request_without_purpose_is_accepted() {
         Ok((_, AttachmentUploadPurpose::Media))
     ));
 }
+
+#[tokio::test]
+async fn download_requires_the_matching_public_url_and_an_available_attachment() {
+    use super::AttachmentsApi;
+    use crate::features::identity::avatars::{AvatarMetrics, AvatarService};
+    use crate::features::media::storage::test_media_store;
+    use diesel::{connection::SimpleConnection, Connection, PgConnection};
+    use std::sync::Arc;
+
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
+        return;
+    };
+    let mut conn = PgConnection::establish(&url).unwrap();
+    conn.begin_test_transaction().unwrap();
+    conn.batch_execute(
+        "CREATE TEMP TABLE attachments (
+            id bigint PRIMARY KEY, external_reference text NOT NULL,
+            file_name text NOT NULL, deleted_at timestamptz
+        ) ON COMMIT DROP;
+        INSERT INTO attachments VALUES
+            (9007199254741101, 'attachments/one.jpg', '照片.jpg', NULL),
+            (2, 'attachments/two.jpg', 'deleted.jpg', now());",
+    )
+    .unwrap();
+    let api = AttachmentsApi::new(
+        Arc::new(crate::utils::ids::new_generator(0)),
+        test_media_store("https://media.example"),
+        Arc::new(AvatarService::new(
+            None,
+            Arc::new(AvatarMetrics::new(&prometheus::Registry::new())),
+        )),
+        1024,
+    );
+    let id = 9007199254741101;
+    let source = "https://media.example/attachments/one.jpg";
+    for (id, url) in [
+        (id, "https://other.example/attachments/one.jpg"),
+        (id, "https://media.example/attachments/two.jpg"),
+        (2, "https://media.example/attachments/two.jpg"),
+        (3, source),
+    ] {
+        assert!(matches!(
+            api.download_url(&mut conn, id, url).await,
+            Err(crate::errors::AppError::NotFound(_))
+        ));
+    }
+    let target = api.download_url(&mut conn, id, source).await.unwrap();
+    let target = url::Url::parse(&target).unwrap();
+    assert_eq!(target.path(), "/attachments/one.jpg");
+    assert!(target
+        .query_pairs()
+        .any(|(name, value)| name == "response-content-disposition"
+            && value
+                == crate::features::media::storage::attachment_content_disposition("照片.jpg")));
+}

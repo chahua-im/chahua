@@ -6,6 +6,18 @@ use crate::features::messages::core::MAX_ATTACHMENTS_PER_MESSAGE;
 use crate::models::Attachment;
 use crate::schema::{attachments, message_attachments, messages};
 
+pub(super) fn download_source(
+    conn: &mut PgConnection,
+    id: i64,
+) -> QueryResult<Option<(String, String)>> {
+    attachments::table
+        .find(id)
+        .filter(attachments::deleted_at.is_null())
+        .select((attachments::external_reference, attachments::file_name))
+        .first(conn)
+        .optional()
+}
+
 pub(super) fn insert(conn: &mut PgConnection, attachment: &Attachment) -> QueryResult<()> {
     diesel::insert_into(attachments::table)
         .values(attachment)

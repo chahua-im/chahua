@@ -97,7 +97,9 @@ describe('savedMessageContent rendered by Message', () => {
     expect(open.hasAttribute('download')).toBe(false);
     expect(open.textContent).toContain('2.0 KB');
     const download = element.querySelector<HTMLAnchorElement>('.file-download')!;
-    expect(download.href).toBe('https://example.com/saved-file.pdf');
+    expect(download.getAttribute('href')).toBe(
+      '/attachments/300/download?url=https%3A%2F%2Fexample.com%2Fsaved-file.pdf',
+    );
     expect(download.download).toBe('记录.pdf');
     expect(element.querySelector('.reply-button')).toBeNull();
     const menu = vi.fn();
