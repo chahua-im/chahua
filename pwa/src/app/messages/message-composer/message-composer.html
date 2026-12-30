@@ -139,8 +139,15 @@
   accept="image/*,video/*,.heic,.heif"
   multiple
   hidden
+  (cancel)="pickingAttachment.set(false)"
   (change)="files($event, Purpose.media)" />
-<input #filesInput type="file" multiple hidden (change)="files($event, Purpose.file)" />
+<input
+  #filesInput
+  type="file"
+  multiple
+  hidden
+  (cancel)="pickingAttachment.set(false)"
+  (change)="files($event, Purpose.file)" />
 <div class="bar">
   @let mode = restriction();
   @let groupRestricted = groupChatWriteRestricted();

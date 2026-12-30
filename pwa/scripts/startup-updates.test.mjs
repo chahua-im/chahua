@@ -28,12 +28,14 @@ function page({
   manifest = { configVersion: 1, hashTable: {} },
   saved = new Map(),
   complete = true,
+  resume = () => true,
   claim = true,
   development = false,
 } = {}) {
   const window = target();
   const document = Object.assign(target(), { hidden: false });
   const messages = [];
+  const resumes = [];
   const registrations = [];
   const requests = [];
   const timers = new Set();
@@ -52,6 +54,13 @@ function page({
   const active = {
     scriptURL: `https://chat.example/serviceWorker.js${development ? '?development=1' : ''}`,
     postMessage(message) {
+      if (message.type === 'CHAHUA_CHECK_RESUME') {
+        resumes.push(message);
+        const allowReload = resume();
+        if (allowReload !== undefined)
+          serviceWorker.emit('message', { data: { type: 'CHAHUA_RESUME_CHECKED', nonce: message.nonce, allowReload } });
+        return;
+      }
       messages.push(message);
       if (complete) serviceWorker.emit('message', { data: { type: 'OPERATION_COMPLETED', nonce: message.nonce } });
     },
@@ -81,9 +90,9 @@ function page({
   });
   return {
     window,
-    document,
     serviceWorker,
     messages,
+    resumes,
     registrations,
     requests,
     intervals,
@@ -100,6 +109,10 @@ function page({
     },
     set offline(value) {
       offline = value;
+    },
+    visibility(hidden) {
+      document.hidden = hidden;
+      document.emit('visibilitychange');
     },
     version(type, hash = 'new') {
       serviceWorker.emit('message', { data: { type, currentVersion: { hash: 'old' }, latestVersion: { hash } } });
@@ -121,15 +134,100 @@ test('checks independently of Angular and recovers a page whose application neve
   assert.equal(instance.reloads, 1);
 });
 
-test('refreshes landing automatically but never interrupts an interactive application', async () => {
-  const instance = page();
+test('hands a ready update to the app only on a return from the background', async () => {
+  const saved = new Map();
+  const instance = page({ saved });
+  let resumes = 0;
+  instance.window.chahuaUpdates.reloadOnResume = () => resumes++;
   await flush();
-  instance.window.chahuaUpdates.setInteractive(true);
   instance.version('VERSION_READY');
-  assert.equal(instance.window.chahuaUpdates.latestVersion, 'new');
+  instance.window.emit('online');
+  await flush();
+  instance.intervals[0].handler();
+  await flush();
+  instance.visibility(true);
+  assert.equal(resumes, 0);
+  instance.visibility(false);
+  instance.visibility(false);
+  await flush();
+  assert.equal(resumes, 1);
+  instance.visibility(true);
+  instance.version('VERSION_READY', 'newer');
+  assert.equal(resumes, 1);
+  instance.visibility(false);
+  await flush();
+  assert.equal(resumes, 2);
+  assert.equal(instance.messages.length, 3);
+  assert.equal(instance.resumes.length, 2);
+  assert.equal(instance.window.chahuaUpdates.latestVersion, 'newer');
   assert.equal(instance.reloads, 0);
-  instance.window.chahuaUpdates.setInteractive(false);
-  assert.equal(instance.reloads, 1);
+  assert.equal(saved.has('chahua.update.reloaded'), false);
+
+  const next = page({ saved });
+  await flush();
+  next.version('VERSION_READY', 'newer');
+  assert.equal(next.reloads, 1);
+});
+
+test('defers a notification wake only until the next ordinary resume', async () => {
+  let notification = true;
+  const instance = page({ resume: () => !notification });
+  let reloads = 0;
+  instance.window.chahuaUpdates.reloadOnResume = () => reloads++;
+  await flush();
+  instance.version('VERSION_READY');
+  instance.visibility(true);
+  instance.visibility(false);
+  await flush();
+  assert.equal(reloads, 0);
+  assert.equal(instance.window.chahuaUpdates.latestVersion, 'new');
+  notification = false;
+  instance.visibility(true);
+  instance.visibility(false);
+  await flush();
+  assert.equal(reloads, 1);
+  assert.equal(instance.messages.length, 1);
+});
+
+test('ignores a resume reply after hiding again or timing out', async () => {
+  const instance = page({ resume: () => undefined });
+  let reloads = 0;
+  instance.window.chahuaUpdates.reloadOnResume = () => reloads++;
+  await flush();
+  instance.version('VERSION_READY');
+  const reply = ({ nonce }) =>
+    instance.serviceWorker.emit('message', { data: { type: 'CHAHUA_RESUME_CHECKED', nonce, allowReload: true } });
+  instance.visibility(true);
+  instance.visibility(false);
+  instance.visibility(true);
+  reply(instance.resumes[0]);
+  await flush();
+  instance.visibility(false);
+  for (const timer of instance.timers) timer.handler();
+  await flush();
+  reply(instance.resumes[1]);
+  await flush();
+  assert.equal(reloads, 0);
+  assert.equal(instance.timers.size, 0);
+});
+
+test('checks on resume without interrupting the user when a download finishes later', async () => {
+  const instance = page();
+  let resumes = 0;
+  instance.window.chahuaUpdates.reloadOnResume = () => resumes++;
+  await flush();
+  instance.visibility(true);
+  instance.version('VERSION_DETECTED');
+  instance.visibility(false);
+  await flush();
+  assert.equal(instance.messages.length, 2);
+  instance.version('VERSION_READY');
+  assert.equal(instance.reloads, 0);
+  assert.equal(resumes, 0);
+  instance.visibility(true);
+  instance.visibility(false);
+  await flush();
+  assert.equal(resumes, 1);
 });
 
 test('only applies fully downloaded versions and prevents repeated reloads for the same release', async () => {
@@ -183,11 +281,10 @@ test('retries after network failure and checks again when returning to the foreg
   instance.window.emit('online');
   await flush();
   assert.equal(instance.registrations.length, 1);
-  instance.document.hidden = true;
+  instance.visibility(true);
   await instance.intervals[0].handler();
   assert.equal(instance.messages.length, 1);
-  instance.document.hidden = false;
-  instance.document.emit('visibilitychange');
+  instance.visibility(false);
   await flush();
   assert.equal(instance.messages.length, 2);
 });
@@ -200,7 +297,8 @@ test('avoids overlapping checks and retries when the worker fails to answer', as
   assert.equal(instance.messages.length, 1);
   for (const timer of [...instance.timers]) timer.handler();
   await flush();
-  instance.document.emit('visibilitychange');
+  instance.visibility(true);
+  instance.visibility(false);
   await flush();
   assert.equal(instance.messages.length, 2);
 });

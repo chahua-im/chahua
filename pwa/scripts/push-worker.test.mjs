@@ -154,11 +154,12 @@ function worker(
       await pending;
       return reply.events;
     },
-    command: (data) => {
+    command: (data, source) => {
       if (data.type === 'CHAHUA_SESSION') diagnosticUid = data.uid;
       let pending;
       listeners.get('message')({
         data,
+        source,
         waitUntil: (value) => (pending = value),
       });
       return pending;
@@ -426,6 +427,36 @@ test('opens a legacy notification using its message IDs when no page is running'
   assert.deepEqual(instance.opened, [
     'https://chat.example/chats/chat/90071992547409931/thread/90071992547409932#msg=90071992547409933',
   ]);
+});
+
+test('a notification defers the foreground update only for the window it wakes', async () => {
+  const instance = worker([], { now: 100 });
+  const canReload = async (id, hiddenAt) => {
+    let reply;
+    await instance.command(
+      { type: 'CHAHUA_CHECK_RESUME', nonce: 42, hiddenAt },
+      { id, postMessage: (message) => (reply = message) },
+    );
+    assert.equal(reply.type, 'CHAHUA_RESUME_CHECKED');
+    assert.equal(reply.nonce, 42);
+    return reply.allowReload;
+  };
+  instance.clients.push({
+    id: 'latest',
+    visibilityState: 'hidden',
+    focus: async () => assert.equal(await canReload('latest', 90), false),
+    postMessage() {},
+  });
+  assert.equal(await canReload('latest', 90), true);
+  for (const modern of [true, false]) {
+    const data = modern
+      ? { ...payload.data, onActionClick: { default: { operation: 'focusLastFocusedOrOpen' } } }
+      : payload.data;
+    assert.equal(await instance.click(data), !modern);
+    assert.equal(await canReload('latest', 90), false);
+    assert.equal(await canReload('other', 90), true);
+    assert.equal(await canReload('latest', 101), true);
+  }
 });
 
 test('legacy notification focuses a warm page without navigating or reloading it', async () => {

@@ -8,6 +8,6 @@ interface Window {
   };
   chahuaUpdates?: {
     latestVersion?: string;
-    setInteractive(value: boolean): void;
+    reloadOnResume?: () => Promise<void>;
   };
 }

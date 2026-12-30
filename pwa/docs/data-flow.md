@@ -129,7 +129,13 @@ RpcTransport 的请求截止时间从订阅开始计为 30 秒，包含排队；
 
 index.html 的启动恢复层独立于 app-root，内嵌文案从语言文件生成。主脚本错误、未处理的启动异常或 bootstrap 拒绝时保留恢复层；bootstrap 成功后移除恢复层及错误监听。当前语言和回退语言均加载失败时拒绝 bootstrap，避免渲染空白或翻译键。
 
-index.html 的独立内联脚本在 Angular 加载前检查更新；先复用已有 Service Worker，没有注册时确认生产 ngsw.json 后注册 serviceWorker.js。脚本直接使用 Angular Worker 的 CHECK_FOR_UPDATES / OPERATION_COMPLETED / VERSION_READY 消息，等待完整版本下载；Worker 脚本另用 registration.update() 检查。前台每 60 秒检查，恢复联网、回到前台和 controller 变化时也尝试检查；同一脚本不并发检查，失败或超时保留当前页面并重试。会话内记录自动刷新过的版本 hash，避免同一版本反复刷新。App 在已登录的业务页面完成渲染后标记为可交互；此之前及 landing 可以自动应用已就绪版本，可交互页面交给更新提示确认。
+index.html 的独立内联脚本在 Angular 加载前检查更新，先复用已有 Service Worker，没有注册时确认生产 ngsw.json 后注册 serviceWorker.js。脚本直接使用 Angular Worker 的 CHECK_FOR_UPDATES / OPERATION_COMPLETED 消息，Worker 脚本另用 registration.update() 检查。前台每 60 秒检查，恢复联网和 controller 变化时也尝试检查。同一脚本不并发检查，失败或超时保留当前页面并重试。
+
+Angular Worker 在下次整页加载时提供已就绪的最新版本。内联脚本收到 VERSION_READY 后记录版本 hash，启动期间直接刷新，使用 sessionStorage 避免同一版本反复刷新。业务页面首次渲染后，AppUpdates 注册 reloadOnResume，内联脚本收到新版时只记录版本。toast 消失后，AppUpdates 记录对应 hash 以避免重复提示，不影响前台恢复或下次启动时应用新版。
+
+页面从隐藏变为可见时，尚无就绪版本则发起一次更新检查。已有就绪版本时，页面只向本地 Worker 发送 CHAHUA_CHECK_RESUME。Worker 在通知聚焦窗口前记录点击时间和目标窗口 ID。若此次后台期间的通知点击唤醒了当前窗口，或 Worker 在 1 秒内未能确认，页面保留新版并跳过本次自动更新。再次切到后台后忽略上次恢复的回复。
+
+普通前台恢复收到 Worker 确认后，AppUpdates 读取 Connection 的当前状态。仅当浏览器在线、聊天连接已认证且没有进行中的网络校验时才调用 reload，复用手动更新的发送队列检查。自动更新不发起网络探测，也不监听重连结果补刷页面。手动重新加载和首次进入业务页面前的启动恢复不依赖聊天连接。
 
 设置页的手动检查同时监听 Worker 的版本事件，不把 `checkForUpdate()` 的 `false` 单独视为已是最新版本：收到无新版本确认且没有下载或安装失败时才显示最新；已检测到的后台下载等待 `VERSION_READY`，失败、离线未确认或超过 15 秒显示检查失败。已就绪版本继续保留，并读取启动监听层记录的就绪版本，避免漏过 Angular 订阅前的通知。
 

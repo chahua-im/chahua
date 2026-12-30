@@ -1648,7 +1648,7 @@ describe('ConversationPage', () => {
     expect(component['editor'].draft()).toBe('Ordinary draft');
   });
 
-  it('requests the browser unload confirmation only for an active changed edit', () => {
+  it('protects unsaved edits and media on reload but allows a restorable text draft', () => {
     const unload = () => {
       fixture.detectChanges();
       const event = new Event('beforeunload', { cancelable: true });
@@ -1662,6 +1662,20 @@ describe('ConversationPage', () => {
     component['editor'].updateDraft('Changed');
     expect(unload()).toBe(true);
     component['editor'].cancelEdit();
+    expect(unload()).toBe(false);
+    const composer = component['composer']()!;
+    composer.voiceActive.set(true);
+    expect(unload()).toBe(true);
+    composer.voiceActive.set(false);
+    expect(unload()).toBe(false);
+    const { upload } = pendingUpload('draft.txt');
+    composer['uploads'].set([upload]);
+    expect(unload()).toBe(true);
+    component['editor'].startEdit(testMessage);
+    expect(unload()).toBe(true);
+    component['editor'].cancelEdit();
+    expect(unload()).toBe(true);
+    composer['remove'](upload);
     expect(unload()).toBe(false);
   });
 

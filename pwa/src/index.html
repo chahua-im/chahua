@@ -12,22 +12,21 @@
         const requestTimeout = 15000;
         const updateCheckTimeout = 60000;
         const updateCheckInterval = 60000;
-        let interactive = false;
+        let reloading = false;
         let checking = false;
         let registration;
         let sequence = 0;
-        let reloading = false;
         let associated = !!navigator.serviceWorker.controller;
         const updates = (window.chahuaUpdates = {
           latestVersion: undefined,
-          setInteractive(value) {
-            interactive = value;
-            applyUpdate();
-          },
+          // Once the app has rendered, it owns reloads so it can protect pending messages.
+          reloadOnResume: undefined,
         });
 
-        function applyUpdate() {
-          if (interactive || !updates.latestVersion || reloading) return;
+        navigator.serviceWorker.addEventListener('message', ({ data }) => {
+          if (data?.type !== 'VERSION_READY') return;
+          updates.latestVersion = data.latestVersion.hash;
+          if (updates.reloadOnResume || reloading || !updates.latestVersion) return;
           // A faulty release must not cause an automatic reload loop.
           const key = 'chahua.update.reloaded';
           try {
@@ -36,12 +35,6 @@
           } catch {}
           reloading = true;
           location.reload();
-        }
-
-        navigator.serviceWorker.addEventListener('message', ({ data }) => {
-          if (data?.type !== 'VERSION_READY') return;
-          updates.latestVersion = data.latestVersion.hash;
-          applyUpdate();
         });
 
         async function withTimeout(promise, milliseconds = requestTimeout) {
@@ -61,10 +54,10 @@
         async function waitForWorkerEvent(type, matches, start = () => {}, milliseconds = requestTimeout) {
           let listener;
           try {
-            await withTimeout(
+            return await withTimeout(
               new Promise((resolve) => {
                 listener = (event) => {
-                  if (matches(event)) resolve();
+                  if (matches(event)) resolve(event.data);
                 };
                 navigator.serviceWorker.addEventListener(type, listener);
                 start();
@@ -133,7 +126,34 @@
         void check();
         setInterval(checkWhenVisible, updateCheckInterval);
         window.addEventListener('online', check);
-        document.addEventListener('visibilitychange', checkWhenVisible);
+        let hidden = document.hidden;
+        let hiddenAt = Date.now();
+        let resumeNonce;
+        document.addEventListener('visibilitychange', async () => {
+          if (hidden === document.hidden) return;
+          hidden = document.hidden;
+          if (hidden) {
+            hiddenAt = Date.now();
+            resumeNonce = undefined;
+            return;
+          }
+          if (reloading) return;
+          // Only apply a version that was ready before this check. A later download gets the usual prompt.
+          if (!updates.latestVersion || !updates.reloadOnResume) return void check();
+          // A notification can focus this page before its destination reaches Angular.
+          const nonce = (resumeNonce = ++sequence);
+          try {
+            const reply = await waitForWorkerEvent(
+              'message',
+              ({ data }) => data?.type === 'CHAHUA_RESUME_CHECKED' && data.nonce === nonce,
+              () => navigator.serviceWorker.controller.postMessage({ type: 'CHAHUA_CHECK_RESUME', hiddenAt, nonce }),
+              1000,
+            );
+            if (reply.allowReload && resumeNonce === nonce) void updates.reloadOnResume();
+          } catch {
+            // Keep the current page if the controller is unavailable or too slow.
+          }
+        });
         navigator.serviceWorker.addEventListener('controllerchange', check);
       })();
     </script>

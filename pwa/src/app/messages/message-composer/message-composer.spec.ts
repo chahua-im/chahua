@@ -1879,11 +1879,13 @@ describe('Message composer keyboard', () => {
       // Native pickers can suspend the page before queued microtasks run.
       expect(choose).toHaveBeenCalledOnce();
       expect(focusAtPickerOpen).toEqual([false]);
+      expect(fixture.componentInstance.hasUnsavedMedia()).toBe(true);
       expect(menu.hidePopover).toHaveBeenCalledOnce();
       await fixture.whenStable();
       expect(document.activeElement).not.toBe(input);
       picker.dispatchEvent(new Event('cancel', { bubbles: true }));
       await fixture.whenStable();
+      expect(fixture.componentInstance.hasUnsavedMedia()).toBe(false);
       expect(document.activeElement).not.toBe(input);
     });
 

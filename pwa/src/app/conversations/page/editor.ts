@@ -108,8 +108,8 @@ export class ConversationEditor {
       onCleanup(this.panels.registerLeaveCheck(path, () => this.confirmLeaveEdit()));
     });
     effect((onCleanup) => {
-      if (!this.scope.active() || !this.hasEditChanges()) return;
-      // Keep the browser's back/forward cache available when no edit needs protection.
+      if (!this.scope.active() || !(this.hasEditChanges() || this.view.composer()?.hasUnsavedMedia())) return;
+      // Text drafts survive a reload, but edits and unsent media live only in this page.
       const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
       window.addEventListener('beforeunload', beforeUnload);
       onCleanup(() => window.removeEventListener('beforeunload', beforeUnload));
