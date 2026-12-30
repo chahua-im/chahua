@@ -9,7 +9,7 @@ use crate::{
     errors::AppError,
     features::{
         identity::{avatars::AvatarService, user::UserProfile},
-        media::storage::MediaStore,
+        media::{attachments::load_message_attachment_links, storage::MediaStore},
         messages::{
             core::{
                 attachment_previews, build_message_preview, build_sender,
@@ -22,7 +22,7 @@ use crate::{
         },
     },
     models::{Attachment, GroupKind, Message, MessageType},
-    schema::{attachments, message_attachments, messages},
+    schema::{attachments, messages},
 };
 
 #[derive(Clone, Copy)]
@@ -167,7 +167,7 @@ pub(super) async fn capture_single_forward(
             reply_to_id: None,
             reply_root_id: target.thread_id,
             client_generated_id: target.client_generated_id.clone(),
-            attachments: super::core::PreparedAttachments::ForwardReferences(vec![]),
+            attachments: super::core::PreparedAttachments::default(),
             publish_immediately: true,
             forwarded_from_message_id: Some(origin_id),
             forwarded_bundle_id: None,
@@ -177,11 +177,12 @@ pub(super) async fn capture_single_forward(
         return Ok(prepared);
     }
 
-    let attachment_ids = message_attachments::table
-        .filter(message_attachments::message_id.eq(source.id))
-        .order(message_attachments::position.asc())
-        .select(message_attachments::attachment_id)
-        .load::<i64>(conn)?;
+    let links = load_message_attachment_links(conn, source.id)?;
+    let attachment_ids: Vec<_> = links.iter().map(|&(id, _)| id).collect();
+    let spoilered_ids = links
+        .into_iter()
+        .filter_map(|(id, spoilered)| spoilered.then_some(id))
+        .collect();
     let mut source_attachments = attachments::table
         .filter(attachments::id.eq_any(&attachment_ids))
         .order(attachments::id.asc())
@@ -210,7 +211,10 @@ pub(super) async fn capture_single_forward(
         reply_to_id: None,
         reply_root_id: target.thread_id,
         client_generated_id: target.client_generated_id.clone(),
-        attachments: super::core::PreparedAttachments::ForwardReferences(source_attachments),
+        attachments: super::core::PreparedAttachments::ForwardReferences {
+            rows: source_attachments,
+            spoilered_ids,
+        },
         publish_immediately: true,
         forwarded_from_message_id: (source.message_type != MessageType::Sticker)
             .then_some(origin_id),
@@ -457,7 +461,7 @@ impl ForwardOrigins {
         avatars: &HashMap<i32, Option<String>>,
         profiles: &HashMap<i32, UserProfile>,
         sticker_previews: &HashMap<i64, super::dto::MessagePreviewSticker>,
-        attachments: &HashMap<i64, Vec<Attachment>>,
+        attachments: &HashMap<i64, Vec<(Attachment, bool)>>,
     ) -> Option<ForwardedFromInfo> {
         if message.deleted_at.is_some() || message.message_type == MessageType::Sticker {
             return None;

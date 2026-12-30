@@ -819,6 +819,8 @@
       "allMembers": "Everyone",
       "mixedAttachments": "Photos and videos can’t be added together with files.",
       "tooManyAttachments": "You can add up to 20 attachments per message.",
+      "hideMedia": "Hide content",
+      "unhideMedia": "Unhide content",
       "editMediaOnly": "You can only add photos or videos while editing.",
       "placeholder": "Type a message",
       "media": "Media",

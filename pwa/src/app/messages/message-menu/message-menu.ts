@@ -67,6 +67,7 @@ import { exceedsReactionLimit, visibleReactions } from '../reaction-state';
 import { SavedMessageStore } from '../saved-message-store';
 import { StickerFavorites } from '../sticker-favorites';
 import { StickerFromMessage } from '../sticker-from-message/sticker-from-message';
+import { MediaReveals } from '../media-reveals';
 import { canCreateSticker } from '../sticker-from-message/eligibility';
 
 export enum MessageAction {
@@ -148,6 +149,7 @@ export class MessageMenu {
   private readonly session = inject(SessionStore);
   private readonly messageActions = inject(MessageActions);
   private readonly savedMessages = inject(SavedMessageStore);
+  private readonly reveals = inject(MediaReveals);
   private readonly favoriteStickers = inject(StickerFavorites);
   private readonly api = inject(RpcApi);
   private readonly destroyRef = inject(DestroyRef);
@@ -348,7 +350,13 @@ export class MessageMenu {
     )
       add(MessageAction.FavoriteSticker, { disabled: this.favoriteStickers.loading() });
     const stickerSource = this.serverMessage();
-    if (!this.queued() && stickerSource && canCreateSticker(stickerSource)) add(MessageAction.CreateSticker);
+    if (
+      !this.queued() &&
+      stickerSource &&
+      canCreateSticker(stickerSource) &&
+      !this.reveals.masked(stickerSource.id, stickerSource.attachments[0])
+    )
+      add(MessageAction.CreateSticker);
     if (this.allowSelect() && source && canSelect(source)) add(MessageAction.Select);
     if (
       this.canReact() &&

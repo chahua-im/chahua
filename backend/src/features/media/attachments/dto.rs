@@ -86,6 +86,8 @@ pub struct AttachmentResponse {
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub id: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoilered: bool,
     pub url: String,
     #[serde(default)]
     pub state: AttachmentState,
@@ -102,6 +104,8 @@ pub struct AttachmentSnapshot {
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub id: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoilered: bool,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -110,6 +114,8 @@ pub struct ChatAttachmentResponse {
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub id: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoilered: bool,
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub message_id: i64,

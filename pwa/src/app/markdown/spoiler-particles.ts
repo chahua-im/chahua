@@ -35,7 +35,7 @@ export class SpoilerParticles {
   constructor(
     private readonly element: HTMLElement,
     private readonly canvas: HTMLCanvasElement,
-    host: HTMLElement,
+    private readonly textHost?: HTMLElement,
   ) {
     this.context = canvas.getContext('2d');
     this.intersection = new IntersectionObserver(([entry]) => {
@@ -47,11 +47,15 @@ export class SpoilerParticles {
       this.sync();
     });
     this.intersection.observe(element);
-    // Inline spans themselves do not receive resize notifications.
-    this.resize.observe(host.closest('.bubble') ?? host.parentElement!);
-    this.resize.observe(element.ownerDocument.documentElement);
+    if (textHost) {
+      // Inline spans themselves do not receive resize notifications.
+      this.resize.observe(textHost.closest('.bubble') ?? textHost.parentElement!);
+      this.resize.observe(element.ownerDocument.documentElement);
+      element.ownerDocument.fonts?.addEventListener('loadingdone', this.invalidate);
+    } else {
+      this.resize.observe(element);
+    }
     element.ownerDocument.addEventListener('visibilitychange', this.sync);
-    element.ownerDocument.fonts?.addEventListener('loadingdone', this.invalidate);
   }
 
   reveal(): void {
@@ -132,7 +136,7 @@ export class SpoilerParticles {
     this.canvas.style.top = `${(top - origin.top) / scaleY}px`;
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
-    this.dpr = window.devicePixelRatio;
+    this.dpr = this.pixelRatio();
     this.canvas.width = Math.ceil(this.width * this.dpr);
     this.canvas.height = Math.ceil(this.height * this.dpr);
     // Resizing resets canvas state. Install the union clip once for this layout,
@@ -143,13 +147,17 @@ export class SpoilerParticles {
     for (const r of this.rects) ctx.rect(r.x, r.y, r.width, r.height);
     ctx.clip();
     this.area = this.rects.reduce((sum, r) => sum + r.width * r.height, 0);
-    const count = Math.min(2500, Math.ceil(this.area / 9));
+    const count = this.textHost ? Math.min(2500, Math.ceil(this.area / 9)) : Math.min(1800, Math.ceil(this.area / 48));
     this.particles = Array.from({ length: count }, () => {
       const particle = this.createParticle();
       particle.age = Math.random() * particle.lifetime;
       return particle;
     });
     this.element.classList.add('particles-ready');
+  }
+
+  private pixelRatio() {
+    return this.textHost ? window.devicePixelRatio : Math.min(window.devicePixelRatio, 1.5);
   }
 
   private createParticle(particle: Particle = { x: 0, y: 0, vx: 0, vy: 0, age: 0, lifetime: 0, radius: 0 }): Particle {
@@ -176,7 +184,7 @@ export class SpoilerParticles {
     }
     const dt = this.previousTime ? Math.min((time - this.previousTime) / 1000, 0.05) : 0;
     this.previousTime = time;
-    if (this.dirty || this.dpr !== window.devicePixelRatio) this.measure();
+    if (this.dirty || this.dpr !== this.pixelRatio()) this.measure();
     const ctx = this.context!;
     ctx.clearRect(0, 0, this.width, this.height);
     ctx.fillStyle = getComputedStyle(this.element).color;

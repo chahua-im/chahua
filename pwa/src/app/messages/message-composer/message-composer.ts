@@ -27,6 +27,7 @@ import {
   IonItem,
   IonLabel,
   IonList,
+  IonPopover,
   IonSpinner,
   IonTextarea,
   IonTitle,
@@ -81,6 +82,8 @@ import { MENTION_LIMIT, recentMentionSenders } from './mention-candidates';
 import { textFileName } from './text-file-name';
 import { shortcutFormatKind, wrapInlineFormat, type InlineFormatKind } from './text-format';
 import { findCodeRegions } from '../../markdown/code-regions';
+import { MediaSpoiler } from '../media-spoiler';
+import { ContextPress } from '../../ui/context-press';
 import { ModalButton } from '../../ui/modal-button';
 import { SidebarFrame } from '../../layout/sidebar-frame';
 import { EscapePriority, registerEscape } from '../../navigation/escape-navigation';
@@ -92,7 +95,10 @@ enum LengthAction {
   File = 'file',
 }
 
+type MediaSelection = SnowflakeID | AttachmentUpload;
+
 export interface Composition {
+  spoilered?: readonly MediaSelection[];
   convertedText?: boolean;
   metadata?: MessageMetadataInput;
   previewMetadata?: MessageMetadataResponse;
@@ -124,6 +130,9 @@ function mentionAtCaret(input: HTMLTextAreaElement): MentionRange | undefined {
   templateUrl: './message-composer.html',
   styleUrl: './message-composer.scss',
   imports: [
+    ContextPress,
+    IonPopover,
+    MediaSpoiler,
     SidebarFrame,
     ContentScrollbars,
     TranslocoPipe,
@@ -228,7 +237,28 @@ export class MessageComposer {
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly textarea = viewChild(IonTextarea);
   private readonly library = viewChild(StickerLibrary);
-  private draftUploads?: AttachmentUpload[];
+  private draftUploads?: { uploads: AttachmentUpload[]; spoilered: ReadonlySet<MediaSelection> };
+  protected readonly spoilered = signal<ReadonlySet<MediaSelection>>(new Set());
+  protected readonly mediaMenu = signal<{ item: MediaSelection; event: MouseEvent } | undefined>(undefined);
+
+  protected toggleSpoiler(item: MediaSelection) {
+    this.spoilered.update((current) => {
+      const next = new Set(current);
+      if (!next.delete(item)) next.add(item);
+      return next;
+    });
+  }
+
+  private originalMasks() {
+    const masks = new Set<MediaSelection>();
+    for (const attachment of this.editing()?.attachments ?? []) {
+      if (!attachment.spoilered) continue;
+      const item = attachment.id ?? this.editingUploads().find((upload) => upload.url === attachment.url);
+      if (item != null) masks.add(item);
+    }
+    return masks;
+  }
+
   protected readonly uploads = signal<AttachmentUpload[]>([]);
   protected readonly borrowedUploads = linkedSignal(() => this.editingUploads());
   protected readonly selectedUploads = computed(() => [...this.borrowedUploads(), ...this.uploads()]);
@@ -478,12 +508,13 @@ export class MessageComposer {
           previousChat = chatId;
         } else {
           if (message && !this.draftUploads) {
-            this.draftUploads = this.uploads();
+            this.draftUploads = { uploads: this.uploads(), spoilered: this.spoilered() };
             this.uploads.set([]);
           }
           this.resetCurrent();
           if (!message && this.draftUploads) {
-            this.uploads.set(this.draftUploads);
+            this.uploads.set(this.draftUploads.uploads);
+            this.spoilered.set(this.draftUploads.spoilered);
             this.draftUploads = undefined;
           }
         }
@@ -491,6 +522,7 @@ export class MessageComposer {
           message?.attachments.filter((attachment): attachment is AttachmentResponse => attachment.id != null) ?? [],
         );
         this.borrowedUploads.set(message ? this.editingUploads() : []);
+        if (message) this.spoilered.set(this.originalMasks());
       });
     });
     effect(() => {
@@ -528,12 +560,18 @@ export class MessageComposer {
   }
   hasUnsavedMedia() {
     return (
-      this.pickingAttachment() || this.voiceActive() || this.hasUnsavedAttachments() || !!this.draftUploads?.length
+      this.pickingAttachment() ||
+      this.voiceActive() ||
+      this.hasUnsavedAttachments() ||
+      !!this.draftUploads?.uploads.length
     );
   }
   hasAttachmentEdits() {
     const original = this.editing()?.attachments ?? [];
+    const masks = this.originalMasks();
     return (
+      this.spoilered().size !== masks.size ||
+      [...masks].some((item) => !this.spoilered().has(item)) ||
       this.uploads().length > 0 ||
       this.borrowedUploads().length !== this.editingUploads().length ||
       this.existing().length !== original.length
@@ -544,11 +582,13 @@ export class MessageComposer {
     this.discardVoice();
   }
   reset() {
-    this.draftUploads?.forEach((upload) => upload.dispose());
+    this.draftUploads?.uploads.forEach((upload) => upload.dispose());
     this.draftUploads = undefined;
     this.resetCurrent();
   }
   private resetCurrent() {
+    this.mediaMenu.set(undefined);
+    this.spoilered.set(new Set());
     this.cancelAttachmentPicker?.();
     this.pickingAttachment.set(false);
     const menu = this.attachmentMenu()?.nativeElement;
@@ -632,12 +672,14 @@ export class MessageComposer {
   }
   protected remove(upload: AttachmentUpload) {
     if (this.attachmentsLocked()) return;
+    if (this.spoilered().has(upload)) this.toggleSpoiler(upload);
     if (this.uploads().includes(upload)) upload.dispose();
     this.borrowedUploads.update((items) => items.filter((item) => item !== upload));
     this.uploads.update((items) => items.filter((item) => item !== upload));
   }
   protected removeExisting(id: SnowflakeID) {
     if (this.attachmentsLocked()) return;
+    if (this.spoilered().has(id)) this.toggleSpoiler(id);
     this.existing.update((items) => items.filter((item) => item.id !== id));
   }
   private cancelMentionSearch() {
@@ -885,9 +927,14 @@ export class MessageComposer {
     // Detach before emitting: the receiver may synchronously reset or destroy the composer.
     this.uploads.update((items) => items.filter((item) => !uploads.includes(item)));
     this.borrowedUploads.update((items) => items.filter((item) => !uploads.includes(item)));
+    const attachmentIds = this.existing().map((attachment) => attachment.id);
+    const spoilered = [...attachmentIds, ...uploads].filter((item) => this.spoilered().has(item));
+    const sendMasks = spoilered.length > 0 || this.editing()?.attachments.some((item) => item.spoilered);
+    if (messageType === MessageType.text) this.spoilered.set(new Set());
     this.submitted.emit({
       messageType,
-      attachmentIds: this.existing().map((attachment) => attachment.id),
+      attachmentIds,
+      ...(sendMasks ? { spoilered } : {}),
       uploads,
       ...(convertedText ? { convertedText } : {}),
       ...(messageType === MessageType.text ? { mentions: this.mentionSnapshot() } : {}),

@@ -51,9 +51,17 @@ const SNOWFLAKE_COMPONENT_FIELDS: &[(&str, &[&str])] = &[
     ("ExternalInviteChatResponse", &["id", "avatarImageId"]),
     (
         "CreateMessageBody",
-        &["stickerId", "replyToId", "attachmentIds"],
+        &[
+            "stickerId",
+            "replyToId",
+            "attachmentIds",
+            "spoileredAttachmentIds",
+        ],
     ),
-    ("UpdateMessageBody", &["attachmentIds"]),
+    (
+        "UpdateMessageBody",
+        &["attachmentIds", "spoileredAttachmentIds"],
+    ),
     ("BulkDeleteMessagesBody", &["messageIds"]),
     (
         "BulkDeletedPayload",

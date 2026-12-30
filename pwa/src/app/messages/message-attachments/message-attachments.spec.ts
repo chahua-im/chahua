@@ -104,6 +104,53 @@ describe('MessageAttachments', () => {
     },
   );
 
+  it('reveals one tile at a time without opening media, persists across remounts and always masks previews', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const user = signal({ uid: 1 });
+    TestBed.overrideProvider(SessionStore, { useValue: { user } });
+    const attachments = [
+      { ...image, spoilered: true },
+      { ...image, spoilered: true, id: encodeId('9007199254741102'), url: '/two.mp4', kind: 'video/mp4' },
+    ];
+    const fixture = await render({ attachments });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelectorAll('app-media-spoiler canvas')).toHaveLength(2);
+    expect(root.querySelector('a, .video-open, video[autoplay], video[controls]')).toBeNull();
+    root.querySelector<HTMLElement>('app-media-spoiler')!.click();
+    fixture.detectChanges();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(root.querySelectorAll('app-media-spoiler')).toHaveLength(1);
+    root.querySelector('a')!.click();
+    expect(navigate).toHaveBeenCalledWith(['/media'], {
+      state: {
+        initial: 0,
+        media: [expect.objectContaining({ spoilered: true }), expect.objectContaining({ spoilered: true })],
+      },
+    });
+    fixture.destroy();
+    const again = mount({ attachments });
+    expect(again.nativeElement.querySelectorAll('app-media-spoiler')).toHaveLength(1);
+    again.componentRef.setInput('staticPreview', true);
+    again.detectChanges();
+    expect(again.nativeElement.querySelectorAll('app-media-spoiler')).toHaveLength(2);
+    again.nativeElement.querySelectorAll('app-media-spoiler')[1].click();
+    again.componentRef.setInput('staticPreview', false);
+    again.detectChanges();
+    expect(again.nativeElement.querySelectorAll('app-media-spoiler')).toHaveLength(1);
+    again.nativeElement.querySelector('app-media-spoiler').click();
+    again.detectChanges();
+    expect(again.nativeElement.querySelector('.video-open')).not.toBeNull();
+    user.set({ uid: 2 });
+    again.detectChanges();
+    expect(again.nativeElement.querySelectorAll('app-media-spoiler')).toHaveLength(2);
+    again.nativeElement.querySelector('app-media-spoiler').click();
+    again.detectChanges();
+    expect(again.nativeElement.querySelectorAll('app-media-spoiler')).toHaveLength(1);
+    again.componentRef.setInput('message', { ...testMessage, id: encodeId('555'), attachments });
+    again.detectChanges();
+    expect(again.nativeElement.querySelectorAll('app-media-spoiler')).toHaveLength(2);
+  });
   it('preserves mixed album slots and maps a visible available tile to its viewer index', async () => {
     const available = { ...image, id: encodeId('9007199254741102'), url: '/available.jpg' };
     const fixture = await render({ attachments: [{ ...image, state: AttachmentState.unavailable }, available] });

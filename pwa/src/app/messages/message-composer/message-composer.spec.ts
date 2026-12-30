@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { By } from '@angular/platform-browser';
-import { AlertController, getPlatforms, type AlertButton, type AlertOptions } from '@ionic/angular';
+import { AlertController, IonPopover, getPlatforms, type AlertButton, type AlertOptions } from '@ionic/angular';
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
 import { vi } from 'vitest';
 import { provideChahuaBaseUrl } from '../../../generated/endpoints/chahua.base-url';
@@ -802,6 +802,64 @@ describe('Message composer upload ownership', () => {
       expect(composer.text()).toBe('@[uid:42] 修改后的说明');
     },
   );
+
+  it('offers masking from the media context menu while uploading and restores the draft after editing', () => {
+    vi.spyOn(IonPopover.prototype, 'isOpen', 'set').mockImplementation(() => {});
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const upload = add(AttachmentUploadPurpose.media);
+    fixture.detectChanges();
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    fixture.nativeElement.querySelector('.upload').dispatchEvent(event);
+    fixture.detectChanges();
+    expect(event.defaultPrevented).toBe(true);
+    expect(composer['mediaMenu']()?.item).toBe(upload);
+    expect(fixture.nativeElement.querySelector('ion-popover').event).toBe(event);
+    const menu = fixture.debugElement.query(By.directive(IonPopover)).componentInstance as IonPopover;
+    const content = menu.template.createEmbeddedView({});
+    content.detectChanges();
+    const action = (content.rootNodes[0] as HTMLElement).querySelector('ion-item')!;
+    expect(action.textContent.trim()).toBe('遮挡内容');
+    action.click();
+    content.detectChanges();
+    expect(action.textContent.trim()).toBe('取消遮挡');
+    content.destroy();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.upload app-media-spoiler')).not.toBeNull();
+    edit({ ...testMessage, attachments: [{ ...existing, spoilered: true }] });
+    expect(composer.hasAttachmentEdits()).toBe(false);
+    expect(composer.hasUnsavedAttachments()).toBe(false);
+    expect(composer.hasUnsavedMedia()).toBe(true);
+    composer['toggleSpoiler'](existing.id);
+    expect(composer.hasAttachmentEdits()).toBe(true);
+    composer['submit']();
+    expect(submitted.mock.calls[0][0].spoilered).toEqual([]);
+    fixture.componentRef.setInput('editing', undefined);
+    fixture.detectChanges();
+    composer['submit']();
+    expect(submitted.mock.calls[1][0].spoilered).toEqual([upload]);
+    expect(composer['spoilered']().size).toBe(0);
+  });
+
+  it('does not offer masking for file uploads', () => {
+    add(AttachmentUploadPurpose.file);
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('.upload').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    expect(composer['mediaMenu']()).toBeUndefined();
+  });
 
   it('saves existing attachment ids without requiring text or new uploads', () => {
     edit({ ...testMessage, attachments: [existing] });

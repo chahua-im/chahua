@@ -10,6 +10,7 @@
     }
     @for (item of items(); track attachmentKey(item)) {
       @let pending = download?.isPending(item.url, item.messageId);
+      @let masked = reveals.masked(item.messageId, item);
       <div class="tile" [class.video]="video">
         <button
           type="button"
@@ -17,8 +18,10 @@
           [disabled]="busy"
           [appContextPress]="!busy"
           (contextPress)="menu.set({ item, event: $event })"
-          (click)="view(item)">
-          @if (video) {
+          (click)="masked ? reveals.reveal(item.messageId, item) : view(item)">
+          @if (masked) {
+            <app-media-spoiler [url]="video ? undefined : item.url" />
+          } @else if (video) {
             <span class="size">{{ item.size | fileSize }}</span>
             @if (pending) {
               <app-downloading-icon />
@@ -137,15 +140,17 @@
     (didDismiss)="menu.set(undefined)">
     <ng-template>
       <ion-list>
-        <ion-item
-          (click)="download?.start($event, selected.item, origin(selected.item))"
-          [href]="selected.item | attachmentDownloadUrl"
-          [download]="selected.item.fileName"
-          target="_blank"
-          rel="noopener"
-          [detail]="false">
-          {{ 'chats.attachments.download' | transloco }}
-        </ion-item>
+        @if (!reveals.masked(selected.item.messageId, selected.item)) {
+          <ion-item
+            (click)="download?.start($event, selected.item, origin(selected.item))"
+            [href]="selected.item | attachmentDownloadUrl"
+            [download]="selected.item.fileName"
+            target="_blank"
+            rel="noopener"
+            [detail]="false">
+            {{ 'chats.attachments.download' | transloco }}
+          </ion-item>
+        }
         <ion-item [button]="true" [detail]="false" (click)="locate(selected.item)">
           {{ 'conversation.viewOriginal' | transloco }}
         </ion-item>

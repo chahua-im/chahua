@@ -18,6 +18,7 @@ export interface ChatAttachmentResponse {
   order: number;
   sender?: User;
   size: number;
+  spoilered?: boolean;
   url: string;
   width?: number;
 }

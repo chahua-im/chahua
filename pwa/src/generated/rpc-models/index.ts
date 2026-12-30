@@ -528,6 +528,7 @@ export type MessagesEditParams = {
   message: string;
   messageId: Shared.SnowflakeID;
   metadata?: Shared.MessageMetadataInput;
+  spoileredAttachmentIds?: Array<Shared.SnowflakeID>;
 };
 export type MessagesForwardOneParams = {
   allowPlaceholders?: boolean;
@@ -578,6 +579,7 @@ export type MessagesSendInThreadParams = {
   messageType: Shared.MessageType;
   metadata?: Shared.MessageMetadataInput;
   replyToId?: Shared.SnowflakeID;
+  spoileredAttachmentIds?: Array<Shared.SnowflakeID>;
   stickerId?: Shared.SnowflakeID;
   threadId: Shared.SnowflakeID;
 };
@@ -590,6 +592,7 @@ export type MessagesSendParams = {
   messageType: Shared.MessageType;
   metadata?: Shared.MessageMetadataInput;
   replyToId?: Shared.SnowflakeID;
+  spoileredAttachmentIds?: Array<Shared.SnowflakeID>;
   stickerId?: Shared.SnowflakeID;
 };
 export type MyInviteJoinRequestQuery = { chatId: Shared.SnowflakeID };

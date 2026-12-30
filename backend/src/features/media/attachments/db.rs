@@ -6,6 +6,21 @@ use crate::features::messages::core::MAX_ATTACHMENTS_PER_MESSAGE;
 use crate::models::Attachment;
 use crate::schema::{attachments, message_attachments, messages};
 
+/// Read the ordered, message-specific presentation of each shared file.
+pub(in crate::features) fn load_message_attachment_links(
+    conn: &mut PgConnection,
+    message_id: i64,
+) -> QueryResult<Vec<(i64, bool)>> {
+    message_attachments::table
+        .filter(message_attachments::message_id.eq(message_id))
+        .select((
+            message_attachments::attachment_id,
+            message_attachments::spoilered,
+        ))
+        .order(message_attachments::position.asc())
+        .load(conn)
+}
+
 pub(super) fn download_source(
     conn: &mut PgConnection,
     id: i64,
@@ -90,7 +105,7 @@ pub(super) fn load_matching_attachments(
     conn: &mut PgConnection,
     message_ids: &[i64],
     kind: ChatAttachmentKindFilter,
-) -> QueryResult<Vec<(i64, i16, Attachment)>> {
+) -> QueryResult<Vec<(i64, i16, bool, Attachment)>> {
     use crate::schema::attachments::dsl as a_dsl;
 
     if message_ids.is_empty() {
@@ -118,6 +133,7 @@ pub(super) fn load_matching_attachments(
         .select((
             message_attachments::message_id,
             message_attachments::position,
+            message_attachments::spoilered,
             Attachment::as_select(),
         ))
         .load(conn)

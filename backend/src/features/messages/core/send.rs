@@ -15,7 +15,7 @@ use crate::{
     features::{
         chats::speaking,
         identity::avatars::AvatarService,
-        media::storage::MediaStore,
+        media::{attachments::load_message_attachment_links, storage::MediaStore},
         messages::{
             all_mentions,
             dto::{ForwardedFromInfo, ForwardedMessagesPreviewSnapshot, MessageResponse},
@@ -37,29 +37,38 @@ use crate::{
 
 #[derive(Clone)]
 pub enum PreparedAttachments {
-    Uploads(Vec<i64>),
-    ForwardReferences(Vec<Attachment>),
+    Uploads {
+        ids: Vec<i64>,
+        spoilered_ids: Vec<i64>,
+    },
+    ForwardReferences {
+        rows: Vec<Attachment>,
+        spoilered_ids: Vec<i64>,
+    },
 }
 
 impl Default for PreparedAttachments {
     fn default() -> Self {
-        Self::Uploads(Vec::new())
+        Self::Uploads {
+            ids: vec![],
+            spoilered_ids: vec![],
+        }
     }
 }
 
 impl PreparedAttachments {
     fn is_empty(&self) -> bool {
         match self {
-            Self::Uploads(ids) => ids.is_empty(),
-            Self::ForwardReferences(rows) => rows.is_empty(),
+            Self::Uploads { ids, .. } => ids.is_empty(),
+            Self::ForwardReferences { rows, .. } => rows.is_empty(),
         }
     }
 
     #[cfg(test)]
     pub(in crate::features::messages) fn forward_references(&self) -> &[Attachment] {
         match self {
-            Self::ForwardReferences(rows) => rows,
-            Self::Uploads(_) => &[],
+            Self::ForwardReferences { rows, .. } => rows,
+            Self::Uploads { .. } => &[],
         }
     }
 }
@@ -330,12 +339,12 @@ async fn write_prepared_message_inner(
             .first::<Message>(conn)
             .optional()?
             .ok_or(AppError::Conflict("Duplicate client generated id"))?;
-        let existing_attachment_ids = load_message_attachment_ids(conn, existing.id)?;
+        let existing_links = load_message_attachment_links(conn, existing.id)?;
         if let Err(conflict) = validate_idempotent_message_payload(
             &existing,
             &prepared,
             stored_message.as_deref(),
-            &existing_attachment_ids,
+            &existing_links,
         ) {
             return Err(if return_conflict_copy {
                 project_message_id_conflict(
@@ -368,13 +377,22 @@ async fn write_prepared_message_inner(
     };
 
     let bundle_preview = prepared.forwarded_bundle_id.zip(prepared.forwarded_preview);
-    let associated = match prepared.attachments {
-        PreparedAttachments::Uploads(ref ids) => {
-            associate_uploads(conn, id, prepared.sender_uid, ids)?
-        }
-        PreparedAttachments::ForwardReferences(rows) => {
-            insert_attachment_links(conn, id, &rows.iter().map(|row| row.id).collect::<Vec<_>>())?;
-            rows
+    let (associated, spoilered_ids) = match prepared.attachments {
+        PreparedAttachments::Uploads { ids, spoilered_ids } => (
+            associate_uploads(conn, id, prepared.sender_uid, &ids, &spoilered_ids)?,
+            spoilered_ids,
+        ),
+        PreparedAttachments::ForwardReferences {
+            rows,
+            spoilered_ids,
+        } => {
+            insert_attachment_links(
+                conn,
+                id,
+                &rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+                &spoilered_ids,
+            )?;
+            (rows, spoilered_ids)
         }
     };
     validate_message(
@@ -414,7 +432,13 @@ async fn write_prepared_message_inner(
         bundle_preview,
         HydrationMode::Sent {
             message_id: id,
-            attachments: associated,
+            attachments: associated
+                .into_iter()
+                .map(|row| {
+                    let spoilered = spoilered_ids.contains(&row.id);
+                    (row, spoilered)
+                })
+                .collect(),
             origin: prepared.forward_origin,
         },
     )
@@ -459,6 +483,7 @@ fn associate_uploads(
     message_id: i64,
     sender_uid: i32,
     ids: &[i64],
+    spoilered_ids: &[i64],
 ) -> Result<Vec<Attachment>, AppError> {
     use crate::schema::attachments::dsl as a;
     if ids.is_empty() {
@@ -479,7 +504,7 @@ fn associate_uploads(
     if rows.len() != ids.len() || linked_count != 0 {
         return Err(AppError::BadRequest("Invalid attachment selection"));
     }
-    insert_attachment_links(conn, message_id, ids)?;
+    insert_attachment_links(conn, message_id, ids, spoilered_ids)?;
     rows.sort_unstable_by_key(|row| ids.iter().position(|id| *id == row.id));
     Ok(rows)
 }
@@ -488,6 +513,7 @@ pub(in crate::features::messages) fn insert_attachment_links(
     conn: &mut PgConnection,
     message_id: i64,
     ids: &[i64],
+    spoilered_ids: &[i64],
 ) -> Result<(), AppError> {
     let links = ids
         .iter()
@@ -496,6 +522,7 @@ pub(in crate::features::messages) fn insert_attachment_links(
             Ok(MessageAttachment {
                 message_id,
                 attachment_id,
+                spoilered: spoilered_ids.contains(&attachment_id),
                 position: i16::try_from(position)
                     .map_err(|_| AppError::BadRequest("Too many attachments"))?,
             })
@@ -566,27 +593,25 @@ fn has_conflict_scope(existing: &Message, uid: i32, chat_id: i64, thread_id: Opt
         && existing.reply_root_id == thread_id
 }
 
-fn load_message_attachment_ids(conn: &mut PgConnection, message_id: i64) -> QueryResult<Vec<i64>> {
-    message_attachments::table
-        .filter(message_attachments::message_id.eq(message_id))
-        .select(message_attachments::attachment_id)
-        .order(message_attachments::position.asc())
-        .load::<i64>(conn)
-}
-
 fn validate_idempotent_message_payload(
     existing: &Message,
     prepared: &PreparedMessageSend,
     stored_message: Option<&str>,
-    existing_attachment_ids: &[i64],
+    existing_links: &[(i64, bool)],
 ) -> Result<(), AppError> {
     // Enrichment is mutable; the first accepted metadata wins and is not compared on replay.
-    let attachment_ids_match = match &prepared.attachments {
-        PreparedAttachments::Uploads(ids) => existing_attachment_ids == ids,
-        PreparedAttachments::ForwardReferences(rows) => rows
+    let attachments_match = match &prepared.attachments {
+        PreparedAttachments::Uploads { ids, spoilered_ids } => ids
             .iter()
-            .map(|row| row.id)
-            .eq(existing_attachment_ids.iter().copied()),
+            .map(|&id| (id, spoilered_ids.contains(&id)))
+            .eq(existing_links.iter().copied()),
+        PreparedAttachments::ForwardReferences {
+            rows,
+            spoilered_ids,
+        } => rows
+            .iter()
+            .map(|row| (row.id, spoilered_ids.contains(&row.id)))
+            .eq(existing_links.iter().copied()),
     };
 
     if existing.chat_id == prepared.chat_id
@@ -599,7 +624,7 @@ fn validate_idempotent_message_payload(
         && existing.reply_root_id == prepared.reply_root_id
         && existing.forwarded_from_message_id == prepared.forwarded_from_message_id
         && existing.forwarded_bundle_id == prepared.forwarded_bundle_id
-        && attachment_ids_match
+        && attachments_match
     {
         return Ok(());
     }

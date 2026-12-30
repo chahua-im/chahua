@@ -936,6 +936,7 @@ pub struct MessageAttachment {
     pub message_id: i64,
     pub attachment_id: i64,
     pub position: i16,
+    pub spoilered: bool,
 }
 
 #[derive(Debug, Clone, AsChangeset)]

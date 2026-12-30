@@ -25,7 +25,7 @@ pub use bundles::{
     FORWARDED_PREVIEW_LIMIT,
 };
 pub use composition::{parse_attachment_ids, validate_message, MAX_ATTACHMENTS_PER_MESSAGE};
-pub(super) use composition::{reply_in_scope, validate_text_size};
+pub(super) use composition::{parse_spoilered_ids, reply_in_scope, validate_text_size};
 pub use effects::{build_message_side_effects, PendingSideEffects};
 pub use hydration::{attach_metadata, hydrate_messages, HydrationMode};
 pub use mentions::{extract_mention_uids, sync_edited_message_mentions};

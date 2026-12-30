@@ -5,9 +5,9 @@ use diesel::prelude::*;
 use diesel::PgConnection;
 
 use super::core::{
-    attach_metadata, authorize_sender_message, parse_attachment_ids, record_sender_read,
-    send_client_message, PreparedAttachments, PreparedMessageSend, SendMessageOutcome,
-    SendPreparedMessageDeps, SenderReadPolicy, MESSAGE_ID_CONFLICT,
+    attach_metadata, authorize_sender_message, parse_attachment_ids, parse_spoilered_ids,
+    record_sender_read, send_client_message, PreparedAttachments, PreparedMessageSend,
+    SendMessageOutcome, SendPreparedMessageDeps, SenderReadPolicy, MESSAGE_ID_CONFLICT,
 };
 use super::forwarding::prepare_forward_message;
 use super::operations::{
@@ -36,6 +36,16 @@ use crate::utils::transaction::AsyncTransaction;
 
 #[path = "api/forward.rs"]
 mod forward;
+
+fn prepare_uploads(body: &CreateMessageBody) -> Result<PreparedAttachments, AppError> {
+    let ids = parse_attachment_ids(&body.attachment_ids)?;
+    let spoilered_ids = parse_spoilered_ids(
+        body.spoilered_attachment_ids.as_deref().unwrap_or_default(),
+        &ids,
+        &body.message_type,
+    )?;
+    Ok(PreparedAttachments::Uploads { ids, spoilered_ids })
+}
 
 impl MessagesApi {
     pub async fn list(
@@ -193,7 +203,7 @@ impl MessagesApi {
         )?;
         validate_client_message_type(&body.message_type)?;
         super::core::validate_text_size(body.message.as_deref())?;
-        let attachment_ids = parse_attachment_ids(&body.attachment_ids)?;
+        let attachments = prepare_uploads(&body)?;
         let publish_immediately = !matches!(body.message_type, MessageType::Audio);
         let mut previews = crate::features::media::link_previews::prepare(
             matches!(
@@ -241,7 +251,7 @@ impl MessagesApi {
                         reply_to_id: body.reply_to_id,
                         reply_root_id: None,
                         client_generated_id: body.client_generated_id,
-                        attachments: PreparedAttachments::Uploads(attachment_ids),
+                        attachments,
                         publish_immediately,
                         forwarded_bundle_id: None,
                         forwarded_preview: None,
@@ -526,7 +536,7 @@ impl MessagesApi {
         let uid = actor.uid();
         validate_client_message_type(&body.message_type)?;
         super::core::validate_text_size(body.message.as_deref())?;
-        let attachment_ids = parse_attachment_ids(&body.attachment_ids)?;
+        let attachments = prepare_uploads(&body)?;
         let publish_immediately = !matches!(body.message_type, MessageType::Audio);
         let mut previews = crate::features::media::link_previews::prepare(
             matches!(
@@ -577,7 +587,7 @@ impl MessagesApi {
                         reply_to_id: body.reply_to_id,
                         reply_root_id: Some(thread_id),
                         client_generated_id: body.client_generated_id,
-                        attachments: PreparedAttachments::Uploads(attachment_ids),
+                        attachments,
                         publish_immediately,
                         forwarded_bundle_id: None,
                         forwarded_preview: None,

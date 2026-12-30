@@ -133,10 +133,11 @@ impl Attachments {
             .map(|row| (row.message_id, row))
             .collect();
         let mut response = Vec::with_capacity(attachments.len());
-        for (message_id, position, attachment) in attachments {
+        for (message_id, position, spoilered, attachment) in attachments {
             let message = &messages[&message_id];
             response.push(ChatAttachmentResponse {
                 id: attachment.id,
+                spoilered,
                 message_id,
                 message_created_at: message.message_created_at,
                 sender: senders

@@ -30,16 +30,16 @@ fn database_upload_selection_rejects_foreign_and_linked_attachments() {
                     (-87411, 1, 'image/png', 'two', 1, NOW(), 'two'),
                     (-87412, 2, 'image/png', 'foreign', 1, NOW(), 'foreign');"
         )?;
-        assert!(matches!(super::associate_uploads(conn, -87401, 1, &[-87412]), Err(AppError::BadRequest(_))));
-        let rows = super::associate_uploads(conn, -87401, 1, &[-87411, -87410])?;
+        assert!(matches!(super::associate_uploads(conn, -87401, 1, &[-87412], &[]), Err(AppError::BadRequest(_))));
+        let rows = super::associate_uploads(conn, -87401, 1, &[-87411, -87410], &[-87410])?;
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [-87411, -87410]);
-        assert_eq!(super::load_message_attachment_ids(conn, -87401)?, [-87411, -87410]);
-        assert!(matches!(super::associate_uploads(conn, -87402, 1, &[-87410]), Err(AppError::BadRequest(_))));
-        super::insert_attachment_links(conn, -87402, &[-87411, -87410])?;
+        assert_eq!(super::load_message_attachment_links(conn, -87401)?, [(-87411,false), (-87410,true)]);
+        assert!(matches!(super::associate_uploads(conn, -87402, 1, &[-87410], &[]), Err(AppError::BadRequest(_))));
+        super::insert_attachment_links(conn, -87402, &[-87411, -87410], &[])?;
         conn.batch_execute("DELETE FROM message_attachments WHERE message_id = -87401")?;
-        super::insert_attachment_links(conn, -87401, &[-87410, -87411])?;
-        assert_eq!(super::load_message_attachment_ids(conn, -87401)?, [-87410, -87411]);
-        assert_eq!(super::load_message_attachment_ids(conn, -87402)?, [-87411, -87410]);
+        super::insert_attachment_links(conn, -87401, &[-87410, -87411], &[])?;
+        assert_eq!(super::load_message_attachment_links(conn, -87401)?, [(-87410,false), (-87411,false)]);
+        assert_eq!(super::load_message_attachment_links(conn, -87402)?, [(-87411,false), (-87410,false)]);
         conn.batch_execute("UPDATE attachments SET deleted_at = NOW(), width = 320, height = 240 WHERE id = -87410")?;
         let rows = crate::features::media::attachments::snapshots::load_attachment_responses(
             conn, &media_store("https://media.example"), [-87410, -87411, -87410, -87999],
@@ -81,7 +81,7 @@ fn idempotent_message_payload_accepts_identical_top_level_message() {
         &existing,
         &prepared,
         Some("hello"),
-        &[10, 11]
+        &[(10, false), (11, false)]
     )
     .is_ok());
 }
@@ -103,7 +103,7 @@ fn idempotent_system_message_payload_compares_event_identity() {
         &existing,
         &prepared,
         Some("hello"),
-        &[10, 11]
+        &[(10, false), (11, false)]
     )
     .is_ok());
     prepared.system_kind = Some(SystemMessageKind::MemberLeft);
@@ -111,7 +111,7 @@ fn idempotent_system_message_payload_compares_event_identity() {
         &existing,
         &prepared,
         Some("hello"),
-        &[10, 11]
+        &[(10, false), (11, false)]
     )
     .is_err());
 }
@@ -126,7 +126,7 @@ fn idempotent_message_payload_ignores_enriched_metadata() {
         &existing,
         &prepared,
         Some("hello"),
-        &[10, 11]
+        &[(10, false), (11, false)]
     )
     .is_ok());
 }
@@ -144,7 +144,7 @@ fn idempotent_message_payload_rejects_different_text() {
             &existing,
             &prepared,
             Some("different"),
-            &[10, 11]
+            &[(10, false), (11, false)]
         ),
         Err(super::AppError::Conflict(_))
     ));
@@ -159,7 +159,12 @@ fn idempotent_message_payload_rejects_different_thread_context() {
     let prepared = test_prepared_message();
 
     assert!(matches!(
-        super::validate_idempotent_message_payload(&existing, &prepared, Some("hello"), &[10, 11]),
+        super::validate_idempotent_message_payload(
+            &existing,
+            &prepared,
+            Some("hello"),
+            &[(10, false), (11, false)]
+        ),
         Err(super::AppError::Conflict(_))
     ));
 }
@@ -170,8 +175,26 @@ fn idempotent_message_payload_rejects_different_attachment_set() {
     let prepared = test_prepared_message();
 
     assert!(matches!(
-        super::validate_idempotent_message_payload(&existing, &prepared, Some("hello"), &[10, 12]),
+        super::validate_idempotent_message_payload(
+            &existing,
+            &prepared,
+            Some("hello"),
+            &[(10, false), (12, false)]
+        ),
         Err(super::AppError::Conflict(_))
+    ));
+}
+
+#[test]
+fn idempotent_message_payload_rejects_different_masks() {
+    assert!(matches!(
+        super::validate_idempotent_message_payload(
+            &test_message(),
+            &test_prepared_message(),
+            Some("hello"),
+            &[(10, true), (11, false)]
+        ),
+        Err(AppError::Conflict(_))
     ));
 }
 
@@ -181,7 +204,12 @@ fn idempotent_message_payload_rejects_different_attachment_order() {
     let prepared = test_prepared_message();
 
     assert!(matches!(
-        super::validate_idempotent_message_payload(&existing, &prepared, Some("hello"), &[11, 10]),
+        super::validate_idempotent_message_payload(
+            &existing,
+            &prepared,
+            Some("hello"),
+            &[(11, false), (10, false)]
+        ),
         Err(super::AppError::Conflict(_))
     ));
 }
@@ -198,14 +226,21 @@ fn idempotent_message_payload_accepts_audio_with_original_attachment_id() {
     let prepared = PreparedMessageSend {
         message_type: MessageType::Audio,
         message: Some(String::new()),
-        attachments: super::PreparedAttachments::Uploads(vec![55]),
+        attachments: super::PreparedAttachments::Uploads {
+            ids: vec![55],
+            spoilered_ids: vec![],
+        },
         publish_immediately: false,
         ..test_prepared_message()
     };
 
-    assert!(
-        super::validate_idempotent_message_payload(&existing, &prepared, Some(""), &[55]).is_ok()
-    );
+    assert!(super::validate_idempotent_message_payload(
+        &existing,
+        &prepared,
+        Some(""),
+        &[(55, false)]
+    )
+    .is_ok());
 }
 
 #[test]
@@ -265,7 +300,10 @@ fn test_prepared_message() -> PreparedMessageSend {
         reply_to_id: Some(5),
         reply_root_id: None,
         client_generated_id: "client-1".to_string(),
-        attachments: super::PreparedAttachments::Uploads(vec![10, 11]),
+        attachments: super::PreparedAttachments::Uploads {
+            ids: vec![10, 11],
+            spoilered_ids: vec![],
+        },
         publish_immediately: true,
     }
 }
@@ -422,6 +460,7 @@ async fn database_all_mention_keeps_one_recipient_snapshot_on_retry_and_edit() {
             message.id,
             UpdateMessageBody {
                 message: text.to_owned(),
+                spoilered_attachment_ids: None,
                 attachment_ids: vec![],
                 metadata: None,
             },
@@ -655,6 +694,7 @@ async fn database_message_text_limit_preserves_history_but_requires_shorter_edit
     let member = ChatMember::authorize(&mut conn, &actor, -87500).unwrap();
     let edit = |size| UpdateMessageBody {
         message: "x".repeat(size),
+        spoilered_attachment_ids: None,
         attachment_ids: vec![],
         metadata: None,
     };

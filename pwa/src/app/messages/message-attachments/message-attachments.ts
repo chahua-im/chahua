@@ -49,6 +49,8 @@ import { UploadFailure } from '../upload-failure';
 import { VoicePlayback, type VoiceDock } from '../voice-player/voice-playback';
 import { VoicePlayer } from '../voice-player/voice-player';
 
+import { MediaReveals } from '../media-reveals';
+import { MediaSpoiler } from '../media-spoiler';
 import { MediaLoaded } from '../media-loaded';
 import { VideoPreview } from '../video-preview';
 import { albumLayout } from './album-layout';
@@ -69,7 +71,7 @@ export type MessageAttachmentSource = Pick<
   id?: SnowflakeID;
   clientGeneratedId?: string;
   attachments: readonly (Pick<Attachment, 'url' | 'kind' | 'fileName' | 'size' | 'width' | 'height'> &
-    Partial<Pick<Attachment, 'id' | 'state'>>)[];
+    Partial<Pick<Attachment, 'id' | 'state' | 'spoilered'>>)[];
   sticker?: Pick<Sticker, 'id' | 'emoji' | 'name'> & {
     media: Pick<Sticker['media'], 'url' | 'contentType' | 'width' | 'height'> & Partial<Pick<Sticker['media'], 'size'>>;
   };
@@ -84,6 +86,7 @@ export type MessageAttachmentSource = Pick<
     ModalButton,
     ContentScrollbars,
     MediaLoaded,
+    MediaSpoiler,
     VideoPreview,
     VoicePlayer,
     FileAudio,
@@ -121,6 +124,11 @@ export type MessageAttachmentSource = Pick<
 })
 export class MessageAttachments {
   private readonly router = inject(Router);
+  protected readonly reveals = inject(MediaReveals);
+  protected reveal(item: ReturnType<typeof this.items>[number], event: Event) {
+    event.stopPropagation();
+    if (!this.staticPreview()) this.reveals.reveal(this.message().id, item);
+  }
   private readonly playback = inject(VoicePlayback);
   protected readonly downloads = injectIOSDownloads();
 
@@ -145,7 +153,8 @@ export class MessageAttachments {
     const origin = this.origin();
     await openMediaViewer(
       this.router,
-      media.map(({ id, url, previewKind: kind, fileName, width, height, size, state }) => ({
+      media.map(({ id, url, previewKind: kind, fileName, width, height, size, state, spoilered }) => ({
+        ...(spoilered ? { spoilered } : {}),
         id,
         url,
         kind,
@@ -223,6 +232,7 @@ export class MessageAttachments {
           {
             ...sticker.media,
             id: sticker.id,
+            spoilered: false,
             kind: sticker.media.contentType,
             state: AttachmentState.available,
             fileName: sticker.name || sticker.emoji || 'sticker',

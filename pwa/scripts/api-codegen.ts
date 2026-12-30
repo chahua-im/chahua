@@ -95,7 +95,7 @@ const idFields = new Set([
   'threadRootId',
   'threadId',
 ]);
-const idArrays = new Set(['attachmentIds', 'chatIds', 'messageIds', 'threadRootIds']);
+const idArrays = new Set(['attachmentIds', 'spoileredAttachmentIds', 'chatIds', 'messageIds', 'threadRootIds']);
 const cursorFields: Record<string, string[]> = {
   ListMessagesResponse: ['nextCursor', 'prevCursor', 'olderCursor', 'newerCursor'],
   ListChatAttachmentsResponse: ['olderCursor', 'newerCursor'],

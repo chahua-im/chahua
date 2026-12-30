@@ -18,5 +18,7 @@ export interface CreateMessageBody {
   messageType: MessageType;
   metadata?: MessageMetadataInput;
   replyToId?: SnowflakeID;
+  /** Subset of attachmentIds to mask. On edit, omission preserves retained masks and [] clears them. */
+  spoileredAttachmentIds?: SnowflakeID[];
   stickerId?: SnowflakeID;
 }

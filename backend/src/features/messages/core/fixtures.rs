@@ -70,6 +70,7 @@ pub(super) fn sender() -> User {
 
 pub(super) fn attachment_response() -> AttachmentResponse {
     AttachmentResponse {
+        spoilered: false,
         id: 1,
         url: "https://example.com/secret.png".to_string(),
         state: AttachmentState::Available,

@@ -40,6 +40,7 @@ import {
   type SavedOutgoing,
   type SavedSubmission,
 } from '../storage/outbox-storage';
+import { MediaReveals } from './media-reveals';
 import { MessageDelivery } from './message-delivery';
 import type { MessageContent } from './message/message';
 import { uploadFailureReason } from './upload-error';
@@ -72,6 +73,7 @@ interface Submission extends SavedSubmission {
   uploads: readonly AttachmentUpload[];
 }
 interface Intent extends Submission {
+  spoilered?: Composition['spoilered'];
   local: MessageContent;
 }
 enum RecallState {
@@ -122,6 +124,7 @@ export class MessageOutbox {
   private readonly api = inject(RpcApi);
   private readonly connection = inject(Connection);
   private readonly injector = inject(Injector);
+  private readonly reveals = inject(MediaReveals);
   private readonly storage = inject(OutboxStorage);
   private readonly session = inject(SessionStore);
   private readonly uid = computed(() => this.session.user()?.uid);
@@ -419,6 +422,7 @@ export class MessageOutbox {
         stickerId: composition.sticker?.id,
         replyToId,
       },
+      spoilered: composition.spoilered,
       uploads: [...(composition.uploads ?? [])],
       revision: 0,
       local: {
@@ -463,6 +467,7 @@ export class MessageOutbox {
           attachmentIds: [...composition.attachmentIds],
           metadata: composition.metadata,
         },
+        spoilered: composition.spoilered,
         uploads: [...(composition.uploads ?? [])],
         revision: 0,
         local: {
@@ -499,10 +504,17 @@ export class MessageOutbox {
       for (const upload of composition.uploads ?? []) if (!task.owned.has(upload)) upload.dispose();
       composition = { ...composition, attachmentIds: [...(item.body.attachmentIds ?? [])], uploads: [...item.uploads] };
     }
+    const previous = task.intent();
+    // Caption-only edits can supersede a pending mask edit, including an explicit clear.
+    if (composition.spoilered == null && previous.spoilered) {
+      const spoilered = previous.spoilered.filter((item) =>
+        typeof item === 'number' ? composition.attachmentIds.includes(item) : composition.uploads?.includes(item),
+      );
+      composition = { ...composition, spoilered };
+    }
     composition = existingUploads(composition, item.confirmed());
     const current = item.message();
     task.recall.set(RecallState.None);
-    const previous = task.intent();
     const uploads = [...(composition.uploads ?? [])];
     for (const upload of uploads) task.owned.add(upload);
     task.intent.set({
@@ -513,6 +525,7 @@ export class MessageOutbox {
         metadata: composition.metadata ?? previous.body.metadata,
       },
       uploads,
+      spoilered: composition.spoilered,
       revision: previous.revision + 1,
       local: {
         ...current,
@@ -555,12 +568,14 @@ export class MessageOutbox {
     const intent = task.intent();
     const uploads = intent.uploads.filter((attachment) => attachment !== upload);
     let attachmentIds = intent.body.attachmentIds ?? [];
+    let spoilered = intent.spoilered?.filter((item) => item !== upload);
     let text = intent.body.message ?? '';
     let mentions = intent.local.mentions;
     if (!uploads.length && !attachmentIds.length && !text.trim()) {
       text = original.message ?? '';
       attachmentIds = original.attachments.map((attachment) => attachment.id);
       mentions = original.mentions;
+      spoilered = original.attachments.filter((item) => item.spoilered).map((item) => item.id);
     }
     if (
       !task.inflight &&
@@ -569,7 +584,11 @@ export class MessageOutbox {
       !intent.body.metadata &&
       (original.message ?? '') === text &&
       original.attachments.length === attachmentIds.length &&
-      original.attachments.every((attachment) => attachmentIds.includes(attachment.id))
+      original.attachments.every(
+        (attachment) =>
+          attachmentIds.includes(attachment.id) &&
+          (spoilered == null || !!attachment.spoilered === spoilered.includes(attachment.id)),
+      )
     ) {
       // Only discard a no-op when no older request can still change the server copy.
       this.remove(item);
@@ -578,6 +597,7 @@ export class MessageOutbox {
     this.edit(item, text, {
       messageType: intent.body.messageType,
       attachmentIds,
+      spoilered,
       uploads,
       mentions,
       metadata: intent.body.metadata,
@@ -704,9 +724,12 @@ export class MessageOutbox {
           id: published() ? (response?.id ?? latest.local.id) : latest.local.id,
           message: latest.body.message,
           attachments: [
-            ...latest.local.attachments,
+            ...latest.local.attachments.map((item) =>
+              latest.spoilered && item.id != null ? { ...item, spoilered: latest.spoilered.includes(item.id) } : item,
+            ),
             ...localAttachments(
               latest.uploads.filter((upload) => upload.state().id == null || !ids.has(upload.state().id)),
+              latest.spoilered,
             ),
           ],
         };
@@ -960,6 +983,7 @@ export class MessageOutbox {
               messageId: id,
               message: submitted.body.message!,
               attachmentIds: submitted.body.attachmentIds,
+              spoileredAttachmentIds: submitted.body.spoileredAttachmentIds,
               metadata: submitted.body.metadata,
             })
           : item.threadId != null
@@ -1046,6 +1070,11 @@ export class MessageOutbox {
         body: { ...intent.body, attachmentIds: response.attachments.map((a) => a.id) },
       }));
       task.ready = undefined;
+    }
+    // Preserve explicit reveals across the handoff from a blob URL to the server attachment.
+    for (const upload of submission.uploads) {
+      const attachment = response.attachments.find((item) => item.id === upload.state().id);
+      if (attachment) this.reveals.confirmUpload(upload.url, response.id, attachment);
     }
     item.confirmed.set(task.recall() === RecallState.Deleted ? tombstone(response) : response);
     task.acknowledged.set(submission.revision);
@@ -1327,13 +1356,17 @@ function localRecall(task: Task) {
 }
 
 function textFallback(body: SavedSubmission['body']) {
-  return body.attachmentIds?.length ? { ...body, attachmentIds: [] } : body;
+  return body.attachmentIds?.length ? { ...body, attachmentIds: [], spoileredAttachmentIds: undefined } : body;
 }
 
 function matchesBody(
   message: MessageResponse,
-  body: Pick<CreateMessageBody, 'message' | 'attachmentIds' | 'metadata'> | MessageResponse,
+  body: Pick<CreateMessageBody, 'message' | 'attachmentIds' | 'spoileredAttachmentIds' | 'metadata'> | MessageResponse,
 ) {
+  const spoilered =
+    'attachments' in body
+      ? body.attachments.filter((item) => item.spoilered).map((item) => item.id)
+      : body.spoileredAttachmentIds;
   const ids = 'attachments' in body ? body.attachments.map((attachment) => attachment.id) : (body.attachmentIds ?? []);
   return (
     (body.metadata?.linkPreviews?.every((preview) => {
@@ -1345,7 +1378,11 @@ function matchesBody(
       true) &&
     message.message === body.message &&
     message.attachments.length === ids.length &&
-    message.attachments.every((attachment) => ids.includes(attachment.id))
+    message.attachments.every(
+      (attachment, index) =>
+        ids[index] === attachment.id &&
+        (spoilered == null || !!attachment.spoilered === spoilered.includes(attachment.id)),
+    )
   );
 }
 /** A server admission limit is retryable, but the rejected request never ran. */
@@ -1373,11 +1410,12 @@ function retryable(error: unknown) {
         error.code === RpcErrorCode.Overloaded))
   );
 }
-function localAttachments(uploads: readonly AttachmentUpload[]) {
+function localAttachments(uploads: readonly AttachmentUpload[], spoilered: Composition['spoilered']) {
   return uploads.map((upload) => {
     const state = upload.state();
     return {
       url: upload.url,
+      ...(spoilered?.includes(upload) && { spoilered: true }),
       fileName: upload.file.name,
       kind: upload.file.type,
       size: upload.file.size,
@@ -1396,14 +1434,25 @@ function existingUploads(composition: Composition, original?: MessageResponse, d
     ids.add(id);
     return false;
   });
-  return { ...composition, attachmentIds: [...ids], uploads };
+  const spoilered = composition.spoilered?.map((item) =>
+    typeof item === 'number' || uploads.includes(item) ? item : item.state().id!,
+  );
+  return { ...composition, attachmentIds: [...ids], uploads, spoilered };
 }
 
 function submission(intent: Intent, ids: SnowflakeID[]): Submission {
+  // Resolve tasks only after this attempt has finished uploading, including retries.
+  const spoileredAttachmentIds = intent.spoilered?.map((item) =>
+    typeof item === 'number' ? item : ids[intent.uploads.indexOf(item)],
+  );
   return {
     revision: intent.revision,
     uploads: intent.uploads,
-    body: { ...intent.body, attachmentIds: [...new Set([...(intent.body.attachmentIds ?? []), ...ids])] },
+    body: {
+      ...intent.body,
+      attachmentIds: [...new Set([...(intent.body.attachmentIds ?? []), ...ids])],
+      ...(spoileredAttachmentIds && { spoileredAttachmentIds }),
+    },
   };
 }
 

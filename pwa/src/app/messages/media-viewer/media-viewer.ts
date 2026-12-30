@@ -34,6 +34,8 @@ import {
 import { DownloadingIcon } from '../message-attachments/downloading-icon';
 import { FileAudio } from '../message-attachments/file-audio';
 import { isVisualMedia, MediaKind } from '../message-attachments/media-kind';
+import { MediaReveals } from '../media-reveals';
+import { MediaSpoiler } from '../media-spoiler';
 import { TextFilePreview } from './text-file-preview';
 
 export interface ViewerMedia {
@@ -44,6 +46,7 @@ export interface ViewerMedia {
   fileName?: string;
   size?: number;
   state?: AttachmentState;
+  spoilered?: boolean;
 }
 
 export interface DraftMediaSelection {
@@ -63,6 +66,7 @@ export interface DraftMediaSelection {
     DownloadingIcon,
     FileAudio,
     TextFilePreview,
+    MediaSpoiler,
     TranslocoPipe,
   ],
   host: {
@@ -82,6 +86,19 @@ export class MediaViewer {
   protected save(event: MouseEvent) {
     const item = this.current();
     void this.download?.start(event, item, item.origin, () => !this.destroy.destroyed && this.current() === item);
+  }
+
+  protected readonly reveals = inject(MediaReveals);
+  protected readonly masked = computed(() => this.reveals.masked(this.current().origin?.messageId, this.current()));
+  private readonly zoomable = computed(
+    () =>
+      !this.masked() && this.current().kind === MediaKind.Image && this.current().state !== AttachmentState.unavailable,
+  );
+  protected readonly revealedHere = linkedSignal({ source: this.current, computation: () => false });
+  protected reveal(event: Event) {
+    event.stopPropagation();
+    this.revealedHere.set(true);
+    this.reveals.reveal(this.current().origin?.messageId, this.current());
   }
 
   protected readonly filePreview = computed(() => !isVisualMedia(this.current().kind));
@@ -150,7 +167,7 @@ export class MediaViewer {
     this.select(this.index() + delta);
   }
   protected toggleZoom(event?: MouseEvent) {
-    if (this.current().kind !== MediaKind.Image || this.current().state === AttachmentState.unavailable) return;
+    if (!this.zoomable()) return;
     const fit = this.fitImage();
     const target = fit?.reading ?? 2;
     this.resize(this.zoom() ? 1 : target, event?.clientX, event?.clientY);
@@ -224,7 +241,7 @@ export class MediaViewer {
     viewport.scrollTop = top;
   }
   protected wheel(event: WheelEvent) {
-    if (this.current().kind !== MediaKind.Image || this.current().state === AttachmentState.unavailable) return;
+    if (!this.zoomable()) return;
     event.preventDefault();
     this.resize(this.scale() * Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY);
   }
@@ -255,7 +272,7 @@ export class MediaViewer {
     }
   }
   protected touchMove(event: TouchEvent) {
-    if (this.current().kind !== MediaKind.Image || this.current().state === AttachmentState.unavailable) return;
+    if (!this.zoomable()) return;
     event.preventDefault();
     if (
       this.touch &&

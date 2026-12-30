@@ -57,6 +57,9 @@
   color: inherit;
   text-decoration: none;
 }
+.upload-preview:disabled {
+  pointer-events: none;
+}
 .upload-preview:disabled:has(.file-tile) {
   opacity: 1;
   color: var(--ion-color-medium);
@@ -120,6 +123,9 @@
   background: rgba(0, 0, 0, 0.55);
   color: #fff;
   font-size: 20px;
+}
+ion-popover {
+  --width: max-content;
 }
 .mentions {
   max-height: 200px;

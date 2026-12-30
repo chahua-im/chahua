@@ -101,6 +101,7 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   CreateMessageBody: {
     attachmentIds: [1],
     replyToId: 1,
+    spoileredAttachmentIds: [1],
     stickerId: 1,
   },
   CreatePinBody: {
@@ -560,6 +561,7 @@ export const jsonSchemas: Record<string, JsonCodec> = {
   },
   UpdateMessageBody: {
     attachmentIds: [1],
+    spoileredAttachmentIds: [1],
   },
   UpdateStickerPackOrderItem: {
     stickerPackId: 1,

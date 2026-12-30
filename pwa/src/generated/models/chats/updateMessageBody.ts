@@ -14,4 +14,6 @@ export interface UpdateMessageBody {
   /** At most 65,536 UTF-8 bytes including Markdown and mention tokens. */
   message: string;
   metadata?: MessageMetadataInput;
+  /** Subset of attachmentIds to mask. On edit, omission preserves retained masks and [] clears them. */
+  spoileredAttachmentIds?: SnowflakeID[];
 }

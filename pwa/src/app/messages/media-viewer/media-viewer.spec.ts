@@ -62,6 +62,29 @@ describe('MediaViewer', () => {
     fixture.detectChanges();
     return fixture;
   }
+  it('conceals adjacent videos in the gallery and stage until an explicit reveal', () => {
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const fixture = open([album[0], { ...album[1], spoilered: true }]);
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('.thumbnail app-media-spoiler')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('.next')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector('.tools a, video[autoplay], video[controls], .thumbnail ion-icon')).toBeNull();
+    root.querySelector<HTMLElement>('.canvas app-media-spoiler')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLVideoElement>('.canvas video[controls]')?.autoplay).toBe(false);
+    expect(root.querySelector('app-media-spoiler')).toBeNull();
+    expect(root.querySelector('.tools a')).not.toBeNull();
+    expect(dismiss).not.toHaveBeenCalled();
+  });
+
   function loadImage(width: number, height: number, viewportWidth = 390, viewportHeight = 700) {
     const fixture = open([album[0]]);
     const element: HTMLElement = fixture.nativeElement;

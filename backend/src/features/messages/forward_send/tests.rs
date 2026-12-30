@@ -18,6 +18,7 @@ fn reply(text: &str) -> CreateMessageBody {
         sticker_id: None,
         client_generated_id: Uuid::new_v4().to_string(),
         reply_to_id: None,
+        spoilered_attachment_ids: None,
         attachment_ids: Vec::new(),
         metadata: None,
     }

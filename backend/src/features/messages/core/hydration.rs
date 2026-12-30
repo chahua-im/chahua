@@ -172,7 +172,7 @@ pub enum HydrationMode {
     ForwardSources,
     Sent {
         message_id: i64,
-        attachments: Vec<Attachment>,
+        attachments: Vec<(Attachment, bool)>,
         origin: Option<PreparedForwardOrigin>,
     },
     ForwardOrigin,
@@ -355,7 +355,7 @@ pub async fn hydrate_messages(
         PreparedForwardOrigin::Resolved(info) => info,
     });
 
-    let mut message_attachments_map: std::collections::HashMap<i64, Vec<Attachment>> =
+    let mut message_attachments_map: std::collections::HashMap<i64, Vec<(Attachment, bool)>> =
         std::collections::HashMap::new();
     if let Some((message_id, attachments)) = sent_attachments {
         if !attachments.is_empty() {
@@ -377,14 +377,17 @@ pub async fn hydrate_messages(
         .into_iter()
         .collect();
     if !attachment_message_ids.is_empty() {
-        let attachments: Vec<(i64, Attachment)> = match message_attachments::table
+        let attachments: Vec<(i64, (Attachment, bool))> = match message_attachments::table
             .inner_join(attachments::table)
             .filter(message_attachments::message_id.eq_any(&attachment_message_ids))
             .order((
                 message_attachments::message_id.asc(),
                 message_attachments::position.asc(),
             ))
-            .select((message_attachments::message_id, Attachment::as_select()))
+            .select((
+                message_attachments::message_id,
+                (Attachment::as_select(), message_attachments::spoilered),
+            ))
             .load(conn)
         {
             Ok(attachments) => attachments,
@@ -533,9 +536,10 @@ pub async fn hydrate_messages(
         let mut attachments = Vec::new();
         if m.deleted_at.is_none() {
             if let Some(atts) = message_attachments_map.get(&m.id) {
-                for att in atts {
+                for (att, spoilered) in atts {
                     attachments.push(AttachmentResponse {
                         id: att.id,
+                        spoilered: *spoilered,
                         url: media.public_url(&att.external_reference),
                         state: att.deleted_at.is_some().into(),
                         kind: att.kind.clone(),
