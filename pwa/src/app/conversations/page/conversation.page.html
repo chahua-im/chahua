@@ -45,14 +45,6 @@
     </ion-title>
     @let collapsed = header.collapsed();
     <ion-buttons #toolbarActions slot="end" class="toolbar-actions">
-      @if (showBackToChat()) {
-        <ion-button
-          class="parent-chat-button"
-          (click)="history.backToChat()"
-          [title]="'conversation.actions.parentChat' | transloco">
-          <app-parent-chat-icon />
-        </ion-button>
-      }
       @if (header.showMute()) {
         <ion-button
           class="mute-action"
@@ -70,7 +62,6 @@
       @if (thread.threadAction(); as action) {
         <ion-button
           class="thread-action"
-          [class.collapsed-action]="collapsed.thread"
           [title]="action.label | transloco"
           [disabled]="thread.threadUpdating() || header.muteBusy()"
           (click)="thread.updateThread()">
@@ -81,17 +72,9 @@
             }
           </span>
         </ion-button>
-      }
-      <ion-button class="search-action" [class.collapsed-action]="collapsed.search" (click)="header.search()">
-        <ion-icon slot="icon-only" [icon]="header.toolbarIcons.searchOutline" />
-      </ion-button>
-      @if (thread.canForwardTopic()) {
-        <ion-button
-          class="forward-action"
-          [class.collapsed-action]="collapsed.forward"
-          [title]="'messages.forward.action' | transloco"
-          (click)="thread.openTopicForward()">
-          <ion-icon slot="icon-only" [icon]="header.toolbarIcons.forwardOutline" />
+      } @else {
+        <ion-button class="search-action" [class.collapsed-action]="collapsed.search" (click)="header.search()">
+          <ion-icon slot="icon-only" [icon]="header.toolbarIcons.searchOutline" />
         </ion-button>
       }
       <ion-button class="info-action" [class.collapsed-action]="collapsed.info" (click)="header.details()">
@@ -107,12 +90,14 @@
           <ion-icon slot="icon-only" [icon]="header.infoIcon" />
         }
       </ion-button>
-      <ion-button
-        class="overflow-action"
-        [class.collapsed-action]="!collapsed.info"
-        (click)="actionsMenu.present($event)">
-        <ion-icon slot="icon-only" [icon]="header.toolbarIcons.ellipsisVertical" />
-      </ion-button>
+      @if (!threadId()) {
+        <ion-button
+          class="overflow-action"
+          [class.collapsed-action]="!collapsed.info"
+          (click)="actionsMenu.present($event)">
+          <ion-icon slot="icon-only" [icon]="header.toolbarIcons.ellipsisVertical" />
+        </ion-button>
+      }
     </ion-buttons>
   </ion-toolbar>
   <!-- Ionic captures direct header children once when the page transition starts. -->
@@ -721,33 +706,16 @@
   <ng-template>
     @let hidden = header.collapsed();
     <ion-list class="actions-menu" lines="none">
-      @if (hidden.thread && thread.threadAction(); as action) {
-        <ion-item
-          [button]="true"
-          [disabled]="thread.threadUpdating() || header.muteBusy()"
-          (click)="thread.updateThread()">
-          <ion-icon slot="start" [icon]="action.icon" />
-          <ion-label>{{ action.label | transloco }}</ion-label>
-        </ion-item>
-      }
       @if (hidden.search) {
         <ion-item [button]="true" (click)="header.search()">
           <ion-icon slot="start" [icon]="header.toolbarIcons.searchOutline" />
           <ion-label>{{ 'conversation.actions.search' | transloco }}</ion-label>
         </ion-item>
       }
-      @if (hidden.forward) {
-        <ion-item [button]="true" (click)="thread.openTopicForward()">
-          <ion-icon slot="start" [icon]="header.toolbarIcons.forwardOutline" />
-          <ion-label>{{ 'messages.forward.action' | transloco }}</ion-label>
-        </ion-item>
-      }
       @if (hidden.info) {
         <ion-item [button]="true" (click)="header.details()">
           <ion-icon slot="start" [icon]="header.infoIcon" />
-          <ion-label>
-            {{ (threadId() ? 'chats.details.topicInfo' : 'conversation.actions.info') | transloco }}
-          </ion-label>
+          <ion-label>{{ 'conversation.actions.info' | transloco }}</ion-label>
         </ion-item>
       }
     </ion-list>

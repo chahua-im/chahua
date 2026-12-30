@@ -7,12 +7,15 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.quick-actions .action-placeholder,
 .quick-actions ion-button {
   flex: 1;
   min-width: 0;
+  min-height: var(--app-quick-action-height);
+}
+.quick-actions ion-button {
   margin: 0;
   height: auto;
-  min-height: var(--app-quick-action-height);
   white-space: normal;
   --padding-start: 4px;
   --padding-end: 4px;
@@ -26,7 +29,8 @@
   --background-focused: rgba(var(--ion-color-primary-rgb), 0.12);
   --background-hover: rgba(var(--ion-color-primary-rgb), 0.12);
 }
-.quick-actions span {
+.quick-actions .action-placeholder span,
+.quick-actions ion-button span {
   pointer-events: none;
   display: flex;
   flex-direction: column;
@@ -51,17 +55,24 @@
   --ion-item-background: light-dark(#fff, var(--ion-background-color));
 }
 .gender {
-  font-size: 0.82em;
-  margin-inline-start: 5px;
-  vertical-align: -0.05em;
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  width: 16px;
+  height: 16px;
+  padding: 3.5px;
+  border-radius: 50%;
+  background: var(--ion-item-background);
+  box-shadow: 0 0 0 2px var(--ion-color-light);
+  pointer-events: none;
   color: #3cb4f0;
   &.female {
     color: #ff8080;
   }
 }
-.profile .custom-status {
-  font-size: var(--app-font-body);
-  overflow-wrap: anywhere;
+.profile app-user-presence,
+.presence-placeholder {
+  margin-top: 4px;
 }
 .blocked-note {
   font-size: var(--app-font-secondary);
@@ -97,8 +108,12 @@
   }
 }
 .action-placeholder {
-  flex: 1;
   border-radius: 12px;
+  // Match the original-message button even when its label wraps.
+  span {
+    visibility: hidden;
+    padding-inline: 4px;
+  }
 }
 .source-group ion-note {
   flex-shrink: 0;

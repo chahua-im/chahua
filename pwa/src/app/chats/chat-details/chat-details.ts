@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ModalButton } from '../../ui/modal-button';
 import { DetailView } from './detail-view';
 import { registerEscape } from '../../navigation/escape-navigation';
@@ -46,6 +47,7 @@ import {
   IonToggle,
   IonToolbar,
   ModalController,
+  ToastController,
   type ToggleCustomEvent,
 } from '@ionic/angular';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
@@ -199,6 +201,7 @@ const managementPages = new Set<DetailPage>([
     IonButton,
     IonButtons,
     IonHeader,
+    NgTemplateOutlet,
     IonList,
     IonListHeader,
     IonTitle,
@@ -254,17 +257,27 @@ export class ChatDetails {
   readonly currentConversation = input(false);
   readonly threadId = input<SnowflakeID>();
   readonly threadUnavailable = input(false);
+  protected readonly unavailable = computed(
+    () => this.threadUnavailable() || (!!this.threadId() && !this.store.isAccessible(this.chatId()!, this.threadId())),
+  );
   readonly threadRoot = input<MessageResponse | MessagePreviewData>();
   protected readonly visibleRoot = computed(() => {
     const root = this.threadRoot();
     const threadId = this.threadId();
+    if (this.unavailable()) return;
     if (root || !threadId) return root;
     const summary = this.store.threadSummary(threadId);
     return summary && summary.chatId === this.chatId() ? summary.threadRootMessage : undefined;
   });
+  // Until the chat kind is known a topic may still be subject to group filtering.
+  protected readonly waitingRootVisibility = computed(() => {
+    const root = this.visibleRoot();
+    if (!root || this.chat()?.kind === GroupKind.dm) return false;
+    return this.blocks.waiting() || (!this.chat() && this.loading() && this.blocks.hides(root));
+  });
   protected readonly blockedRoot = computed(() => {
     const root = this.visibleRoot();
-    return root && this.chat()?.kind === GroupKind.group && (this.blocks.waiting() || this.blocks.hides(root));
+    return root && this.chat()?.kind !== GroupKind.dm && (this.waitingRootVisibility() || this.blocks.hides(root));
   });
   readonly forwardTopic = input<() => void>();
   protected readonly threadStats = computed(() => {
@@ -311,20 +324,20 @@ export class ChatDetails {
   private loadVersion = 0;
   private presenceSettingsVersion = 0;
   private receiptSettingsVersion = 0;
-  private readonly peer = computed(() => {
+  protected readonly person = computed(() => {
+    if (this.threadId()) return;
     const chat = this.chatId() ? this.store.get(this.chatId()!) : undefined;
     return this.user() ?? (chat?.kind === GroupKind.dm ? chat.peer : undefined);
   });
   private releaseRelationship?: () => void;
   protected readonly relationshipQuery = computed(() => {
-    const uid = this.peer()?.uid;
+    const uid = this.person()?.uid;
     return uid && uid !== this.session.user()?.uid ? this.store.relationship(uid) : undefined;
   });
   protected readonly relationship = computed(() => this.relationshipQuery()?.value());
   // A cached relationship can still be displayed while its replacement is pending.
   private readonly relationshipKnown = computed(() => this.person() && !this.relationshipQuery()?.dirty());
   protected readonly id = computed(() => this.chatId() ?? this.relationship()?.dmChatId);
-  protected readonly person = computed(() => (!this.threadId() ? this.peer() : undefined));
   protected readonly forumSpaceUrl = computed(() => this.session.user()?.forumSpaceUrl);
   protected readonly otherUser = computed(() => this.person() && this.person()!.uid !== this.session.user()?.uid);
   private readonly presenceSettingsUid = computed(() => {
@@ -334,16 +347,14 @@ export class ChatDetails {
   protected readonly navigation = inject(ConversationNavigation);
   protected readonly modals = inject(ModalController);
   protected readonly panels = inject(PanelNavigation);
-  protected readonly sidebarChatId = computed(() =>
-    this.currentConversation() && this.panels.largeScreen() ? this.chatId() : undefined,
-  );
   private readonly router = inject(Router);
   private readonly session = inject(SessionStore);
   private readonly presence = inject(Presence);
   private readonly blocks = inject(BlockedGroupMessages);
-  private readonly store = inject(ChatStore);
+  protected readonly store = inject(ChatStore);
   private readonly lists = inject(ChatListStore);
   private readonly alerts = inject(AlertController);
+  private readonly toasts = inject(ToastController);
   private readonly transloco = inject(TranslocoService);
   private readonly injector = inject(Injector);
   protected readonly chat = computed(() =>
@@ -355,15 +366,34 @@ export class ChatDetails {
   protected previewAvatar(url: string) {
     return openMediaViewer(this.router, [{ kind: MediaKind.Image, url }], 0);
   }
+  protected readonly chatState = computed(() => {
+    const id = this.chatId();
+    return id == null ? undefined : this.store.chatState(id);
+  });
+  protected async setArchived(id: SnowflakeID, archived: boolean) {
+    const scope = this.scope();
+    try {
+      await this.store.setArchived(id, archived);
+    } catch {
+      if (scope.account !== this.session.user()?.uid) return;
+      if (this.isCurrent(scope) && this.panelActive() && this.page() === DetailView.Info)
+        return this.saveError().present();
+
+      // The user can leave the panel while the archive request is in flight.
+      const toast = await this.toasts.create({
+        header: this.transloco.translate(archived ? 'chats.details.archive' : 'chats.content.unarchive'),
+        message: this.transloco.translate('chats.details.saveFailed'),
+        duration: 3000,
+      });
+      await toast.present();
+    }
+  }
   protected readonly notificationStatus = computed(() => {
     const id = this.chatId();
-    if (id == null || !this.store.chatState(id)) return;
+    const state = this.chatState();
+    if (id == null || !state) return;
     if (!this.store.isMuted(id)) return { label: 'notificationPreferences.enabled', icon: notificationsOutline };
-    const permanent = notificationPermanentlyMuted(
-      this.chat()?.kind,
-      this.store.chatState(id),
-      this.store.notificationDefaults(),
-    );
+    const permanent = notificationPermanentlyMuted(this.chat()?.kind, state, this.store.notificationDefaults());
     return {
       label: permanent ? 'notificationPreferences.muted' : 'notificationPreferences.temporarilyMuted',
       icon: notificationsOffOutline,
@@ -387,10 +417,10 @@ export class ChatDetails {
     if (this.isCurrent(scope)) this.speakingMode.set(this.chat()?.speakingMode);
   }
   protected readonly loading = linkedSignal({ source: this.id, computation: () => false });
-  protected readonly descriptionLoading = computed(() => {
+  protected readonly groupDetailsLoading = computed(() => {
     const chat = this.chat();
     // applyDetails writes the key even when the description is empty. A list summary has no such key.
-    return this.loading() && (!chat || !('description' in chat));
+    return this.loading() && chat?.kind === GroupKind.group && !('description' in chat);
   });
   protected readonly PresenceOverride = FriendPresenceOverride;
   protected readonly presenceOverride = linkedSignal({
@@ -531,7 +561,7 @@ export class ChatDetails {
   protected readonly overviewVisited = linkedSignal({ source: this.scope, computation: () => false });
   protected readonly page = linkedSignal<DetailPage>(() => {
     this.scope();
-    return this.threadUnavailable() ? DetailView.Info : this.view();
+    return this.unavailable() ? DetailView.Info : this.view();
   });
   protected readonly currentSection = computed(() => detailSection(this.page()));
   protected readonly waitingForManagement = computed(() => {
@@ -550,6 +580,7 @@ export class ChatDetails {
     () => !this.threadId() && this.chat()?.kind === GroupKind.group && this.chat()?.myRole === GroupRole.admin,
   );
   protected readonly AttachmentKind = ChatAttachmentKindFilter;
+  private readonly actionError = viewChild.required<IonToast>('actionError');
   private readonly saveError = viewChild.required<IonToast>('saveError');
   protected readonly subscription = computed(() => {
     const root = this.threadId();
@@ -558,6 +589,19 @@ export class ChatDetails {
   protected readonly cachedSubscription = computed(() => {
     const root = this.threadId();
     return root ? this.store.cachedSubscription(this.id()!, root) : undefined;
+  });
+  private readonly waitingRelationship = computed(() => {
+    const query = this.relationshipQuery();
+    return !!query && !query.value() && !query.error();
+  });
+  protected readonly waitingActions = computed(() => {
+    if (this.threadId()) return !this.cachedSubscription() && !this.subscriptionError();
+    if (this.waitingRelationship()) return true;
+    if (!this.currentConversation()) return this.panelLoading() && !this.person();
+    return (
+      this.loading() &&
+      (!this.chat() || this.chatState()?.archived == null || (this.chat()?.kind === GroupKind.dm && !this.person()))
+    );
   });
   protected readonly threadMuted = threadMuted;
   protected readonly avatarEntry = computed(() =>
@@ -705,14 +749,14 @@ export class ChatDetails {
         untracked(() => void this.loadFriendReadReceiptSettings());
     });
     effect(() => {
-      if (!this.panelActive() || this.threadUnavailable()) return;
+      if (!this.panelActive() || this.unavailable()) return;
       this.scope();
       if (this.threadId() && !this.subscription()) untracked(() => this.loadSubscription());
       else this.subscriptionError.set(false);
     });
     effect(() => {
       this.id();
-      if (this.panelActive() && !this.threadUnavailable()) untracked(() => void this.load());
+      if (this.panelActive() && !this.unavailable()) untracked(() => void this.load());
     });
   }
   protected async loadProfile() {
@@ -761,7 +805,8 @@ export class ChatDetails {
     try {
       const active = () => !this.destroy.destroyed && this.panelActive() && this.id() === id;
       const chat = this.store.get(id);
-      if (chat?.kind === GroupKind.dm && chat.peer && this.store.chatState(id)) await this.store.ensure(id, active);
+      if (chat?.kind === GroupKind.dm && chat.peer && this.store.chatState(id)?.archived != null)
+        await this.store.ensure(id, active);
       else await this.store.ensureDetails(id, active);
     } catch {
       if (version === this.loadVersion && !this.destroy.destroyed) this.error.set(true);
@@ -922,19 +967,15 @@ export class ChatDetails {
     return !this.destroy.destroyed && scope === this.scope();
   }
 
-  private async perform(action: DetailAction, operation: () => Promise<unknown>, notifyError = false) {
+  private async perform(action: DetailAction, operation: () => Promise<unknown>, saving = false) {
     if (this.busy()) return false;
     const scope = this.scope();
     this.pending.set(action);
-    this.error.set(false);
     try {
       await operation();
       return this.isCurrent(scope);
     } catch {
-      if (this.isCurrent(scope)) {
-        if (notifyError) await this.saveError().present();
-        else this.error.set(true);
-      }
+      if (this.isCurrent(scope)) await (saving ? this.saveError() : this.actionError()).present();
       return false;
     } finally {
       if (this.isCurrent(scope)) this.pending.set(undefined);

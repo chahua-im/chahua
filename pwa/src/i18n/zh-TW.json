@@ -503,9 +503,6 @@
     "details": {
       "empty": "尚無內容",
       "groupDescription": "群組簡介",
-      "signature": "簽名",
-      "medals": "勳章",
-      "medalCount": "{{ count }} 枚",
       "registeredAt": "註冊時間：{{ date }}",
       "forumGroup": "論壇使用者組",
       "joinedAt": "{{ date }}加入本群",
@@ -525,7 +522,6 @@
       "subscribe": "訂閱",
       "archivedNotifications": "話題封存期間自動靜音，取消封存後恢復原通知設定。",
       "archive": "封存",
-      "invite": "邀請",
       "unfriend": "移除好友",
       "leaveGroup": "退出群組",
       "unblock": "解除封鎖",
@@ -651,7 +647,6 @@
     "collapseBlocked": "收起已隱藏的訊息",
     "actions": {
       "openThread": "進入話題",
-      "parentChat": "前往所屬聊天",
       "search": "搜尋",
       "mute": "靜音",
       "unmute": "取消靜音",

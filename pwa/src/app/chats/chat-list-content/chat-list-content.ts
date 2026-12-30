@@ -252,6 +252,7 @@ export class ChatListContent {
           ? () => (chat.unreadCount > 0 ? this.metadata.markRead(chat.id, last.id) : this.metadata.markUnread(chat.id))
           : undefined,
         toggleMuted: () => this.muteMenu().toggle(chat.id),
+        archiving: this.metadata.isArchiving(chat.id),
         toggleArchived: () => this.metadata.setArchived(chat.id, !chat.archived),
       };
     });

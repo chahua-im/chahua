@@ -1665,7 +1665,6 @@ describe('ConversationPage sync', () => {
     expect(component['editor'].draft()).toBe('');
     expect(component['timeline'].firstUnreadId()).toBe(encodeId('102'));
     expect(fixture.nativeElement.querySelector('.conversation-name').textContent.trim()).toBe('测试消息');
-    expect(component['showBackToChat']()).toBe(true);
     component['editor'].draft.set('话题草稿');
     await enterThread('99', {});
     await settleMetadata();

@@ -134,7 +134,7 @@
             [button]="true"
             [detail]="false"
             [lines]="last ? 'none' : 'inset'"
-            [disabled]="!!pendingAction()"
+            [disabled]="!!pendingAction() || !!action.disabled"
             (click)="perform(action, $event)">
             <ion-icon slot="start" [icon]="action.icon" [color]="action.color ?? 'primary'" />
             <ion-label [color]="action.color">{{ action.label }}</ion-label>
@@ -154,7 +154,7 @@
   @for (action of side === 'start' ? startActions() : endActions(); track action.label) {
     <ion-item-option
       [color]="action.color ?? 'primary'"
-      [disabled]="!!pendingAction()"
+      [disabled]="!!pendingAction() || !!action.disabled"
       (click)="perform(action, $event)">
       <ion-icon slot="top" [icon]="action.icon"></ion-icon>
       {{ action.label }}
@@ -167,7 +167,7 @@
     <ion-button
       size="small"
       [color]="action.color ?? 'primary'"
-      [disabled]="!!pendingAction()"
+      [disabled]="!!pendingAction() || !!action.disabled"
       [title]="action.label"
       (click)="perform(action, $event)">
       <span class="action-content icon-content" [class.busy]="showSpinner">

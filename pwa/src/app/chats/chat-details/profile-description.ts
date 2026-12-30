@@ -5,15 +5,20 @@ import { TranslocoPipe } from '@jsverse/transloco';
   selector: 'app-profile-description',
   imports: [TranslocoPipe],
   template: `
+    @if (customStatus(); as status) {
+      <div class="custom-status">{{ status }}</div>
+    }
     @if (text(); as description) {
-      <div class="label">{{ label() | transloco }}</div>
+      @if (label(); as key) {
+        <div class="label">{{ key | transloco }}</div>
+      }
       <div #copy class="copy" [class.collapsed]="!expanded()">{{ description }}</div>
       @if (overflow()) {
         <button type="button" (click)="expanded.set(!expanded())">
           {{ (expanded() ? 'messages.message.collapseText' : 'messages.message.expandText') | transloco }}
         </button>
       }
-    } @else {
+    } @else if (!customStatus()) {
       <div class="label"><span class="skeleton-line" style="width: 4em"></span></div>
       <div class="copy">
         <span class="skeleton-line"></span>
@@ -24,17 +29,30 @@ import { TranslocoPipe } from '@jsverse/transloco';
   styles: `
     :host {
       width: 100%;
+      min-width: 0;
       padding-block: 13px;
+      overflow-wrap: anywhere;
+    }
+    .custom-status {
+      font-size: calc(var(--app-font-body) + 1px);
+      line-height: calc(var(--app-line-body) + 1px);
+      font-weight: 600;
+      white-space: pre-line;
     }
     .label {
+      margin-bottom: 5px;
       font-size: var(--app-font-caption);
       color: var(--ion-color-medium);
     }
+    .custom-status + .copy {
+      margin-top: 4px;
+    }
     .copy {
-      margin-top: 5px;
       white-space: pre-line;
-      overflow-wrap: anywhere;
       line-height: 1.55;
+    }
+    :host(.intro) .copy {
+      color: color-mix(in srgb, currentColor 80%, var(--ion-color-light));
     }
     .collapsed {
       display: -webkit-box;
@@ -51,7 +69,8 @@ import { TranslocoPipe } from '@jsverse/transloco';
   `,
 })
 export class ProfileDescription {
-  readonly label = input.required<string>();
+  readonly label = input<string>();
+  readonly customStatus = input<string>();
   readonly text = input<string>();
   protected readonly expanded = linkedSignal({ source: this.text, computation: () => false });
   protected readonly overflow = signal(false);
@@ -63,7 +82,8 @@ export class ProfileDescription {
         this.text();
         const el = this.copy()?.nativeElement;
         if (!el || this.expanded()) return;
-        const measure = () => this.overflow.set(el.scrollHeight > el.clientHeight);
+        // WebKit can round the two heights 1px apart at fractional zoom.
+        const measure = () => this.overflow.set(el.scrollHeight > el.clientHeight + 1);
         const observer = new ResizeObserver(measure);
         observer.observe(el);
         cleanup(() => observer.disconnect());

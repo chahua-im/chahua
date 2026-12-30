@@ -81,14 +81,6 @@ export class ConversationHistory {
     });
   }
 
-  /** Opening the parent chat is a destination jump, not a history Back action. */
-  backToChat(messageId = this.scope.threadId()) {
-    if (!messageId) return;
-    void this.nav.navigateForward(['/chats/chat', decodeId(this.scope.id())], {
-      info: new MessageNavigation(this.scope.id(), undefined, messageId),
-    });
-  }
-
   private rowTop(element: HTMLElement) {
     return element.getBoundingClientRect().top - this.view.contentElement()!.nativeElement.getBoundingClientRect().top;
   }
@@ -430,7 +422,12 @@ export class ConversationHistory {
 
   navigateReply(messageId: SnowflakeID, fromId?: SnowflakeID) {
     if (this.positioning.explicitNavigation()) return;
-    if (fromId != null && fromId === this.scope.threadId()) return this.backToChat(messageId);
+    if (fromId != null && fromId === this.scope.threadId()) {
+      void this.nav.navigateForward(['/chats/chat', decodeId(this.scope.id())], {
+        info: new MessageNavigation(this.scope.id(), undefined, messageId),
+      });
+      return;
+    }
     return this.goTo(
       { type: ConversationTargetKind.Message, messageId, origin: NavigationOrigin.Reply },
       false,

@@ -132,6 +132,7 @@ describe('ChatListContent', () => {
   const outbox = { items: signal<OutgoingMessage[]>([]) };
   const chatInfo = signal<ChatInfo | undefined>(undefined);
   const metadata = {
+    isArchiving: signal(false),
     chatState: (id: SnowflakeID) => chats.items().find((chat) => chat.id === id),
     notificationDefaults: session.user,
     isTemporarilyMuted: (id: SnowflakeID) =>
@@ -254,6 +255,7 @@ describe('ChatListContent', () => {
       data: { mode: 'temporarilyMuted', durationSeconds: 3600 },
     });
     outbox.items.set([]);
+    metadata.isArchiving.set(false);
     chats.items.set([{ ...testChat, lastMessage }]);
     chats.error.set(undefined);
     chats.loading.set(false);
@@ -728,6 +730,19 @@ describe('ChatListContent', () => {
     await selectRoute('/chats/friends/archived-requests');
     await fixture.whenStable();
     expect(history.activate).toHaveBeenCalledOnce();
+  });
+
+  it('disables only the archive option during a save from the details panel', () => {
+    metadata.isArchiving.set(true);
+    fixture.detectChanges();
+    const [mute, archive] = options('end');
+    expect(mute.nativeElement.disabled).toBe(false);
+    expect(archive.nativeElement.disabled).toBe(true);
+    archive.triggerEventHandler('click', new Event('click'));
+    expect(data.setArchived).not.toHaveBeenCalled();
+    metadata.isArchiving.set(false);
+    fixture.detectChanges();
+    expect(archive.nativeElement.disabled).toBe(false);
   });
 
   it('keeps navigation entries visible alongside the initial list skeleton', async () => {
