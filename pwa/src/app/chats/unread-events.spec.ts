@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import {
   GroupKind,
   NotificationType,
+  ChatMembershipChangeKind,
   ServerWsMessageType,
   MessageType,
   SystemMessageKind,
@@ -26,11 +27,10 @@ function fixture(initial: Partial<UnreadState> = {}) {
   const watched = new Set<SnowflakeID>();
   const revoked = new Set<ConversationRef['chatId']>();
   const revisions = new Map<string, bigint>();
-  const settings = { live: true, showMembership: true };
+  const settings = { live: true };
   let defaults = { muteGroupChatsByDefault: false, muteDirectChatsByDefault: false };
   const invalidate = vi.fn<(scope: ConversationRef) => void>();
   const invalidateChat = vi.fn<(chatId: ConversationRef['chatId']) => void>();
-  const refresh = vi.fn();
   const patch = (scope: ConversationRef, changes: Partial<UnreadState>) => {
     const before = states.get(key(scope));
     if (before) states.set(key(scope), { ...before, ...changes });
@@ -78,10 +78,8 @@ function fixture(initial: Partial<UnreadState> = {}) {
         patch(state, { muted: notificationMuted(kind, state, next) });
       }
     },
-    showMembershipMessages: () => settings.showMembership,
     uid: () => 1,
     isLive: () => settings.live,
-    refresh,
   });
   function install(scope: ConversationRef, changes: Partial<UnreadState> = {}) {
     const state: UnreadState = {
@@ -130,7 +128,6 @@ function fixture(initial: Partial<UnreadState> = {}) {
     forget: (scope: ConversationRef) => states.delete(key(scope)),
     invalidate,
     invalidateChat,
-    refresh,
     install,
     message,
     publish,
@@ -415,38 +412,36 @@ describe('negotiated unread events', () => {
     expect(f.invalidate).toHaveBeenCalledTimes(2);
   });
 
-  it('ignores discovery events without invalidation while counting other system messages', () => {
+  it('ignores system messages in chats and threads without invalidating unread state', () => {
     const f = fixture();
-    f.publish(11, { messageType: MessageType.system, systemKind: SystemMessageKind.thread_revived });
-    f.publish(12, { messageType: MessageType.system, systemKind: SystemMessageKind.thread_started });
+    f.install(thread, { subscribed: true, unreadMessageCount: 0 });
+    for (const systemKind of Object.values(SystemMessageKind)) {
+      f.publish(11, { messageType: MessageType.system, systemKind });
+      f.publish(12, { messageType: MessageType.system, systemKind, replyRootId: thread.threadId });
+    }
     expect(f.state()?.unreadMessageCount).toBe(0);
+    expect(f.state(thread)?.unreadMessageCount).toBe(0);
     expect(f.invalidate).not.toHaveBeenCalled();
-    f.publish(13, { messageType: MessageType.system, systemKind: SystemMessageKind.message_pinned });
-    expect(f.state()?.unreadMessageCount).toBe(1);
   });
 
-  it('invalidates visibility changes without counting hidden membership messages', () => {
+  it('ignores all membership notices and visibility changes without recalibrating unread state', () => {
     const f = fixture();
-    const systemMessage = { messageType: MessageType.system, systemKind: SystemMessageKind.member_joined };
-    f.settings.showMembership = false;
-    f.publish(11, systemMessage);
-    expect(f.invalidate).not.toHaveBeenCalled();
-    f.settings.showMembership = true;
-    f.publish(12, systemMessage);
-    expect(f.state()?.unreadMessageCount).toBe(0);
-    expect(f.invalidate).toHaveBeenCalledOnce();
+    for (const systemKind of [
+      SystemMessageKind.member_joined,
+      SystemMessageKind.member_added,
+      SystemMessageKind.member_left,
+      SystemMessageKind.member_removed,
+    ]) {
+      f.publish(11, { messageType: MessageType.system, systemKind });
+    }
     f.receive({ type: ServerWsMessageType.membershipMessagePolicyChanged, payload: chat });
-    expect(f.invalidateChat).toHaveBeenLastCalledWith(chat.chatId);
-    f.receive({
-      type: ServerWsMessageType.chatSettingsChanged,
-      payload: { showMembershipMessages: true, showUnreadMessageCount: true },
-    });
-    expect(f.refresh).not.toHaveBeenCalled();
     f.receive({
       type: ServerWsMessageType.chatSettingsChanged,
       payload: { showMembershipMessages: false, showUnreadMessageCount: true },
     });
-    expect(f.refresh).toHaveBeenCalledOnce();
+    expect(f.state()?.unreadMessageCount).toBe(0);
+    expect(f.invalidate).not.toHaveBeenCalled();
+    expect(f.invalidateChat).not.toHaveBeenCalled();
   });
 
   it('cannot restore revoked contributions from a late personal event', () => {
@@ -459,7 +454,10 @@ describe('negotiated unread events', () => {
     expect(f.state()).toBeUndefined();
     expect(f.state(thread)).toBeUndefined();
     expect(f.invalidate).not.toHaveBeenCalled();
-    f.receive({ type: ServerWsMessageType.chatMembershipChanged, payload: chat });
+    f.receive({
+      type: ServerWsMessageType.chatMembershipChanged,
+      payload: { kind: ChatMembershipChangeKind.group_joined, ...chat },
+    });
     expect(f.invalidateChat).toHaveBeenLastCalledWith(chat.chatId);
   });
 

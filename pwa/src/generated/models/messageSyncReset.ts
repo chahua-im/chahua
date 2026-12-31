@@ -11,5 +11,10 @@ import type { SnowflakeID } from './snowflakeID';
 export interface MessageSyncReset {
   chatId: SnowflakeID;
   cursor: string;
+  /**
+   * A visibility reset at the same message revision can retain inbox previews.
+   * The client must still discard timeline rows subject to the old policy.
+   */
+  messagesUnchanged?: boolean;
   reason: MessageSyncResetReason;
 }

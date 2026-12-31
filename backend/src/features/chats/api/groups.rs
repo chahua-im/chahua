@@ -3,10 +3,11 @@ use diesel::prelude::*;
 use diesel::PgConnection;
 
 use super::super::dto::groups::{
-    AvatarUploadUrlRequest, AvatarUploadUrlResponse, ChatNotificationSettingResponse, CommonGroup,
-    CreateChatBody, CreateChatResponse, GroupInfoResponse, GroupSearchMode, GroupSelectorItem,
-    GroupSelectorScope, ListCommonGroupsResponse, ListGroupsQuery, ListGroupsResponse, MuteBody,
-    MuteResponse, UpdateChatBody, UpdateNotificationSettingRequest,
+    AvatarUploadUrlRequest, AvatarUploadUrlResponse, ChatMembershipChangeKind,
+    ChatNotificationSettingResponse, CommonGroup, CreateChatBody, CreateChatResponse,
+    GroupInfoResponse, GroupSearchMode, GroupSelectorItem, GroupSelectorScope,
+    ListCommonGroupsResponse, ListGroupsQuery, ListGroupsResponse, MuteBody, MuteResponse,
+    UpdateChatBody, UpdateNotificationSettingRequest,
 };
 use super::super::dto::speaking::{GroupSpeakingModeResponse, UpdateSpeakingModeRequest};
 use crate::errors::AppError;
@@ -64,7 +65,12 @@ impl ChatsApi {
             dm_uid2: None,
         };
         db::insert_group(conn, &group, uid)?;
-        self.ws_registry.wake_message_sync(&[uid], id);
+        super::super::chat::publish_membership_changed(
+            &self.ws_registry,
+            uid,
+            id,
+            ChatMembershipChangeKind::GroupCreated,
+        );
 
         Ok(CreateChatResponse {
             id,

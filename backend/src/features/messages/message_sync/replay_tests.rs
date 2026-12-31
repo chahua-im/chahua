@@ -46,7 +46,7 @@ async fn service() -> Option<ReplayService> {
 
 fn expect_reset(result: Advance, expected: ResetReason) -> String {
     match result {
-        Advance::Reset { cursor, reason } => {
+        Advance::Reset { cursor, reason, .. } => {
             assert_eq!(reason, expected);
             cursor
         }
@@ -171,7 +171,7 @@ async fn replay_distinguishes_cursor_fences_and_retention_boundaries() {
         let rejoined = expect_reset(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&cursor))?, ResetReason::VisibilityChanged);
         let positions = ReplayService::resume_positions(conn, VIEWER, &[CHAT, CHAT + 1])?;
         assert!(matches!(service.resume_check(positions.get(&CHAT), Some(&cursor)),
-            ResumeCheck::Complete(Advance::Reset { reason: ResetReason::VisibilityChanged, cursor: new }) if new == rejoined));
+            ResumeCheck::Complete(Advance::Reset { reason: ResetReason::VisibilityChanged, cursor: new, .. }) if new == rejoined));
         conn.batch_execute("INSERT INTO messages (id, message_type, client_generated_id, sender_uid, chat_id, created_at)
             SELECT 9876750000 + id, 'text', 'sync-replay-limit-' || id, 4000305, 9876750000, now() FROM generate_series(1, 1025) id;")?;
         flush(conn)?;
@@ -260,6 +260,65 @@ async fn edits_retain_linked_tombstones_but_never_reattach_deleted_uploads() {
                 .get_result::<i64>(conn)?,
             0
         );
+        Ok(())
+    });
+}
+
+#[tokio::test]
+async fn renewed_friendship_keeps_dm_replay_and_resume_continuous() {
+    let Some(service) = service().await else {
+        return;
+    };
+    let mut conn = service.pool.get().unwrap();
+    conn.test_transaction::<_, crate::errors::AppError, _>(|conn| {
+        conn.batch_execute("INSERT INTO groups (id, name, kind, dm_uid1, dm_uid2)
+            VALUES (9876750090,'renewed','dm',4000305,4000306);
+            INSERT INTO group_membership (chat_id, uid) VALUES (9876750090,4000305),(9876750090,4000306);")?;
+        let dm = 9876750090;
+        flush(conn)?;
+        let cursor = expect_reset(service.advance_in_snapshot(conn, VIEWER, dm, None)?, ResetReason::NoBaseline);
+        conn.batch_execute("UPDATE group_membership SET joined_at = now() + interval '1 day' WHERE chat_id = 9876750090;")?;
+        flush(conn)?;
+        conn.batch_execute("INSERT INTO user_extra(uid,first_seen_at,last_seen_at,show_membership_messages)
+            VALUES (4000306,now(),now(),false) ON CONFLICT(uid) DO UPDATE SET show_membership_messages=false;")?;
+        let positions = ReplayService::resume_positions(conn, VIEWER, &[dm])?;
+        assert!(matches!(service.resume_check(positions.get(&dm), Some(&cursor)),
+            ResumeCheck::Complete(Advance::Unchanged)));
+        assert!(matches!(service.advance_in_snapshot(conn, VIEWER, dm, Some(&cursor))?, Advance::Unchanged));
+        Ok(())
+    });
+}
+
+#[tokio::test]
+async fn only_effective_timeline_visibility_resets_replay() {
+    let Some(service) = service().await else {
+        return;
+    };
+    let mut conn = service.pool.get().unwrap();
+    conn.test_transaction::<_, crate::errors::AppError, _>(|conn| {
+        setup(conn)?;
+        flush(conn)?;
+        let cursor = expect_reset(service.advance_in_snapshot(conn, VIEWER, CHAT, None)?, ResetReason::NoBaseline);
+        conn.batch_execute("INSERT INTO user_extra(uid,first_seen_at,last_seen_at,show_membership_messages)
+            VALUES (4000306,now(),now(),false) ON CONFLICT(uid) DO UPDATE SET show_membership_messages=false;
+            UPDATE groups SET membership_message_visibility='admins' WHERE id=9876750000;
+            UPDATE group_membership SET role='admin' WHERE chat_id=9876750000 AND uid=4000306;")?;
+        flush(conn)?;
+        assert!(matches!(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&cursor))?, Advance::Unchanged));
+        conn.batch_execute("UPDATE user_extra SET show_membership_messages=true WHERE uid=4000306;")?;
+        flush(conn)?;
+        let positions = ReplayService::resume_positions(conn, VIEWER, &[CHAT])?;
+        assert!(matches!(service.resume_check(positions.get(&CHAT), Some(&cursor)),
+            ResumeCheck::Complete(Advance::Reset { reason: ResetReason::VisibilityChanged, messages_unchanged: true, .. })));
+        let shown = expect_reset(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&cursor))?, ResetReason::VisibilityChanged);
+        conn.batch_execute("UPDATE groups SET membership_message_visibility='members' WHERE id=9876750000;")?;
+        assert!(matches!(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&shown))?, Advance::Unchanged));
+        conn.batch_execute("UPDATE user_extra SET show_membership_messages=false WHERE uid=4000306;
+            INSERT INTO messages(id, chat_id, sender_uid, client_generated_id, message_type, created_at)
+            VALUES (9876750009,9876750000,4000305,'concurrent','text',now());")?;
+        flush(conn)?;
+        assert!(matches!(service.advance_in_snapshot(conn, VIEWER, CHAT, Some(&shown))?,
+            Advance::Reset {reason: ResetReason::VisibilityChanged, messages_unchanged: false, ..}));
         Ok(())
     });
 }

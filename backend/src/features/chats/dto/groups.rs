@@ -242,10 +242,19 @@ pub struct MembershipMessagePolicyChanged {
     pub chat_id: i64,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatMembershipChangeKind {
+    GroupCreated,
+    GroupJoined,
+    FriendshipAccepted,
+}
+
 /// Invalidate the recipient's chat-list row after joining, independently of system messages.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMembershipChangedPayload {
+    pub kind: ChatMembershipChangeKind,
     #[serde(with = "crate::serde_i64_string")]
     #[schema(value_type = String)]
     pub chat_id: i64,

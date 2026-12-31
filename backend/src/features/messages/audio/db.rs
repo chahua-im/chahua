@@ -165,7 +165,7 @@ pub(super) async fn publish(
         }
 
         if !was_published && updated_message.reply_root_id.is_none() {
-            recalculate_group_last_message(conn, updated_message.chat_id)?;
+            recalculate_group_last_message(conn, updated_message.chat_id, None)?;
         }
 
         let notice = match root {

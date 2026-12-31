@@ -192,7 +192,7 @@ mod tests {
             .await
             .unwrap()
             .is_none());
-        let probes = [true, false].map(|hide_membership_messages| Probe {
+        let probes = [Probe {
             uid: 1,
             conversation: ConversationRef {
                 chat_id: chat,
@@ -200,15 +200,14 @@ mod tests {
             },
             last_read_message_id: Some(root),
             reactions_read_at: None,
-            hide_membership_messages,
             count_messages: true,
             check_mentions: false,
-        });
+        }];
         assert!(load(&mut conn, &probes)
             .unwrap()
             .iter()
             .all(|a| a.messages == 0));
-        recalculate_group_last_message(&mut conn, chat).unwrap();
+        recalculate_group_last_message(&mut conn, chat, None).unwrap();
         assert_eq!(
             groups::table
                 .find(chat)

@@ -81,7 +81,7 @@ fn badges_respect_mixed_modes_visibility_and_independent_thread_scope() {
              (201,2,2,200,FALSE,NULL,TRUE,NULL), (202,2,2,200,FALSE,NULL,TRUE,NULL),
              (220,2,1,NULL,TRUE,NULL,TRUE,NULL), (221,2,2,220,FALSE,NULL,TRUE,NULL),
              (230,2,1,NULL,TRUE,NULL,TRUE,NULL), (231,2,2,230,FALSE,NULL,TRUE,NULL),
-             (300,3,1,NULL,FALSE,NULL,TRUE,NULL), (301,3,2,NULL,FALSE,'member_joined',TRUE,NULL),
+             (300,3,1,NULL,FALSE,NULL,TRUE,NULL), (301,3,2,NULL,FALSE,'friend_request_accepted',TRUE,NULL),
              (400,4,1,NULL,FALSE,NULL,TRUE,NULL), (401,4,2,NULL,FALSE,NULL,TRUE,NULL),
              (600,6,1,NULL,FALSE,NULL,TRUE,NULL), (601,6,2,NULL,FALSE,NULL,TRUE,NULL),
              (500,5,1,NULL,FALSE,NULL,TRUE,NULL), (700,7,1,NULL,FALSE,NULL,TRUE,'2021-01-01'),
@@ -109,8 +109,8 @@ fn badges_respect_mixed_modes_visibility_and_independent_thread_scope() {
     // attention counted once, reaction only, a hidden membership mention, and
     // a reaction-only thread under an archived parent.
     assert_eq!(badges[&1], 6);
-    // Hidden group membership messages, visible DM membership message, and replies.
-    assert_eq!(badges[&2], 5);
+    // Only ordinary group messages and replies count.
+    assert_eq!(badges[&2], 4);
     assert_eq!(badges[&3], 0);
     assert_eq!(badges[&4], 1);
     assert_eq!(badges[&5], 2);
@@ -119,7 +119,7 @@ fn badges_respect_mixed_modes_visibility_and_independent_thread_scope() {
         .unwrap();
     let muted = app_badges(&mut conn, &[1, 2]).unwrap();
     assert_eq!(muted[&1], 5);
-    assert_eq!(muted[&2], 3);
+    assert_eq!(muted[&2], 2);
 }
 
 #[test]
@@ -137,9 +137,9 @@ fn shared_windows_respect_cursor_gaps_visibility_and_the_cap_across_recipient_ba
     )
     .unwrap();
     let badges = app_badges(&mut conn, &(1..=68).collect::<Vec<_>>()).unwrap();
-    assert_eq!(badges[&1], 2);
+    assert_eq!(badges[&1], 1);
     assert_eq!(badges[&65], MAX_UNREAD_COUNT);
-    assert_eq!(badges[&66], 1000);
+    assert_eq!(badges[&66], 999);
     assert_eq!(badges[&67], 1);
     assert_eq!(badges[&68], 0);
 }

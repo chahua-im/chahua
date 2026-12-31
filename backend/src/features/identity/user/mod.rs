@@ -76,6 +76,7 @@ pub struct ChatViewer {
     pub policy: MembershipMessagePolicy,
     pub role: Option<GroupRole>,
     pub joined_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Load viewer preferences and membership in one snapshot so replay can detect
@@ -101,6 +102,7 @@ pub(in crate::features) fn load_chat_viewer(
             groups::membership_message_visibility,
             group_membership::role.nullable(),
             group_membership::joined_at.nullable(),
+            groups::created_at,
         ))
         .first::<(
             GroupKind,
@@ -109,21 +111,25 @@ pub(in crate::features) fn load_chat_viewer(
             MembershipMessageVisibility,
             Option<GroupRole>,
             Option<DateTime<Utc>>,
+            DateTime<Utc>,
         )>(conn)
         .optional()?;
     Ok(row.map(
-        |(kind, show, show_unread_message_count, visibility, role, joined_at)| ChatViewer {
-            settings: ChatSettings {
-                show_membership_messages: show.unwrap_or(true),
-                show_unread_message_count: show_unread_message_count.unwrap_or(false),
-            },
-            kind,
-            policy: MembershipMessagePolicy {
-                visibility,
-                can_view: kind == GroupKind::Dm || visibility.allows(role.as_ref()),
-            },
-            role,
-            joined_at,
+        |(kind, show, show_unread_message_count, visibility, role, joined_at, created_at)| {
+            ChatViewer {
+                settings: ChatSettings {
+                    show_membership_messages: show.unwrap_or(true),
+                    show_unread_message_count: show_unread_message_count.unwrap_or(false),
+                },
+                kind,
+                policy: MembershipMessagePolicy {
+                    visibility,
+                    can_view: kind == GroupKind::Dm || visibility.allows(role.as_ref()),
+                },
+                role,
+                joined_at,
+                created_at,
+            }
         },
     ))
 }

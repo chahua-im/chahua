@@ -26,7 +26,7 @@ fn head(conn: &mut PgConnection) -> i64 {
 }
 
 #[test]
-fn compact_chat_advance_keeps_unread_boundary_and_receipt_separate() {
+fn compact_chat_advance_ignores_system_messages_after_the_read_target() {
     let Some(fixture) = SyncFixture::new() else {
         return;
     };
@@ -45,7 +45,8 @@ fn compact_chat_advance_keeps_unread_boundary_and_receipt_separate() {
            (103,10,2,'text','103',now(),NULL,NULL,now(),true,false),
            (104,10,2,'text','104',now(),NULL,NULL,NULL,false,false),
            (105,10,2,'system','105',now(),NULL,'member_left',NULL,true,false),
-           (106,10,2,'text','106',now(),100,NULL,NULL,true,false);
+           (106,10,2,'text','106',now(),100,NULL,NULL,true,false),
+           (108,10,2,'system','108',now(),NULL,'message_pinned',NULL,true,false);
          COMMIT;",
     )
     .unwrap();
@@ -86,7 +87,7 @@ fn compact_chat_advance_keeps_unread_boundary_and_receipt_separate() {
     assert_eq!(
         partial,
         AdvanceReadResponse {
-            last_read_message_id: Some(101),
+            last_read_message_id: Some(100),
             caught_up: false,
             personal_revision: initial + 1,
         }
@@ -106,7 +107,7 @@ fn compact_chat_advance_keeps_unread_boundary_and_receipt_separate() {
         .unwrap();
     assert_eq!(
         (legacy.last_read_message_id, legacy.unread_count),
-        (Some(101), 1)
+        (Some(100), 1)
     );
     assert_eq!(head(&mut conn), partial.personal_revision);
     assert!(events.try_recv().is_err());
@@ -114,7 +115,7 @@ fn compact_chat_advance_keeps_unread_boundary_and_receipt_separate() {
     assert_eq!(
         done,
         AdvanceReadResponse {
-            last_read_message_id: Some(105),
+            last_read_message_id: Some(102),
             caught_up: true,
             personal_revision: initial + 2,
         }
@@ -332,8 +333,11 @@ fn mark_as_unread_validates_explicit_targets_and_never_advances() {
         "UPDATE groups SET membership_message_visibility = 'members' WHERE id = 10;",
     )
     .unwrap();
-    let allowed = mark(&mut conn, 1, Some(100)).unwrap();
-    assert_eq!(allowed.last_read_message_id, Some(100));
+    assert!(matches!(
+        mark(&mut conn, 1, Some(100)),
+        Err(AppError::BadRequest(_))
+    ));
+    assert_eq!(head(&mut conn), initial + 1);
 }
 
 #[test]

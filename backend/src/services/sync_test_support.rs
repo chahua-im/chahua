@@ -89,6 +89,16 @@ impl SyncFixture {
             "../../migrations/2026-12-25-095911-0000_add_thread_mute/up.sql"
         ))
         .unwrap();
+        // LIKE copies indexes under generated names. Keep the migration's DROP INDEX local.
+        conn.batch_execute(
+            "CREATE INDEX idx_group_membership_uid_chat_last_read
+             ON group_membership(uid, archived, chat_id, last_read_message_id, muted_until)",
+        )
+        .unwrap();
+        conn.batch_execute(include_str!(
+            "../../migrations/2026-12-30-065000-0000_exclude_system_messages_from_inbox/up.sql"
+        ))
+        .unwrap();
         Some(fixture)
     }
 

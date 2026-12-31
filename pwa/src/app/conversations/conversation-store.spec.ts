@@ -275,6 +275,23 @@ describe('ConversationStore', () => {
     },
   );
 
+  it('keeps a pending history page when another group changes its policy', async () => {
+    TestBed.inject(SessionStore).user.set(testUser);
+    const chats = TestBed.inject(ChatStore);
+    const other = { ...testChat, id: encodeId('90') };
+    chats.remember([testChat, other]);
+    const opening = timeline.open();
+    const request = messages();
+    await chats.refreshMembershipPolicy(other.id);
+    request.flush({
+      chatSettings: { showMembershipMessages: true },
+      membershipMessagePolicy: testChat.membershipMessagePolicy,
+      messages: [wire('100')],
+    });
+    expect(await opening).toBe(LoadResult.Success);
+    expect(timeline.items().map((message) => message.id)).toEqual([encodeId('100')]);
+  });
+
   it('discards an in-flight page authorized before a group restriction and retries using the current policy', async () => {
     TestBed.inject(SessionStore).user.set(testUser);
     const chats = TestBed.inject(ChatStore);
@@ -621,6 +638,39 @@ describe('ConversationStore', () => {
     expect(timeline.error()).toBeUndefined();
   });
 
+  it('skips membership notices and keeps the join time above an older ordinary message on recall', async () => {
+    const store = TestBed.inject(ChatStore);
+    const session = TestBed.inject(SessionStore);
+    session.user.set({ ...testUser, showMembershipMessages: true });
+    const latest = message('100');
+    const joinedAt = '2026-09-05T11:00:00Z';
+    store.acceptChats(
+      [{ ...testChat, joinedAt, lastMessage: { ...latest, mentions: [] }, lastMessageAt: latest.createdAt }],
+      store.snapshot(),
+    );
+    const opening = timeline.open();
+    messages().flush({
+      chatSettings: { showMembershipMessages: true },
+      messages: [
+        { ...wire('98'), createdAt: '2026-09-04T11:00:00Z' },
+        {
+          ...wire('99'),
+          messageType: MessageType.system,
+          systemKind: SystemMessageKind.member_joined,
+          createdAt: '2026-09-05T11:01:00Z',
+        },
+        wire('100'),
+      ],
+    });
+    await opening;
+    session.acceptChatSettings({ showMembershipMessages: false, showUnreadMessageCount: false }, testUser.uid);
+    TestBed.inject(Connection).acceptChange({
+      type: ServerWsMessageType.messageDeleted,
+      payload: { ...latest, isDeleted: true },
+    });
+    expect(store.chat(testChat.id)).toMatchObject({ lastMessage: { id: encodeId('98') }, lastMessageAt: joinedAt });
+  });
+
   it('restores a recalled latest summary from the loaded range before any list response', async () => {
     const store = TestBed.inject(ChatStore);
     const previous = { ...message('99'), createdAt: '2026-09-04T12:00:00Z', message: 'previous' };
@@ -633,7 +683,11 @@ describe('ConversationStore', () => {
     const opening = timeline.open();
     messages().flush({
       chatSettings: { showMembershipMessages: true },
-      messages: [{ ...wire('99'), createdAt: previous.createdAt, message: 'previous' }, wire('100')],
+      messages: [
+        { ...wire('99'), createdAt: previous.createdAt, message: 'previous' },
+        wire('100'),
+        { ...wire('101'), messageType: MessageType.system, systemKind: SystemMessageKind.message_pinned },
+      ],
       olderCursor: '99',
     });
     await opening;
@@ -744,6 +798,16 @@ describe('ConversationStore', () => {
             ? [{ ...wire('99'), replyRootId: '90', createdAt: previous.createdAt }]
             : []),
           { ...wire('100'), replyRootId: '90' },
+          ...(edge === 'previous'
+            ? [
+                {
+                  ...wire('101'),
+                  replyRootId: '90',
+                  messageType: MessageType.system,
+                  systemKind: SystemMessageKind.thread_message_pinned,
+                },
+              ]
+            : []),
         ],
         olderCursor: edge === 'older' ? '90' : undefined,
         newerCursor: edge === 'newer' ? '100' : undefined,
@@ -2058,7 +2122,7 @@ describe('ConversationStore with message sync', () => {
   });
 
   it.each(['tooLarge', 'expired'])(
-    'refreshes only affected pin rows after %s, including a late first page',
+    'keeps pin announcements out of the list after %s, including a late first page',
     async (reason) => {
       const lists = TestBed.inject(ChatListStore);
       const chats = lists.chats(false);
@@ -2094,24 +2158,16 @@ describe('ConversationStore with message sync', () => {
         chatSettings: settings,
       });
       const row = () => chats.items().find((item) => item.id === testChat.id);
-      await vi.waitFor(() => expect(row()?.lastMessage?.pinTargetPreview).toBeDefined());
+      await vi.waitFor(() => expect(row()).toBeDefined());
+      expect(row()?.lastMessage).toBeUndefined();
       flushListReads();
       reset('gap', reason);
-      expect(row()?.lastMessage?.pinTargetPreview).toBeUndefined();
-      expect(chats.items().find((item) => item.id === encodeId('42'))?.lastMessage?.pinTargetPreview).toBeDefined();
       firstThread.flush({ threads: [thread] });
-      const freshThread = await peer.expectAsync('threads.list', { limit: 1, rootId: '20', archived: false });
-      expect(threads.items()[0].lastReply?.pinTargetPreview).toBeUndefined();
-      const freshChat = await peer.expectAsync('chats.list', { limit: 1, chatId, archived: false });
-      const edited = { ...pin, pinTargetPreview: { ...pin.pinTargetPreview, message: 'fresh' } };
-      freshChat.flush({
-        chats: [{ ...wireChat, lastMessage: { ...pin, pinTargetPreview: undefined } }],
-        chatSettings: settings,
-      });
-      freshThread.flush({ threads: [{ ...thread, lastReply: edited }] });
-      await vi.waitFor(() => expect(threads.items()[0].lastReply?.pinTargetPreview?.message).toBe('fresh'));
-      expect(row()?.lastMessage?.id).toBe(encodeId('102'));
-      expect(row()?.lastMessage?.pinTargetPreview).toBeUndefined();
+      await vi.waitFor(() => expect(threads.items()).toHaveLength(1));
+      expect(threads.items()[0].lastReply).toBeUndefined();
+      expect(row()?.lastMessage).toBeUndefined();
+      peer.expectNone('chats.list');
+      peer.expectNone('threads.list');
       leaveChats();
       leaveThreads();
       flushListReads();

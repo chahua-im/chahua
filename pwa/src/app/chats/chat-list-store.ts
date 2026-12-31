@@ -1,24 +1,15 @@
-import {
-  computed,
-  DestroyRef,
-  effect,
-  inject,
-  Service,
-  signal,
-  untracked,
-  type Signal,
-  type WritableSignal,
-} from '@angular/core';
+import { computed, DestroyRef, effect, inject, Service, signal, type Signal, type WritableSignal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom, from, map, of, Subject, switchMap, takeUntil, timer, type Observable } from 'rxjs';
 import { RpcApi } from '../../generated/rpc-api';
-import { ChatSettingsChanged, SessionStore } from '../session/session-store';
+import { SessionStore } from '../session/session-store';
 import { conversationUnread } from './conversation-unread';
 import { conversationView } from './conversation-views';
 import { ListTab, type ListSelection } from './list-tabs';
 import {
   FriendRequestStatus,
   MessageType,
+  ChatMembershipChangeKind,
   ServerWsMessageType,
   SystemMessageKind,
   type ChatListItem,
@@ -33,7 +24,7 @@ import { Connection, ResyncReason } from '../api/connection';
 import { activeQuery, readPages } from '../api/query';
 import { type SnowflakeID } from '../api/snowflake-id';
 import { isMessageChange, type MessageChange } from '../messages/message-change';
-import { ChatChangeKind, ChatStore } from './chat-store';
+import { ChatChangeKind, ChatStore, chatTimeKey } from './chat-store';
 
 export enum ChatListError {
   Load = 1,
@@ -80,7 +71,6 @@ enum ListFetch {
 interface QueryState {
   recovery: ListRecovery;
   archived: boolean;
-  showMembershipMessages: boolean;
   ids: WritableSignal<SnowflakeID[]>;
   /** Confirmed moves to replay when a head read replaces the loaded window. */
   archiveMoves?: Map<SnowflakeID, boolean>;
@@ -248,15 +238,7 @@ export class ChatListStore {
       );
       onCleanup(this.chatInfo.watchReadStates([...scopes, ...threads]));
     });
-    effect(() => {
-      const show = this.session.user()?.showMembershipMessages ?? true;
-      untracked(() => this.syncChatSettings(show));
-    });
     this.chatInfo.changes$.pipe(takeUntilDestroyed()).subscribe(({ kind, chatId, threadId }) => {
-      if (kind === ChatChangeKind.MembershipMessagePolicy) {
-        this.refreshChats();
-        return;
-      }
       if (kind === ChatChangeKind.Removed || kind === ChatChangeKind.MessagePurge) {
         if (kind === ChatChangeKind.Removed) this.membershipStates.delete(threadId ?? chatId);
         const removedThreads = new Set(
@@ -291,10 +273,6 @@ export class ChatListStore {
         void this.invalidateThreads();
         return;
       }
-      if (kind === ChatChangeKind.PinPreviewStale) {
-        this.queueRow(chatId, threadId, { supersede: false, listedOnly: true });
-        return;
-      }
       if (kind === ChatChangeKind.PreviewRecalled) {
         this.queueRow(chatId, threadId, { supersede: false });
         return;
@@ -312,7 +290,9 @@ export class ChatListStore {
       }
       switch (event.type) {
         case ServerWsMessageType.chatMembershipChanged:
-          this.queueRow(event.payload.chatId);
+          if (event.payload.kind === ChatMembershipChangeKind.group_created)
+            this.ensureChatListed(event.payload.chatId);
+          else this.queueRow(event.payload.chatId);
           break;
         case ServerWsMessageType.message:
           this.receiveMessage(event.payload);
@@ -367,19 +347,9 @@ export class ChatListStore {
     return this.queries.get(archived)!.handle;
   }
 
-  private settingsVisibility = this.session.user()?.showMembershipMessages ?? true;
-
-  private syncChatSettings(show = this.session.user()?.showMembershipMessages ?? true) {
-    if (show === this.settingsVisibility) return false;
-    this.settingsVisibility = show;
-    this.refreshChats();
-    return true;
-  }
-
   private createQuery(archived: boolean): { state: QueryState; handle: ChatQuery } {
     const state: QueryState = {
       archived,
-      showMembershipMessages: this.session.user()?.showMembershipMessages ?? true,
       recovery: new ListRecovery(),
       ids: signal([]),
       cursor: signal(undefined),
@@ -406,7 +376,7 @@ export class ChatListStore {
           .filter((id) => this.chatInfo.isAccessible(id))
           .map((id) => this.chatInfo.chat(id))
           .filter((chat) => chat.archived === archived)
-          .sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '')),
+          .sort((a, b) => chatTimeKey(b.lastMessageAt).localeCompare(chatTimeKey(a.lastMessageAt)) || b.id - a.id),
       ),
       hasSnapshot: state.recovery.hasSnapshot.asReadonly(),
       recovering: computed(() => state.loading() && state.recovery.pending()),
@@ -486,7 +456,6 @@ export class ChatListStore {
     if (mode === ListFetch.Load) query.loading.set(true);
     if (mode === ListFetch.More) query.loadingMore.set(true);
     query.listError.set(undefined);
-    const finishPreviewRead = this.chatInfo.trackListPreviewRead();
     const promise = (async () => {
       try {
         while (true) {
@@ -512,12 +481,8 @@ export class ChatListStore {
           }
           if (mode !== ListFetch.Recent || recentVersion === query.recentVersion) return;
         }
-      } catch (error) {
+      } catch {
         if (!this.destroyRef.destroyed && generation === query.generation) {
-          if (error instanceof ChatSettingsChanged) {
-            if (!this.syncChatSettings()) this.invalidateQuery(query);
-            return;
-          }
           if (mode === ListFetch.Load) query.recovery.settle(false);
           query.listError.set(
             mode === ListFetch.Load
@@ -529,7 +494,6 @@ export class ChatListStore {
           if (mode === ListFetch.Recent) query.dirty.set(true);
         }
       } finally {
-        finishPreviewRead();
         if (generation === query.generation) {
           query.requests.delete(mode);
           if (mode === ListFetch.Load) {
@@ -553,11 +517,10 @@ export class ChatListStore {
     return promise;
   }
 
-  private readPage(query: QueryState, cursor?: SnowflakeID, show = query.showMembershipMessages) {
+  private readPage(query: QueryState, cursor?: SnowflakeID) {
     // Snapshot before the request so live previews received meanwhile keep their version.
     const version = this.chatInfo.snapshot();
     const rowRevision = this.rowRevision;
-    const policyGeneration = this.chatInfo.membershipPolicyRequestGeneration();
     const user = this.session.user();
     return firstValueFrom(
       this.rpc.chats
@@ -568,19 +531,14 @@ export class ChatListStore {
         })
         .pipe(takeUntil(query.cancel), takeUntilDestroyed(this.destroyRef)),
     ).then((page) => {
-      this.session.requireChatSettings(page.chatSettings, user);
-      if (
-        page.chatSettings.showMembershipMessages !== show ||
-        policyGeneration !== this.chatInfo.membershipPolicyRequestGeneration()
-      )
-        throw new ChatSettingsChanged();
-      return { page, version, policyGeneration, rowRevision };
+      this.session.requireChatSettings(page.chatSettings, user, false);
+      return { page, version, rowRevision };
     });
   }
 
   private acceptChatPage(query: QueryState, result: Awaited<ReturnType<ChatListStore['readPage']>>) {
-    const { page, version, policyGeneration, rowRevision } = result;
-    this.chatInfo.acceptChats(page.chats, version, policyGeneration);
+    const { page, version, rowRevision } = result;
+    this.chatInfo.acceptChats(page.chats, version);
     // A whole-page read can clear rows already pending when it started, but not later invalidations.
     for (const { id } of page.chats)
       if (
@@ -596,11 +554,12 @@ export class ChatListStore {
     const moves = new Map<SnowflakeID, boolean>();
     query.archiveMoves = moves;
     const depth = query.ids().length;
-    const show = this.session.user()?.showMembershipMessages ?? true;
-    const filterChanged = query.showMembershipMessages !== show;
-    const pages: Awaited<ReturnType<ChatListStore['readPage']>>[] = [];
     const read = new Map<SnowflakeID, number>();
-    const apply = (result: Awaited<ReturnType<ChatListStore['readPage']>>) => {
+    let loaded = 0;
+    let cursor: SnowflakeID | undefined;
+    do {
+      const result = await this.readPage(query, cursor);
+      if (this.destroyRef.destroyed || generation !== query.generation) return false;
       const { page, version } = result;
       this.acceptChatPage(query, result);
       query.ids.update((ids) => [
@@ -610,20 +569,10 @@ export class ChatListStore {
         ]),
       ]);
       this.applyBoundary(query, page.chats, page.nextCursor);
-    };
-    let loaded = 0;
-    let cursor: SnowflakeID | undefined;
-    do {
-      const result = await this.readPage(query, cursor, show);
-      if (this.destroyRef.destroyed || generation !== query.generation) return false;
-      if (filterChanged) pages.push(result);
-      else apply(result);
       for (const chat of result.page.chats) read.set(chat.id, result.version);
       loaded += result.page.chats.length;
       cursor = result.page.nextCursor;
     } while (cursor && loaded < depth);
-    for (const page of pages) apply(page);
-    query.showMembershipMessages = show;
     const ids = new Set<SnowflakeID>();
     for (const [id, version] of read) if (this.chatInfo.acceptsSnapshot(id, version)) ids.add(id);
     for (const [id, belongs] of moves) {
@@ -672,18 +621,9 @@ export class ChatListStore {
       this.refreshFriendChat(message.chatId);
       return;
     }
-    const uid = this.session.user()?.uid;
-    // The dedicated membership event reconciles this row, including hidden announcements.
-    if (
-      uid != null &&
-      message.messageType === MessageType.system &&
-      ((message.systemKind === SystemMessageKind.member_joined && message.sender.uid === uid) ||
-        (message.systemKind === SystemMessageKind.member_added && message.systemLinks?.uid === uid))
-    ) {
-      return;
-    }
+    // Membership events discover new chats independently of system messages.
+    if (message.messageType === MessageType.system) return;
     const active = [...this.queries.values()].map(({ state }) => state).filter((query) => query.consumers.size);
-    if (!this.chatInfo.isChatMessageVisible(message)) return;
     for (const query of active) {
       if (!query.ids().includes(message.chatId)) {
         query.recentVersion++;
@@ -707,7 +647,6 @@ export class ChatListStore {
     )
       return;
     if (change.type !== ServerWsMessageType.messagesBulkDeleted && change.payload.replyRootId) return;
-    // Edits are already applied to the shared preview; they never change list membership or order.
     if (change.type === ServerWsMessageType.messageUpdated) return;
     this.queueRow(change.payload.chatId);
   }
@@ -806,16 +745,13 @@ export class ChatListStore {
     for (const id of ids) {
       if (query.rowRequests.has(id)) continue;
       let revision: number | undefined;
-      const finishPreviewRead = this.chatInfo.trackListPreviewRead();
       const request = (async () => {
         await Promise.resolve();
         while (!this.destroyRef.destroyed && visible() && query.pendingRows.has(id)) {
           revision = query.pendingRows.get(id);
           const version = this.chatInfo.snapshot();
-          const policyGeneration = this.chatInfo.membershipPolicyRequestGeneration();
           const subscriptionVersion = this.chatInfo.subscriptionSnapshot();
           const user = this.session.user();
-          const visibility = user?.showMembershipMessages ?? true;
           if ('generation' in query) {
             const page = await this.response(
               this.rpc.chats.list({
@@ -824,21 +760,10 @@ export class ChatListStore {
                 archived: query.archived,
               }),
             );
-            try {
-              this.session.requireChatSettings(page.chatSettings, user);
-            } catch (error) {
-              if (!(error instanceof ChatSettingsChanged)) throw error;
-              if (!this.syncChatSettings()) this.invalidateQuery(query);
-              return;
-            }
-            if (
-              policyGeneration !== this.chatInfo.membershipPolicyRequestGeneration() ||
-              query.pendingRows.get(id) !== revision ||
-              visibility !== (this.session.user()?.showMembershipMessages ?? true)
-            )
-              continue;
+            this.session.requireChatSettings(page.chatSettings, user, false);
+            if (query.pendingRows.get(id) !== revision) continue;
             if (dirty()) return;
-            this.chatInfo.acceptChats(page.chats, version, policyGeneration);
+            this.chatInfo.acceptChats(page.chats, version);
             query.ids.update((ids) => [
               ...new Set([
                 ...ids.filter((value) => value !== id),
@@ -848,11 +773,7 @@ export class ChatListStore {
           } else {
             const lastReplyId = this.chatInfo.threadSummary(id)?.lastReply?.id;
             const page = await this.response(this.threadsApi.list({ limit: 1, rootId: id, archived: query.archived }));
-            if (
-              query.pendingRows.get(id) !== revision ||
-              visibility !== (this.session.user()?.showMembershipMessages ?? true)
-            )
-              continue;
+            if (query.pendingRows.get(id) !== revision) continue;
             if (dirty()) return;
             if (!page.threads.length) {
               // A reply received during the read can make an empty snapshot obsolete.
@@ -876,7 +797,6 @@ export class ChatListStore {
             query.rowErrors.update((errors) => new Set(errors).add(id));
         })
         .finally(() => {
-          finishPreviewRead();
           query.rowRequests.delete(id);
           const pending = query.pendingRows.get(id);
           // Accepting a stale preview can queue a new revision before this request settles.
@@ -923,7 +843,11 @@ export class ChatListStore {
 
   refreshFriendChat(chatId?: SnowflakeID) {
     if (chatId == null) return this.refreshChats(); // Older servers omit the canonical DM.
-    // The acceptance, its system message and the resolution can arrive in either order.
+    this.ensureChatListed(chatId);
+  }
+
+  // The mutation result and its notifications can arrive in either order.
+  ensureChatListed(chatId: SnowflakeID) {
     if ([...this.queries.values()].some(({ state }) => state.ids().includes(chatId))) return;
     this.queueRow(chatId, undefined, { supersede: false });
   }
@@ -1124,7 +1048,6 @@ export class ChatListStore {
     current.loading.set(!before);
     current.loadingMore.set(!!before);
     current.listError.set(undefined);
-    const finishPreviewRead = this.chatInfo.trackListPreviewRead();
     operation.promise = (async () => {
       await Promise.resolve();
       while (!this.destroyRef.destroyed && current.request === operation) {
@@ -1225,7 +1148,6 @@ export class ChatListStore {
         current.loadingMore.set(false);
       }
     })().finally(() => {
-      finishPreviewRead();
       if (current.request !== operation) return;
       current.request = undefined;
       current.loading.set(false);

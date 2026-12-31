@@ -6,9 +6,11 @@ import {
   FriendRequestStatus,
   GroupKind,
   MembershipMessageVisibility,
+  MessageSyncResetReason,
   MessageType,
   SystemMessageKind,
   NotificationType,
+  ChatMembershipChangeKind,
   ServerWsMessageType,
   UnreadCategory,
   type MessageResponse,
@@ -21,6 +23,7 @@ import { decodeId, encodeId } from '../api/snowflake-id';
 import { mockRealtime, testChat, testMessage, testUser, wireChat, wireMessage, wireUnreadState } from '../api/testing';
 import { ChatListError, ChatListStore, type ChatQuery } from './chat-list-store';
 import { ChatStore } from './chat-store';
+import { MessageSync } from '../messages/message-sync';
 import { SessionStore } from '../session/session-store';
 
 describe('ChatListStore', () => {
@@ -140,29 +143,51 @@ describe('ChatListStore', () => {
     for (const request of peer.match('users.getNotificationSettings')) request.flush({});
   }
 
+  it('keeps the inbox preview and page when only timeline visibility changed', async () => {
+    TestBed.inject(SessionStore).user.set(testUser);
+    expectChats().flush({
+      chatSettings: { showMembershipMessages: true },
+      chats: [{ ...wireChat, lastMessage: { ...wireMessage, id: '90' } }],
+    });
+    await settle();
+    const sync = TestBed.inject(MessageSync);
+    vi.spyOn(sync, 'active').mockReturnValue(true);
+    sync.receive(
+      {
+        type: ServerWsMessageType.messageSyncReset,
+        payload: {
+          chatId: testChat.id,
+          reason: MessageSyncResetReason.visibilityChanged,
+          messagesUnchanged: true,
+          cursor: 'replacement',
+        },
+      },
+      messages,
+    );
+    await settle();
+    expect(query.items()[0].lastMessage?.id).toBe(encodeId('90'));
+    peer.expectNone('chats.list');
+  });
+
   it.each([true, false])(
-    'keeps the restricted preview and ordering after reconnect even if the follow-up refresh fails (visible: %s)',
+    'keeps the preview and ordering after reconnect without another policy refresh (visible: %s)',
     async (hasVisibleMessage) => {
       TestBed.inject(SessionStore).user.set(testUser);
       const visible = { ...wireMessage, id: '90', createdAt: '2026-10-25T10:00:00Z' };
-      const membership = {
-        ...wireMessage,
-        id: '100',
-        messageType: MessageType.system,
-        systemKind: SystemMessageKind.member_joined,
-        createdAt: '2026-10-25T11:00:00Z',
-      };
       const other = {
         ...wireChat,
         id: '9007199254740994',
         lastMessage: { ...wireMessage, createdAt: '2026-10-25T09:00:00Z' },
         lastMessageAt: '2026-10-25T09:00:00Z',
       };
+      const joinedAt = '2026-10-25T08:00:00Z';
+      const lastMessageAt = hasVisibleMessage ? visible.createdAt : joinedAt;
+      const original = { ...wireChat, lastMessage: hasVisibleMessage ? visible : null, joinedAt, lastMessageAt };
       const expectedIds = hasVisibleMessage ? [wireChat.id, other.id] : [other.id, wireChat.id];
       expectChats().flush(
         structuredClone({
           chatSettings: { showMembershipMessages: true },
-          chats: [{ ...wireChat, lastMessage: membership, lastMessageAt: membership.createdAt }, other],
+          chats: hasVisibleMessage ? [original, other] : [other, original],
         }),
       );
       await settle();
@@ -171,7 +196,8 @@ describe('ChatListStore', () => {
         ...wireChat,
         membershipMessagePolicy: { visibility: MembershipMessageVisibility.admins, canView: false },
         lastMessage: hasVisibleMessage ? visible : null,
-        lastMessageAt: hasVisibleMessage ? visible.createdAt : null,
+        joinedAt,
+        lastMessageAt,
       };
       expectChats().flush({
         chatSettings: { showMembershipMessages: true },
@@ -181,15 +207,11 @@ describe('ChatListStore', () => {
       const assertPreview = () => {
         const chat = query.items().find((chat) => chat.id === testChat.id)!;
         expect(chat.lastMessage?.id).toBe(hasVisibleMessage ? encodeId('90') : undefined);
-        if (hasVisibleMessage) expect(chat.lastMessageAt).toBe(visible.createdAt);
-        else expect(chat.lastMessageAt == null).toBe(true);
+        expect(chat.lastMessageAt).toBe(lastMessageAt);
         expect(query.items().map((chat) => decodeId(chat.id))).toEqual(expectedIds);
       };
-      const followup = expectChats();
-      followup.error(RpcErrorCode.Unavailable, 'Unavailable');
       assertPreview();
-      await settle();
-      assertPreview();
+      peer.expectNone('chats.list');
     },
   );
 
@@ -216,14 +238,7 @@ describe('ChatListStore', () => {
       if (!show) {
         session.acceptChatSettings({ showMembershipMessages: false, showUnreadMessageCount: false }, testUser.uid);
         await settle();
-        expectChats().flush(
-          structuredClone({
-            chatSettings: { showMembershipMessages: false },
-            chats: [current],
-            nextCursor: wireChat.id,
-          }),
-        );
-        await settle();
+        peer.expectNone('chats.list');
       }
       const boundary = query.loadedThrough();
       const chatId = '9007199254740994';
@@ -236,13 +251,16 @@ describe('ChatListStore', () => {
         sender: { ...testMessage.sender, uid: kind === SystemMessageKind.member_joined ? testUser.uid : 2 },
         systemLinks: kind === SystemMessageKind.member_added ? { uid: testUser.uid } : undefined,
       };
+      const joinedAt = '2026-10-25T09:59:59Z';
       const canView = visibility === MembershipMessageVisibility.members;
-      const visible = show && canView;
       // Restricted groups do not deliver a system announcement to the new member.
       if (canView) incoming.next(announcement);
       await settle();
       peer.expectNone('chats.list');
-      events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: encodeId(chatId) } });
+      events.next({
+        type: ServerWsMessageType.chatMembershipChanged,
+        payload: { kind: ChatMembershipChangeKind.group_joined, chatId: encodeId(chatId) },
+      });
       await settle();
       expectChats({ limit: 1, chatId: chatId, archived: false }).flush({
         chatSettings: { showMembershipMessages: show },
@@ -251,8 +269,9 @@ describe('ChatListStore', () => {
             ...wireChat,
             id: chatId,
             membershipMessagePolicy: { visibility, canView },
-            lastMessage: visible ? { ...announcement, id: wireMessage.id, chatId } : null,
-            lastMessageAt: visible ? announcement.createdAt : null,
+            lastMessage: null,
+            joinedAt,
+            lastMessageAt: joinedAt,
           },
         ],
       });
@@ -260,10 +279,9 @@ describe('ChatListStore', () => {
       // A late copy of the announcement must not fetch the same row again.
       if (canView) incoming.next(announcement);
       await settle();
-      expect(query.items().map((chat) => decodeId(chat.id))).toEqual(
-        visible ? [chatId, wireChat.id] : [wireChat.id, chatId],
-      );
-      if (!visible) expect(query.items()[1].lastMessage).toBeNull();
+      expect(query.items().map((chat) => decodeId(chat.id))).toEqual([chatId, wireChat.id]);
+      expect(query.items()[0].lastMessageAt).toBe(joinedAt);
+      expect(query.items()[0].lastMessage).toBeNull();
       expect(query.hasMore()).toBe(true);
       expect(query.loadedThrough()).toBe(boundary);
       peer.expectNone('chats.list');
@@ -274,12 +292,8 @@ describe('ChatListStore', () => {
     'defers a membership event without an announcement until the list is ready (%s)',
     async (state) => {
       const session = TestBed.inject(SessionStore);
-      const initial = expectChats();
       session.user.set({ ...testUser, showMembershipMessages: false });
       await settle();
-      initial.flush({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] });
-      await settle();
-      expect(query.items()).toEqual([]);
       const head = expectChats();
       if (state !== 'loading') {
         head.flush({ chatSettings: { showMembershipMessages: false }, chats: [] });
@@ -289,7 +303,7 @@ describe('ChatListStore', () => {
       if (state === 'inactive') releaseQuery();
       events.next({
         type: ServerWsMessageType.chatMembershipChanged,
-        payload: { chatId: testChat.id },
+        payload: { kind: ChatMembershipChangeKind.group_joined, chatId: testChat.id },
       });
       await settle();
       peer.expectNone('chats.list');
@@ -314,11 +328,10 @@ describe('ChatListStore', () => {
     const initial = expectChats();
     TestBed.inject(SessionStore).user.set({ ...testUser, showMembershipMessages: false });
     await settle();
-    initial.flush({ chatSettings: { showMembershipMessages: true }, chats: [wireChat] });
+    initial.flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
     await settle();
     expect(query.items()).toEqual([]);
-    expectChats().flush({ chatSettings: { showMembershipMessages: false }, chats: [] });
-    await settle();
+    expect(TestBed.inject(SessionStore).user()?.showMembershipMessages).toBe(false);
     for (const kind of [
       SystemMessageKind.member_added,
       SystemMessageKind.member_joined,
@@ -380,73 +393,34 @@ describe('ChatListStore', () => {
     },
   );
 
-  it('restarts from the head when another device changes settings during pagination', async () => {
+  it('merges a continuation page when another device changes the display preference', async () => {
     const session = TestBed.inject(SessionStore);
     session.user.set(testUser);
     expectChats().flush({
       chatSettings: { showMembershipMessages: true },
-      chats: [{ ...wireChat }],
+      chats: [wireChat],
       nextCursor: wireChat.id,
     });
     await settle();
-    const previous = query.items();
     const loading = query.loadMore();
     expectChats({ limit: 50, after: wireChat.id }).flush({
       chatSettings: { showMembershipMessages: false },
-      chats: [{ ...wireChat, name: 'must not merge' }],
+      chats: [{ ...wireChat, id: '123' }],
     });
     await loading;
     await settle();
     expect(session.user()?.showMembershipMessages).toBe(false);
-    expect(query.items()).toEqual(previous);
-    expectChats().error(RpcErrorCode.Unavailable, 'Unavailable');
-    await settle();
-    expect(query.items()).toEqual(previous);
+    expect(query.items().map((chat) => decodeId(chat.id))).toEqual([wireChat.id, '123']);
     expect(query.hasMore()).toBe(false);
-    const retrying = query.retry();
-    expectChats().flush({
-      chatSettings: { showMembershipMessages: false },
-      chats: [{ ...wireChat, name: 'fresh' }],
-    });
-    await retrying;
-    expect(query.items()[0].name).toBe('fresh');
+    peer.expectNone('chats.list');
   });
 
-  it('refreshes the loaded depth atomically on filter changes and ignores hidden activity for ordering', async () => {
+  it('retains the cursor and ignores announcements and stale preferences during pagination', async () => {
     const session = TestBed.inject(SessionStore);
     session.user.set(testUser);
-    const bId = '9007199254740994';
-    const aVisible = { ...wireMessage, createdAt: '2026-10-24T10:00:00Z' };
-    const aHidden = {
-      ...wireMessage,
-      id: '9007199254741100',
-      createdAt: '2026-10-24T12:00:00Z',
-      messageType: MessageType.system,
-      systemKind: SystemMessageKind.member_joined,
-    };
-    const a = { ...wireChat, lastMessage: aHidden, lastMessageAt: aHidden.createdAt };
-    const b = {
-      ...wireChat,
-      id: bId,
-      lastMessage: { ...wireMessage, chatId: bId, createdAt: '2026-10-24T11:00:00Z' },
-      lastMessageAt: '2026-10-24T11:00:00Z',
-    };
-    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [a, b] });
+    const current = { ...wireChat, lastMessage: wireMessage, lastMessageAt: wireMessage.createdAt };
+    expectChats().flush({ chatSettings: { showMembershipMessages: true }, chats: [current], nextCursor: current.id });
     await settle();
-    const previous = query.items();
-    session.user.set({ ...testUser, showMembershipMessages: false });
-    await settle();
-    expectChats().flush({ chatSettings: { showMembershipMessages: false }, chats: [b], nextCursor: bId });
-    await settle();
-    expect(query.items()).toEqual(previous);
-    expect(query.loading()).toBe(true);
-    expectChats({ limit: 50, after: bId }).flush({
-      chatSettings: { showMembershipMessages: false },
-      chats: [{ ...a, lastMessage: aVisible, lastMessageAt: aVisible.createdAt }],
-    });
-    await settle();
-    expect(query.items().map((chat) => decodeId(chat.id))).toEqual([bId, wireChat.id]);
-    expect(query.items()[1].lastMessageAt).toBe(aVisible.createdAt);
     incoming.next({
       ...testMessage,
       id: encodeId('9007199254741200'),
@@ -454,26 +428,29 @@ describe('ChatListStore', () => {
       messageType: MessageType.system,
       systemKind: SystemMessageKind.member_left,
     });
-    await flushReads();
-    peer.expectNone('chats.getUnreadCount');
-    await settle();
-    expect(query.items().map((chat) => decodeId(chat.id))).toEqual([bId, wireChat.id]);
-    expect(query.items()[1].lastMessageAt).toBe(aVisible.createdAt);
-    peer.expectNone('chats.list');
-    // Re-enabling then switching back cancels the old-policy request without clearing the list.
-    session.user.set(testUser);
-    await settle();
-    const obsolete = expectChats();
+    const boundary = query.loadedThrough();
+    const loading = query.loadMore();
+    const delayed = expectChats({ limit: 50, after: current.id });
     session.user.set({ ...testUser, showMembershipMessages: false });
     await settle();
-    obsolete.flush({ chatSettings: { showMembershipMessages: true }, chats: [a, b] });
-    await settle();
-    expect(query.items()[1].lastMessageAt).toBe(aVisible.createdAt);
-    expectChats().flush({
-      chatSettings: { showMembershipMessages: false },
-      chats: [b, { ...a, lastMessage: aVisible, lastMessageAt: aVisible.createdAt }],
+    expect(query.loadedThrough()).toBe(boundary);
+    delayed.flush({
+      chatSettings: { showMembershipMessages: true },
+      chats: [{ ...wireChat, id: '123' }],
+      nextCursor: '123',
     });
+    await loading;
+    expect(session.user()?.showMembershipMessages).toBe(false);
+    expect(query.items()[0]).toMatchObject({
+      lastMessage: { id: testMessage.id },
+      lastMessageAt: wireMessage.createdAt,
+    });
+    session.user.set(testUser);
     await settle();
+    const more = query.loadMore();
+    expectChats({ limit: 50, after: '123' }).flush({ chatSettings: { showMembershipMessages: true }, chats: [] });
+    await more;
+    peer.expectNone('chats.list');
   });
 
   it('clears only the selectively recovered row error and preserves a failed page', async () => {
@@ -768,7 +745,7 @@ describe('ChatListStore', () => {
       nextCursor: null,
     });
     await loading;
-    expect(query.items()).toEqual([metadataRow, { ...metadataRow, id: dm.id, kind: GroupKind.dm }]);
+    expect(query.items()).toEqual([{ ...metadataRow, id: dm.id, kind: GroupKind.dm }, metadataRow]);
     expect(query.hasMore()).toBe(false);
     const info = TestBed.inject(ChatStore);
     expect(info.get(dm.id)?.kind).toBe(GroupKind.dm);
@@ -1425,6 +1402,94 @@ describe('ChatListStore', () => {
       states: [wireUnreadState(main, { unreadMessageCount: 5, lastReadMessageId: wireMessage.id })],
     });
     expect(query.items()[0].unreadCount).toBe(5);
+    peer.expectNone('chats.list');
+  });
+
+  it('ignores announcements before and after a delayed list snapshot', async () => {
+    const at = '2026-09-05T10:00:00Z';
+    const otherId = '9007199254740994';
+    const other = { ...wireChat, id: otherId, lastMessageAt: at };
+    const chatSettings = { showMembershipMessages: true };
+    expectChats().flush({ chatSettings, chats: [{ ...wireChat, lastMessageAt: at }, other] });
+    await settle();
+    const ids = () => query.items().map((chat) => decodeId(chat.id));
+    expect(ids()).toEqual([otherId, wireChat.id]);
+
+    query.refresh();
+    const delayed = expectChats();
+    const announcement = {
+      ...testMessage,
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.message_pinned,
+      sender: { ...testMessage.sender, uid: 2 },
+    };
+    incoming.next(announcement);
+    expect(ids()).toEqual([otherId, wireChat.id]);
+    delayed.flush({ chatSettings, chats: [other, { ...wireChat, lastMessageAt: at }] });
+    await settle();
+    expect(query.items()[1].lastMessage).toBeUndefined();
+    expect(query.items()[1].lastMessageAt).toBe(at);
+    incoming.next({ ...announcement, chatId: encodeId('123') });
+    await settle();
+    peer.expectNone('chats.list');
+
+    // A delayed ordinary message supplies both preview and ordering.
+    incoming.next({
+      ...testMessage,
+      messageType: MessageType.audio,
+      id: encodeId('1234'),
+      createdAt: '2026-09-05T11:00:00Z',
+    });
+    expect(ids()).toEqual([wireChat.id, otherId]);
+    expect(query.items()[0].lastMessage?.id).toBe(encodeId('1234'));
+    await settle();
+  });
+
+  it.each(['event first', 'response first', 'no event'])('loads only the new group row (%s)', async (order) => {
+    const chatSettings = { showMembershipMessages: true };
+    expectChats().flush({ chatSettings, chats: [] });
+    await settle();
+    const created = () =>
+      events.next({
+        type: ServerWsMessageType.chatMembershipChanged,
+        payload: { kind: ChatMembershipChangeKind.group_created, chatId: testChat.id },
+      });
+    if (order === 'event first') created();
+    else data.ensureChatListed(testChat.id);
+    await settle();
+    const row = expectChats({ limit: 1, chatId: wireChat.id, archived: false });
+    if (order === 'event first') data.ensureChatListed(testChat.id);
+    if (order === 'response first') created();
+    row.flush({ chatSettings, chats: [{ ...wireChat }] });
+    await settle();
+    expect(query.items().map((item) => item.id)).toEqual([testChat.id]);
+    peer.expectNone('chats.list');
+  });
+
+  it('moves an existing DM on renewed membership even with no announcement', async () => {
+    const dm = { ...wireChat, kind: GroupKind.dm, lastMessageAt: '2026-09-05T10:00:00Z' };
+    const other = { ...wireChat, id: '9007199254740994', lastMessageAt: '2026-09-05T11:00:00Z' };
+    const chatSettings = { showMembershipMessages: true };
+    expectChats().flush({ chatSettings, chats: [other, dm] });
+    await settle();
+    events.next({
+      type: ServerWsMessageType.chatMembershipChanged,
+      payload: { kind: ChatMembershipChangeKind.friendship_accepted, chatId: testChat.id },
+    });
+    await settle();
+    const read = expectChats({ limit: 1, chatId: wireChat.id, archived: false });
+    const joinedAt = '2026-09-05T12:00:00Z';
+    read.flush({ chatSettings, chats: [{ ...dm, joinedAt, lastMessageAt: joinedAt }] });
+    await settle();
+    expect(query.items()[0]).toMatchObject({ id: testChat.id, lastMessageAt: joinedAt });
+    incoming.next({
+      ...testMessage,
+      messageType: MessageType.system,
+      systemKind: SystemMessageKind.friend_request_accepted,
+      createdAt: '2026-09-05T12:01:00Z',
+    });
+    expect(query.items()[0].lastMessageAt).toBe(joinedAt);
+    await settle();
     peer.expectNone('chats.list');
   });
 

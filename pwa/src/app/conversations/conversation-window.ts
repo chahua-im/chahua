@@ -1,6 +1,6 @@
-import { isThreadNotice } from '../messages/system-message';
-import type { ListMessagesResponse, MessageResponse } from '../../generated/models';
+import { MessageType, type ListMessagesResponse, type MessageResponse } from '../../generated/models';
 import type { SnowflakeID } from '../api/snowflake-id';
+import { isVisibleMessage } from '../messages/message-visibility';
 
 export type ConversationContext = Readonly<{ chatId: SnowflakeID; threadId?: SnowflakeID }>;
 export type MessageAnchor = Readonly<{
@@ -25,8 +25,13 @@ export function coversMessage(page: MessageRange, id: SnowflakeID) {
   );
 }
 
+// Own messages and recalled thread roots can anchor entry without counting as unread.
+export function isEntryAnchor(message: MessageResponse, after: SnowflakeID) {
+  return message.id > after && message.messageType !== MessageType.system && isVisibleMessage(message);
+}
+
 export function isUnreadMessage(message: MessageResponse, after: SnowflakeID, uid?: number) {
-  return !isThreadNotice(message) && !message.isDeleted && message.id > after && message.sender.uid !== uid;
+  return isEntryAnchor(message, after) && !message.isDeleted && message.sender.uid !== uid;
 }
 
 export function acceptsConversationMessage(scope: ConversationContext | undefined, message: MessageResponse) {

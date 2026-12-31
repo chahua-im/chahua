@@ -12,7 +12,7 @@ fn make_summary(uid: i32) -> MemberSummary {
 }
 
 #[tokio::test]
-async fn chat_settings_broadcast_both_preferences_without_count_only_visibility_work() {
+async fn only_count_preferences_invalidate_badges_and_neither_changes_unread_states() {
     use crate::{
         features::identity::dto::users::UpdateChatSettings, services::events::ServerWsMessage,
     };
@@ -34,12 +34,13 @@ async fn chat_settings_broadcast_both_preferences_without_count_only_visibility_
     while second_rx.try_recv().is_ok() {}
     while other_rx.try_recv().is_ok() {}
     conn.test_transaction::<_, crate::errors::AppError, _>(|conn| {
-        for (patch, expected_membership, expected_count, visibility_changed) in [
-            (UpdateChatSettings { show_unread_message_count: Some(true), ..Default::default() }, true, true, false),
-            (UpdateChatSettings { show_membership_messages: Some(false), ..Default::default() }, false, true, true),
-            (UpdateChatSettings { show_membership_messages: Some(false), ..Default::default() }, false, true, false),
-            (UpdateChatSettings { show_unread_message_count: Some(false), ..Default::default() }, false, false, false),
+        for (patch, expected_membership, expected_count) in [
+            (UpdateChatSettings { show_unread_message_count: Some(true), ..Default::default() }, true, true),
+            (UpdateChatSettings { show_membership_messages: Some(false), ..Default::default() }, false, true),
+            (UpdateChatSettings { show_membership_messages: Some(false), ..Default::default() }, false, true),
+            (UpdateChatSettings { show_unread_message_count: Some(false), ..Default::default() }, false, false),
         ] {
+            let count_patch = patch.show_unread_message_count.is_some();
             let saved = super::save_and_publish_chat_settings(conn, uid, patch, &registry)?;
             assert_eq!(saved.show_membership_messages, expected_membership);
             assert_eq!(saved.show_unread_message_count, expected_count);
@@ -49,8 +50,8 @@ async fn chat_settings_broadcast_both_preferences_without_count_only_visibility_
             }
             assert!(other_rx.try_recv().is_err());
             for entry in [&first, &second] {
-                assert!(entry.unread_changed.notified().now_or_never().is_some());
-                assert_eq!(entry.states_changed.notified().now_or_never().is_some(), visibility_changed);
+                assert_eq!(entry.unread_changed.notified().now_or_never().is_some(), count_patch);
+                assert!(entry.states_changed.notified().now_or_never().is_none());
             }
         }
         Ok(())

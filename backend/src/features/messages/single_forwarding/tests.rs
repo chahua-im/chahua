@@ -384,7 +384,8 @@ async fn database_attachment_copy_and_retry_require_live_source_access() {
         .select(crate::features::messages::message_deletion::DeletionTarget::as_select())
         .first::<crate::features::messages::message_deletion::DeletionTarget>(&mut conn)
         .unwrap();
-    crate::features::messages::message_deletion::soft_delete_batch(&mut conn, &[target]).unwrap();
+    crate::features::messages::message_deletion::soft_delete_batch(&mut conn, -76000, &[target])
+        .unwrap();
     let remaining = message_attachments::table
         .filter(message_attachments::message_id.eq(-76005_i64))
         .order(message_attachments::position.asc())

@@ -23,7 +23,7 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
              INSERT INTO messages(id, chat_id, sender_uid, client_generated_id, message_type, system_kind, created_at)
                 SELECT g.id * 10 + n, g.id, 1717, 'state-watch-' || g.id || '-' || n,
                     CASE WHEN n IN (2,4) THEN 'system'::message_type ELSE 'text'::message_type END,
-                    CASE WHEN n=2 THEN 'member_joined'::system_message_kind
+                    CASE WHEN n=2 AND g.kind='dm' THEN 'friend_request_accepted'::system_message_kind WHEN n=2 THEN 'member_joined'::system_message_kind
                          WHEN n=4 THEN 'unknown'::system_message_kind ELSE NULL END, NOW()
                 FROM groups g CROSS JOIN generate_series(1,4) n
                 WHERE g.id BETWEEN 9876710001 AND 9876710050;
@@ -31,7 +31,7 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
              UPDATE messages SET message_type='file' WHERE id=98767100031;
              UPDATE messages SET message_type='audio' WHERE id=98767100041;
              INSERT INTO messages(id, chat_id, sender_uid, client_generated_id, message_type, system_kind, reply_root_id, created_at)
-                VALUES (98767100015,9876710001,987671000,'state-watch-reply','system','member_joined',98767100011,NOW()),
+                VALUES (98767100015,9876710001,987671000,'state-watch-reply','text',NULL,98767100011,NOW()),
                        (98767100025,9876710002,987671000,'state-watch-untracked','text',NULL,98767100021,NOW());
              INSERT INTO thread_user_states(chat_id, thread_root_id, uid, subscribed, last_read_message_id)
                 VALUES (9876710001,98767100011,987671000,FALSE,98767100011);
@@ -73,13 +73,13 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
         let rows = load_states(conn, uid, &scopes)?;
         assert_eq!(rows.iter().map(|row| row.conversation).collect::<Vec<_>>(), scopes);
         assert_eq!(rows[0].last_read_message_id, None);
-        assert_eq!(rows[0].unread_count, 3);
+        assert_eq!(rows[0].unread_count, 2);
         for (index, row) in rows[1..48].iter().enumerate() {
             assert!(row.accessible);
-            assert_eq!(row.unread_count, 2);
+            assert_eq!(row.unread_count, 1);
             assert_eq!(row.last_read_message_id, Some((9876710002 + index as i64) * 10 + 1));
         }
-        assert_eq!(rows[48].unread_count, 3); // DM events remain visible.
+        assert_eq!(rows[48].unread_count, 1); // Neither friendship nor unknown notices count.
         assert!(rows[50].accessible); // Thread access needs membership, not a subscription.
         assert_eq!(rows[50].unread_count, 1);
         assert_eq!((rows[0].unread_mentions, rows[0].unread_reactions), (1, 1));
@@ -109,8 +109,8 @@ fn snapshots_batch_visibility_and_preserve_scope_access_and_cursors() {
         let shown = load_states(conn, uid, &scopes)?;
         assert_eq!(shown[0].unread_reactions, 0);
         assert_eq!(shown[50].unread_reactions, 1);
-        assert_eq!(shown[0].unread_count, 4);
-        assert_eq!(shown[1].unread_count, 3);
+        assert_eq!(shown[0].unread_count, rows[0].unread_count);
+        assert_eq!(shown[1].unread_count, rows[1].unread_count);
         assert_eq!(shown[50].unread_count, 1);
         assert!(queries.lock().unwrap().len() <= 8, "snapshot queries must stay batched");
         queries.lock().unwrap().clear();

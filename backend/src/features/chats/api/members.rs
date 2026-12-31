@@ -5,6 +5,7 @@ use diesel::prelude::*;
 use diesel::PgConnection;
 use serde_json::json;
 
+use super::super::dto::groups::ChatMembershipChangeKind;
 use super::super::dto::members::{
     AddMemberBody, ListMembersQuery, ListMembersResponse, MemberResponse, RemoveMemberQuery,
     UpdateMemberBody,
@@ -174,7 +175,12 @@ impl ChatsApi {
         )
         .await;
 
-        chat::publish_membership_changed(&self.ws_registry, body.uid, chat_id);
+        chat::publish_membership_changed(
+            &self.ws_registry,
+            body.uid,
+            chat_id,
+            ChatMembershipChangeKind::GroupJoined,
+        );
         let avatar_url = self.avatars.lookup(&[body.uid]).remove(&body.uid).flatten();
         Ok(MemberResponse {
             uid: body.uid,
@@ -318,11 +324,11 @@ impl ChatsApi {
     ) -> Result<MemberResponse, AppError> {
         let member = speaking::update_member_role(conn, chat_id, actor, target_uid, body.role)?;
         speaking::broadcast_member_mode(conn, &self.ws_registry, chat_id, target_uid)?;
-        crate::features::messages::system_messages::broadcast_policy(
-            conn,
+        crate::features::messages::system_messages::publish_policy(
             &self.ws_registry,
             chat_id,
-        )?;
+            &[target_uid],
+        );
 
         let profiles = lookup_user_profiles(conn, &[target_uid])?;
         let profile = profiles.get(&target_uid);

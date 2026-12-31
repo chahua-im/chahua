@@ -23,7 +23,6 @@ pub struct ChatUnreadMembership {
     pub last_read_message_id: Option<i64>,
     pub archived: bool,
     pub is_muted: bool,
-    pub hide_membership_messages: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +45,6 @@ fn membership_probe(membership: &ChatUnreadMembership) -> Probe {
         },
         last_read_message_id: membership.last_read_message_id,
         reactions_read_at: None,
-        hide_membership_messages: membership.hide_membership_messages,
         count_messages: true,
         check_mentions: false,
     }
@@ -163,10 +161,6 @@ impl UnreadService {
         chat_id: i64,
         last_read_message_id: Option<i64>,
     ) -> Result<i64, DieselError> {
-        let hide_membership_messages =
-            crate::features::messages::system_messages::load_membership_message_filter(
-                conn, uid, chat_id,
-            )?;
         let probe = Probe {
             uid,
             conversation: ConversationRef {
@@ -175,7 +169,6 @@ impl UnreadService {
             },
             last_read_message_id,
             reactions_read_at: None,
-            hide_membership_messages,
             count_messages: true,
             check_mentions: false,
         };
@@ -608,9 +601,6 @@ impl UnreadService {
         uid: i32,
     ) -> Result<Vec<ChatUnreadMembership>, DieselError> {
         let defaults = load_notification_defaults(conn, uid)?;
-        let show_membership_messages =
-            crate::features::identity::user::load_chat_settings(conn, uid)?
-                .show_membership_messages;
         let now = Utc::now();
         let rows = group_membership::table
             .inner_join(groups::table)
@@ -624,32 +614,16 @@ impl UnreadService {
                     group_membership::mute_override,
                 ),
                 groups::kind,
-                crate::features::messages::system_messages::membership_allowed(),
             ))
-            .load::<(
-                i64,
-                Option<i64>,
-                bool,
-                ChatNotificationSetting,
-                GroupKind,
-                bool,
-            )>(conn)?;
+            .load::<(i64, Option<i64>, bool, ChatNotificationSetting, GroupKind)>(conn)?;
         Ok(rows
             .into_iter()
             .map(
-                |(chat_id, last_read_message_id, archived, setting, kind, allowed)| {
-                    ChatUnreadMembership {
-                        chat_id,
-                        last_read_message_id,
-                        archived,
-                        is_muted: setting.is_muted(kind, defaults, now),
-                        hide_membership_messages:
-                            crate::features::messages::system_messages::hides_membership_messages(
-                                show_membership_messages && allowed,
-                                kind,
-                                None,
-                            ),
-                    }
+                |(chat_id, last_read_message_id, archived, setting, kind)| ChatUnreadMembership {
+                    chat_id,
+                    last_read_message_id,
+                    archived,
+                    is_muted: setting.is_muted(kind, defaults, now),
                 },
             )
             .collect())

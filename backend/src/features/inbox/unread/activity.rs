@@ -1,4 +1,4 @@
-//! Read activity for already authorized conversations. Inbox supplies visibility and
+//! Read activity for already authorized conversations. Inbox supplies
 //! read positions. Neither membership nor notification settings are fetched here.
 use std::sync::LazyLock;
 
@@ -11,10 +11,7 @@ use diesel::{
 };
 
 use super::super::dto::conversations::ConversationRef;
-use crate::{
-    constants::MAX_UNREAD_COUNT,
-    features::messages::system_messages::{NON_MEMBERSHIP_PREDICATE, NOT_THREAD_NOTICE},
-};
+use crate::constants::MAX_UNREAD_COUNT;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Probe {
@@ -22,7 +19,6 @@ pub(crate) struct Probe {
     pub conversation: ConversationRef,
     pub last_read_message_id: Option<i64>,
     pub reactions_read_at: Option<DateTime<Utc>>,
-    pub hide_membership_messages: bool,
     /// An open thread with no saved state can still have directed attention.
     pub count_messages: bool,
     pub check_mentions: bool,
@@ -47,7 +43,7 @@ pub(crate) fn load(conn: &mut PgConnection, scopes: &[Probe]) -> QueryResult<Vec
 }
 
 // Diesel cannot express a batch of distinct lower bounds with a LIMIT per
-// conversation. Keep the three range scans separate to match the partial indexes.
+// conversation. Keep the chat and thread range scans separate to match the partial indexes.
 fn range_query(predicate: &str) -> String {
     format!(
         "SELECT (SELECT count(*) FROM (
@@ -60,19 +56,14 @@ fn range_query(predicate: &str) -> String {
     )
 }
 
-static MAIN: LazyLock<String> = LazyLock::new(|| {
-    format!("m.chat_id = s.id AND m.reply_root_id IS NULL AND {NOT_THREAD_NOTICE}")
-});
-static CHAT: LazyLock<String> = LazyLock::new(|| range_query(&MAIN));
-static FILTERED: LazyLock<String> =
-    LazyLock::new(|| range_query(&format!("{} AND {NON_MEMBERSHIP_PREDICATE}", *MAIN)));
-const REPLIES: &str = "m.reply_root_id = s.id";
+const MAIN: &str = "m.chat_id = s.id AND m.reply_root_id IS NULL AND m.system_kind IS NULL";
+static CHAT: LazyLock<String> = LazyLock::new(|| range_query(MAIN));
+const REPLIES: &str = "m.reply_root_id = s.id AND m.system_kind IS NULL";
 static THREAD: LazyLock<String> = LazyLock::new(|| range_query(REPLIES));
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::features::inbox) enum WindowKind {
     Chat,
-    Filtered,
     Thread,
 }
 
@@ -80,8 +71,6 @@ impl Probe {
     pub(in crate::features::inbox) fn window_key(&self) -> (WindowKind, i64) {
         if let Some(root) = self.conversation.thread_id {
             (WindowKind::Thread, root)
-        } else if self.hide_membership_messages {
-            (WindowKind::Filtered, self.conversation.chat_id)
         } else {
             (WindowKind::Chat, self.conversation.chat_id)
         }
@@ -112,13 +101,10 @@ pub(in crate::features::inbox) fn visit_windows(
         #[diesel(sql_type = Array<BigInt>)]
         ids: Vec<i64>,
     }
-    static CHAT_IDS: LazyLock<String> = LazyLock::new(|| window_query(&MAIN));
-    static FILTERED_IDS: LazyLock<String> =
-        LazyLock::new(|| window_query(&format!("{} AND {NON_MEMBERSHIP_PREDICATE}", *MAIN)));
+    static CHAT_IDS: LazyLock<String> = LazyLock::new(|| window_query(MAIN));
     static THREAD_IDS: LazyLock<String> = LazyLock::new(|| window_query(REPLIES));
     let query = match kind {
         WindowKind::Chat => &CHAT_IDS,
-        WindowKind::Filtered => &FILTERED_IDS,
         WindowKind::Thread => &THREAD_IDS,
     };
     let mut ids = Vec::with_capacity(bounds.len());
@@ -161,31 +147,24 @@ pub(in crate::features::inbox) fn has_main_messages(
              ) AS found"
         )
     }
-    static ALL: LazyLock<String> = LazyLock::new(|| query(&MAIN));
-    static VISIBLE: LazyLock<String> =
-        LazyLock::new(|| query(&format!("{} AND {NON_MEMBERSHIP_PREDICATE}", *MAIN)));
-    for (hidden, sql) in [(false, &ALL), (true, &VISIBLE)] {
-        let (ids, cursors): (Vec<_>, Vec<_>) = probes
-            .iter()
-            .filter(|p| p.hide_membership_messages == hidden)
-            .map(|p| {
-                (
-                    p.conversation.chat_id,
-                    super::service::unread_cursor(p.last_read_message_id),
-                )
-            })
-            .unzip();
-        if !ids.is_empty()
-            && sql_query(sql.as_str())
-                .bind::<Array<BigInt>, _>(ids)
-                .bind::<Array<BigInt>, _>(cursors)
-                .get_result::<Hit>(conn)?
-                .found
-        {
-            return Ok(true);
-        }
+    static SQL: LazyLock<String> = LazyLock::new(|| query(MAIN));
+    if probes.is_empty() {
+        return Ok(false);
     }
-    Ok(false)
+    let (ids, cursors): (Vec<_>, Vec<_>) = probes
+        .iter()
+        .map(|p| {
+            (
+                p.conversation.chat_id,
+                super::service::unread_cursor(p.last_read_message_id),
+            )
+        })
+        .unzip();
+    Ok(sql_query(SQL.as_str())
+        .bind::<Array<BigInt>, _>(ids)
+        .bind::<Array<BigInt>, _>(cursors)
+        .get_result::<Hit>(conn)?
+        .found)
 }
 
 pub(crate) fn messages(
@@ -199,16 +178,11 @@ pub(crate) fn messages(
         amount: i64,
     }
     let mut counts = vec![0; scopes.len()];
-    for (thread, hidden, query) in [
-        (false, false, &CHAT),
-        (false, true, &FILTERED),
-        (true, false, &THREAD),
-    ] {
-        let selected = scopes.iter().enumerate().filter(|(_, s)| {
-            s.count_messages
-                && s.conversation.thread_id.is_some() == thread
-                && (thread || s.hide_membership_messages == hidden)
-        });
+    for (thread, query) in [(false, &CHAT), (true, &THREAD)] {
+        let selected = scopes
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.count_messages && s.conversation.thread_id.is_some() == thread);
         let (ids, bounds): (Vec<_>, Vec<_>) = selected
             .clone()
             .map(|(_, s)| {

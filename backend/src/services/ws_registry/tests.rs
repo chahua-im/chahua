@@ -1,4 +1,5 @@
 use super::*;
+use crate::features::chats::dto::groups::ChatMembershipChangeKind;
 
 fn registry() -> ConnectionRegistry {
     ConnectionRegistry::new(Arc::new(WsMetrics::new(&prometheus::Registry::new())))
@@ -58,7 +59,12 @@ async fn sync_connections_wake_without_legacy_message_frames_and_close_on_remova
         assert!(entry.states_changed.notified().now_or_never().is_none());
     }
 
-    crate::features::chats::publish_membership_changed_for_test(&registry, 7, 43);
+    crate::features::chats::publish_membership_changed_for_test(
+        &registry,
+        7,
+        43,
+        ChatMembershipChangeKind::FriendshipAccepted,
+    );
     assert!(matches!(
         &*legacy_rx.try_recv().unwrap(),
         ServerWsMessage::ChatMembershipChanged(_)
@@ -181,6 +187,7 @@ async fn chat_membership_event_reaches_only_the_members_devices_without_a_messag
         &registry,
         7,
         9_007_199_254_740_993,
+        ChatMembershipChangeKind::GroupJoined,
     );
 
     for rx in [&mut first_rx, &mut second_rx] {
@@ -190,7 +197,7 @@ async fn chat_membership_event_reaches_only_the_members_devices_without_a_messag
             serde_json::to_value(&*event).unwrap(),
             serde_json::json!({
                 "type": "chatMembershipChanged",
-                "payload": { "chatId": "9007199254740993" }
+                "payload": { "chatId": "9007199254740993", "kind": "group_joined" }
             })
         );
         assert!(rx.try_recv().is_err());

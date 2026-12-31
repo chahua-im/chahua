@@ -2,14 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 
 use crate::{
     errors::AppError,
     features::{chats::chat, messages::threads},
     models::{Message, MessageType},
-    schema::{group_membership, groups, message_attachments, message_mentions, messages},
+    schema::{group_membership, message_attachments, message_mentions, messages},
 };
 
 pub struct BulkDeletion {
@@ -26,6 +26,7 @@ pub struct DeletionTarget {
     pub sender_uid: i32,
     pub is_published: bool,
     message_type: MessageType,
+    created_at: DateTime<Utc>,
     reply_root_id: Option<i64>,
     has_thread: bool,
 }
@@ -61,6 +62,7 @@ pub fn validate_deletable_message_type(message_type: &MessageType) -> Result<(),
 /// This function neither commits nor publishes events.
 pub fn soft_delete_batch(
     conn: &mut PgConnection,
+    chat_id: i64,
     targets: &[DeletionTarget],
 ) -> Result<DeletionImpact, AppError> {
     // Validate the entire batch before any writes or deletion bookkeeping.
@@ -68,6 +70,7 @@ pub fn soft_delete_batch(
         validate_deletable_message_type(&message.message_type)?;
     }
     let mut impact = DeletionImpact::default();
+    let mut latest_chat_recall = None;
     for message in targets {
         impact.message_ids.push(message.id);
         if let Some(root_id) = message.reply_root_id {
@@ -79,6 +82,9 @@ pub fn soft_delete_batch(
                 .push(message.id);
         } else {
             impact.chat_message_ids.push(message.id);
+            if message.is_published {
+                latest_chat_recall = latest_chat_recall.max(Some(message.created_at));
+            }
             if message.has_thread {
                 impact.thread_root_ids.insert(message.id);
             }
@@ -98,6 +104,11 @@ pub fn soft_delete_batch(
         .execute(conn)?;
     diesel::delete(message_attachments::table.filter(message_attachments::message_id.eq_any(ids)))
         .execute(conn)?;
+    // A sync consumer can read a cleanup batch before the final reconciliation.
+    // Commit its activity and preview with the messages that invalidate the list.
+    if let Some(latest) = latest_chat_recall {
+        chat::recalculate_group_last_message(conn, chat_id, Some(latest))?;
+    }
     Ok(impact)
 }
 
@@ -132,13 +143,6 @@ fn reconcile_deletions(
     // A thread read locks the chat membership before the thread cursor.
     for (&root_id, deleted_ids) in &impact.reply_ids {
         threads::shift_thread_read_pointers_on_delete(conn, root_id, deleted_ids)?;
-    }
-    let last_id: Option<i64> = groups::table
-        .find(chat_id)
-        .select(groups::last_message_id)
-        .first(conn)?;
-    if last_id.is_some_and(|id| impact.message_ids.contains(&id)) {
-        chat::recalculate_group_last_message(conn, chat_id)?;
     }
     Ok(())
 }
@@ -233,7 +237,7 @@ pub fn delete_selection(
         }
 
         selected.sort_unstable_by_key(|row| row.id);
-        let impact = soft_delete_batch(conn, &selected)?;
+        let impact = soft_delete_batch(conn, chat_id, &selected)?;
         reconcile_deletions(conn, chat_id, &impact)?;
 
         let roots = messages::table

@@ -3,7 +3,13 @@ import { TestBed } from '@angular/core/testing';
 import { DiscardChanges } from '../../navigation/discard-changes';
 import { PanelNavigation } from '../../navigation/panel-navigation';
 import { Subject } from 'rxjs';
-import { GroupRole, ServerWsMessageType, SpeakingMode, type ServerWsMessage } from '../../../generated/models';
+import {
+  GroupRole,
+  ChatMembershipChangeKind,
+  ServerWsMessageType,
+  SpeakingMode,
+  type ServerWsMessage,
+} from '../../../generated/models';
 import { Connection, ResyncReason } from '../../api/connection';
 import { RpcErrorCode } from '../../api/rpc-error';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
@@ -11,6 +17,7 @@ import { mockRealtime, testChat, testUser, wireChat } from '../../api/testing';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { SessionStore } from '../../session/session-store';
 import { ChatStore } from '../chat-store';
+import { ChatListStore } from '../chat-list-store';
 import { SpeakingAction } from '../speaking';
 import { StartChat, StartChatKind } from './start-chat';
 
@@ -124,10 +131,15 @@ describe('StartChat', () => {
       expect(await component['canLeave']()).toBe(true);
       return true;
     });
+    const lists = TestBed.inject(ChatListStore);
+    const ensure = vi.spyOn(lists, 'ensureChatListed');
+    const refresh = vi.spyOn(lists, 'refreshChats');
     const saving = component['submit']();
     expect(await component['canLeave']()).toBe(false);
     peer.expect('groups.create', { name: '新群' }).flush(wireChat);
     await saving;
+    expect(ensure).toHaveBeenCalledExactlyOnceWith(testChat.id);
+    expect(refresh).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
     fixture.destroy();
@@ -176,7 +188,10 @@ describe('StartChat', () => {
     peer.expectNone('invites.redeem');
     expect(navigate).not.toHaveBeenCalled();
 
-    events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: testChat.id } });
+    events.next({
+      type: ServerWsMessageType.chatMembershipChanged,
+      payload: { kind: ChatMembershipChangeKind.group_joined, chatId: testChat.id },
+    });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.invite-profile')).toBe(profile);
     (await peer.expectAsync('invites.getByCode', { inviteCode: 'join-code' })).flush({
@@ -202,7 +217,10 @@ describe('StartChat', () => {
     peer.expect('invites.getByCode').flush(review);
     fixture.detectChanges();
     component['fields'].verificationMessage().value.set('未提交的回答');
-    events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: testChat.id } });
+    events.next({
+      type: ServerWsMessageType.chatMembershipChanged,
+      payload: { kind: ChatMembershipChangeKind.group_joined, chatId: testChat.id },
+    });
     fixture.detectChanges();
     peer.expect('invites.getByCode').flush({ ...review, alreadyMember: true, canApply: false });
     fixture.detectChanges();

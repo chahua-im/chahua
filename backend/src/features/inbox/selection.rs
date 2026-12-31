@@ -13,10 +13,7 @@ use super::{
 use crate::{
     features::{
         identity::dto::users::ChatSettings,
-        messages::{
-            system_messages::{hides_membership_messages, membership_allowed},
-            threads::ThreadListRow,
-        },
+        messages::threads::ThreadListRow,
         notifications::preferences::{ChatNotificationSetting, NotificationDefaults},
     },
     models::{GroupKind, MessageType},
@@ -35,7 +32,6 @@ pub(super) struct Prepared {
 }
 
 pub(super) struct Account {
-    pub(super) show_membership_messages: bool,
     pub(super) defaults: NotificationDefaults,
     at: DateTime<Utc>,
 }
@@ -72,11 +68,7 @@ pub(super) fn list_account(
             show_membership_messages: show,
             show_unread_message_count,
         },
-        Account {
-            show_membership_messages: show,
-            defaults,
-            at,
-        },
+        Account { defaults, at },
     ))
 }
 
@@ -88,7 +80,6 @@ struct Chat {
     last_read_message_id: Option<i64>,
     reactions_read_at: DateTime<Utc>,
     setting: ChatNotificationSetting,
-    membership_allowed: bool,
 }
 
 impl Chat {
@@ -121,11 +112,6 @@ impl Chat {
             conversation,
             last_read_message_id: self.last_read_message_id,
             reactions_read_at: Some(self.reactions_read_at),
-            hide_membership_messages: hides_membership_messages(
-                account.show_membership_messages && self.membership_allowed,
-                self.kind,
-                None,
-            ),
             count_messages: true,
             check_mentions: self.kind != GroupKind::Dm,
         };
@@ -145,7 +131,6 @@ pub(super) fn list_chat(uid: i32, row: &SelectedChatListRow, account: &Account) 
         last_read_message_id: chat.last_read_message_id,
         reactions_read_at: row.reactions_read_at,
         setting: chat.notification_setting,
-        membership_allowed: chat.membership_allowed,
     }
     .prepare(uid, account)
 }
@@ -189,7 +174,6 @@ impl Thread {
             conversation,
             last_read_message_id: self.last_read_message_id,
             reactions_read_at: self.reactions_read_at,
-            hide_membership_messages: false,
             count_messages: self.subscribed.is_some(),
             check_mentions: self.kind != GroupKind::Dm,
         });
@@ -244,7 +228,6 @@ macro_rules! chat_columns {
             gm::last_read_message_id,
             gm::last_reactions_read_at,
             (gm::muted_until, gm::mute_override),
-            membership_allowed(),
         )
     };
 }

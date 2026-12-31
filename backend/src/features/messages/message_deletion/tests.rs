@@ -1,5 +1,5 @@
 use super::*;
-use crate::schema::attachments;
+use crate::schema::{attachments, groups};
 
 #[test]
 fn system_messages_are_never_deletable() {
@@ -64,7 +64,7 @@ fn database_system_message_selection_is_rejected_before_any_writes() {
             .select(DeletionTarget::as_select())
             .load(conn)?;
         assert!(matches!(
-            soft_delete_batch(conn, &targets),
+            soft_delete_batch(conn, 87300, &targets),
             Err(AppError::BadRequest("Cannot delete system message"))
         ));
         assert_eq!(messages::table.filter(messages::chat_id.eq(87300))
@@ -343,7 +343,7 @@ fn cleanup_publishes_final_count_without_revoking_activity() {
                 .for_update()
                 .select(DeletionTarget::as_select())
                 .first(conn)?;
-            soft_delete_batch(conn, &[target])
+            soft_delete_batch(conn, 10, &[target])
         })
         .unwrap();
     let before = head::table

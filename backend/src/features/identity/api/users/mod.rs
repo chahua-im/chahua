@@ -13,7 +13,7 @@ use crate::features::identity::dto::users::{
 };
 use crate::features::identity::user::profile::{load_profile, profile_membership};
 use crate::features::identity::user::{
-    load_chat_settings, lookup_user_profiles, save_chat_settings, search_users_with_profiles,
+    lookup_user_profiles, save_chat_settings, search_users_with_profiles,
 };
 use crate::features::stickers::order as sticker_order;
 use crate::models::UserExtra;
@@ -209,15 +209,9 @@ fn save_and_publish_chat_settings(
     settings: UpdateChatSettings,
     ws_registry: &ConnectionRegistry,
 ) -> Result<ChatSettings, AppError> {
-    let previous_membership = if settings.show_membership_messages.is_some() {
-        Some(load_chat_settings(conn, uid)?.show_membership_messages)
-    } else {
-        None
-    };
+    let count_changed = settings.show_unread_message_count.is_some();
     let settings = save_chat_settings(conn, uid, settings)?;
-    if previous_membership.is_some_and(|previous| previous != settings.show_membership_messages) {
-        ws_registry.invalidate_unread(&[uid]);
-    } else {
+    if count_changed {
         ws_registry.invalidate_unread_counts(&[uid]);
     }
     ws_registry.broadcast_to_uids(

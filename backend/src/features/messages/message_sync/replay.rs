@@ -49,9 +49,16 @@ pub struct ReplayService {
 #[derive(Debug)]
 pub(crate) enum Advance {
     Revoked,
-    Reset { cursor: String, reason: ResetReason },
+    Reset {
+        cursor: String,
+        reason: ResetReason,
+        messages_unchanged: bool,
+    },
     Unchanged,
-    Batch { to: String, changes: Vec<Change> },
+    Batch {
+        to: String,
+        changes: Vec<Change>,
+    },
 }
 
 pub(super) enum ResumeCheck {
@@ -61,16 +68,26 @@ pub(super) enum ResumeCheck {
 
 fn fingerprint(
     joined_at: DateTime<Utc>,
+    created_at: DateTime<Utc>,
     role: GroupRole,
     policy: MembershipMessageVisibility,
     show_membership_messages: bool,
     kind: GroupKind,
 ) -> [u8; 16] {
+    // A DM remains readable between friendships. Only group re-entry changes access.
+    let access_since = if kind == GroupKind::Dm {
+        created_at
+    } else {
+        joined_at
+    };
+    // Only the resulting timeline visibility affects replay. Keep the original
+    // tuple encoding for existing default-policy member and DM checkpoints.
+    let visible = kind == GroupKind::Dm || (show_membership_messages && policy.allows(Some(&role)));
     let bytes = serde_json::to_vec(&(
-        joined_at.timestamp_micros(),
-        role,
-        policy,
-        show_membership_messages,
+        access_since.timestamp_micros(),
+        GroupRole::Member,
+        MembershipMessageVisibility::Members,
+        visible,
         kind,
     ))
     .expect("chat visibility fingerprint is serializable");
@@ -149,6 +166,7 @@ impl ReplayService {
             .select((
                 gm::chat_id,
                 gm::joined_at,
+                groups::created_at,
                 gm::role,
                 groups::membership_message_visibility,
                 groups::kind,
@@ -156,20 +174,21 @@ impl ReplayService {
             .load::<(
                 i64,
                 DateTime<Utc>,
+                DateTime<Utc>,
                 GroupRole,
                 MembershipMessageVisibility,
                 GroupKind,
             )>(conn)?;
         Ok(members
             .into_iter()
-            .map(|(chat_id, joined, role, policy, kind)| {
+            .map(|(chat_id, joined, created, role, policy, kind)| {
                 let (h, retained) = heads.get(&chat_id).copied().unwrap_or_default();
                 let position = Position {
                     e: epoch,
                     u: uid,
                     c: chat_id,
                     h,
-                    f: fingerprint(joined, role, policy, show.unwrap_or(true), kind),
+                    f: fingerprint(joined, created, role, policy, show.unwrap_or(true), kind),
                 };
                 (chat_id, (position, retained))
             })
@@ -185,10 +204,7 @@ impl ReplayService {
             return ResumeCheck::Complete(Advance::Revoked);
         };
         match check_position(&self.key, position, *retained, cursor) {
-            Err(reason) => ResumeCheck::Complete(Advance::Reset {
-                cursor: self.key.encode(position),
-                reason,
-            }),
+            Err(reset) => ResumeCheck::Complete(reset),
             Ok(from) if from == position.h => ResumeCheck::Complete(Advance::Unchanged),
             Ok(_) => ResumeCheck::Replay,
         }
@@ -229,19 +245,16 @@ impl ReplayService {
             h: head,
             f: fingerprint(
                 joined_at,
+                viewer.created_at,
                 role,
                 viewer.policy.visibility,
                 visibility.show_membership_messages,
                 visibility.kind,
             ),
         };
-        let reset = |reason| Advance::Reset {
-            cursor: self.key.encode(&position),
-            reason,
-        };
         let from = match check_position(&self.key, &position, retained_after.unwrap_or(0), cursor) {
             Ok(from) => from,
-            Err(reason) => return Ok(reset(reason)),
+            Err(reset) => return Ok(reset),
         };
         if from == head {
             return Ok(Advance::Unchanged);
@@ -255,7 +268,11 @@ impl ReplayService {
             .limit(REPLAY_LIMIT + 1)
             .load(conn)?;
         if changed.len() > REPLAY_LIMIT as usize {
-            return Ok(reset(ResetReason::TooLarge));
+            return Ok(Advance::Reset {
+                cursor: self.key.encode(&position),
+                reason: ResetReason::TooLarge,
+                messages_unchanged: false,
+            });
         }
         let rows =
             visibility.replay_rows(conn, chat_id, changed.iter().map(|entry| entry.0).collect())?;
@@ -318,23 +335,34 @@ fn check_position(
     now: &Position,
     retained_after: i64,
     cursor: Option<&str>,
-) -> Result<i64, ResetReason> {
-    let token = cursor.ok_or(ResetReason::NoBaseline)?;
-    let from: Position = key.decode(token).ok_or(ResetReason::InvalidCursor)?;
+) -> Result<i64, Advance> {
+    let reset = |reason| Advance::Reset {
+        cursor: key.encode(now),
+        reason,
+        messages_unchanged: false,
+    };
+    let token = cursor.ok_or_else(|| reset(ResetReason::NoBaseline))?;
+    let from: Position = key
+        .decode(token)
+        .ok_or_else(|| reset(ResetReason::InvalidCursor))?;
     if from.e != now.e {
-        return Err(ResetReason::EpochChanged);
+        return Err(reset(ResetReason::EpochChanged));
     }
     if from.u != now.u || from.c != now.c || !(0..=now.h).contains(&from.h) {
-        return Err(ResetReason::InvalidCursor);
+        return Err(reset(ResetReason::InvalidCursor));
     }
     if from.f != now.f {
-        return Err(ResetReason::VisibilityChanged);
+        return Err(Advance::Reset {
+            cursor: key.encode(now),
+            reason: ResetReason::VisibilityChanged,
+            messages_unchanged: from.h == now.h,
+        });
     }
     if from.h < retained_after {
-        return Err(ResetReason::Expired);
+        return Err(reset(ResetReason::Expired));
     }
     if now.h - from.h > REPLAY_LIMIT {
-        return Err(ResetReason::TooLarge);
+        return Err(reset(ResetReason::TooLarge));
     }
     Ok(from.h)
 }

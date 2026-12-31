@@ -121,7 +121,11 @@ pub struct ChatListItem {
     pub id: i64,
     pub name: Option<String>,
     pub avatar: Option<String>,
+    /// Viewer-specific sort time, independent of the preview.
     pub last_message_at: Option<DateTime<Utc>>,
+    /// Floor for local ordering after recalls, including renewed friendships.
+    #[schema(required = false)]
+    pub joined_at: DateTime<Utc>,
     pub unread_count: i64,
     #[schema(required = false)]
     pub unread_mentions: i64,

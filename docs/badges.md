@@ -51,7 +51,7 @@ Backend push badges and PWA app-icon values honor the same persisted account pre
 
 ## When to advance the read position
 
-Apple, Android and web clients should track pending read progress separately for each account and conversation. A chat and each of its threads have independent read positions. While the conversation is active and focused, keep the newest confirmed message the user has seen through its end. Loading a message does not make it read.
+Apple, Android and web clients should track pending read progress separately for each account and conversation. A chat and each of its threads have independent read positions. While the conversation is active and focused, keep the newest confirmed message the user has seen through its end. Loading a message does not make it read. Skip membership notices and thread discovery cards when selecting a read target.
 
 | Trigger | Client action |
 | --- | --- |
@@ -64,7 +64,7 @@ Send the pending message ID, not a request to mark everything read. A newer mess
 
 ## Update behavior
 
-Message arrival/deletion/publication, read-state changes on any device, archive/mute changes, timed-mute expiry, membership/access changes, membership-message visibility, and the count-mode preference can change the authoritative result. Use the complete account snapshot as the baseline. Never sum loaded list pages or infer a message count by subtracting message IDs. Hidden membership messages follow the existing unread visibility policy.
+Message arrival/deletion/publication, read-state changes on any device, archive/mute changes, timed-mute expiry, membership/access changes, and the count-mode preference can change the authoritative result. Use the complete account snapshot as the baseline. Never sum loaded list pages or infer a message count by subtracting message IDs. Membership notices and thread discovery cards never count toward badges, even when visible.
 
 ## Examples
 

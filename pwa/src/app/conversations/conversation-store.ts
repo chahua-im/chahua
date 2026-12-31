@@ -1,4 +1,4 @@
-import { isMembershipMessage, isThreadNotice } from '../messages/system-message';
+import { isMembershipMessage } from '../messages/system-message';
 import { ChatSettingsChanged, SessionStore } from '../session/session-store';
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -7,6 +7,7 @@ import { RpcApi } from '../../generated/rpc-api';
 import type { MessagesListParams } from '../../generated/rpc-models';
 import {
   ServerWsMessageType,
+  MessageType,
   GroupKind,
   type MessagePreview,
   type MessageResponse,
@@ -38,6 +39,7 @@ import { VoicePlayback } from '../messages/voice-player/voice-playback';
 import { Diagnostics } from '../pwa/diagnostics';
 import {
   acceptsConversationMessage,
+  isEntryAnchor,
   isUnreadMessage,
   type ConversationContext,
   type MessageAnchor,
@@ -74,6 +76,7 @@ interface SyncWindow {
   around?: SnowflakeID;
   needsMessagesAfterAnchor?: boolean;
   unreadAfter?: SnowflakeID;
+  entryAfter?: SnowflakeID;
   scrolledTarget?: () => ViewportTarget | undefined;
   restore?: () => void;
 }
@@ -221,7 +224,7 @@ export class ConversationStore {
     if (pending && !pending.received && (provisional || (recovery && (!page || pending.around === recovery.around)))) {
       // This scope already awaits a replacing page. A page-triggered reset
       // precedes its PageResult, so retrying here would discard a fresh snapshot.
-      pending.policyGeneration = this.chatInfo.membershipPolicyRequestGeneration();
+      pending.policyGeneration = this.chatInfo.membershipPolicyVersion(chatId);
       if (!provisional) pending.viewport = recovery;
       return;
     }
@@ -378,12 +381,13 @@ export class ConversationStore {
     const uid = this.session.user()?.uid;
     const hasUnread = (page: MessageRange) =>
       unreadAfter != null &&
-      page.messages.some(
-        (message) =>
-          isUnreadMessage(this.applyPendingUpdate(message), unreadAfter, uid) &&
-          (!hideMembershipMessages || !isMembershipMessage(message)),
-      );
-    const needsUnreadPage = (page: MessageRange) => unreadAfter != null && page.newerCursor != null && !hasUnread(page);
+      page.messages.some((message) => isUnreadMessage(this.applyPendingUpdate(message), unreadAfter, uid));
+    const entryAfter = viewport?.entryAfter;
+    const needsUnreadPage = (page: MessageRange) =>
+      page.newerCursor != null &&
+      (entryAfter != null
+        ? !page.messages.some((message) => isEntryAnchor(this.applyPendingUpdate(message), entryAfter))
+        : unreadAfter != null && !hasUnread(page));
     this.retryReplacement = undefined;
     this.retryNewer = false;
     // Returning to the retained page's filter still needs a fresh read: arrivals
@@ -468,7 +472,7 @@ export class ConversationStore {
     const windowRead: WindowRead = {
       around,
       viewport,
-      policyGeneration: this.chatInfo.membershipPolicyRequestGeneration(),
+      policyGeneration: this.chatInfo.membershipPolicyVersion(this.context!.chatId),
     };
     this.windowRead = windowRead;
     const user = this.session.user();
@@ -512,19 +516,22 @@ export class ConversationStore {
             }
           : newer;
       }
-      while (page.newerCursor != null && needsUnreadPage(page)) {
-        page = await readAfter(page.newerCursor);
-        if (version !== this.version) return LoadResult.Cancelled;
-      }
       for (;;) {
+        const target = windowRead.viewport?.scrolledTarget?.();
+        // The viewport callback can cancel a jump after observing native scroll.
+        if (version !== this.version) return LoadResult.Cancelled;
+        // Skip whole pages before committing a window, unless the user started browsing.
+        if (!target && page.newerCursor != null && needsUnreadPage(page)) {
+          page = await readAfter(page.newerCursor);
+          if (version !== this.version) return LoadResult.Cancelled;
+          continue;
+        }
         const request = this.viewportRequest(
           page,
           around,
-          windowRead.viewport?.scrolledTarget?.(),
+          target,
           (sync ? page : this.withLiveCursor(page)).newerCursor,
         );
-        // The viewport callback can cancel a jump after observing native scroll.
-        if (version !== this.version) return LoadResult.Cancelled;
         if (!request) break;
         if (request.after == null) return this.open(request.around, false, hideMembershipMessages, windowRead.viewport);
 
@@ -538,7 +545,7 @@ export class ConversationStore {
         windowRead.staged = undefined;
         page = { ...newer, olderCursor: staged.olderCursor, messages: mergeMessages(staged.messages, newer.messages) };
       }
-      if (windowRead.policyGeneration !== this.chatInfo.membershipPolicyRequestGeneration())
+      if (windowRead.policyGeneration !== this.chatInfo.membershipPolicyVersion(this.context!.chatId))
         throw new ChatSettingsChanged();
       if (this.provisional()) {
         // An unedited history row predates any confirmed edit in the retained window.
@@ -638,7 +645,7 @@ export class ConversationStore {
     if (!this.canLoad(direction)) return LoadResult.Cancelled;
     const current = this.page()!;
     const user = this.session.user();
-    const policyGeneration = this.chatInfo.membershipPolicyRequestGeneration();
+    const policyGeneration = this.chatInfo.membershipPolicyVersion(this.context!.chatId);
     const cursor = direction === PageDirection.Older ? current.olderCursor : current.newerCursor;
     const version = this.version;
     this.clearPatches();
@@ -779,23 +786,12 @@ export class ConversationStore {
     if (!this.context || this.provisional() || this.needsWindow || this.needsResync || !this.atLatest()) return;
     const { chatId, threadId } = this.context;
     const page = this.page()!;
-    const listHidesMembership = this.hidesMembershipMessages({
-      chatSettings: {
-        ...page.chatSettings,
-        showMembershipMessages: this.session.user()?.showMembershipMessages ?? page.chatSettings.showMembershipMessages,
-      },
-      membershipMessagePolicy: this.chatInfo.membershipPolicy(chatId) ?? page.membershipMessagePolicy,
-    });
-    if (
-      listHidesMembership !== this.pageHidesMembershipMessages ||
-      listHidesMembership !== this.hidesMembershipMessages(page)
-    )
-      return;
+    // Both timeline filters keep every eligible preview, even during a preference change.
     const previous = page.messages
       .filter(
         (message) =>
           !message.isDeleted &&
-          !isThreadNotice(message) &&
+          message.messageType !== MessageType.system &&
           (threadId ? message.replyRootId === threadId : !message.replyRootId),
       )
       .at(-1);
@@ -805,7 +801,9 @@ export class ConversationStore {
     if (threadId) {
       const restored = this.chatInfo.restoreThreadPreview(chatId, threadId, knownDeleted, previous);
       if (restored && !previous) this.patch(threadId, (message) => ({ ...message, threadInfo: undefined }));
-    } else this.chatInfo.restoreChatPreview(chatId, knownDeleted, previous);
+    } else {
+      this.chatInfo.restoreChatPreview(chatId, knownDeleted, previous);
+    }
   }
 
   update(message: MessageResponse, restoreToTimeline = false) {
@@ -816,7 +814,7 @@ export class ConversationStore {
     }
     const preview = message.isDeleted ? undefined : toMessagePreview(message);
     if (preview) this.editedPreviews.set(message.id, preview);
-    if (!message.replyRootId && !isThreadNotice(message))
+    if (!message.replyRootId && message.messageType !== MessageType.system)
       this.changedRoots.set(message.id, message.threadInfo ? (preview ?? toMessagePreview(message)) : undefined);
     const known = this.items().find((item) => item.id === message.id);
     this.patch(message.id, (current) => replaceEditedMessage(known ?? current, message), preview);
@@ -923,7 +921,7 @@ export class ConversationStore {
 
   private getMessages(params: MessagePageParams, user = this.session.user(), windowRead?: WindowRead) {
     const context = this.context!;
-    const policyGeneration = this.chatInfo.membershipPolicyRequestGeneration();
+    const policyGeneration = this.chatInfo.beginMembershipPolicyRead(context.chatId);
     const query = { ...context, ...params, max: 50 };
     const response = this.sync.active()
       ? this.sync

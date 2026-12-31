@@ -349,7 +349,7 @@ async fn write_prepared_message_inner(
             published.extend(threads::publish_reply(conn, &inserted_msg, root, id_gen).await?);
         }
     }
-    if prepared.publish_immediately && prepared.reply_root_id.is_none() {
+    if prepared.publish_immediately && prepared.reply_root_id.is_none() && !is_system_message {
         use crate::schema::groups::dsl as g_dsl;
         diesel::update(groups::table.filter(g_dsl::id.eq(prepared.chat_id)))
             .set((

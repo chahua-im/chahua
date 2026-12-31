@@ -16,8 +16,11 @@ export interface ChatListItem {
   avatar?: string;
   id: SnowflakeID;
   isMuted: boolean;
+  /** Floor for local ordering after recalls, including renewed friendships. */
+  joinedAt?: string;
   kind: GroupKind;
   lastMessage?: MessagePreview;
+  /** Viewer-specific sort time, independent of the preview. */
   lastMessageAt?: string;
   lastReadMessageId?: SnowflakeID;
   membershipMessagePolicy: MembershipMessagePolicy;

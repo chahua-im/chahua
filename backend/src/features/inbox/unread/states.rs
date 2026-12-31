@@ -10,8 +10,7 @@ use crate::{
         ConversationRef, ConversationState, ConversationStatesPayload,
         ConversationUnreadErrorPayload,
     },
-    models::GroupKind,
-    schema::{group_membership, groups},
+    schema::group_membership,
     services::events::ServerWsMessage,
     state::DbPool,
 };
@@ -95,28 +94,17 @@ fn load_states(
         return Ok(vec![]);
     }
     let chat_ids: HashSet<_> = scopes.iter().map(|scope| scope.chat_id).collect();
-    let memberships: HashMap<_, _> = group_membership::table
-        .inner_join(groups::table)
+    let memberships: HashSet<_> = group_membership::table
         .filter(group_membership::uid.eq(uid))
         .filter(group_membership::chat_id.eq_any(chat_ids))
-        .select((
-            group_membership::chat_id,
-            groups::kind,
-            crate::features::messages::system_messages::membership_allowed(),
-        ))
-        .load::<(i64, GroupKind, bool)>(conn)?
+        .select(group_membership::chat_id)
+        .load::<i64>(conn)?
         .into_iter()
-        .map(|(chat_id, kind, allowed)| (chat_id, (kind, allowed)))
         .collect();
-    let show_membership_messages = if scopes.iter().any(|scope| scope.thread_id.is_none()) {
-        crate::features::identity::user::load_chat_settings(conn, uid)?.show_membership_messages
-    } else {
-        true
-    };
     // Zero represents the main scope; validated thread IDs are positive.
     let eligible: Vec<_> = scopes
         .iter()
-        .filter(|scope| memberships.contains_key(&scope.chat_id))
+        .filter(|scope| memberships.contains(&scope.chat_id))
         .collect();
     let mut batched = HashMap::new();
     if !eligible.is_empty() {
@@ -187,7 +175,6 @@ fn load_states(
             .iter()
             .map(|row| {
                 let thread_id = (row.thread_id != 0).then_some(row.thread_id);
-                let &(kind, allowed) = &memberships[&row.chat_id];
                 Probe {
                     uid,
                     conversation: ConversationRef {
@@ -196,12 +183,6 @@ fn load_states(
                     },
                     last_read_message_id: row.last_read_message_id,
                     reactions_read_at: None,
-                    hide_membership_messages:
-                        crate::features::messages::system_messages::hides_membership_messages(
-                            show_membership_messages && allowed,
-                            kind,
-                            thread_id,
-                        ),
                     count_messages: thread_id.is_none() || row.has_thread_state,
                     check_mentions: false,
                 }

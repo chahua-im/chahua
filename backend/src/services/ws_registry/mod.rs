@@ -394,23 +394,25 @@ impl ConnectionRegistry {
         message: Arc<ServerWsMessage>,
         notice: Option<Arc<ServerWsMessage>>,
     ) {
-        if matches!(
-            &*message,
-            ServerWsMessage::Message(_)
-                | ServerWsMessage::MessageUpdated(_)
-                | ServerWsMessage::MessageDeleted(_)
-                | ServerWsMessage::MessagesBulkDeleted(_)
-                | ServerWsMessage::ThreadUpdate(_)
-                | ServerWsMessage::ThreadMembershipChanged(_)
-                | ServerWsMessage::ChatMembershipChanged(_)
-                | ServerWsMessage::ChatArchiveStateChanged(_)
-                | ServerWsMessage::NotificationExceptionsCleared(_)
-                | ServerWsMessage::NotificationSettingsChanged(_)
-                | ServerWsMessage::ChatNotificationSettingChanged(_)
-                | ServerWsMessage::FriendRequestResolved(_)
-                | ServerWsMessage::FriendshipRemoved(_)
-                | ServerWsMessage::Notification(_)
-        ) {
+        let affects_unread = match &*message {
+            ServerWsMessage::Message(payload) | ServerWsMessage::MessageUpdated(payload) => {
+                payload.message_type != crate::models::MessageType::System
+            }
+            ServerWsMessage::MessageDeleted(_)
+            | ServerWsMessage::MessagesBulkDeleted(_)
+            | ServerWsMessage::ThreadUpdate(_)
+            | ServerWsMessage::ThreadMembershipChanged(_)
+            | ServerWsMessage::ChatMembershipChanged(_)
+            | ServerWsMessage::ChatArchiveStateChanged(_)
+            | ServerWsMessage::NotificationExceptionsCleared(_)
+            | ServerWsMessage::NotificationSettingsChanged(_)
+            | ServerWsMessage::ChatNotificationSettingChanged(_)
+            | ServerWsMessage::FriendRequestResolved(_)
+            | ServerWsMessage::FriendshipRemoved(_)
+            | ServerWsMessage::Notification(_) => true,
+            _ => false,
+        };
+        if affects_unread {
             self.invalidate_unread(uids);
         }
         let msg_type = message.message_type();
@@ -421,9 +423,6 @@ impl ConnectionRegistry {
             ServerWsMessage::MessagesBulkDeleted(payload) => (payload.chat_id.parse().ok(), true),
             ServerWsMessage::ReactionUpdated(payload) => (Some(payload.chat_id), true),
             ServerWsMessage::ThreadUpdate(payload) => (Some(payload.chat_id), false),
-            ServerWsMessage::MembershipMessagePolicyChanged(payload) => {
-                (Some(payload.chat_id), false)
-            }
             _ => (None, false),
         };
         // Replay must advance even for members excluded from the legacy
@@ -443,6 +442,10 @@ impl ConnectionRegistry {
                     if let Some(subscription) = &entry.message_sync {
                         if let ServerWsMessage::ChatMembershipChanged(payload) = &*message {
                             subscription.mark(payload.chat_id);
+                        }
+                        if let ServerWsMessage::MembershipMessagePolicyChanged(payload) = &*message
+                        {
+                            subscription.mark_if_attached(payload.chat_id);
                         }
                         if matches!(&*message, ServerWsMessage::ChatSettingsChanged(_)) {
                             subscription.mark_attached();

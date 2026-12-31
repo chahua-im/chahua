@@ -1,8 +1,23 @@
 use super::*;
 
+fn load_membership_message_filter(
+    conn: &mut diesel::PgConnection,
+    uid: i32,
+    chat_id: i64,
+) -> diesel::QueryResult<bool> {
+    let (settings, kind, policy) =
+        crate::features::identity::user::load_chat_settings_for_chat(conn, uid, chat_id)?;
+    Ok(hides_membership_messages(
+        settings.show_membership_messages && policy.can_view,
+        kind,
+        None,
+    ))
+}
+
 #[test]
 fn group_membership_policy_controls_queries_realtime_and_read_cursors() {
     use crate::{
+        features::chats::dto::groups::ChatMembershipChangeKind,
         features::inbox::{
             aggregation::app_badges,
             unread::{progress::mark_chat_as_read, UnreadService},
@@ -28,7 +43,7 @@ fn group_membership_policy_controls_queries_realtime_and_read_cursors() {
             INSERT INTO messages(id,chat_id,sender_uid,client_generated_id,message_type,system_kind,message,created_at)
                 VALUES (9876760001,9876760000,987676001,'policy-text','text',NULL,'hello',NOW()),
                        (9876760002,9876760000,987676001,'policy-join','system','member_joined','joined the chat',NOW());
-            UPDATE groups SET last_message_id=9876760002 WHERE id=9876760000;")?;
+            UPDATE groups SET last_message_id=9876760001 WHERE id=9876760000;")?;
         let registry = ConnectionRegistry::new(std::sync::Arc::new(WsMetrics::new(&prometheus::Registry::new())));
         let (_, mut admin_rx) = registry.register(admin, "policy-admin".into());
         let (_, mut member_rx) = registry.register(member, "policy-member".into());
@@ -42,9 +57,9 @@ fn group_membership_policy_controls_queries_realtime_and_read_cursors() {
                 let (_, _, policy) = crate::features::identity::user::load_chat_settings_for_chat(conn, uid, chat_id)?;
                 assert_eq!(policy.can_view, allowed);
                 assert_eq!(load_membership_message_filter(conn, uid, chat_id)?, !allowed);
-                let rows = crate::features::inbox::chat_list::load_chat_page(conn, uid, false, Some(chat_id), None, 10, false)?;
-                assert_eq!(rows[0].last_message.as_ref().unwrap().id, if allowed {chat_id+2} else {chat_id+1});
-                assert_eq!(unread.count_chat_unread(conn, uid, chat_id, None)?, if allowed {2} else {1});
+                let rows = crate::features::inbox::chat_list::load_chat_page(conn, uid, false, Some(chat_id), None, 10)?;
+                assert_eq!(rows[0].last_message.as_ref().unwrap().id, chat_id+1);
+                assert_eq!(unread.count_chat_unread(conn, uid, chat_id, None)?, 1);
                 assert_eq!(app_badges(conn, &[uid])?[&uid], 1);
             }
             broadcast_policy(conn, &registry, chat_id)?;
@@ -54,7 +69,7 @@ fn group_membership_policy_controls_queries_realtime_and_read_cursors() {
                 assert_eq!(payload.chat_id, chat_id);
             }
             // Joining must still reach the new member when announcements are denied.
-            crate::features::chats::chat::publish_membership_changed(&registry, member, chat_id);
+            crate::features::chats::chat::publish_membership_changed(&registry, member, chat_id, ChatMembershipChangeKind::GroupJoined);
             let event = member_rx.try_recv().unwrap();
             assert!(matches!(&*event, ServerWsMessage::ChatMembershipChanged(payload) if payload.chat_id == chat_id));
             assert!(admin_rx.try_recv().is_err());
@@ -63,11 +78,11 @@ fn group_membership_policy_controls_queries_realtime_and_read_cursors() {
         diesel::update(groups::table.find(chat_id)).set(groups::membership_message_visibility.eq(Visibility::Members)).execute(conn)?;
         crate::features::identity::user::save_chat_settings(conn, member, crate::features::identity::dto::users::UpdateChatSettings { show_membership_messages: Some(false), ..Default::default() })?;
         assert!(load_membership_message_filter(conn, member, chat_id)?);
-        // Reading the last visible message advances over the hidden tail; restoring policy never rewinds it.
+        // Reading the last ordinary message leaves the cursor there, even across preference changes.
         mark_chat_as_read(conn, chat_id, member, chat_id + 1)?;
-        assert_eq!(crate::features::chats::chat::get_chat_last_read_message_id(conn, chat_id, member)?, Some(chat_id+2));
+        assert_eq!(crate::features::chats::chat::get_chat_last_read_message_id(conn, chat_id, member)?, Some(chat_id+1));
         crate::features::identity::user::save_chat_settings(conn, member, crate::features::identity::dto::users::UpdateChatSettings { show_membership_messages: Some(true), ..Default::default() })?;
-        assert_eq!(unread.count_chat_unread(conn, member, chat_id, Some(chat_id+2))?, 0);
+        assert_eq!(unread.count_chat_unread(conn, member, chat_id, Some(chat_id+1))?, 0);
         // Demotion immediately changes the same query predicate used by WS recipient selection.
         diesel::update(groups::table.find(chat_id)).set(groups::membership_message_visibility.eq(Visibility::Admins)).execute(conn)?;
         let recipients = || group_membership::table.inner_join(groups::table).filter(groups::id.eq(chat_id)).filter(membership_allowed()).select(group_membership::uid);

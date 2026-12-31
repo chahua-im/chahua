@@ -249,7 +249,7 @@ pub fn get_thread_unread_count(
              FROM thread_user_states ts
              JOIN messages m ON m.reply_root_id = ts.thread_root_id
                             AND m.deleted_at IS NULL
-                            AND m.is_published = TRUE
+                            AND m.is_published = TRUE AND m.system_kind IS NULL
                             AND m.id > COALESCE($3, 0)
              WHERE ts.thread_root_id = $1
                AND ts.uid = $2
@@ -291,7 +291,7 @@ pub fn get_thread_last_read_message_id(
 /// `around=<last_read_message_id>` and strands scroll when that id is absent
 /// from the window (the around filter is `reply_root_id == thread_root_id AND
 /// deleted_at IS NULL AND is_published`). Shift every anchored pointer to the
-/// newest surviving reply strictly older than the deleted one (or NULL when
+/// newest surviving ordinary reply strictly older than the deleted one (or NULL when
 /// none survives).
 ///
 /// `deleted_message_ids` must already be soft-deleted before this runs, so the
@@ -316,7 +316,7 @@ pub fn shift_thread_read_pointers_on_delete(
              WHERE reply_root_id = $1
                AND id < thread_user_states.last_read_message_id
                AND deleted_at IS NULL
-               AND is_published
+               AND is_published AND system_kind IS NULL
              ORDER BY id DESC
              LIMIT 1
          )
@@ -832,7 +832,7 @@ pub fn get_unread_summary_counts(
                  FROM messages m
                  WHERE m.reply_root_id = ts.thread_root_id
                    AND m.deleted_at IS NULL
-                   AND m.is_published = TRUE
+                   AND m.is_published = TRUE AND m.system_kind IS NULL
                    AND m.id > ts.last_read_message_id
                )
          ),
@@ -845,7 +845,7 @@ pub fn get_unread_summary_counts(
                  FROM messages m
                  WHERE m.reply_root_id = ts.thread_root_id
                    AND m.deleted_at IS NULL
-                   AND m.is_published = TRUE
+                   AND m.is_published = TRUE AND m.system_kind IS NULL
                    AND m.id > ts.last_read_message_id
                )
          ),
@@ -857,7 +857,7 @@ pub fn get_unread_summary_counts(
                  FROM messages m
                  WHERE m.reply_root_id = ts.thread_root_id
                    AND m.deleted_at IS NULL
-                   AND m.is_published = TRUE
+                   AND m.is_published = TRUE AND m.system_kind IS NULL
                    AND m.id > ts.last_read_message_id
                  LIMIT $2
              ) unread_message ON TRUE
@@ -872,7 +872,7 @@ pub fn get_unread_summary_counts(
                  FROM messages m
                  WHERE m.reply_root_id = ts.thread_root_id
                    AND m.deleted_at IS NULL
-                   AND m.is_published = TRUE
+                   AND m.is_published = TRUE AND m.system_kind IS NULL
                    AND m.id > ts.last_read_message_id
                  LIMIT $2
              ) unread_message ON TRUE
@@ -937,7 +937,7 @@ pub fn enrich_thread_list(
              FROM messages m
              WHERE m.reply_root_id = ts.thread_root_id
                AND m.deleted_at IS NULL
-               AND m.is_published = TRUE
+               AND m.is_published = TRUE AND m.system_kind IS NULL
                AND m.id > COALESCE(ts.last_read_message_id, 0)
              LIMIT $3
          ) AS unread_messages ON TRUE
@@ -1028,6 +1028,7 @@ pub fn enrich_thread_list(
         .filter(messages::reply_root_id.eq_any(&root_ids))
         .filter(messages::deleted_at.is_null())
         .filter(messages::is_published.eq(true))
+        .filter(messages::system_kind.is_null())
         .distinct_on(messages::reply_root_id)
         .order((messages::reply_root_id.asc(), messages::id.desc()))
         .select(Message::as_select())
@@ -1117,18 +1118,13 @@ pub fn enrich_thread_list(
     let attachment_preview_all_map =
         super::message_previews::load_attachment_previews(conn, &attachment_msg_ids);
 
-    let mut pin_targets = super::message_previews::load_pin_targets(
-        conn,
-        root_messages.iter().chain(&latest_reply_rows),
-    )?;
-
     // 7. Build latest reply map
     let mut latest_reply_map: HashMap<i64, MessagePreview> = HashMap::new();
     for lr in latest_reply_rows {
         let Some(thread_root_id) = lr.reply_root_id else {
             continue;
         };
-        let mut preview = build_message_preview(
+        let preview = build_message_preview(
             MessagePreviewInput {
                 metadata: lr
                     .metadata
@@ -1155,7 +1151,6 @@ pub fn enrich_thread_list(
             &user_avatars,
             &user_profiles,
         );
-        preview.pin_target_preview = pin_targets.remove(&lr.id).map(Box::new);
         latest_reply_map.insert(thread_root_id, preview);
     }
 
@@ -1175,7 +1170,7 @@ pub fn enrich_thread_list(
         .into_iter()
         .filter_map(|row| {
             let root_msg = root_msg_map.get(&row.thread_root_id)?;
-            let mut root_preview = build_message_preview(
+            let root_preview = build_message_preview(
                 MessagePreviewInput {
                     metadata: root_msg
                         .metadata
@@ -1206,7 +1201,6 @@ pub fn enrich_thread_list(
                 &user_avatars,
                 &user_profiles,
             );
-            root_preview.pin_target_preview = pin_targets.remove(&root_msg.id).map(Box::new);
             Some(ThreadListItem {
                 chat_id: row.chat_id,
                 chat_kind: row.chat_kind,

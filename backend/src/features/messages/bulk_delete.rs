@@ -77,7 +77,7 @@ fn delete_member_batch(
         if targets.is_empty() {
             return Ok(DeletionImpact::default());
         }
-        soft_delete_batch(conn, &targets)
+        soft_delete_batch(conn, chat_id, &targets)
     })
 }
 

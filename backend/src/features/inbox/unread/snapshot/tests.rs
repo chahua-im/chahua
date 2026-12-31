@@ -161,9 +161,9 @@ fn messages_cap_and_order_positive_scopes_without_losing_visibility_or_mute() {
              (20,1,TRUE,TRUE,NULL,NULL), (30,1,TRUE,FALSE,NULL,NULL), (40,1,FALSE,TRUE,NULL,NULL),
              (100,1,FALSE,TRUE,NULL,NULL), (101,1,FALSE,TRUE,NULL,NULL), (102,1,FALSE,TRUE,NULL,'member_joined'),
              (103,1,FALSE,FALSE,NULL,NULL), (104,1,TRUE,TRUE,'2020-01-06',NULL),
-             (201,2,FALSE,TRUE,NULL,'member_added'), (210,2,TRUE,TRUE,NULL,NULL),
+             (201,2,FALSE,TRUE,NULL,'friend_request_accepted'), (210,2,TRUE,TRUE,NULL,NULL),
              (300,3,TRUE,TRUE,NULL,NULL), (401,4,FALSE,TRUE,NULL,'member_left'),
-             (501,5,FALSE,TRUE,NULL,'member_removed'), (502,5,FALSE,TRUE,NULL,'thread_created'),
+             (501,5,FALSE,TRUE,NULL,'member_removed'), (502,5,FALSE,TRUE,NULL,'message_pinned'),
              (601,6,FALSE,TRUE,NULL,NULL), (602,6,FALSE,TRUE,NULL,'member_joined');
          UPDATE messages SET sender_uid = 1 WHERE id = 101;
          INSERT INTO messages (id, chat_id, reply_root_id, is_published, deleted_at, has_thread) VALUES
@@ -195,12 +195,11 @@ fn messages_cap_and_order_positive_scopes_without_losing_visibility_or_mute() {
             ))
             .collect::<Vec<_>>(),
         [
-            (1, None, Group, false, true, 2),
+            (1, None, Group, false, true, 1),
             (1, Some(10), Thread, false, false, 2),
             (1, Some(11), Thread, false, false, MAX_UNREAD_COUNT),
-            (2, None, Dm, false, true, 2),
+            (2, None, Dm, false, true, 1),
             (2, Some(210), Thread, true, true, 1),
-            (5, None, Group, false, false, 2),
             (6, None, Group, true, false, 1),
             (7, None, Group, false, true, MAX_UNREAD_COUNT),
         ]
@@ -242,17 +241,17 @@ fn messages_cap_and_order_positive_scopes_without_losing_visibility_or_mute() {
         groups
             .map(|e| (e.conversation.chat_id, e.unread_message_count))
             .collect::<Vec<_>>(),
-        [(1, 1), (5, 1), (6, 1), (7, MAX_UNREAD_COUNT)]
+        [(1, 1), (6, 1), (7, MAX_UNREAD_COUNT)]
     );
     let dm = collection(&result, Dm, false, false);
     assert_eq!(
         (dm.unread_message_count, dm.unread_conversation_count),
-        (2, 1)
+        (1, 1)
     );
     conn.batch_execute("UPDATE group_membership SET mute_override = NULL WHERE chat_id = 2")
         .unwrap();
     let result = snapshot(&mut conn);
-    assert_eq!(collection(&result, Dm, false, true).unread_message_count, 2);
+    assert_eq!(collection(&result, Dm, false, true).unread_message_count, 1);
 }
 
 #[test]
