@@ -274,7 +274,8 @@ export class StartChat {
         chatId = chat.id;
       }
       if (uid !== this.session.user()?.uid) return;
-      this.lists.refreshChats();
+      if (this.kind() === StartChatKind.Create) this.lists.ensureChatListed(chatId);
+      else this.lists.refreshChats();
       this.submitted = true;
       await this.navigation.open(chatId);
     } catch (error) {

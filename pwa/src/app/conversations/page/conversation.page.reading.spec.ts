@@ -5,7 +5,13 @@ import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 import { RpcTestPeer } from '../../api/rpc-testing';
 import { RpcErrorCode } from '../../api/rpc-error';
-import { ServerWsMessageType, type MessageResponse, type ServerWsMessage } from '../../../generated/models';
+import {
+  MessageType,
+  ServerWsMessageType,
+  SystemMessageKind,
+  type MessageResponse,
+  type ServerWsMessage,
+} from '../../../generated/models';
 import { decodeId, encodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { testChat, testMessage, wireChat, wireMessage } from '../../api/testing';
 import { Message } from '../../messages/message/message';
@@ -95,6 +101,40 @@ describe('ConversationPage reading position', () => {
       expect(fixture.nativeElement.querySelector('.unread-separator')).not.toBeNull();
     },
   );
+
+  it('pages past system notices on entry to place the divider at the first unread message', async () => {
+    chatOpenPosition.set(ChatOpenPosition.Unread);
+    vi.mocked(TestBed.inject(ChatStore).cachedReadState).mockReturnValue({
+      lastReadMessageId: encodeId('100'),
+      unreadCount: 20,
+    });
+    const notices = (start: number, end: number) =>
+      unreadRows(start, end).map((row) => ({
+        ...row,
+        messageType: MessageType.system,
+        systemKind: SystemMessageKind.member_joined,
+      }));
+    const previous = component['conversation'].page();
+    const opening = component['history'].goTo({ type: ConversationTargetKind.Resume });
+    (await historyAround('100')).flush(
+      historyPage([...unreadRows(76, 100), ...notices(101, 125)], { newerCursor: '125' }),
+    );
+    for (const after of [125, 175, 225]) {
+      (await peer.expectAsync('messages.list', { chatId: wireChat.id, after: String(after), max: 50 })).flush(
+        historyPage(notices(after + 1, after + 50), { newerCursor: String(after + 50) }),
+      );
+      expect(component['conversation'].page()).toBe(previous);
+    }
+    (await peer.expectAsync('messages.list', { chatId: wireChat.id, after: '275', max: 50 })).flush(
+      historyPage(unreadRows(276, 295)),
+    );
+    expect(await opening).toBe(LoadResult.Success);
+    await renderHistory();
+    expect(component['conversation'].page()?.olderCursor).toBe(encodeId('276'));
+    expect(fixture.nativeElement.querySelectorAll('app-message')).toHaveLength(20);
+    expect(component['timeline'].firstUnreadId()).toBe(encodeId('276'));
+    expect(fixture.nativeElement.querySelector('.unread-separator')).not.toBeNull();
+  });
 
   it('keeps a message jump ahead of a late saved reading position', async () => {
     const saved = deferred<ReadingPosition>();

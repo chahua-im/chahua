@@ -1,7 +1,7 @@
 use crate::{constants::MAX_UNREAD_COUNT, features::inbox::unread::UnreadService};
 
 #[test]
-fn hidden_membership_unreads_and_read_advancement_preserve_visible_messages() {
+fn system_messages_never_count_as_unread() {
     use super::*;
     use crate::features::{
         identity::dto::users::UpdateChatSettings,
@@ -33,8 +33,8 @@ fn hidden_membership_unreads_and_read_advancement_preserve_visible_messages() {
                 FROM generate_series(1, 1200) n;")?;
         crate::features::identity::user::save_chat_settings(conn, uid, UpdateChatSettings {show_membership_messages: Some(false), ..Default::default()})?;
         let unread = UnreadService::new();
-        assert_eq!(unread.count_chat_unread(conn, uid, chat, Some(987669300))?, 2);
-        assert_eq!(unread.count_chat_unread(conn, other, chat, Some(987669300))?, 1000);
+        assert_eq!(unread.count_chat_unread(conn, uid, chat, Some(987669300))?, 1);
+        assert_eq!(unread.count_chat_unread(conn, other, chat, Some(987669300))?, 1);
         let counts = app_badges(conn, &[uid, other])?;
         assert_eq!(counts[&uid], 1);
         assert_eq!(counts[&other], 1);
@@ -42,33 +42,25 @@ fn hidden_membership_unreads_and_read_advancement_preserve_visible_messages() {
             crate::features::identity::user::save_chat_settings(conn, user, UpdateChatSettings {show_unread_message_count: Some(true), ..Default::default()})?;
         }
         let counts = app_badges(conn, &[uid, other])?;
-        assert_eq!(counts[&uid], 2);
-        assert_eq!(counts[&other], 1000);
-        assert_eq!(unread.count_user_unread_summary(conn, uid)?.unread_count, 2);
+        assert_eq!(counts[&uid], 1);
+        assert_eq!(counts[&other], 1);
+        assert_eq!(unread.count_user_unread_summary(conn, uid)?.unread_count, 1);
         let read = |conn: &mut PgConnection, message_id| -> QueryResult<_> {
             let current = get_chat_last_read_message_id(conn, chat, uid)?;
             let (cursor, _) = apply_chat_read(conn, chat, uid, message_id, current)?;
             Ok((cursor, unread.count_chat_unread(conn, uid, chat, cursor)?))
         };
-        // Reading the old boundary may skip 301, but never the unseen normal message 302.
-        assert_eq!(read(conn, 987669300)?, (Some(987669301), 2));
-        // Reading 302 skips 303 and stops at the unknown (visible) system event.
-        assert_eq!(read(conn, 987669302)?, (Some(987669303), 1));
-        assert_eq!(read(conn, 987669304)?, (Some(987670504), 0));
+        // The server keeps the confirmed target even across long runs of announcements.
+        assert_eq!(read(conn, 987669300)?, (Some(987669300), 1));
+        assert_eq!(read(conn, 987669302)?, (Some(987669302), 0));
+        assert_eq!(read(conn, 987669304)?, (Some(987669304), 0));
         let (cursor, _) = read(conn, 987669300)?;
-        assert_eq!(cursor, Some(987670504));
+        assert_eq!(cursor, Some(987669304));
         // Re-enabling cannot resurrect unread events already covered by the saved cursor.
         crate::features::identity::user::save_chat_settings(conn, uid, UpdateChatSettings {show_membership_messages: Some(true), ..Default::default()})?;
         assert_eq!(unread.count_chat_unread(conn, uid, chat, cursor)?, 0);
         mark_chat_as_read(conn, chat, other, 987669302)?;
         assert_eq!(get_chat_last_read_message_id(conn, chat, other)?, Some(987669302));
-        // The account switch applies to group main scopes only, never DMs.
-        crate::features::identity::user::save_chat_settings(conn, uid, UpdateChatSettings {show_membership_messages: Some(false), ..Default::default()})?;
-        conn.batch_execute("UPDATE groups SET kind='dm', dm_uid1=987669100, dm_uid2=987669101 WHERE id=987669200;
-            UPDATE group_membership SET last_read_message_id=987669300 WHERE chat_id=987669200 AND uid=987669100;")?;
-        assert_eq!(unread.count_chat_unread(conn, uid, chat, Some(987669300))?, 1000);
-        mark_chat_as_read(conn, chat, uid, 987669300)?;
-        assert_eq!(get_chat_last_read_message_id(conn, chat, uid)?, Some(987669300));
         Ok(())
     });
 }

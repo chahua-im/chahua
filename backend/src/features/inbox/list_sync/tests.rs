@@ -631,7 +631,7 @@ async fn list_sync_projection_matches_legacy_and_history_with_hidden_tail_and_mi
                (104,10,4306,'text','reply two','reply-two',now(),102);
         INSERT INTO messages(id,chat_id,sender_uid,message_type,system_kind,message,client_generated_id,created_at)
         VALUES (111,10,4306,'system','member_joined','hidden','hidden',now());
-        UPDATE groups SET last_message_id=111 WHERE id=10;
+        UPDATE groups SET last_message_id=110 WHERE id=10;
         INSERT INTO thread_user_states(chat_id,thread_root_id,uid,subscribed,subscribed_at,archived)
         VALUES (10,101,4305,true,'2020-01-01',false),(10,102,4305,true,'2020-01-01',true);
         UPDATE thread_user_states SET muted=true WHERE thread_root_id=101;
@@ -722,14 +722,25 @@ async fn list_sync_projection_matches_legacy_and_history_with_hidden_tail_and_mi
     conn.batch_execute(r#"BEGIN;
         INSERT INTO messages(id,chat_id,sender_uid,message_type,system_kind,message,client_generated_id,created_at)
         VALUES (112,10,4305,'system','message_pinned','{"text":"pinned","links":{"messageId":"103"}}','pin',now());
-        UPDATE groups SET last_message_id = 112 WHERE id = 10;
+        INSERT INTO messages(id,chat_id,sender_uid,message_type,system_kind,reply_root_id,client_generated_id,created_at)
+        VALUES (113,10,4305,'system','thread_message_pinned',101,'thread-pin',now());
         COMMIT;"#).unwrap();
     let delta = deps.page(&mut conn, UID, Some(cursor(&page)), 100);
-    let last_message = &delta["chats"][0]["lastMessage"];
-    assert_eq!(last_message["id"], "112");
-    let target = &last_message["pinTargetPreview"];
-    assert_eq!(target["id"], "103");
-    assert_eq!(target["message"], "reply one");
+    assert_eq!(cursor(&delta), cursor(&page));
+    for field in ["chats", "threads", "unreadStates"] {
+        assert!(array(&delta, field).is_empty());
+    }
+    assert_legacy_parity(
+        &deps,
+        &mut conn,
+        UID,
+        &projected,
+        &[10],
+        &[(101, false), (102, true)],
+    );
+    let fresh = deps.page(&mut conn, UID, Some(cursor(&reset)), 100);
+    assert_eq!(fresh["chats"], page["chats"]);
+    assert_eq!(fresh["threads"], page["threads"]);
 }
 
 #[tokio::test]

@@ -13,6 +13,7 @@ import type { ListReadState } from './listReadState';
 
 export type ChatEntry = ListReadState & {
   avatar?: string;
+  joinedAt?: string;
   kind: GroupKind;
   lastMessage?: MessageResponse;
   lastMessageAt?: string;

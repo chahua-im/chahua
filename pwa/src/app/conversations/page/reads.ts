@@ -5,10 +5,8 @@ import { type MessageResponse } from '../../../generated/models';
 import { type SnowflakeID } from '../../api/snowflake-id';
 import { ChatStore, unreadHistoryBoundary } from '../../chats/chat-store';
 import { MAX_UNREAD } from '../../chats/unread-events';
-import { isMembershipMessage } from '../../messages/system-message';
 import { isAppForeground } from '../../pwa/app-foreground';
 import { SessionStore } from '../../session/session-store';
-import { Preferences } from '../../settings/preferences';
 import { ConversationStore } from '../conversation-store';
 import { viewportBottomRow } from '../message-rows';
 import { ReadingPositions } from '../reading-positions';
@@ -39,7 +37,6 @@ interface ReadProgress {
 /** Track ordinary unread coverage and submit read progress for the current visit. */
 export class ConversationReads {
   private readonly session = inject(SessionStore);
-  private readonly preferences = inject(Preferences);
   private readonly conversation = inject(ConversationStore);
   private readonly chatInfo = inject(ChatStore);
   private readonly readingPositions = inject(ReadingPositions);
@@ -339,10 +336,7 @@ export class ConversationReads {
   }
 
   arrived(message: MessageResponse) {
-    if (
-      this.timeline.readableMessage(this.scope.entryKey(), message) &&
-      !(this.timeline.hideMembershipMessages() && isMembershipMessage(message))
-    ) {
+    if (this.timeline.readableMessage(this.scope.entryKey(), message)) {
       const progress = this.readProgress();
       if (progress)
         this.localRead.update((coverage) => coverage && includeArrival(coverage, progress.message.id, message.id));
@@ -409,14 +403,7 @@ export class ConversationReads {
     const { chatId, threadId } = pending.entry;
     const { message } = pending;
     const acknowledged = this.chatInfo.lastReadMessageId(chatId, threadId);
-    if (
-      !this.chatInfo.isAccessible(chatId, threadId) ||
-      (acknowledged != null && message.id <= acknowledged) ||
-      (isMembershipMessage(message) &&
-        !threadId &&
-        (!this.preferences.showMembershipMessages() || this.chatInfo.membershipPolicy(chatId)?.canView === false))
-    )
-      return;
+    if (!this.chatInfo.isAccessible(chatId, threadId) || (acknowledged != null && message.id <= acknowledged)) return;
     this.lastReadAttemptId = message.id;
     this.submittedRead.set(pending);
     const clearSubmitted = () => {

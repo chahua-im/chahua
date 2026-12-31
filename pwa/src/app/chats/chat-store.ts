@@ -22,6 +22,7 @@ import { notificationMuted } from './notification-setting';
 import { allowsSpeaking, effectiveSpeakingMode, SpeakingAction } from './speaking';
 import type { FriendRelationshipResponse } from '../../generated/models';
 import {
+  ChatMembershipChangeKind,
   ServerWsMessageType,
   SystemMessageKind,
   MessageType,
@@ -61,11 +62,10 @@ import {
   isMessageChange,
   recalledMessageIds,
   redactRecalledPreview,
-  replacePinTarget,
   toMessagePreview,
   type MessageChange,
 } from '../messages/message-change';
-import { isMembershipMessage, isThreadNotice } from '../messages/system-message';
+import { isMembershipMessage } from '../messages/system-message';
 import { MessageSync, requiresMessagePurge } from '../messages/message-sync';
 import { ChatPins } from './chat-pins';
 import { createUnreadSync } from './unread-sync';
@@ -82,7 +82,10 @@ export type ChatInfo = Pick<ChatListItem, 'kind' | 'name' | 'avatar' | 'peer'> &
     >
   >;
 type SpeakingState = Pick<ChatInfo, 'myRole' | 'speakingMode' | 'mySpeakingMode' | 'effectiveSpeakingMode'>;
-type ChatSummary = Pick<ChatListItem, 'lastMessage' | 'lastMessageAt' | 'archived' | 'mutedUntil' | 'muteOverride'>;
+type ChatSummary = Pick<
+  ChatListItem,
+  'lastMessage' | 'lastMessageAt' | 'joinedAt' | 'archived' | 'mutedUntil' | 'muteOverride'
+>;
 type ChatState = Partial<Pick<ChatListItem, 'archived' | 'mutedUntil' | 'muteOverride'>>;
 const stateFields = ['archived', 'mutedUntil', 'muteOverride'] as const;
 type ThreadSummary = Omit<
@@ -92,6 +95,15 @@ type ThreadSummary = Omit<
 type CachedRead = { state: ReadStateResponse; dirty: boolean };
 
 const START_OF_HISTORY = encodeId('0');
+
+// Server times are UTC. Keep sub-millisecond precision and sort whole seconds before their fractions.
+export function chatTimeKey(at?: string) {
+  return at?.replace(/(?:\.0+)?Z$/, '') ?? '';
+}
+
+function laterTime(left?: string, right?: string) {
+  return chatTimeKey(left) > chatTimeKey(right) ? left : right;
+}
 
 export function isGroupReadDenial(error: unknown) {
   return error instanceof RpcError && (error.code === RpcErrorCode.Forbidden || error.code === RpcErrorCode.NotFound);
@@ -142,7 +154,6 @@ export enum ChatChangeKind {
   Restored,
   Removed,
   PreviewRecalled,
-  PinPreviewStale,
 }
 
 @Service()
@@ -251,37 +262,45 @@ export class ChatStore {
     return this.membershipPolicies().get(id);
   }
 
-  membershipPolicyRequestGeneration() {
-    return this.revision;
+  // A list page can contain independently invalidated groups. Use the existing
+  // request snapshot for each row and keep unrelated history reads valid.
+  private readonly policyVersions = new Map<SnowflakeID, number>();
+  private policyBaseline = 0;
+  private readonly detailedChats = new Set<SnowflakeID>();
+
+  membershipPolicyVersion(id: SnowflakeID) {
+    return this.policyVersions.get(id) ?? this.policyBaseline;
+  }
+
+  beginMembershipPolicyRead(id: SnowflakeID) {
+    this.detailedChats.add(id);
+    return this.membershipPolicyVersion(id);
   }
 
   async refreshMembershipPolicy(id: SnowflakeID) {
-    this.revision++;
+    this.policyVersions.set(id, this.snapshot());
     this.fresh.delete(id);
     this.detailsFresh.delete(id);
+    // A list-only client has no history to refilter. Read the policy on next access.
+    if (!this.detailedChats.has(id) && !this.requests.has(id)) {
+      this.membershipPolicies.update((entries) => {
+        const next = new Map(entries);
+        next.delete(id);
+        return next;
+      });
+      return;
+    }
     // Coalesce a burst of notifications with the existing metadata request.
     await Promise.resolve();
-    if (this.entries().has(id) || this.requests.has(id)) await this.ensureDetails(id);
+    if (this.detailedChats.has(id) || this.requests.has(id)) await this.ensureDetails(id);
   }
 
-  acceptMembershipPolicy(id: SnowflakeID, policy?: MembershipMessagePolicy, generation = this.revision) {
-    if (generation !== this.revision) return false;
+  acceptMembershipPolicy(id: SnowflakeID, policy?: MembershipMessagePolicy, version = this.version) {
+    if (version < this.membershipPolicyVersion(id)) return false;
     if (!policy) return true;
     const previous = this.membershipPolicy(id);
     if (previous?.visibility === policy.visibility && previous.canView === policy.canView) return true;
     this.membershipPolicies.update((entries) => new Map(entries).set(id, policy));
-    if (!policy.canView) {
-      const summary = this.summaries().get(id);
-      if (summary?.value.lastMessage && isMembershipMessage(summary.value.lastMessage)) {
-        this.summaries.update((entries) =>
-          new Map(entries).set(id, {
-            ...summary,
-            value: { ...summary.value, lastMessage: undefined, lastMessageAt: undefined },
-            previewVersion: this.snapshot(),
-          }),
-        );
-      }
-    }
     if (previous && previous.canView !== policy.canView) this.changed(ChatChangeKind.MembershipMessagePolicy, id);
     return true;
   }
@@ -352,51 +371,8 @@ export class ChatStore {
       ) <= version
     );
   }
-  // Fence chat and thread list responses that were already in flight when sync reset.
-  private listReads = 0;
-  private readonly pinResetVersions = new Map<SnowflakeID, number>();
-
-  trackListPreviewRead() {
-    this.listReads++;
-    return () => {
-      if (--this.listReads === 0) this.pinResetVersions.clear();
-    };
-  }
-
-  private listPreview(
-    preview: MessagePreview,
-    version: number,
-    chatId: SnowflakeID,
-    threadId?: SnowflakeID,
-  ): MessagePreview;
-  private listPreview(
-    preview: MessagePreview | undefined,
-    version: number,
-    chatId: SnowflakeID,
-    threadId?: SnowflakeID,
-  ): MessagePreview | undefined;
-  private listPreview(
-    preview: MessagePreview | undefined,
-    version: number,
-    chatId: SnowflakeID,
-    threadId?: SnowflakeID,
-  ) {
-    const current = this.realtime.redactKnownRecallPreview(preview);
-    if (current?.pinTargetPreview && version < (this.pinResetVersions.get(chatId) ?? 0)) {
-      // The row may be entering a list for the first time. Wait for its ID to be installed.
-      const redacted = { ...current, pinTargetPreview: undefined };
-      queueMicrotask(() => {
-        if (this.destroyRef.destroyed) return;
-        const thread = threadId == null ? undefined : this.threadSummaries().get(threadId)?.value;
-        const accepted =
-          threadId == null
-            ? this.summaries().get(chatId)?.value.lastMessage === redacted
-            : thread?.threadRootMessage === redacted || thread?.lastReply === redacted;
-        if (accepted) this.changed(ChatChangeKind.PinPreviewStale, chatId, threadId);
-      });
-      return redacted;
-    }
-    return current;
+  private listPreview(preview?: MessagePreview) {
+    return preview?.messageType === MessageType.system ? undefined : this.realtime.redactKnownRecallPreview(preview);
   }
 
   private readonly knownMentions = new Map<SnowflakeID, { senderUid: number; mentioned: boolean; version: number }>();
@@ -407,7 +383,6 @@ export class ChatStore {
   private readonly fresh = new Set<SnowflakeID>();
   private readonly detailsFresh = new Set<SnowflakeID>();
   private readonly requests = new Map<SnowflakeID, DetailRead>();
-  private revision = 0;
   private version = 0;
   private readonly summaries = linkedSignal(() => {
     this.mentionAccount();
@@ -504,6 +479,7 @@ export class ChatStore {
     if (!threadId) {
       this.fresh.delete(chatId);
       this.detailsFresh.delete(chatId);
+      this.detailedChats.delete(chatId);
       this.requests.delete(chatId);
       this.entries.update((entries) => {
         const next = new Map(entries);
@@ -540,44 +516,6 @@ export class ChatStore {
       next.delete(key);
       receipts.set(next);
     }
-  }
-
-  private invalidatePinPreviews(chatId: SnowflakeID) {
-    if (this.listReads) this.pinResetVersions.set(chatId, this.snapshot());
-    const entry = this.summaries().get(chatId);
-    const last = entry?.value.lastMessage;
-    if (entry && last?.pinTargetPreview) {
-      this.summaries.update((rows) =>
-        new Map(rows).set(chatId, {
-          ...entry,
-          value: { ...entry.value, lastMessage: { ...last, pinTargetPreview: undefined } },
-        }),
-      );
-      this.changed(ChatChangeKind.PinPreviewStale, chatId);
-    }
-    const threads = new Map(this.threadSummaries());
-    const dirty: SnowflakeID[] = [];
-    for (const [rootId, entry] of threads) {
-      const { threadRootMessage, lastReply } = entry.value;
-      if (entry.value.chatId !== chatId || !(threadRootMessage.pinTargetPreview || lastReply?.pinTargetPreview))
-        continue;
-      const next = {
-        ...entry,
-        value: {
-          ...entry.value,
-          threadRootMessage: threadRootMessage.pinTargetPreview
-            ? { ...threadRootMessage, pinTargetPreview: undefined }
-            : threadRootMessage,
-          lastReply: lastReply?.pinTargetPreview ? { ...lastReply, pinTargetPreview: undefined } : lastReply,
-        },
-      };
-      const activity = this.threadActivityUpdates.get(entry);
-      if (activity) this.threadActivityUpdates.set(next, activity);
-      threads.set(rootId, next);
-      dirty.push(rootId);
-    }
-    if (dirty.length) this.threadSummaries.set(threads);
-    for (const rootId of dirty) this.changed(ChatChangeKind.PinPreviewStale, chatId, rootId);
   }
 
   private purgeMessages(chatId: SnowflakeID) {
@@ -785,6 +723,7 @@ export class ChatStore {
       this.revokedThreads.clear();
       this.rewinds.clear();
       this.requests.clear();
+      this.detailedChats.clear();
       this.readRequests.clear();
       this.subscriptionRequests.clear();
       this.peerReadRequests.clear();
@@ -827,7 +766,9 @@ export class ChatStore {
       this.removeAccess(chatId);
       this.unreadSync.revoke(chatId);
     });
-    this.messageSync.resets$.pipe(takeUntilDestroyed()).subscribe(({ chatId, reason }) => {
+    this.messageSync.resets$.pipe(takeUntilDestroyed()).subscribe(({ chatId, reason, messagesUnchanged }) => {
+      // The timeline still purges restricted history. No inbox preview contains membership notices.
+      if (reason === MessageSyncResetReason.visibilityChanged && messagesUnchanged) return;
       if (
         reason === MessageSyncResetReason.noBaseline &&
         (this.revokedChats.delete(chatId) || this.inaccessible().has(chatId))
@@ -845,8 +786,6 @@ export class ChatStore {
         this.changed(ChatChangeKind.Restored, chatId);
       }
       if (requiresMessagePurge(reason)) this.purgeMessages(chatId);
-      else if (reason === MessageSyncResetReason.expired || reason === MessageSyncResetReason.tooLarge)
-        this.invalidatePinPreviews(chatId);
     });
     effect((onCleanup) => {
       this.muteTime();
@@ -869,7 +808,6 @@ export class ChatStore {
     effect(() => {
       this.mentionAccount();
       this.knownMentions.clear();
-      this.pinResetVersions.clear();
     });
     effect(() => {
       if (!this.realtime.connected()) this.clearPeerReceipts();
@@ -924,7 +862,8 @@ export class ChatStore {
       }
       switch (event.type) {
         case ServerWsMessageType.chatMembershipChanged:
-          this.membershipChanged(event.payload.chatId, false);
+          if (event.payload.kind !== ChatMembershipChangeKind.friendship_accepted)
+            this.membershipChanged(event.payload.chatId, false);
           break;
         case ServerWsMessageType.membershipMessagePolicyChanged:
           // Notifications carry no setting snapshot. Failed reads remain stale and retry on normal access.
@@ -961,6 +900,7 @@ export class ChatStore {
                 uid,
               );
           }
+          if (event.payload.messageType === MessageType.system) break;
           this.rememberMentions([event.payload]);
           if (event.payload.replyRootId) {
             this.receiveThreadMessage(event.payload, event.payload.replyRootId);
@@ -1320,21 +1260,25 @@ export class ChatStore {
       this.acceptMemberSpeakingMode(state, version);
     }
   }
-  remember(chats: readonly (ChatInfo & { id: SnowflakeID; membershipMessagePolicy?: MembershipMessagePolicy })[]) {
+  remember(
+    chats: readonly (ChatInfo & { id: SnowflakeID; membershipMessagePolicy?: MembershipMessagePolicy })[],
+    version = this.version,
+  ) {
     chats = chats.filter((chat) => this.isAccessible(chat.id));
     if (!chats.length) return;
-    for (const chat of chats) this.acceptMembershipPolicy(chat.id, chat.membershipMessagePolicy);
+    for (const chat of chats) this.acceptMembershipPolicy(chat.id, chat.membershipMessagePolicy, version);
     this.entries.update((entries) => {
       const next = new Map(entries);
       for (const { id, kind, name, avatar, peer } of chats) {
         next.set(id, { ...entries.get(id), kind, name, avatar, peer });
-        this.fresh.add(id);
+        if (version >= this.membershipPolicyVersion(id)) this.fresh.add(id);
       }
       return next;
     });
   }
   invalidate() {
-    this.revision++;
+    this.policyBaseline = this.snapshot();
+    this.policyVersions.clear();
     this.fresh.clear();
     this.detailsFresh.clear();
   }
@@ -1360,6 +1304,7 @@ export class ChatStore {
     this.entries.update((entries) =>
       new Map(entries).set(id, { ...entries.get(id)!, myRole, description, visibility }),
     );
+    this.detailedChats.add(id);
     this.detailsFresh.add(id);
   }
   ensureDetails(id: SnowflakeID, active = () => true): Promise<void> {
@@ -1367,7 +1312,6 @@ export class ChatStore {
     if (this.detailsFresh.has(id)) return Promise.resolve();
     return shareDetailRead(this.requests, id, active, async (needed) => {
       while (!this.destroyRef.destroyed && !this.detailsFresh.has(id) && needed()) {
-        const revision = this.revision;
         const cached = this.entries().get(id);
         const version = this.snapshot();
         const uid = this.session.user()?.uid;
@@ -1375,13 +1319,13 @@ export class ChatStore {
         try {
           chat = await firstValueFrom(this.groupsApi.get({ chatId: id }).pipe(takeUntilDestroyed(this.destroyRef)));
         } catch (error) {
-          if (uid === this.session.user()?.uid && revision === this.revision)
+          if (uid === this.session.user()?.uid && version >= this.membershipPolicyVersion(id))
             this.acceptGroupReadError(id, version, error);
           throw error;
         }
         if (!this.isAccessible(id) || (this.accessVersions().get(id) ?? 0) > version) return;
         if (uid !== this.session.user()?.uid) return;
-        if (revision !== this.revision) continue;
+        if (version < this.membershipPolicyVersion(id)) continue;
         if (this.entries().get(id) === cached) this.remember([chat]);
         if (!this.acceptMembershipPolicy(id, chat.membershipMessagePolicy)) continue;
         this.applyDetails(chat, version);
@@ -1408,20 +1352,14 @@ export class ChatStore {
     } as ChatListItem;
   }
 
-  acceptChats(chats: readonly ChatListItem[], version: number, policyGeneration = this.revision) {
+  acceptChats(chats: readonly ChatListItem[], version: number) {
     chats = chats.filter((chat) => this.isAccessible(chat.id) && (this.accessVersions().get(chat.id) ?? 0) <= version);
-    if (policyGeneration !== this.revision) return;
     const summaries = new Map(this.summaries());
     for (const chat of chats) {
       const current = summaries.get(chat.id);
-      const lastMessage = this.listPreview(chat.lastMessage, version, chat.id);
+      const lastMessage = this.listPreview(chat.lastMessage);
       if (lastMessage) this.rememberMentions([lastMessage], version);
-      // A newer arrival only wins if it is still visible under this response's policy.
-      const previewRevoked =
-        chat.membershipMessagePolicy?.canView === false &&
-        current?.value.lastMessage &&
-        isMembershipMessage(current.value.lastMessage);
-      const acceptPreview = !current || current.previewVersion <= version || previewRevoked;
+      const acceptPreview = !current || current.previewVersion <= version;
       let previewVersion = Math.max(current?.previewVersion ?? 0, version);
       if (acceptPreview && lastMessage?.isDeleted && lastMessage !== chat.lastMessage) {
         const known = current?.value.lastMessage;
@@ -1430,10 +1368,14 @@ export class ChatStore {
           this.checkRecalledPreview(chat.id, lastMessage.id);
         }
       }
+      const joinedAt = laterTime(current?.value.joinedAt, chat.joinedAt);
+      const activity = acceptPreview ? chat.lastMessageAt : current.value.lastMessageAt;
       summaries.set(chat.id, {
         value: {
-          ...(current?.value ?? {}),
-          ...(acceptPreview ? { lastMessage, lastMessageAt: chat.lastMessageAt } : {}),
+          ...current?.value,
+          ...(acceptPreview ? { lastMessage } : {}),
+          joinedAt,
+          lastMessageAt: laterTime(joinedAt, activity),
         },
         previewVersion,
         stateVersion: Math.max(current?.stateVersion ?? 0, version),
@@ -1461,21 +1403,27 @@ export class ChatStore {
       }
       return next;
     });
-    // Commit the authorized preview before policy notifications can clear it or trigger another read.
-    this.remember(chats);
+    // A policy event during pagination only supersedes the policy fields.
+    this.remember(chats, version);
   }
 
   private receiveMessage(message: MessageResponse) {
     if (!this.isAccessible(message.chatId)) return;
-    const previous = this.summaries().get(message.chatId)?.value.lastMessage;
-    if (previous?.id === message.id) return;
-    if (
-      !this.isChatMessageVisible(message) ||
-      (previous && previous.id > message.id && this.isChatMessageVisible({ ...previous, chatId: message.chatId }))
-    )
-      return;
-    const preview = toMessagePreview(message);
-    this.updatePreview(message.chatId, preview);
+    const current = this.summaries().get(message.chatId);
+    const previous = current?.value.lastMessage;
+    if (previous && previous.id >= message.id) return;
+    const version = ++this.version;
+    this.summaries.update((items) =>
+      new Map(items).set(message.chatId, {
+        value: {
+          ...current?.value,
+          lastMessage: toMessagePreview(message),
+          lastMessageAt: laterTime(current?.value.joinedAt, message.createdAt),
+        },
+        previewVersion: version,
+        stateVersion: current?.stateVersion ?? 0,
+      }),
+    );
   }
 
   private receiveThreadMessage(message: MessageResponse, rootId: SnowflakeID) {
@@ -1489,39 +1437,9 @@ export class ChatStore {
           ...current.value,
           lastReply: toMessagePreview(message),
           lastReplyAt: message.createdAt,
-          replyCount:
-            message.messageType === MessageType.system
-              ? current.value.replyCount
-              : Math.max(1, current.value.replyCount),
+          replyCount: Math.max(1, current.value.replyCount),
         },
         version: ++this.version,
-      }),
-    );
-  }
-
-  /** Whether this row can affect the chat list, including a refresh for an unloaded chat. */
-  isChatMessageVisible(message: Pick<MessageResponse, 'chatId' | 'messageType' | 'systemKind'>) {
-    if (isThreadNotice(message)) return false;
-    return (
-      (this.session.user()?.showMembershipMessages !== false &&
-        this.membershipPolicy(message.chatId)?.canView !== false) ||
-      this.get(message.chatId)?.kind === GroupKind.dm ||
-      !isMembershipMessage(message)
-    );
-  }
-
-  private updatePreview(chatId: SnowflakeID, preview: MessagePreview) {
-    const current = this.summaries().get(chatId);
-    const version = ++this.version;
-    this.summaries.update((items) =>
-      new Map(items).set(chatId, {
-        value: {
-          ...current?.value,
-          lastMessage: preview,
-          lastMessageAt: preview.createdAt,
-        },
-        previewVersion: version,
-        stateVersion: current?.stateVersion ?? 0,
       }),
     );
   }
@@ -1530,15 +1448,16 @@ export class ChatStore {
   restoreChatPreview(chatId: SnowflakeID, deletedIds: ReadonlySet<SnowflakeID>, previous?: MessageResponse) {
     const current = this.summaries().get(chatId);
     if (!current?.value.lastMessage || !deletedIds.has(current.value.lastMessage.id)) return;
+    const version = ++this.version;
     this.summaries.update((summaries) =>
       new Map(summaries).set(chatId, {
         ...current,
         value: {
           ...current.value,
           lastMessage: previous && toMessagePreview(previous),
-          lastMessageAt: previous?.createdAt,
+          lastMessageAt: laterTime(current.value.joinedAt, previous?.createdAt),
         },
-        previewVersion: ++this.version,
+        previewVersion: version,
       }),
     );
   }
@@ -1573,11 +1492,9 @@ export class ChatStore {
     const incoming =
       change.type === ServerWsMessageType.messagesBulkDeleted ? undefined : toMessagePreview(change.payload);
     const deleted = new Set(recalledMessageIds(change));
-    const edited = deleted.size ? undefined : incoming;
     const directlyChanged = (id: SnowflakeID) => id === incoming?.id || deleted.has(id);
     const update = (message: MessagePreview): MessagePreview => {
       if (incoming && message.id === incoming.id) return incoming;
-      if (edited) return replacePinTarget(message, edited);
       return redactRecalledPreview(message, deleted)!;
     };
     const current = this.summaries().get(chatId);
@@ -1585,19 +1502,16 @@ export class ChatStore {
     if (latest) {
       const next = update(latest);
       if (next !== latest && !(latest.isDeleted && next.isDeleted)) {
-        if (directlyChanged(latest.id)) {
-          this.updatePreview(chatId, next);
-          if (change.type === ServerWsMessageType.messageUpdated && next.isDeleted)
-            this.checkRecalledPreview(chatId, next.id);
-        } else {
-          // Changing the embedded target says nothing about which message is latest.
-          this.summaries.update((entries) =>
-            new Map(entries).set(chatId, {
-              ...current,
-              value: { ...current.value, lastMessage: next },
-            }),
-          );
-        }
+        const direct = directlyChanged(latest.id);
+        this.summaries.update((entries) =>
+          new Map(entries).set(chatId, {
+            ...current,
+            value: { ...current.value, lastMessage: next },
+            previewVersion: direct ? ++this.version : current.previewVersion,
+          }),
+        );
+        if (direct && change.type === ServerWsMessageType.messageUpdated && next.isDeleted)
+          this.checkRecalledPreview(chatId, next.id);
       }
     }
     this.threadSummaries.update(
@@ -2052,8 +1966,8 @@ export class ChatStore {
     for (const thread of threads) {
       const { archived, muted, unreadCount, unreadMentions, unreadReactions, lastReadMessageId, ...summary } = thread;
       const rootId = summary.threadRootMessage.id;
-      const threadRootMessage = this.listPreview(summary.threadRootMessage, version, thread.chatId, rootId);
-      const lastReply = this.listPreview(summary.lastReply, version, thread.chatId, rootId);
+      const threadRootMessage = this.realtime.redactKnownRecallPreview(summary.threadRootMessage)!;
+      const lastReply = this.listPreview(summary.lastReply);
       this.rememberMentions(lastReply ? [threadRootMessage, lastReply] : [threadRootMessage], version);
       const current = summaries.get(rootId);
       const rowActivity =

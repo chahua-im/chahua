@@ -2,20 +2,22 @@ use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel::PgConnection;
 
+use super::dto::groups::{ChatMembershipChangeKind, ChatMembershipChangedPayload};
 use crate::errors::AppError;
-use crate::schema::{group_membership, groups, messages as messages_schema};
+use crate::schema::{group_membership, groups};
 
 /// Call after membership commits, even when its system announcement is hidden or fails.
 pub fn publish_membership_changed(
     registry: &crate::services::ws_registry::ConnectionRegistry,
     uid: i32,
     chat_id: i64,
+    kind: ChatMembershipChangeKind,
 ) {
     registry.broadcast_to_uids(
         &[uid],
         std::sync::Arc::new(
             crate::services::events::ServerWsMessage::ChatMembershipChanged(
-                crate::features::chats::dto::groups::ChatMembershipChangedPayload { chat_id },
+                ChatMembershipChangedPayload { chat_id, kind },
             ),
         ),
     );
@@ -44,49 +46,41 @@ pub fn get_chat_last_read_message_id(
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/// Recalculate a group's `last_message_id` and `last_message_at` columns
-/// by finding the most recent non-deleted, top-level message in the group.
-///
-/// Call this after soft-deleting messages that might have been the latest.
+/// Serialize with appends before looking up the latest surviving ordinary message.
 pub fn recalculate_group_last_message(
     conn: &mut PgConnection,
     chat_id: i64,
+    latest_recall: Option<DateTime<Utc>>,
 ) -> Result<(), AppError> {
-    use crate::schema::groups::dsl as g_dsl;
-    use crate::schema::messages::dsl;
+    use crate::schema::messages as m;
 
-    let prev_message: Option<(i64, DateTime<Utc>)> = messages_schema::table
-        .filter(dsl::chat_id.eq(chat_id))
-        .filter(dsl::deleted_at.is_null())
-        .filter(dsl::is_published.eq(true))
-        .filter(dsl::reply_root_id.is_null())
-        .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
-            crate::features::messages::system_messages::NOT_THREAD_NOTICE,
-        ))
-        .order(dsl::id.desc())
-        .select((dsl::id, dsl::created_at))
-        .first(conn)
-        .optional()?;
-
-    match prev_message {
-        Some((prev_id, prev_at)) => {
-            diesel::update(groups::table.filter(g_dsl::id.eq(chat_id)))
-                .set((
-                    g_dsl::last_message_id.eq(Some(prev_id)),
-                    g_dsl::last_message_at.eq(Some(prev_at)),
-                ))
-                .execute(conn)?;
-        }
-        None => {
-            diesel::update(groups::table.filter(g_dsl::id.eq(chat_id)))
-                .set((
-                    g_dsl::last_message_id.eq(None::<i64>),
-                    g_dsl::last_message_at.eq(None::<DateTime<Utc>>),
-                ))
-                .execute(conn)?;
+    let group = groups::table.find(chat_id);
+    let (preview_id, activity_at) = group
+        .select((groups::last_message_id, groups::last_message_at))
+        .for_no_key_update()
+        .first::<(Option<i64>, Option<DateTime<Utc>>)>(conn)?;
+    if let Some(recalled_at) = latest_recall {
+        if preview_id.is_none() || activity_at.is_some_and(|at| at > recalled_at) {
+            return Ok(());
         }
     }
-
+    let latest = m::table
+        .filter(m::chat_id.eq(chat_id))
+        .filter(m::deleted_at.is_null())
+        .filter(m::is_published.eq(true))
+        .filter(m::reply_root_id.is_null())
+        .filter(m::system_kind.is_null())
+        .order(m::id.desc())
+        .select((m::id, m::created_at))
+        .first::<(i64, DateTime<Utc>)>(conn)
+        .optional()?;
+    let (id, at) = latest.unzip();
+    diesel::update(group)
+        .set((
+            groups::last_message_id.eq(id),
+            groups::last_message_at.eq(at),
+        ))
+        .execute(conn)?;
     Ok(())
 }
 
@@ -118,13 +112,13 @@ pub fn shift_chat_read_pointers_on_delete(
     if deleted_message_ids.is_empty() {
         return Ok(0);
     }
-    diesel::sql_query(format!(
+    diesel::sql_query(
         "UPDATE group_membership
          SET last_read_message_id = (
              SELECT id FROM messages
              WHERE chat_id = $1
                AND id < group_membership.last_read_message_id
-               AND reply_root_id IS NULL AND {}
+               AND reply_root_id IS NULL AND system_kind IS NULL
                AND (deleted_at IS NULL OR has_thread)
                AND is_published
              ORDER BY id DESC
@@ -132,8 +126,7 @@ pub fn shift_chat_read_pointers_on_delete(
          )
          WHERE chat_id = $1
            AND last_read_message_id = ANY($2)",
-        crate::features::messages::system_messages::NOT_THREAD_NOTICE
-    ))
+    )
     .bind::<diesel::sql_types::BigInt, _>(chat_id)
     .bind::<diesel::sql_types::Array<diesel::sql_types::BigInt>, _>(deleted_message_ids)
     .execute(conn)

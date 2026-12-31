@@ -697,3 +697,79 @@ async fn database_message_text_limit_preserves_history_but_requires_shorter_edit
         .unwrap();
     assert_eq!(response.message.unwrap().len(), MAX_MESSAGE_TEXT_BYTES);
 }
+
+#[tokio::test]
+async fn system_messages_never_replace_the_ordinary_preview_even_after_recalls() {
+    use crate::{
+        features::{
+            identity::avatars::AvatarService, messages::message_deletion::delete_selection,
+        },
+        models::SystemMessageKind,
+        schema::groups,
+    };
+    use diesel::{connection::SimpleConnection, prelude::*};
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        return;
+    };
+    let mut conn = PgConnection::establish(&url).unwrap();
+    conn.begin_test_transaction().unwrap();
+    conn.batch_execute(
+        "INSERT INTO groups(id, name) VALUES (-87505, 'system preview');
+        INSERT INTO group_membership(chat_id, uid) VALUES (-87505, 7);",
+    )
+    .unwrap();
+    let id_gen = crate::utils::ids::new_generator(0);
+    let media = media_store("https://media.example");
+    let avatars = AvatarService::new(None, crate::metrics::Metrics::new().avatars);
+    let append =
+        async |conn: &mut PgConnection, key: &str, system_kind: Option<SystemMessageKind>| {
+            let prepared = PreparedMessageSend {
+                chat_id: -87505,
+                message_type: if system_kind.is_some() {
+                    MessageType::System
+                } else {
+                    MessageType::Text
+                },
+                system_kind,
+                reply_to_id: None,
+                client_generated_id: key.into(),
+                attachments: Default::default(),
+                ..test_prepared_message()
+            };
+            let super::SendMessageOutcome::Created(result) =
+                super::write_prepared_message(conn, &id_gen, &media, &avatars, prepared, None)
+                    .await
+                    .unwrap()
+            else {
+                panic!("expected a new message")
+            };
+            result.inserted_message
+        };
+    let first = append(&mut conn, "order-first", None).await;
+    let last = append(&mut conn, "order-last", None).await;
+    let summary = |conn: &mut PgConnection| {
+        groups::table
+            .find(-87505_i64)
+            .select((groups::last_message_id, groups::last_message_at))
+            .first::<(Option<i64>, Option<chrono::DateTime<Utc>>)>(conn)
+            .unwrap()
+    };
+    append(
+        &mut conn,
+        "order-membership",
+        Some(SystemMessageKind::MemberLeft),
+    )
+    .await;
+    assert_eq!(summary(&mut conn), (Some(last.id), Some(last.created_at)));
+    append(
+        &mut conn,
+        "order-pin",
+        Some(SystemMessageKind::MessagePinned),
+    )
+    .await;
+    assert_eq!(summary(&mut conn), (Some(last.id), Some(last.created_at)));
+    delete_selection(&mut conn, -87505, 7, false, &[last.id]).unwrap();
+    assert_eq!(summary(&mut conn), (Some(first.id), Some(first.created_at)));
+    delete_selection(&mut conn, -87505, 7, false, &[first.id]).unwrap();
+    assert_eq!(summary(&mut conn), (None, None));
+}

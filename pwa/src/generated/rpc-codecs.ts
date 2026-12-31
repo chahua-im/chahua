@@ -294,6 +294,7 @@ export const rpcSchemas: Record<string, JsonCodec> = {
   },
   ChatMembershipChangedPayload: {
     chatId: 1,
+    kind: 'ChatMembershipChangeKind',
   },
   ChatNotificationSettingResponse: {
     chatId: 1,

@@ -1,11 +1,24 @@
 use chrono::{DateTime, Utc};
-use diesel::prelude::*;
+use diesel::{
+    prelude::*,
+    sql_types::{Nullable, Timestamptz},
+};
 
 use crate::{
     features::{messages::system_messages, notifications::preferences::ChatNotificationSetting},
     models::{GroupKind, Message},
     schema::{group_membership, groups, media, messages},
 };
+
+diesel::define_sql_function! {
+    // PostgreSQL ignores a null message timestamp. A membership always has a join time.
+    fn greatest(message_at: Nullable<Timestamptz>, joined_at: Timestamptz) -> Timestamptz;
+}
+
+#[diesel::dsl::auto_type]
+fn activity_at() -> _ {
+    greatest(groups::last_message_at, group_membership::joined_at)
+}
 
 #[derive(Queryable)]
 pub(crate) struct SelectedChatListRow {
@@ -18,7 +31,8 @@ pub(crate) struct ChatListRow {
     pub chat_id: i64,
     pub name: String,
     pub avatar_key: Option<String>,
-    pub last_message_at: Option<DateTime<Utc>>,
+    pub last_message_at: DateTime<Utc>,
+    pub joined_at: DateTime<Utc>,
     pub last_read_message_id: Option<i64>,
     pub last_message: Option<Message>,
     pub notification_setting: ChatNotificationSetting,
@@ -31,14 +45,10 @@ pub(crate) struct ChatListRow {
 }
 
 macro_rules! chat_base_query {
-    ($uid:expr, $last_id:expr) => {
+    ($uid:expr) => {
         groups::table
             .inner_join(group_membership::table)
-            .left_join(
-                messages::table.on(messages::id.nullable().eq(diesel::dsl::sql::<
-                    diesel::sql_types::Nullable<diesel::sql_types::BigInt>,
-                >($last_id))),
-            )
+            .left_join(messages::table.on(messages::id.nullable().eq(groups::last_message_id)))
             .filter(group_membership::uid.eq($uid))
     };
 }
@@ -53,7 +63,8 @@ macro_rules! chat_columns {
                 .filter(media::id.nullable().eq(groups::avatar_image_id))
                 .filter(media::deleted_at.is_null())
                 .single_value(),
-            groups::last_message_at,
+            activity_at(),
+            group_membership::joined_at,
             group_membership::last_read_message_id,
             messages::all_columns.nullable(),
             (
@@ -76,38 +87,21 @@ macro_rules! chat_projection {
     };
 }
 
-fn visible_last_message_id(hide_membership_messages: bool) -> String {
-    format!(
-        "CASE WHEN groups.kind = 'group' AND ({} OR NOT {}) THEN (
-           SELECT id FROM messages WHERE chat_id = groups.id
-             AND is_published = true AND reply_root_id IS NULL
-             AND deleted_at IS NULL AND {} AND {}
-           ORDER BY id DESC LIMIT 1
-         ) ELSE groups.last_message_id END",
-        hide_membership_messages,
-        system_messages::MEMBERSHIP_ALLOWED_PREDICATE,
-        system_messages::NON_MEMBERSHIP_PREDICATE,
-        system_messages::NOT_THREAD_NOTICE,
-    )
-}
-
 pub(crate) fn load_chat_rows_by_ids(
     conn: &mut PgConnection,
     uid: i32,
     chat_ids: &[i64],
-    hide_membership_messages: bool,
 ) -> QueryResult<Vec<SelectedChatListRow>> {
     if chat_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let last_id = visible_last_message_id(hide_membership_messages);
-    chat_base_query!(uid, &last_id)
+    chat_base_query!(uid)
         .filter(groups::id.eq_any(chat_ids))
         .select((chat_columns!(), group_membership::last_reactions_read_at))
         .load(conn)
 }
 
-/// Limit by stored activity before resolving viewer-specific previews.
+/// Limit by viewer activity before fetching previews.
 pub(crate) fn load_chat_page(
     conn: &mut PgConnection,
     uid: i32,
@@ -115,7 +109,6 @@ pub(crate) fn load_chat_page(
     chat_id: Option<i64>,
     after: Option<i64>,
     limit: i64,
-    hide_membership_messages: bool,
 ) -> QueryResult<Vec<ChatListRow>> {
     let memberships = groups::table
         .inner_join(group_membership::table)
@@ -128,33 +121,23 @@ pub(crate) fn load_chat_page(
         query = query.filter(groups::id.eq(id));
     }
     if let Some(id) = after {
-        let cursor = memberships
+        let Some(at) = memberships
             .filter(groups::id.eq(id))
-            .select(groups::last_message_at)
-            .first::<Option<DateTime<Utc>>>(conn)
-            .optional()?;
-        match cursor {
-            None => return Ok(vec![]),
-            Some(Some(at)) => {
-                query = query.filter(
-                    groups::last_message_at
-                        .lt(at)
-                        .or(groups::last_message_at.eq(at).and(groups::id.lt(id)))
-                        .or(groups::last_message_at.is_null()),
-                );
-            }
-            Some(None) => {
-                query = query.filter(groups::last_message_at.is_null().and(groups::id.lt(id)));
-            }
-        }
+            .select(activity_at())
+            .first::<DateTime<Utc>>(conn)
+            .optional()?
+        else {
+            return Ok(vec![]);
+        };
+        query = query.filter(
+            activity_at()
+                .lt(at)
+                .or(activity_at().eq(at).and(groups::id.lt(id))),
+        );
     }
-    let order = (
-        groups::last_message_at.desc().nulls_last(),
-        groups::id.desc(),
-    );
+    let order = (activity_at().desc(), groups::id.desc());
     let page = query.order(order).limit(limit);
-    let last_id = visible_last_message_id(hide_membership_messages);
-    chat_projection!(chat_base_query!(uid, &last_id))
+    chat_projection!(chat_base_query!(uid))
         .filter(groups::id.eq_any(page))
         .order(order)
         .load(conn)

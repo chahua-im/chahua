@@ -293,7 +293,14 @@ impl SocialApi {
         (chat_id, chat_kind): (i64, GroupKind),
         metrics: &Arc<Metrics>,
     ) {
-        self.ws_registry.wake_message_sync(&participants, chat_id);
+        for uid in participants {
+            crate::features::chats::chat::publish_membership_changed(
+                &self.ws_registry,
+                uid,
+                chat_id,
+                crate::features::chats::dto::groups::ChatMembershipChangeKind::FriendshipAccepted,
+            );
+        }
         self.presence
             .pair_policy_changed(participants[0], participants[1]);
         let sender_uid = request.to_uid;

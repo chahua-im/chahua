@@ -33,14 +33,9 @@ use crate::{
         authorization::{Action as AuthzAction, Actor, ChatMember},
         chats::{chat, dto::groups::MembershipMessagePolicy},
         identity::{
-            authentication::Principal, dto::users::ChatSettings, user::load_chat_settings,
-            users::build_member_summary_map,
+            authentication::Principal, user::load_chat_settings, users::build_member_summary_map,
         },
-        messages::{
-            message_previews::{load_message_previews, load_pin_targets},
-            system_messages::hides_membership_messages,
-            threads,
-        },
+        messages::{message_previews::load_message_previews, threads},
         notifications::preferences::{
             load_chat_notification_setting, load_notification_defaults, lock_notification_update,
             publish_chat_notification_setting, set_chat_archived, NotificationDefaults,
@@ -170,20 +165,11 @@ impl InboxApi {
         let chat_settings = load_chat_settings(conn, uid)?;
         drop(phase);
         let phase = stages.start("page");
-        let mut rows = load_chat_page(
-            conn,
-            uid,
-            archived,
-            query.chat_id,
-            query.after,
-            limit + 1,
-            !chat_settings.show_membership_messages,
-        )?;
+        let mut rows = load_chat_page(conn, uid, archived, query.chat_id, query.after, limit + 1)?;
         drop(phase);
         let has_more = rows.len() as i64 > limit;
         rows.truncate(limit as usize);
-        let chats =
-            self.build_chat_list_items(conn, uid, rows, chat_settings, defaults, now, stages)?;
+        let chats = self.build_chat_list_items(conn, uid, rows, defaults, now, stages)?;
         let next_cursor = has_more.then(|| chats.last().map(|chat| chat.id)).flatten();
 
         Ok(ListChatsResponse {
@@ -195,23 +181,15 @@ impl InboxApi {
 
     /// Batch counts, previews, DM peers and receipts for the page using the same
     /// settings and mute evaluation time throughout.
-    #[allow(clippy::too_many_arguments)]
     fn build_chat_list_items(
         &self,
         conn: &mut PgConnection,
         uid: i32,
         mut items_to_process: Vec<ChatListRow>,
-        chat_settings: ChatSettings,
         defaults: NotificationDefaults,
         now: chrono::DateTime<Utc>,
         stages: ApiStages<'_>,
     ) -> Result<Vec<ChatListItem>, AppError> {
-        let mut pin_targets = load_pin_targets(
-            conn,
-            items_to_process
-                .iter()
-                .filter_map(|row| row.last_message.as_ref()),
-        )?;
         if items_to_process.is_empty() {
             return Ok(Vec::new());
         }
@@ -219,11 +197,6 @@ impl InboxApi {
         let memberships = items_to_process
             .iter()
             .map(|row| ChatUnreadMembership {
-                hide_membership_messages: hides_membership_messages(
-                    chat_settings.show_membership_messages && row.membership_allowed,
-                    row.kind,
-                    None,
-                ),
                 chat_id: row.chat_id,
                 last_read_message_id: row.last_read_message_id,
                 archived: row.archived,
@@ -253,9 +226,6 @@ impl InboxApi {
             load_message_previews(conn, messages_to_process, Some(&self.avatars), |message| {
                 message.chat_id
             });
-        for preview in message_previews.values_mut() {
-            preview.pin_target_preview = pin_targets.remove(&preview.id).map(Box::new);
-        }
         drop(phase);
         let phase = stages.start("dm_peers");
 
@@ -289,6 +259,7 @@ impl InboxApi {
                      name,
                      avatar_key,
                      last_message_at,
+                     joined_at,
                      last_read_message_id,
                      last_message: _,
                      notification_setting: setting,
@@ -323,7 +294,8 @@ impl InboxApi {
                         avatar: avatar_key
                             .as_deref()
                             .map(|storage_key| self.media.public_url(storage_key)),
-                        last_message_at,
+                        last_message_at: Some(last_message_at),
+                        joined_at,
                         unread_count,
                         unread_mentions,
                         unread_reactions,

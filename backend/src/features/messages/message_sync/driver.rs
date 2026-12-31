@@ -395,13 +395,16 @@ impl SyncDriver {
                 // A continuous resume without a batch installs at Ready instead.
                 return Ok(());
             }
-            Advance::Reset { cursor, reason } => {
-                ServerWsMessage::MessageSyncReset(MessageSyncReset {
-                    chat_id,
-                    cursor,
-                    reason,
-                })
-            }
+            Advance::Reset {
+                cursor,
+                reason,
+                messages_unchanged,
+            } => ServerWsMessage::MessageSyncReset(MessageSyncReset {
+                chat_id,
+                cursor,
+                reason,
+                messages_unchanged: messages_unchanged.then_some(true),
+            }),
             Advance::Batch { to, changes } => ServerWsMessage::MessageSyncBatch(MessageSyncBatch {
                 chat_id,
                 from: from.expect("batch requires a previous cursor"),

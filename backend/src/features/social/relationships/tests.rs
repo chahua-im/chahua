@@ -106,3 +106,33 @@ fn request_lookup_respects_participants_and_selected_history() {
     assert!(!visible(3, 11, None));
     assert!(!visible(1, 12, Some(true)));
 }
+
+#[test]
+fn reestablishing_a_friendship_moves_both_members_without_replacing_the_dm() {
+    use crate::schema::{group_membership, groups};
+    use diesel::{connection::SimpleConnection, prelude::*};
+    let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
+        return;
+    };
+    let mut conn = PgConnection::establish(&url).unwrap();
+    conn.test_transaction::<_, crate::errors::AppError, _>(|conn| {
+        conn.batch_execute("INSERT INTO discuz.common_member(uid, username, loginname)
+            VALUES (16665941, 'first-dm', 'first-dm'), (16665942, 'second-dm', 'second-dm');")?;
+        let first = DateTime::<Utc>::from_timestamp(1_700_000_000, 0).unwrap();
+        let later = first + chrono::Duration::days(7);
+        let dm = super::establish_friendship(conn, 987665941, 16665941, 16665942, first)?;
+        conn.batch_execute("UPDATE group_membership SET archived=true, mute_override=true, last_read_message_id=100
+            WHERE chat_id=987665941 AND uid=16665941;")?;
+        assert!(super::remove_friendship(conn, 16665942, 16665941)?);
+        assert_eq!(dm, super::establish_friendship(conn, 987665942, 16665942, 16665941, later)?);
+        // A redundant acceptance must not move the same DM again.
+        assert_eq!(dm, super::establish_friendship(conn, 987665943, 16665941, 16665942, later + chrono::Duration::days(1))?);
+        assert_eq!(groups::table.find(dm.0).select(groups::created_at).first::<DateTime<Utc>>(conn)?, first);
+        let rows = group_membership::table.filter(group_membership::chat_id.eq(dm.0))
+            .order(group_membership::uid)
+            .select((group_membership::joined_at, group_membership::archived, group_membership::mute_override, group_membership::last_read_message_id))
+            .load::<(DateTime<Utc>,bool,Option<bool>,Option<i64>)>(conn)?;
+        assert_eq!(rows, [(later,true,Some(true),Some(100)),(later,false,None,None)]);
+        Ok(())
+    });
+}

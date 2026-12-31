@@ -521,11 +521,9 @@ export function createUnreadSync(
     revoke,
     restore,
     uid: () => uid,
-    showMembershipMessages: () => session.user()?.showMembershipMessages ?? true,
     isGroup,
     isBlocked: (uid) => blocks.activeIds()?.has(uid) === true,
     isLive: (chatId) => messageSync.canNotify(chatId),
-    refresh,
   });
 
   function scheduleSelections() {

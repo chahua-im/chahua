@@ -61,7 +61,6 @@ fn candidates_page_across_chats_and_only_authorized_active_subscriptions() {
         expected
     );
     assert!(!rows[0].state.muted);
-    assert!(rows[0].probe.unwrap().hide_membership_messages);
     assert!(rows[1].state.archived && rows[1].state.muted);
     assert!(rows[2].state.archived && rows[2].state.muted);
     for row in &rows {

@@ -379,7 +379,7 @@ pub fn check_can_dm(
     Ok(())
 }
 
-/// Create the canonical DM group for an accepted friendship, or find the
+/// Establish the friendship and create its canonical DM group, or find the
 /// existing one when the pair re-friends (unfriending deletes only the
 /// friendship row, not the DM). Called from the friendship-acceptance
 /// transaction, so a committed friendship always has its DM group. `id` is
@@ -388,7 +388,7 @@ pub fn check_can_dm(
 ///
 /// Returns the DM chat id and kind whether freshly created or reused, so callers
 /// can classify and announce the (re-)friendship in it.
-fn create_dm_for_friendship(
+fn establish_friendship(
     conn: &mut PgConnection,
     id: i64,
     user_a: i32,
@@ -396,6 +396,18 @@ fn create_dm_for_friendship(
     now: chrono::DateTime<Utc>,
 ) -> Result<(i64, GroupKind), AppError> {
     let (u1, u2) = canonical_pair(user_a, user_b);
+    let established = diesel::insert_into(friendships::table)
+        .values(&NewFriendship {
+            uid1: u1,
+            uid2: u2,
+            initiated_by: user_a,
+            created_at: now,
+            uid1_shares_presence: None,
+            uid2_shares_presence: None,
+        })
+        .on_conflict((friendships::uid1, friendships::uid2))
+        .do_nothing()
+        .execute(conn)?;
     let pair_filter = groups::kind
         .eq(GroupKind::Dm)
         .and(groups::dm_uid1.eq(u1))
@@ -428,11 +440,18 @@ fn create_dm_for_friendship(
         .get_result::<(i64, GroupKind)>(conn)
         .optional()?;
     let Some(inserted) = inserted else {
-        return groups::table
+        let dm = groups::table
             .filter(pair_filter)
             .select((groups::id, groups::kind))
             .first::<(i64, GroupKind)>(conn)
-            .map_err(|_| AppError::Internal("Concurrent DM disappeared"));
+            .map_err(|_| AppError::Internal("Concurrent DM disappeared"))?;
+        // Keep the original chat, read positions and notification settings on re-friending.
+        if established != 0 {
+            diesel::update(group_membership::table.filter(group_membership::chat_id.eq(dm.0)))
+                .set(group_membership::joined_at.eq(now))
+                .execute(conn)?;
+        }
+        return Ok(dm);
     };
 
     diesel::insert_into(group_membership::table)
@@ -733,30 +752,6 @@ fn directional_presence_overrides(
     }
 }
 
-/// Create a friendship row for `(a, b)` (idempotent).
-fn insert_friendship(
-    conn: &mut PgConnection,
-    a: i32,
-    b: i32,
-    initiated_by: i32,
-    now: chrono::DateTime<Utc>,
-) -> QueryResult<()> {
-    let (u1, u2) = canonical_pair(a, b);
-    diesel::insert_into(friendships::table)
-        .values(&NewFriendship {
-            uid1: u1,
-            uid2: u2,
-            initiated_by,
-            created_at: now,
-            uid1_shares_presence: None,
-            uid2_shares_presence: None,
-        })
-        .on_conflict((friendships::uid1, friendships::uid2))
-        .do_nothing()
-        .execute(conn)?;
-    Ok(())
-}
-
 /// A user's friend-acceptance settings. No `user_extra` row means the default (`Direct`).
 pub fn get_friend_settings(
     conn: &mut PgConnection,
@@ -835,8 +830,7 @@ pub(super) fn accept_reciprocal_request(
         .get_result::<FriendRequest>(conn)
         .optional()?
         .ok_or(AppError::Conflict("Friend request is no longer pending"))?;
-        insert_friendship(conn, from, to, from, now)?;
-        let dm_chat_id = create_dm_for_friendship(conn, dm_group_id, from, to, now)?;
+        let dm_chat_id = establish_friendship(conn, dm_group_id, from, to, now)?;
         Ok((updated, dm_chat_id))
     })
 }
@@ -916,15 +910,8 @@ pub(super) fn resolve_friend_request(
         };
 
         if let Some(dm_group_id) = dm_group_id {
-            insert_friendship(
-                conn,
-                request.from_uid,
-                request.to_uid,
-                request.from_uid,
-                now,
-            )?;
             let (chat_id, chat_kind) =
-                create_dm_for_friendship(conn, dm_group_id, request.from_uid, request.to_uid, now)?;
+                establish_friendship(conn, dm_group_id, request.from_uid, request.to_uid, now)?;
             return Ok(Resolution::Accepted {
                 request,
                 chat_id,

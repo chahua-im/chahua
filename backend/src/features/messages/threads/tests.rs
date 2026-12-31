@@ -38,6 +38,10 @@ fn thread_reply_count_excludes_system_events() {
         assert_eq!(browse::latest_replies(conn,9876790000,&[9876790001])?[0].id,9876790002);
         let listed = |conn: &mut PgConnection| get_user_threads(conn, 1, 1, None, false, Some(9876790001));
         assert_eq!(listed(conn)?[0].thread_root_id, 9876790001);
+        assert_eq!(get_thread_unread_count(conn, 9876790001, 1, None)?, 1);
+        assert_eq!(get_thread_unread_count(conn, 9876790001, 1, Some(9876790002))?, 0);
+        conn.batch_execute("UPDATE thread_user_states SET last_read_message_id = 9876790002 WHERE thread_root_id = 9876790001")?;
+        assert_eq!(get_unread_summary_counts(conn, 1)?.unread_thread_count, 0);
         conn.batch_execute("UPDATE messages SET deleted_at = NOW() WHERE id = 9876790002")?;
         recalculate_thread_meta(conn, 9876790000, 9876790001)?;
         assert!(count(conn).optional()?.is_none());

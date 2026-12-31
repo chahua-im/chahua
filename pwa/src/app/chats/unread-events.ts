@@ -1,6 +1,7 @@
 import {
   GroupKind,
   NotificationType,
+  MessageType,
   ServerWsMessageType,
   UnreadCategory,
   type ChatNotificationSettingResponse,
@@ -15,7 +16,6 @@ import {
 import type { SnowflakeID } from '../api/snowflake-id';
 import { mentionsUser } from '../markdown/mentions';
 import type { MessageChange } from '../messages/message-change';
-import { isMembershipMessage, isThreadNotice } from '../messages/system-message';
 import { notificationPermanentlyMuted, threadMuted } from './notification-setting';
 
 interface Callbacks {
@@ -34,12 +34,10 @@ interface Callbacks {
   ): void;
   notificationDefaults(): NotificationSettingsResponse;
   applyNotificationDefaults(defaults: NotificationSettingsResponse): void;
-  showMembershipMessages(): boolean;
   isLive(chatId: SnowflakeID): boolean;
   isBlocked(uid: number): boolean;
   isGroup(scope: ConversationRef): boolean;
   uid(): number | undefined;
-  refresh(): void;
 }
 
 interface Arrival {
@@ -91,7 +89,6 @@ function timestampAfter(at: string, boundary: string | null): boolean {
 export function createUnreadEvents(callbacks: Callbacks) {
   const activity = new Map<string, Activity>();
   const muteTimers = new Map<SnowflakeID, ReturnType<typeof setTimeout>>();
-  let showMembership = callbacks.showMembershipMessages();
 
   function blocked(scope: ConversationRef, uid: number, category?: UnreadCategory) {
     // A watched thread can have a read state without its parent in the unread snapshot.
@@ -119,7 +116,7 @@ export function createUnreadEvents(callbacks: Callbacks) {
   }
 
   function arrived(message: MessageResponse) {
-    if (message.isDeleted || message.audioPending || isThreadNotice(message)) return;
+    if (message.isDeleted || message.audioPending || message.messageType === MessageType.system) return;
     const scope = messageScope(message);
     const state = callbacks.get(scope);
     if (!state) {
@@ -128,10 +125,6 @@ export function createUnreadEvents(callbacks: Callbacks) {
       return;
     }
     if (!after(message.id, state.lastReadMessageId)) return;
-    if (scope.threadId == null && state.category !== UnreadCategory.dm && isMembershipMessage(message)) {
-      if (callbacks.showMembershipMessages()) callbacks.invalidate(scope);
-      return;
-    }
     const entry = track(scope);
     const previous = entry.messages.get(message.id);
     if (previous === null || previous?.appeared) return;
@@ -172,7 +165,7 @@ export function createUnreadEvents(callbacks: Callbacks) {
   }
 
   function edited(message: MessageResponse) {
-    if (isThreadNotice(message)) return;
+    if (message.messageType === MessageType.system) return;
     if (message.isDeleted) return recalled(message);
     if (!message.isEdited) return;
     const scope = messageScope(message);
@@ -192,7 +185,7 @@ export function createUnreadEvents(callbacks: Callbacks) {
   }
 
   function recalled(message: MessageResponse) {
-    if (isThreadNotice(message)) return;
+    if (message.messageType === MessageType.system) return;
     const scope = messageScope(message);
     const state = callbacks.get(scope);
     if (!state) {
@@ -447,7 +440,6 @@ export function createUnreadEvents(callbacks: Callbacks) {
 
   function reset() {
     activity.clear();
-    showMembership = callbacks.showMembershipMessages();
     for (const timer of muteTimers.values()) clearTimeout(timer);
     muteTimers.clear();
   }
@@ -537,17 +529,8 @@ export function createUnreadEvents(callbacks: Callbacks) {
       case ServerWsMessageType.notificationSettingsChanged:
         callbacks.applyNotificationDefaults(event.payload);
         break;
-      case ServerWsMessageType.chatSettingsChanged:
-        if (showMembership !== event.payload.showMembershipMessages) {
-          showMembership = event.payload.showMembershipMessages;
-          callbacks.refresh();
-        }
-        break;
       case ServerWsMessageType.chatMembershipChanged:
         callbacks.restore(event.payload.chatId);
-        callbacks.invalidateChat(event.payload.chatId);
-        break;
-      case ServerWsMessageType.membershipMessagePolicyChanged:
         callbacks.invalidateChat(event.payload.chatId);
         break;
     }

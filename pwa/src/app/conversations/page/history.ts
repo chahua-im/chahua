@@ -238,6 +238,7 @@ export class ConversationHistory {
               ? (message) => !!message && !this.blocks.hides(message)
               : undefined,
           unreadAfter: unread ? around : undefined,
+          entryAfter: resume && !resumeAnchor && !replacement?.manual ? around : undefined,
           needsMessagesAfterAnchor:
             provisional && resume && (!resumeAnchor || resumeAnchor.resumeAfter != null) && !resumeViewport(),
           scrolledTarget: () => {
@@ -307,11 +308,9 @@ export class ConversationHistory {
       const unread = this.timeline.firstUnreadAfter(position.boundary);
       if (unread != null) return position.divider ? position : { type: PositionKind.Anchor, messageId: unread };
       if (this.conversation.page()?.newerCursor == null) return { type: PositionKind.Latest };
-      // On entry, own messages and thread tombstones can anchor a page without a divider.
-      // An explicit unread jump must instead keep looking for the next unread message.
       if (!position.divider) return undefined;
-      const first = this.timeline.firstMessageAfter(position.boundary);
-      return first != null ? { type: PositionKind.Anchor, messageId: first } : { type: PositionKind.Bottom };
+      const first = this.timeline.firstEntryAnchor(position.boundary);
+      return first != null ? { type: PositionKind.Anchor, messageId: first } : undefined;
     }
     if (position.type === PositionKind.Message && this.timeline.hideMembershipMessages()) {
       const message = this.conversation.items().find(({ id }) => id === position.messageId);

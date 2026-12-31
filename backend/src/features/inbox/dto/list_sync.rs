@@ -61,6 +61,8 @@ pub struct ChatEntry {
     pub name: String,
     pub avatar: Option<String>,
     pub peer: Option<MemberSummary>,
+    #[schema(required = false)]
+    pub joined_at: DateTime<Utc>,
     pub last_message_at: Option<DateTime<Utc>>,
     pub last_message: Option<MessageResponse>,
 }

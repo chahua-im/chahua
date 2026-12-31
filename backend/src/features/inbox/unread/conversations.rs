@@ -52,8 +52,6 @@ pub fn validate_conversation_views(views: &[ConversationView]) -> Result<(), App
 
 #[derive(QueryableByName)]
 struct Scope {
-    #[diesel(sql_type = Bool)]
-    membership_allowed: bool,
     #[diesel(sql_type = BigInt)]
     chat_id: i64,
     #[diesel(sql_type = Nullable<BigInt>)]
@@ -175,13 +173,12 @@ impl UnreadService {
             "SELECT gm.chat_id, NULL::BIGINT AS thread_id, g.kind = 'dm' AS is_dm,
                     gm.archived, (COALESCE(gm.muted_until > transaction_timestamp(), FALSE)
                         OR COALESCE(gm.mute_override, CASE WHEN g.kind = 'dm' THEN $3 ELSE $2 END)) AS muted,
-                    gm.last_read_message_id,
-                    (g.kind = 'dm' OR g.membership_message_visibility = 'members' OR (g.membership_message_visibility = 'admins' AND gm.role = 'admin')) AS membership_allowed
+                    gm.last_read_message_id
              FROM group_membership gm JOIN groups g ON g.id = gm.chat_id
              WHERE gm.uid = $1
              UNION ALL
              SELECT ts.chat_id, ts.thread_root_id AS thread_id, g.kind = 'dm' AS is_dm,
-                    ts.archived, (ts.archived OR ts.muted) AS muted, ts.last_read_message_id, TRUE AS membership_allowed
+                    ts.archived, (ts.archived OR ts.muted) AS muted, ts.last_read_message_id
              FROM thread_user_states ts
              JOIN group_membership gm ON gm.chat_id = ts.chat_id AND gm.uid = ts.uid
              JOIN groups g ON g.id = ts.chat_id
@@ -192,7 +189,6 @@ impl UnreadService {
             .bind::<Bool, _>(include_threads).load::<Scope>(conn)?
             .into_iter().filter(|scope| (app_badge && !scope.archived && !scope.muted) || selections.iter().any(|selection| selection.contains(scope))).collect::<Vec<_>>();
 
-        let settings = crate::features::identity::user::load_chat_settings(conn, uid)?;
         let probes = scopes
             .iter()
             .map(|scope| Probe {
@@ -200,16 +196,6 @@ impl UnreadService {
                 conversation: scope.reference(),
                 last_read_message_id: scope.last_read_message_id,
                 reactions_read_at: None,
-                hide_membership_messages:
-                    crate::features::messages::system_messages::hides_membership_messages(
-                        settings.show_membership_messages && scope.membership_allowed,
-                        if scope.is_dm {
-                            crate::models::GroupKind::Dm
-                        } else {
-                            crate::models::GroupKind::Group
-                        },
-                        scope.thread_id,
-                    ),
                 count_messages: true,
                 check_mentions: false,
             })
@@ -284,6 +270,7 @@ impl UnreadService {
         }
         // Only main chats belong in the route-local back badge snapshot.
         let (badge, main_unread) = if app_badge {
+            let settings = crate::features::identity::user::load_chat_settings(conn, uid)?;
             let mut message_count = 0_i64;
             let mut conversation_count = 0;
             let mut chats = Vec::new();

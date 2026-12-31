@@ -9,6 +9,7 @@ import {
   GroupRole,
   MembershipMessageVisibility,
   MessageType,
+  ChatMembershipChangeKind,
   ServerWsMessageType,
   SpeakingMode,
   SystemMessageKind,
@@ -107,10 +108,10 @@ describe('ChatStore', () => {
     }
   });
 
-  it('keeps the last chat preview on both kinds of thread notice', () => {
+  it('keeps the last ordinary chat preview for every kind of system message', () => {
     const previous = { ...testMessage, id: encodeId('100'), mentions: [] };
     store.acceptChats([{ ...testChat, lastMessage: previous }], store.snapshot());
-    for (const systemKind of [SystemMessageKind.thread_started, SystemMessageKind.thread_revived]) {
+    for (const systemKind of Object.values(SystemMessageKind)) {
       events.next({
         type: ServerWsMessageType.message,
         payload: { ...testMessage, id: encodeId('101'), messageType: MessageType.system, systemKind },
@@ -119,7 +120,7 @@ describe('ChatStore', () => {
     }
   });
 
-  it('accepts newer chat and thread previews after the target of a cached pin notice is edited', () => {
+  it('ignores system previews in chat and thread snapshots and accepts later ordinary messages', () => {
     const root = { ...testMessage, id: encodeId('100'), mentions: [] };
     const target = { ...root, id: encodeId('101'), replyRootId: root.id };
     const notice = {
@@ -147,14 +148,27 @@ describe('ChatStore', () => {
     store.acceptThreads([{ ...thread, lastReply: threadPin }], store.snapshot(), store.subscriptionSnapshot());
     const version = store.snapshot();
     events.next({ type: ServerWsMessageType.messageUpdated, payload: { ...target, message: 'Edited' } });
-    expect(store.chat(testChat.id).lastMessage?.pinTargetPreview?.message).toBe('Edited');
-    expect(store.thread(root.id)?.lastReply?.pinTargetPreview?.message).toBe('Edited');
+    expect(store.chat(testChat.id).lastMessage).toBeUndefined();
+    expect(store.thread(root.id)?.lastReply).toBeUndefined();
     const latest = { ...root, id: encodeId('200') };
     const reply = { ...target, id: encodeId('201') };
     store.acceptChats([{ ...testChat, lastMessage: latest }], version);
     store.acceptThreads([{ ...thread, lastReply: reply }], version, store.subscriptionSnapshot());
     expect(store.chat(testChat.id).lastMessage?.id).toBe(latest.id);
     expect(store.thread(root.id)?.lastReply?.id).toBe(reply.id);
+  });
+
+  it('keeps group membership snapshots current when a friendship is accepted', () => {
+    const changed = vi.fn();
+    const sub = store.membershipChanges$.subscribe(changed);
+    const version = store.snapshot();
+    events.next({
+      type: ServerWsMessageType.chatMembershipChanged,
+      payload: { kind: ChatMembershipChangeKind.friendship_accepted, chatId: testChat.id },
+    });
+    expect(changed).not.toHaveBeenCalled();
+    expect(store.membershipChangedSince(testUser.uid, version)).toBe(false);
+    sub.unsubscribe();
   });
 
   it('restores a message-sync-revoked chat only after a fresh unread selection', async () => {
@@ -175,7 +189,10 @@ describe('ChatStore', () => {
     TestBed.tick();
     await publish(false);
     expect(store.isAccessible(testChat.id)).toBe(false);
-    events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: testChat.id } });
+    events.next({
+      type: ServerWsMessageType.chatMembershipChanged,
+      payload: { kind: ChatMembershipChangeKind.group_joined, chatId: testChat.id },
+    });
     await publish(true);
     expect(store.isAccessible(testChat.id)).toBe(true);
     store.acceptChats([testChat], store.snapshot());
@@ -183,7 +200,28 @@ describe('ChatStore', () => {
     for (const request of peer.match('users.getNotificationSettings')) request.flush({});
   });
 
-  it('revokes cached membership previews, rejects old policy snapshots and keeps ordinary messages visible', async () => {
+  it('defers policy reads for list-only groups and ignores just the stale policy in a pending page', async () => {
+    store.acceptChats([testChat], store.snapshot());
+    const pending = store.snapshot();
+    const other = { ...testChat, id: encodeId('90') };
+    events.next({ type: ServerWsMessageType.membershipMessagePolicyChanged, payload: { chatId: testChat.id } });
+    await Promise.resolve();
+    const preview = { ...testMessage, mentions: [] };
+    store.acceptChats([{ ...testChat, lastMessage: preview }, other], pending);
+    expect(store.chat(testChat.id).lastMessage?.id).toBe(preview.id);
+    expect(store.membershipPolicy(testChat.id)).toBeUndefined();
+    expect(store.membershipPolicy(other.id)).toEqual(other.membershipMessagePolicy);
+    peer.expectNone('groups.get');
+    const read = store.ensureDetails(testChat.id);
+    (await peer.expectAsync('groups.get', { chatId: wireChat.id })).flush({
+      ...response,
+      membershipMessagePolicy: { visibility: MembershipMessageVisibility.nobody, canView: false },
+    });
+    await read;
+    expect(store.membershipPolicy(testChat.id)?.canView).toBe(false);
+  });
+
+  it('ignores membership previews and rejects old policy snapshots', async () => {
     const session = TestBed.inject(SessionStore);
     const message = {
       ...testMessage,
@@ -193,7 +231,7 @@ describe('ChatStore', () => {
     };
     store.acceptChats([{ ...testChat, lastMessage: message, lastMessageAt: message.createdAt }], store.snapshot());
     const staleVersion = store.snapshot();
-    const policyGeneration = store.membershipPolicyRequestGeneration();
+    store.beginMembershipPolicyRead(testChat.id);
     for (let i = 0; i < 2; i++) {
       events.next({ type: ServerWsMessageType.membershipMessagePolicyChanged, payload: { chatId: testChat.id } });
     }
@@ -205,10 +243,8 @@ describe('ChatStore', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(store.get(testChat.id)?.myRole).toBe(GroupRole.member);
-    expect(store.isChatMessageVisible(message)).toBe(false);
-    expect(store.isChatMessageVisible(testMessage)).toBe(true);
     expect(store.chat(testChat.id).lastMessage).toBeUndefined();
-    store.acceptChats([{ ...testChat, lastMessage: message }], staleVersion, policyGeneration);
+    store.acceptChats([{ ...testChat, lastMessage: message }], staleVersion);
     expect(store.membershipPolicy(testChat.id)?.canView).toBe(false);
     expect(store.chat(testChat.id).lastMessage).toBeUndefined();
     session.user.set({ ...testUser, uid: 2 });
@@ -682,7 +718,7 @@ describe('ChatStore', () => {
       systemKind: SystemMessageKind.thread_message_pinned,
     };
     events.next({ type: ServerWsMessageType.message, payload: message });
-    expect(store.threadSummary(rootId)?.lastReply?.id).toBe(message.id);
+    expect(store.threadSummary(rootId)?.lastReply).toBeUndefined();
     expect(store.threadSummary(rootId)?.replyCount).toBe(0);
     expect(store.thread(rootId)).toBeUndefined();
     events.next({

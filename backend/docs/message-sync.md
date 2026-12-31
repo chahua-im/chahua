@@ -90,6 +90,13 @@ This wake path requires a single backend process.
 A cursor is an opaque checkpoint for one account and chat, not a message ID,
 send acknowledgement or read receipt. Keep it only after applying the frame.
 Do not parse or modify it.
+Leaving and rejoining a group changes the membership time and invalidates
+the old message checkpoint. A DM remains readable between friendships.
+Its checkpoint uses the original chat creation time, so renewing a friendship
+alone does not reset message history. Group checkpoints include effective
+membership-message visibility. A role, group policy or account preference change
+only affects this part of the checkpoint when it changes what the viewer can see.
+DM checkpoints ignore membership-message preferences.
 For when to report messages as read, see the [client read-position rules](../../docs/badges.md#when-to-advance-the-read-position).
 
 Apple clients persist checkpoints with their local message cache. The Progressive
@@ -119,10 +126,13 @@ rest by ascending chat ID:
 - `messageSyncReady {chatId, cursor}` follows a continuous resume, with or
   without a batch. It repeats the checkpoint. Subsequent live advances do not
   emit `Ready`.
-- `messageSyncReset {chatId, cursor, reason}` replaces the checkpoint when
+- `messageSyncReset {chatId, cursor, reason, messagesUnchanged?}` replaces the checkpoint when
   continuous replay is unavailable. Reasons are `noBaseline`, `invalidCursor`,
   `epochChanged`, `visibilityChanged`, `expired`, and `tooLarge`. Obtain a fresh
-  timeline window; requesting only newer messages cannot repair old deletions.
+  timeline window. Requesting only newer messages cannot repair old deletions.
+  On `visibilityChanged` the server includes `messagesUnchanged: true` only if
+  the previous checkpoint was at the current message revision. Clients may then
+  retain inbox previews while discarding timeline rows under the old policy.
 - `messageSyncRevoked {chatId}` means the account is no longer a member. Drop
   the checkpoint and locally retained data. During resume, only explicitly
   listed chats can be revoked.
@@ -272,9 +282,9 @@ an unchanged account receives empty arrays and `complete: true`.
 
 `reset` is null or `noBaseline`, `invalidCursor`, `epochChanged`, `expired`,
 `accountChanged`, or `tooLarge`. Each reset returns empty arrays,
-`complete: false`, and a new baseline start token at the current head. A
-membership-message preference or account mute-default change invalidates both
-baseline and delta tokens. A change only to unread-count display does not.
+`complete: false`, and a new baseline start token at the current head. A change
+to account mute defaults invalidates both baseline and delta tokens. Membership
+message visibility and unread-count display preferences preserve both tokens.
 Both settings objects are returned even when no rows change.
 
 For a chat of the corresponding kind, compute mute state as:
@@ -282,11 +292,16 @@ For a chat of the corresponding kind, compute mute state as:
 A timed mute expiring is not a database write. Do not infer the inherited mute
 state from `mutedUntil` alone.
 
-`lastMessage` on a chat and `lastReply` on a thread contain the full visible
-message, or null when none is visible. `threadRootMessage` is a preview.
-Sort chats by `lastMessageAt` descending (nulls last), then chat ID descending.
-This timestamp includes system activity even when the preview hides it.
-Use `lastMessage.createdAt` for the preview's own time.
+`lastMessage` on a chat and `lastReply` on a thread contain the latest eligible
+message, or null when none qualifies. `threadRootMessage` is a preview.
+System messages sync to history without affecting list previews, ordering,
+unread counts or list revisions. Changes to actual membership still update
+the affected user's list.
+Sort chats by `lastMessageAt` descending, then chat ID descending.
+The server uses the later of `joinedAt` and the latest published, undeleted
+ordinary message in the main chat. For a DM, both members' `joinedAt` values
+track the most recent friendship. Use `lastMessage.createdAt` for the
+preview time, which can precede `joinedAt`.
 A list response neither advances a message checkpoint nor forms another
 message history protocol. Nested message-only changes, edits to sticker names
 or emoji, sticker favorite status, provider display names, group tags, and

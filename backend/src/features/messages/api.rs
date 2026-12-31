@@ -709,30 +709,24 @@ impl MessagesApi {
             }
             if let Some(reply_root_id) = deleted_message.reply_root_id {
                 super::threads::recalculate_thread_meta(conn, chat_id, reply_root_id)?;
-            }
-            {
-                use crate::schema::groups::dsl as g_dsl;
-                let group_last_msg: Option<i64> = groups::table
-                    .filter(g_dsl::id.eq(chat_id))
-                    .select(g_dsl::last_message_id)
-                    .first::<Option<i64>>(conn)?;
-                if group_last_msg == Some(message_id) {
-                    crate::features::chats::chat::recalculate_group_last_message(conn, chat_id)
-                        .map_err(|_| diesel::result::Error::RollbackTransaction)?;
-                }
-            }
-            if let Some(thread_root_id) = deleted_message.reply_root_id {
                 super::threads::shift_thread_read_pointers_on_delete(
                     conn,
-                    thread_root_id,
+                    reply_root_id,
                     &[message_id],
                 )?;
-            } else if !deleted_message.has_thread {
-                crate::features::chats::chat::shift_chat_read_pointers_on_delete(
+            } else {
+                crate::features::chats::chat::recalculate_group_last_message(
                     conn,
                     chat_id,
-                    &[message_id],
+                    Some(deleted_message.created_at),
                 )?;
+                if !deleted_message.has_thread {
+                    crate::features::chats::chat::shift_chat_read_pointers_on_delete(
+                        conn,
+                        chat_id,
+                        &[message_id],
+                    )?;
+                }
             }
             Ok(deleted_message)
         })?;

@@ -75,7 +75,6 @@ fn overlaps_are_sets_exclusions_win_and_archives_do_not_leak() {
     let selections = views.iter().map(Selection::new).collect::<Vec<_>>();
     let scopes = vec![
         Scope {
-            membership_allowed: true,
             chat_id: 1,
             thread_id: None,
             is_dm: false,
@@ -84,7 +83,6 @@ fn overlaps_are_sets_exclusions_win_and_archives_do_not_leak() {
             last_read_message_id: None,
         },
         Scope {
-            membership_allowed: true,
             chat_id: 1,
             thread_id: Some(10),
             is_dm: false,
@@ -93,7 +91,6 @@ fn overlaps_are_sets_exclusions_win_and_archives_do_not_leak() {
             last_read_message_id: None,
         },
         Scope {
-            membership_allowed: true,
             chat_id: 2,
             thread_id: None,
             is_dm: false,
@@ -144,7 +141,6 @@ fn muted_scopes_preserve_totals_and_cap_unmuted_counts_independently() {
     let selections = views.iter().map(Selection::new).collect::<Vec<_>>();
     let mut scopes = (1..=4)
         .map(|chat_id| Scope {
-            membership_allowed: true,
             chat_id,
             thread_id: None,
             is_dm: false,
@@ -459,10 +455,10 @@ fn database_collections_preserve_permissions_cursors_and_scope_boundaries() {
     assert_eq!(result[0].unread_unmuted_attention_count, 0);
     assert_eq!(result[0].unread_unmuted_message_count, 2);
     assert_eq!(result[0].unread_unmuted_conversation_count, 2);
-    // Preference changes affect only the group main scope, not its threads or DMs.
+    // Membership, thread pin and friendship notices leave the counts unchanged.
     conn.batch_execute(
         "INSERT INTO messages(id,chat_id,reply_root_id,system_kind) VALUES
-            (14,1,NULL,'member_joined'), (1005,1,10,'member_joined'), (22,2,NULL,'member_joined');",
+            (14,1,NULL,'member_joined'), (1005,1,10,'thread_message_pinned'), (22,2,NULL,'friend_request_accepted');",
     )
     .unwrap();
     assert_eq!(
@@ -470,7 +466,7 @@ fn database_collections_preserve_permissions_cursors_and_scope_boundaries() {
             .conversation_summaries(&mut conn, 1, &views)
             .unwrap()[0]
             .unread_message_count,
-        5
+        2
     );
     conn.batch_execute("UPDATE user_extra SET show_membership_messages=FALSE WHERE uid=1")
         .unwrap();
@@ -479,7 +475,7 @@ fn database_collections_preserve_permissions_cursors_and_scope_boundaries() {
             .conversation_summaries(&mut conn, 1, &views)
             .unwrap()[0]
             .unread_message_count,
-        4
+        2
     );
     conn.batch_execute("DELETE FROM messages WHERE id IN (14,1005,22)")
         .unwrap();

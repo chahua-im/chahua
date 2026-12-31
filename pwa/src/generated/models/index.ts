@@ -40,6 +40,7 @@ export * from './threadInfo';
 export * from './messageResponse';
 export * from './membershipMessageVisibility';
 export * from './membershipMessagePolicy';
+export * from './chatMembershipChangeKind';
 export * from './chatMembershipChangedPayload';
 export * from './chatNotificationSettingResponse';
 export * from './chatSettings';

@@ -4,7 +4,13 @@ import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { ToastController } from '@ionic/angular';
 import { Subject } from 'rxjs';
-import { GroupRole, ServerWsMessageType, SpeakingMode, type ServerWsMessage } from '../../../generated/models';
+import {
+  GroupRole,
+  ChatMembershipChangeKind,
+  ServerWsMessageType,
+  SpeakingMode,
+  type ServerWsMessage,
+} from '../../../generated/models';
 import { Connection, ResyncReason } from '../../api/connection';
 import { provideRpcTesting, RpcTestPeer } from '../../api/rpc-testing';
 import { encodeId } from '../../api/snowflake-id';
@@ -41,7 +47,10 @@ it('updates the review count without a toast and clears counts on account switch
 
   vi.useFakeTimers();
   const chatId = encodeId('80');
-  events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId } });
+  events.next({
+    type: ServerWsMessageType.chatMembershipChanged,
+    payload: { kind: ChatMembershipChangeKind.group_joined, chatId },
+  });
   vi.advanceTimersByTime(3000);
   peer.expectNone('invites.pendingChats');
   for (let i = 0; i < 100; i++)

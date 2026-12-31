@@ -441,9 +441,9 @@ Notification preference broadcasts use `message_type=notificationSettingsChanged
 emit the compatible `chatArchiveStateChanged` snapshot; each accepted/rejected event
 is counted separately, without user or chat labels.
 
-Group membership-message policy broadcasts use `message_type=membershipMessagePolicyChanged`, carrying only the chat ID to invalidate cached policies after policy or role changes. They also invalidate unread watches; no user or chat labels are added.
+Group membership-message policy broadcasts use `message_type=membershipMessagePolicyChanged`, carrying only the chat ID to invalidate cached policies after policy or role changes. Policy changes target the group. Role changes target the affected account. Neither invalidates unread watches or adds user or chat labels.
 
-Successful member additions and invite redemptions use `message_type=chatMembershipChanged`, carrying only the chat ID to the joining user's connections. These events invalidate that user's unread watches independently of system-message visibility; no user or chat labels are added.
+The `message_type=chatMembershipChanged` event carries the chat ID and change kind. Group creation, member additions and invite redemptions notify the joining user's connections. New or renewed friendships notify both accounts. These events invalidate the recipients' unread watches independently of system-message visibility. No user or chat labels are added.
 
 Speaking restriction broadcasts use `message_type=groupSpeakingModeChanged` for
 group-wide settings and `message_type=memberSpeakingModeChanged` for personal

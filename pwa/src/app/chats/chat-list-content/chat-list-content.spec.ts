@@ -1,4 +1,3 @@
-import { SystemMessageKind } from '../../../generated/models';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -350,36 +349,19 @@ describe('ChatListContent', () => {
     expect(text()).toContain('最新回复');
   });
 
-  it('uses the server visible preview time and retains the row while the preference refresh is pending', async () => {
-    const hidden = {
-      ...lastMessage,
-      id: encodeId('9007199254741100'),
-      createdAt: '2026-10-24T12:00:00Z',
-      messageType: MessageType.system,
-      systemKind: SystemMessageKind.member_joined,
-      message: 'joined',
-    };
+  it('keeps the ordinary preview and read target when toggling membership notices', async () => {
     const visible = { ...lastMessage, createdAt: '2026-10-24T10:00:00Z' };
-    chats.items.set([{ ...testChat, lastMessage: hidden, lastMessageAt: hidden.createdAt, unreadCount: 140 }]);
+    const joinedAt = '2026-10-24T12:00:00Z';
+    chats.items.set([{ ...testChat, lastMessage: visible, joinedAt, lastMessageAt: joinedAt, unreadCount: 140 }]);
     await fixture.whenStable();
     const row = fixture.nativeElement.querySelector('app-chat-list-item');
     preferences.showMembershipMessages.set(false);
-    await fixture.whenStable();
-    expect(fixture.componentInstance['conversationRows']()[0].preview?.id).toBe(hidden.id);
-    chats.items.set([
-      {
-        ...testChat,
-        lastMessage: visible,
-        lastMessageAt: visible.createdAt,
-        unreadCount: 140,
-      },
-    ]);
     await fixture.whenStable();
     const rendered = fixture.componentInstance['conversationRows']()[0];
     expect(rendered.preview?.id).toBe(visible.id);
     expect(rendered.entry.time).toBe(visible.createdAt);
     expect(rendered.entry.unreadCount).toBe(140);
-    expect(rendered.sortTime).toBe(Date.parse(visible.createdAt));
+    expect(rendered.sortTime).toBe(Date.parse(joinedAt));
     await rendered.toggleRead?.();
     expect(data.markRead).toHaveBeenCalledWith(testChat.id, visible.id);
     expect(fixture.nativeElement.querySelector('app-chat-list-item')).toBe(row);

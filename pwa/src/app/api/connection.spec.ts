@@ -2,7 +2,13 @@ import { RpcErrorCode } from './rpc-error';
 import { TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { provideChahuaBaseUrl } from '../../generated/endpoints/chahua.base-url';
-import { LinkPreviewStatus, MessageType, SystemMessageKind, ServerWsMessageType } from '../../generated/models';
+import {
+  LinkPreviewStatus,
+  MessageType,
+  SystemMessageKind,
+  ChatMembershipChangeKind,
+  ServerWsMessageType,
+} from '../../generated/models';
 import { RpcTestPeer, provideRpcTesting } from './rpc-testing';
 import { Connection, ResyncReason } from './connection';
 import { testChat, testMessage, wireChat, wireMessage } from './testing';
@@ -76,7 +82,7 @@ describe('Connection', () => {
     peer.notify('events.conversationReadStateChanged', { change });
     peer.notify('events.message', wireMessage);
     peer.notify('events.messagesBulkDeleted', { chatId: wireChat.id, messageIds: [wireMessage.id] });
-    peer.notify('events.chatMembershipChanged', { chatId: wireChat.id });
+    peer.notify('events.chatMembershipChanged', { chatId: wireChat.id, kind: 'group_joined' });
     peer.notify('events.chatArchiveStateChanged', { chatId: wireChat.id, archived: false, mutedUntil: null });
     peer.notify('events.unknown', { ignored: true });
 
@@ -93,7 +99,7 @@ describe('Connection', () => {
     });
     expect(events).toHaveBeenNthCalledWith(4, {
       type: ServerWsMessageType.chatMembershipChanged,
-      payload: { chatId: testChat.id },
+      payload: { kind: ChatMembershipChangeKind.group_joined, chatId: testChat.id },
     });
     expect(events).toHaveBeenLastCalledWith({
       type: ServerWsMessageType.chatArchiveStateChanged,

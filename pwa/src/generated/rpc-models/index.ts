@@ -27,6 +27,7 @@ export type {
   ChatAttachmentResponse,
   ChatEntry,
   ChatListItem,
+  ChatMembershipChangeKind,
   ChatMembershipChangedPayload,
   ChatNotificationSettingResponse,
   ChatSearchItem,

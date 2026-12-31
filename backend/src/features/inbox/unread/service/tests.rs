@@ -10,7 +10,6 @@ fn membership(
     muted_until: Option<chrono::DateTime<Utc>>,
 ) -> ChatUnreadMembership {
     ChatUnreadMembership {
-        hide_membership_messages: false,
         chat_id,
         last_read_message_id,
         archived,

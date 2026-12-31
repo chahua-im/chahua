@@ -34,6 +34,46 @@ fn delta(
 }
 
 #[tokio::test]
+async fn membership_notices_and_display_preferences_leave_the_list_cursor_unchanged() {
+    use crate::schema::message_sync_head;
+    use diesel::prelude::*;
+
+    let Some(fixture) = SyncFixture::new() else {
+        return;
+    };
+    let mut conn = fixture.connect();
+    conn.batch_execute(
+        "BEGIN;
+        INSERT INTO groups(id,name) VALUES (10,'notices');
+        INSERT INTO group_membership(chat_id,uid) VALUES (10,4305);
+        COMMIT;",
+    )
+    .unwrap();
+    let deps = Dependencies::new();
+    let (mut token, mut map) = start(&deps, &mut conn, UID);
+    let initial = token.clone();
+    for sql in [
+        "INSERT INTO messages(id,chat_id,sender_uid,message_type,system_kind,client_generated_id,created_at)
+         VALUES (101,10,4306,'system','member_joined','member-notice',now())",
+        "INSERT INTO user_extra(uid,first_seen_at,last_seen_at,show_membership_messages) VALUES (4305,now(),now(),false)",
+        "UPDATE user_extra SET show_membership_messages=true WHERE uid=4305",
+    ] {
+        conn.batch_execute(sql).unwrap();
+        let page = delta(&deps, &mut conn, UID, &mut token, &mut map, &[10], &[]);
+        for field in ["chats", "threads", "removed", "unreadStates"] {
+            assert!(array(&page, field).is_empty(), "{sql}: {page}");
+        }
+        assert_eq!(token, initial, "{sql}");
+    }
+    let head = message_sync_head::table
+        .find(10_i64)
+        .select(message_sync_head::head)
+        .first::<i64>(&mut conn)
+        .unwrap();
+    assert!(head > 0);
+}
+
+#[tokio::test]
 async fn list_sync_dependency_dm_receipt_patches_respect_privacy_for_both_participants() {
     let Some(fixture) = SyncFixture::new() else {
         return;

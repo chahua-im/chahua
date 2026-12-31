@@ -19,6 +19,7 @@ import {
   MembershipMessageVisibility,
   MessageType,
   PrivacyExceptionKind,
+  ChatMembershipChangeKind,
   ServerWsMessageType,
   SpeakingMode,
   SystemMessageKind,
@@ -363,7 +364,10 @@ describe('ChatDetails', () => {
     const fixture = createDetails();
     const store = TestBed.inject(ChatStore);
     const version = store.snapshot();
-    events.next({ type: ServerWsMessageType.chatMembershipChanged, payload: { chatId: testChat.id } });
+    events.next({
+      type: ServerWsMessageType.chatMembershipChanged,
+      payload: { kind: ChatMembershipChangeKind.group_joined, chatId: testChat.id },
+    });
     fixture.componentRef.setInput('profileReadVersion', version);
     fixture.componentRef.setInput('user', { ...target, medals: [], commonGroupCount: 0 });
     fixture.detectChanges();

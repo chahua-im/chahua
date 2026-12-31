@@ -1,5 +1,5 @@
 import { computed, effect, inject, linkedSignal, untracked } from '@angular/core';
-import { GroupKind, type MessageResponse } from '../../../generated/models';
+import { GroupKind, MessageType, type MessageResponse } from '../../../generated/models';
 import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { BlockedGroupMessages } from '../../chats/blocked-group-messages';
 import { ChatStore } from '../../chats/chat-store';
@@ -7,11 +7,11 @@ import { MessageDelivery } from '../../messages/message-delivery';
 import { MessageOutbox, type OutgoingMessage } from '../../messages/message-outbox';
 import { isVisibleMessage } from '../../messages/message-visibility';
 import { type MessageContent } from '../../messages/message/message';
-import { isMembershipMessage, isThreadNotice } from '../../messages/system-message';
+import { isMembershipMessage } from '../../messages/system-message';
 import { SessionStore } from '../../session/session-store';
 import { Preferences } from '../../settings/preferences';
 import { ConversationStore } from '../conversation-store';
-import { isUnreadMessage } from '../conversation-window';
+import { isEntryAnchor, isUnreadMessage } from '../conversation-window';
 import {
   type BlockedGroup,
   foldThreadNotices,
@@ -213,8 +213,9 @@ export class ConversationTimeline {
       ?.confirmed?.id;
   }
 
-  firstMessageAfter(boundary: SnowflakeID) {
-    return this.messageEntries().find(({ confirmed }) => confirmed && confirmed.id > boundary)?.confirmed?.id;
+  firstEntryAnchor(boundary: SnowflakeID) {
+    return this.messageEntries().find(({ confirmed }) => confirmed && isEntryAnchor(confirmed, boundary))?.confirmed
+      ?.id;
   }
 
   /** Divider on screen: the read position captured on entry, so it does not follow reading progress. */
@@ -232,7 +233,7 @@ export class ConversationTimeline {
   readableMessage(entry: ConversationEntry, message?: MessageResponse): message is MessageResponse {
     return (
       !!message &&
-      !isThreadNotice(message) &&
+      message.messageType !== MessageType.system &&
       !message.isDeleted &&
       !message.audioPending &&
       message.id !== entry.threadId

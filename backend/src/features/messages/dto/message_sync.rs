@@ -132,6 +132,10 @@ pub struct MessageSyncReset {
     pub chat_id: i64,
     pub cursor: String,
     pub reason: MessageSyncResetReason,
+    /// A visibility reset at the same message revision can retain inbox previews.
+    /// The client must still discard timeline rows subject to the old policy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub messages_unchanged: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]

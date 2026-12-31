@@ -20,7 +20,7 @@ use crate::{
         media::storage::MediaStore,
         messages::{
             core::attach_metadata,
-            message_previews::{load_message_previews, load_pin_targets},
+            message_previews::load_message_previews,
             threads::{load_thread_rows_by_roots, ThreadListRow},
         },
     },
@@ -65,11 +65,10 @@ pub(super) fn project(
 
     // The full rows already authorize the conversation and contain its cursors.
     // Lightweight patches use only the smaller selection queries.
-    let mut chat_rows: HashMap<_, _> =
-        load_chat_rows_by_ids(conn, uid, &chat_ids, !account.show_membership_messages)?
-            .into_iter()
-            .map(|row| (row.row.chat_id, row))
-            .collect();
+    let mut chat_rows: HashMap<_, _> = load_chat_rows_by_ids(conn, uid, &chat_ids)?
+        .into_iter()
+        .map(|row| (row.row.chat_id, row))
+        .collect();
     let mut thread_rows: HashMap<_, _> = load_thread_rows_by_roots(conn, uid, &thread_ids)?
         .into_iter()
         .filter_map(|row| {
@@ -134,11 +133,7 @@ pub(super) fn project(
     let (roots, mut latest): (Vec<_>, Vec<_>) = load_thread_messages(conn, &thread_rows)?
         .into_iter()
         .partition(|message| message.reply_root_id.is_none());
-    let mut root_pin_targets = load_pin_targets(conn, &roots)?;
     let mut root_previews = load_message_previews(conn, roots, Some(avatars), |message| message.id);
-    for root in root_previews.values_mut() {
-        root.pin_target_preview = root_pin_targets.remove(&root.id).map(Box::new);
-    }
     latest.extend(chat_rows.values_mut().filter_map(|selected| {
         let row = &mut selected.row;
         row.last_message.take().filter(|message| {
@@ -208,7 +203,8 @@ pub(super) fn project(
                     },
                     name: row.name,
                     avatar: row.avatar_key.as_deref().map(|key| media.public_url(key)),
-                    last_message_at: row.last_message_at,
+                    joined_at: row.joined_at,
+                    last_message_at: Some(row.last_message_at),
                     last_message,
                     kind: row.kind,
                     peer: peer(row.kind, row.dm_uid1, row.dm_uid2),
@@ -261,7 +257,7 @@ fn load_thread_messages(
          FROM unnest($1::bigint[], $2::bigint[]) AS scope(chat_id, thread_id)
          CROSS JOIN LATERAL (
              SELECT id, chat_id FROM messages
-             WHERE reply_root_id = scope.thread_id AND is_published AND deleted_at IS NULL
+             WHERE reply_root_id = scope.thread_id AND is_published AND deleted_at IS NULL AND system_kind IS NULL
              ORDER BY id DESC LIMIT 1
          ) latest
          WHERE latest.chat_id = scope.chat_id",

@@ -1,4 +1,4 @@
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use diesel::{
     prelude::*,
@@ -16,13 +16,7 @@ use crate::{
                 ReadStateResponse,
             },
         },
-        messages::{
-            system_messages::{
-                load_membership_message_filter, MEMBERSHIP_ALLOWED_PREDICATE,
-                NON_MEMBERSHIP_PREDICATE, NOT_THREAD_NOTICE,
-            },
-            threads,
-        },
+        messages::threads,
     },
     schema::{group_membership, messages},
     services::ws_registry::ConnectionRegistry,
@@ -60,7 +54,7 @@ pub(crate) fn advance_read(
         |conn, scope, read_id, root_caught_up| {
             let caught_up = match root_caught_up {
                 Some(caught_up) => caught_up,
-                None => caught_up(conn, uid, scope, read_id)?,
+                None => caught_up(conn, scope, read_id)?,
             };
             Ok(((), caught_up))
         },
@@ -256,7 +250,7 @@ fn load_root_progress(
                 NOT EXISTS (
                     SELECT 1 FROM messages m WHERE m.reply_root_id = $1 AND m.chat_id = $2
                       AND m.id > COALESCE(ts.last_read_message_id, 0)
-                      AND m.deleted_at IS NULL AND m.is_published
+                      AND m.deleted_at IS NULL AND m.is_published AND m.system_kind IS NULL
                 ) AS caught_up
          FROM (SELECT $3::integer AS uid) actor
          LEFT JOIN thread_user_states ts
@@ -280,41 +274,29 @@ struct CaughtUp {
     caught_up: bool,
 }
 
-// Keep the visibility branches separate so the hidden-events branch can use
-// the non-membership partial index instead of scanning a run of hidden rows.
-static MAIN_CAUGHT_UP: LazyLock<String> = LazyLock::new(|| {
-    let eligible = format!("m.chat_id = $2 AND m.id > $3 AND m.reply_root_id IS NULL
-        AND m.deleted_at IS NULL AND m.is_published AND ($4 IS NULL OR m.id <> $4) AND {NOT_THREAD_NOTICE}");
-    format!("SELECT CASE WHEN groups.kind = 'dm' OR
-                    (COALESCE(user_extra.show_membership_messages, TRUE) AND {MEMBERSHIP_ALLOWED_PREDICATE})
-                THEN NOT EXISTS (SELECT 1 FROM messages m WHERE {eligible})
-                ELSE NOT EXISTS (SELECT 1 FROM messages m WHERE {eligible} AND {NON_MEMBERSHIP_PREDICATE})
-            END AS caught_up
-            FROM group_membership JOIN groups ON groups.id = group_membership.chat_id
-            LEFT JOIN user_extra ON user_extra.uid = $1
-            WHERE group_membership.uid = $1 AND group_membership.chat_id = $2")
-});
+// Main-chat read progress uses the same scope as list previews and badges.
+const MAIN_CAUGHT_UP: &str = "SELECT NOT EXISTS (SELECT 1 FROM messages m
+        WHERE m.chat_id = $1 AND m.id > $2 AND m.reply_root_id IS NULL
+        AND m.deleted_at IS NULL AND m.is_published AND ($3 IS NULL OR m.id <> $3)
+        AND m.system_kind IS NULL) AS caught_up";
 
 pub fn caught_up(
     conn: &mut PgConnection,
-    uid: i32,
     conversation: ConversationRef,
     last_read_message_id: Option<i64>,
 ) -> QueryResult<bool> {
-    probe_caught_up(conn, uid, conversation, last_read_message_id, None)
+    probe_caught_up(conn, conversation, last_read_message_id, None)
 }
 
 /// Send checks the previous unread tail after inserting the user's own post.
 pub fn caught_up_except(
     conn: &mut PgConnection,
-    uid: i32,
     conversation: ConversationRef,
     last_read_message_id: Option<i64>,
     sent_message_id: i64,
 ) -> QueryResult<bool> {
     probe_caught_up(
         conn,
-        uid,
         conversation,
         last_read_message_id,
         Some(sent_message_id),
@@ -323,7 +305,6 @@ pub fn caught_up_except(
 
 fn probe_caught_up(
     conn: &mut PgConnection,
-    uid: i32,
     conversation: ConversationRef,
     last_read_message_id: Option<i64>,
     exclude_message_id: Option<i64>,
@@ -334,7 +315,7 @@ fn probe_caught_up(
         sql_query(
             "SELECT NOT EXISTS (
                 SELECT 1 FROM messages m WHERE m.reply_root_id = $1 AND m.chat_id = $2
-                  AND m.id > $3 AND m.deleted_at IS NULL AND m.is_published
+                  AND m.id > $3 AND m.deleted_at IS NULL AND m.is_published AND m.system_kind IS NULL
                   AND ($4 IS NULL OR m.id <> $4)
             ) AS caught_up",
         )
@@ -344,8 +325,7 @@ fn probe_caught_up(
         .bind::<Nullable<BigInt>, _>(exclude_message_id)
         .get_result(conn)?
     } else {
-        sql_query(MAIN_CAUGHT_UP.as_str())
-            .bind::<Integer, _>(uid)
+        sql_query(MAIN_CAUGHT_UP)
             .bind::<BigInt, _>(conversation.chat_id)
             .bind::<BigInt, _>(unread_cursor(last_read_message_id))
             .bind::<Nullable<BigInt>, _>(exclude_message_id)
@@ -365,14 +345,8 @@ pub(crate) fn mark_unread(
 ) -> Result<ReadStateResponse, AppError> {
     let (response, state, revisions) = conn.transaction::<_, AppError, _>(|conn| {
         let current = lock_chat_cursor(conn, chat_id, uid)?;
-        let predicate = if load_membership_message_filter(conn, uid, chat_id)? {
-            NON_MEMBERSHIP_PREDICATE
-        } else {
-            "TRUE"
-        };
         let visible = messages::table
-            .filter(diesel::dsl::sql::<Bool>(predicate))
-            .filter(diesel::dsl::sql::<Bool>(NOT_THREAD_NOTICE))
+            .filter(messages::system_kind.is_null())
             .filter(messages::chat_id.eq(chat_id))
             .filter(messages::reply_root_id.is_null())
             .filter(messages::deleted_at.is_null())

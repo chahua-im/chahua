@@ -15,7 +15,7 @@ use crate::{
         inbox::dto::conversations::ConversationRef,
         notifications::preferences::{ChatNotificationSetting, NotificationDefaults},
     },
-    models::{GroupKind, GroupRole, MembershipMessageVisibility},
+    models::GroupKind,
     schema::{group_membership as gm, groups, messages, thread_user_states as ts, user_extra},
 };
 
@@ -23,7 +23,6 @@ use crate::{
 struct Membership {
     uid: i32,
     chat_id: i64,
-    role: GroupRole,
     archived: bool,
     last_read_message_id: Option<i64>,
     reactions_read_at: DateTime<Utc>,
@@ -45,10 +44,9 @@ struct Subscription {
 // before transferring rows or looking up group settings. These are candidates,
 // not counts: visibility and live reaction targets are checked by activity.
 // Scalar LIMITs keep PostgreSQL on the scope indexes instead of hashing history.
-static MAIN_SIGNAL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!("(
+const MAIN_SIGNAL: &str = "(
     (SELECT 1 FROM messages m WHERE m.chat_id = group_membership.chat_id
-        AND m.reply_root_id IS NULL AND m.is_published AND m.deleted_at IS NULL AND {}
+        AND m.reply_root_id IS NULL AND m.is_published AND m.deleted_at IS NULL AND m.system_kind IS NULL
         AND m.id > COALESCE(group_membership.last_read_message_id, 0) LIMIT 1) IS NOT NULL OR
     (SELECT 1 FROM message_mentions m WHERE m.mentioned_uid = group_membership.uid
         AND m.chat_id = group_membership.chat_id AND m.thread_root_id IS NULL
@@ -56,12 +54,11 @@ static MAIN_SIGNAL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     (SELECT 1 FROM message_reactions r WHERE r.message_author_uid = group_membership.uid
         AND r.chat_id = group_membership.chat_id AND r.thread_id IS NULL
         AND r.created_at > group_membership.last_reactions_read_at LIMIT 1) IS NOT NULL
-)",crate::features::messages::system_messages::NOT_THREAD_NOTICE)
-});
+)";
 
 const THREAD_SIGNAL: &str = "(
     (SELECT 1 FROM messages m WHERE m.reply_root_id = thread_user_states.thread_root_id
-        AND m.is_published AND m.deleted_at IS NULL
+        AND m.is_published AND m.deleted_at IS NULL AND m.system_kind IS NULL
         AND m.id > COALESCE(thread_user_states.last_read_message_id, 0) LIMIT 1) IS NOT NULL OR
     (SELECT 1 FROM message_mentions m WHERE m.mentioned_uid = thread_user_states.uid
         AND m.chat_id = thread_user_states.chat_id AND m.thread_root_id = thread_user_states.thread_root_id
@@ -86,7 +83,6 @@ fn memberships(
         .select((
             gm::uid,
             gm::chat_id,
-            gm::role,
             gm::archived,
             gm::last_read_message_id,
             gm::last_reactions_read_at,
@@ -97,7 +93,7 @@ fn memberships(
         query = query.filter(gm::chat_id.ge(key.chat_id));
     }
     if let Some(parents) = parents {
-        let signal = sql::<Bool>(&MAIN_SIGNAL);
+        let signal = sql::<Bool>(MAIN_SIGNAL);
         query = if badges {
             query.filter(
                 gm::chat_id
@@ -216,11 +212,8 @@ pub(in crate::features::inbox) fn visit(
         metadata.extend(
             groups::table
                 .filter(groups::id.eq_any(ids))
-                .select((
-                    groups::id,
-                    (groups::kind, groups::membership_message_visibility),
-                ))
-                .load::<(i64, (GroupKind, MembershipMessageVisibility))>(conn)?,
+                .select((groups::id, groups::kind))
+                .load::<(i64, GroupKind)>(conn)?,
         );
     }
     let at = diesel::select(now.into_sql::<Timestamptz>()).get_result(conn)?;
@@ -229,7 +222,6 @@ pub(in crate::features::inbox) fn visit(
         .select((
             user_extra::uid,
             (
-                user_extra::show_membership_messages,
                 user_extra::show_unread_message_count,
                 (
                     user_extra::mute_group_chats_by_default,
@@ -237,18 +229,15 @@ pub(in crate::features::inbox) fn visit(
                 ),
             ),
         ))
-        .load::<(i32, (bool, bool, NotificationDefaults))>(conn)?
+        .load::<(i32, (bool, NotificationDefaults))>(conn)?
         .into_iter()
         .collect();
     let mut parents: HashMap<_, _> = threads.iter().map(|t| ((t.uid, t.chat_id), None)).collect();
     for m in members {
-        let Some(&(kind, visibility)) = metadata.get(&m.chat_id) else {
+        let Some(&kind) = metadata.get(&m.chat_id) else {
             continue;
         };
-        let (show_membership_messages, message_mode, defaults) = preferences
-            .get(&m.uid)
-            .copied()
-            .unwrap_or((true, false, NotificationDefaults::default()));
+        let (message_mode, defaults) = preferences.get(&m.uid).copied().unwrap_or_default();
         if let Some(parent) = parents.get_mut(&(m.uid, m.chat_id)) {
             *parent = Some((kind, message_mode));
         }
@@ -262,19 +251,8 @@ pub(in crate::features::inbox) fn visit(
             last_read_message_id: m.last_read_message_id,
             reactions_read_at: m.reactions_read_at,
             setting: m.setting,
-            membership_allowed: visibility.allows(Some(&m.role)),
         };
-        emit(
-            chat.prepare(
-                m.uid,
-                &Account {
-                    show_membership_messages,
-                    defaults,
-                    at,
-                },
-            ),
-            message_mode,
-        );
+        emit(chat.prepare(m.uid, &Account { defaults, at }), message_mode);
     }
     for s in threads {
         let Some((kind, message_mode)) = parents[&(s.uid, s.chat_id)] else {

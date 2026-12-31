@@ -86,7 +86,7 @@ fn last_message_previews_preserve_display_data_and_redact_deleted_content() {
 }
 
 #[test]
-fn stored_activity_orders_pages_independently_of_preview_visibility() {
+fn joined_at_and_ordinary_messages_order_pages_independently_of_previews() {
     let Ok(url) = std::env::var("WETTY_TEST_DATABASE_URL") else {
         eprintln!("skipping (WETTY_TEST_DATABASE_URL unset)");
         return;
@@ -102,8 +102,11 @@ fn stored_activity_orders_pages_independently_of_preview_visibility() {
               (987665402, 'image/png', 'avatars/deleted.png', 1, NOW(), 'avatar', NOW());
             UPDATE groups SET avatar_image_id = 987665401 WHERE id = 987665201;
             UPDATE groups SET avatar_image_id = 987665402 WHERE id = 987665204;
-            INSERT INTO group_membership(chat_id, uid, archived)
-              SELECT id, 987665200, id = 987665206 FROM groups
+            INSERT INTO group_membership(chat_id, uid, archived, joined_at)
+              SELECT id, 987665200, id = 987665206, CASE id
+                WHEN 987665203 THEN TIMESTAMPTZ '2026-10-24 12:30Z'
+                WHEN 987665201 THEN TIMESTAMPTZ '2026-10-24 11:30Z'
+                ELSE TIMESTAMPTZ '2026-10-24 09:00Z' END FROM groups
               WHERE id BETWEEN 987665201 AND 987665206;
             INSERT INTO messages(id, chat_id, sender_uid, client_generated_id, message_type, system_kind, message, created_at) VALUES
               (987665301, 987665201, 1717, 'visible-A', 'text', NULL, 'A', '2026-10-24 10:00Z'),
@@ -112,45 +115,49 @@ fn stored_activity_orders_pages_independently_of_preview_visibility() {
               (987665304, 987665203, 1717, 'hidden-only', 'system', 'member_left', 'left', '2026-10-24 13:00Z'),
               (987665305, 987665205, 1717, 'same-time', 'text', NULL, 'C', '2026-10-24 11:00Z'),
               (987665306, 987665206, 1717, 'archived', 'text', NULL, 'D', '2026-10-24 14:00Z');
-            UPDATE groups SET last_message_id = latest.id, last_message_at = latest.created_at
-              FROM (SELECT DISTINCT ON (chat_id) chat_id, id, created_at FROM messages
-                WHERE chat_id BETWEEN 987665201 AND 987665206 ORDER BY chat_id, id DESC) latest
-              WHERE groups.id = latest.chat_id;")?;
+            INSERT INTO group_membership(chat_id, uid, joined_at)
+              SELECT id, 987665199, '2026-10-24 09:00Z' FROM groups WHERE id BETWEEN 987665201 AND 987665203;")?;
+        for id in 987665201..=987665206 {
+            crate::features::chats::chat::recalculate_group_last_message(conn, id, None).unwrap();
+        }
+        let existing = load_chat_page(conn, 987665199, false, None, None, 3)?;
+        assert_eq!(existing.iter().map(|r| r.chat_id).collect::<Vec<_>>(), [987665202, 987665201, 987665203]);
+        assert_eq!(existing[1].last_message.as_ref().unwrap().id, 987665301);
+        assert_eq!(existing[1].last_message_at, "2026-10-24T10:00:00Z".parse::<DateTime<Utc>>().unwrap());
         let uid = 987665200;
-        let first = load_chat_page(conn, uid, false, None, None, 2, true)?;
+        let first = load_chat_page(conn, uid, false, None, None, 2)?;
         assert_eq!(first.iter().map(|r| r.chat_id).collect::<Vec<_>>(), [987665203, 987665201]);
-        assert!(first[0].last_message_at.is_some() && first[0].last_message.is_none());
+        assert!(first[0].last_message_at == first[0].joined_at && first[0].last_message.is_none());
         assert_eq!(first[1].avatar_key.as_deref(), Some("avatars/live.png"));
         let preview = first[1].last_message.as_ref().unwrap();
         assert_eq!(preview.id, 987665301);
-        assert!(first[1].last_message_at.unwrap() > preview.created_at);
-        let second = load_chat_page(conn, uid, false, None, Some(first[1].chat_id), 1, true)?;
+        assert!(first[1].last_message_at > preview.created_at);
+        let second = load_chat_page(conn, uid, false, None, Some(first[1].chat_id), 1)?;
         assert_eq!(second[0].chat_id, 987665205);
-        let tail = load_chat_page(conn, uid, false, None, Some(second[0].chat_id), 2, true)?;
+        let tail = load_chat_page(conn, uid, false, None, Some(second[0].chat_id), 2)?;
         assert_eq!(tail.iter().map(|r| r.chat_id).collect::<Vec<_>>(), [987665202, 987665204]);
-        assert!(tail[1].avatar_key.is_none() && tail[1].last_message_at.is_none());
-        assert!(load_chat_page(conn, uid, false, None, Some(987665204), 2, true)?.is_empty());
-        assert!(load_chat_page(conn, uid, false, None, Some(987665207), 2, true)?.is_empty());
-        let archived = load_chat_page(conn, uid, true, None, None, 10, true)?;
+        assert!(tail[1].avatar_key.is_none() && tail[1].last_message_at == tail[1].joined_at);
+        assert!(load_chat_page(conn, uid, false, None, Some(987665204), 2)?.is_empty());
+        assert!(load_chat_page(conn, uid, false, None, Some(987665207), 2)?.is_empty());
+        let archived = load_chat_page(conn, uid, true, None, None, 10)?;
         assert_eq!(archived.len(), 1);
         assert_eq!(archived[0].chat_id, 987665206);
-        let selected = load_chat_rows_by_ids(conn, uid, &[987665201, 987665206, 987665207], true)?;
+        let selected = load_chat_rows_by_ids(conn, uid, &[987665201, 987665206, 987665207])?;
         assert_eq!(selected.len(), 2);
         let active = &selected.iter().find(|row| row.row.chat_id == 987665201).unwrap().row;
         assert_eq!(active.last_message.as_ref().unwrap().id, 987665301);
         assert!(selected.iter().find(|row| row.row.chat_id == 987665206).unwrap().row.archived);
-        assert!(load_chat_rows_by_ids(conn, uid, &[], true)?.is_empty());
-        let unfiltered = load_chat_page(conn, uid, false, None, None, 10, false)?;
-        assert_eq!(unfiltered[0].chat_id, 987665203);
-        assert_eq!(unfiltered[1].chat_id, 987665201);
-        assert_eq!(unfiltered[1].last_message.as_ref().unwrap().id, 987665302);
-        assert_eq!(active.last_message_at, unfiltered[1].last_message_at);
+        assert!(load_chat_rows_by_ids(conn, uid, &[])?.is_empty());
         conn.batch_execute("INSERT INTO messages(id, chat_id, sender_uid, client_generated_id, message_type, system_kind, created_at)
-            VALUES (987665308, 987665201, 1717, 'later-hidden', 'system', 'member_added', '2026-10-24 15:00Z');
-            UPDATE groups SET last_message_id = 987665308, last_message_at = '2026-10-24 15:00Z' WHERE id = 987665201;")?;
-        let next = load_chat_page(conn, uid, false, None, None, 1, true)?;
-        assert_eq!(next[0].chat_id, 987665201);
-        assert_eq!(next[0].last_message.as_ref().unwrap().id, 987665301);
+            VALUES (987665308, 987665201, 1717, 'later-hidden', 'system', 'member_added', '2026-10-24 15:00Z');")?;
+        crate::features::chats::chat::recalculate_group_last_message(conn, 987665201, None).unwrap();
+        let next = load_chat_page(conn, uid, false, None, None, 1)?;
+        assert_eq!(next[0].chat_id, 987665203);
+        conn.batch_execute("UPDATE group_membership SET joined_at = '2026-10-24 16:00Z' WHERE chat_id=987665201 AND uid=987665200;")?;
+        let rejoined = load_chat_page(conn, uid, false, None, None, 1)?;
+        assert_eq!(rejoined[0].chat_id, 987665201);
+        assert_eq!(rejoined[0].last_message.as_ref().unwrap().id, 987665301);
+        assert_eq!(rejoined[0].last_message_at, rejoined[0].joined_at);
         assert!(crate::features::identity::user::load_chat_settings(conn, uid)?.show_membership_messages);
         crate::features::identity::user::save_chat_settings(conn, uid, crate::features::identity::dto::users::UpdateChatSettings { show_membership_messages: Some(false), ..Default::default() })?;
         assert!(!crate::features::identity::user::load_chat_settings(conn, uid)?.show_membership_messages);

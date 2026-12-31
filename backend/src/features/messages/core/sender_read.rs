@@ -89,7 +89,7 @@ pub(in crate::features::messages) fn record_sender_read(
                 .for_no_key_update()
                 .first(conn)?,
         };
-        if !advance::caught_up_except(conn, uid, conversation, cursor, response.id)? {
+        if !advance::caught_up_except(conn, conversation, cursor, response.id)? {
             return Ok(None);
         }
     }
@@ -126,7 +126,7 @@ impl PendingSenderRead {
             )?,
             None => chat::get_chat_last_read_message_id(conn, conversation.chat_id, uid)?,
         };
-        let caught_up = advance::caught_up(conn, uid, conversation, last_read_message_id)?;
+        let caught_up = advance::caught_up(conn, conversation, last_read_message_id)?;
         let revisions = publication::finalize(conn, uid)?;
         Ok(SenderReadPublication {
             conversation,

@@ -72,7 +72,7 @@ describe('messageRows', () => {
     expect(messageRows([started, resumed], 1).every((row) => row.first && row.last)).toBe(true);
     expect(isUnreadMessage(started, encodeId('1'))).toBe(false);
     expect(isUnreadMessage(resumed, encodeId('1'))).toBe(false);
-    expect(isUnreadMessage(pinned, encodeId('1'))).toBe(true);
+    expect(isUnreadMessage(pinned, encodeId('1'))).toBe(false);
   });
 
   it('keeps system messages separate and recomputes edges as the range grows', () => {

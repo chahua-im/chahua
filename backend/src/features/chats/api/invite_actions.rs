@@ -5,6 +5,7 @@ use diesel::prelude::*;
 use diesel::PgConnection;
 use serde_json::json;
 
+use super::super::dto::groups::ChatMembershipChangeKind;
 use super::super::dto::invites::{
     CreateInviteBody, GetInviteByCodeQuery, InviteCardResponse, InviteMedalCatalogResponse,
     InvitePreviewResponse, InviteReadAccessGroupsResponse, InviteRequirement, InviteResponse,
@@ -593,6 +594,11 @@ impl ChatsApi {
             metrics,
         )
         .await;
-        chat::publish_membership_changed(&self.ws_registry, uid, chat_id);
+        chat::publish_membership_changed(
+            &self.ws_registry,
+            uid,
+            chat_id,
+            ChatMembershipChangeKind::GroupJoined,
+        );
     }
 }
