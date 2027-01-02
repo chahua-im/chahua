@@ -54,7 +54,7 @@
     @for (row of [0, 1, 2, 3, 4, 5, 6, 7]; track row) {
       <ion-item>
         <div class="file">
-          <span class="badge skeleton-block"></span>
+          <app-file-badge class="skeleton-block" />
           <span class="info">
             <span class="skeleton-line" style="width: 74%"></span>
             <span class="skeleton-line" style="width: 56%"></span>
@@ -83,13 +83,7 @@
             [appContextPress]="!busy"
             (contextPress)="menu.set({ item, event: $event })"
             (click)="previewFile($event, item, row.preview)">
-            <span class="badge" [attr.data-type]="row.type">
-              @if (row.extension && row.extension.length <= 5) {
-                {{ row.extension }}
-              } @else {
-                <ion-icon [icon]="icons.documentOutline" />
-              }
-            </span>
+            <app-file-badge [extension]="row.extension" [kind]="item.kind" />
             <span class="info">
               <span class="name">
                 <span>{{ row.name }}</span>

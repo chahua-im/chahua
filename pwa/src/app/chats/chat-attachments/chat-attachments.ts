@@ -13,7 +13,7 @@ import {
   IonToast,
   type InfiniteScrollCustomEvent,
 } from '@ionic/angular';
-import { documentOutline, documentsOutline, imagesOutline, playCircle, videocamOutline } from 'ionicons/icons';
+import { documentsOutline, imagesOutline, playCircle, videocamOutline } from 'ionicons/icons';
 import { firstValueFrom } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
 import {
@@ -29,6 +29,7 @@ import { MediaSpoiler } from '../../messages/media-spoiler';
 import { openMediaViewer } from '../../messages/media-viewer/media-viewer';
 import { AttachmentDownloadUrl, injectIOSDownloads } from '../../messages/message-attachments/attachment-download';
 import { DownloadingIcon } from '../../messages/message-attachments/downloading-icon';
+import { FileBadge, fileExtension } from '../../messages/message-attachments/file-badge';
 import { FileSizePipe } from '../../messages/message-attachments/file-size.pipe';
 import { OpenPdf } from '../../messages/message-attachments/open-pdf';
 import { mediaKind, MediaKind } from '../../messages/message-attachments/media-kind';
@@ -38,14 +39,12 @@ import { ContextPress } from '../../ui/context-press';
 import { DetailEmpty } from '../detail-empty';
 
 function fileRow(item: ChatAttachmentResponse) {
-  const dot = item.fileName.lastIndexOf('.');
-  const extension = dot > 0 ? item.fileName.slice(dot + 1) : '';
+  const extension = fileExtension(item.fileName);
   return {
     item,
     preview: mediaKind(item.kind),
     extension,
-    name: extension ? item.fileName.slice(0, dot) : item.fileName,
-    type: item.kind.startsWith('audio/') ? 'audio' : extension.toLowerCase(),
+    name: extension ? item.fileName.slice(0, -extension.length - 1) : item.fileName,
   };
 }
 
@@ -63,6 +62,7 @@ function fileRow(item: ChatAttachmentResponse) {
     IonSpinner,
     AttachmentDownloadUrl,
     DownloadingIcon,
+    FileBadge,
     FileSizePipe,
     IonToast,
     LocalDatePipe,
@@ -83,7 +83,7 @@ export class ChatAttachments {
   protected readonly menu = signal<{ item: ChatAttachmentResponse; event: MouseEvent } | undefined>(undefined);
   readonly kind = input(ChatAttachmentKindFilter.image);
   protected readonly items = signal<ChatAttachmentResponse[]>([]);
-  protected readonly icons = { documentOutline, documentsOutline, imagesOutline, playCircle, videocamOutline };
+  protected readonly icons = { documentsOutline, imagesOutline, playCircle, videocamOutline };
   protected readonly fileMonths = computed(() => {
     const months = new Map<number, ReturnType<typeof fileRow>[]>();
     for (const item of this.items()) {

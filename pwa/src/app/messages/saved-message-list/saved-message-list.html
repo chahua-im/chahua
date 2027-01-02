@@ -1,37 +1,34 @@
-<div class="message-list">
-  @for (row of savedRows(); track row.item.id) {
-    @let item = row.item;
-    <div>
-      <p class="saved-source">{{ item.chat.name }} · {{ item.originalCreatedAt | messageDate }}</p>
-      <app-message
-        [message]="row.content"
-        [savedId]="item.id"
-        [interactive]="false"
-        [contextMenu]="true"
-        (menu)="openMenu(item, $event)"
-        [own]="item.originalSenderUid === session.user()?.uid"></app-message>
-    </div>
-  } @empty {
-    @if (!loading() && !failed()) {
-      <p class="ion-text-center">{{ 'conversation.emptySaved' | transloco }}</p>
+@if (saved().length) {
+  <ion-list>
+    @for (item of saved(); track item.id) {
+      <ion-item
+        [button]="true"
+        [detail]="false"
+        [appContextPress]="true"
+        (contextPress)="openMenu(item, $event)"
+        (click)="open(item)">
+        <app-saved-message-preview [item]="item" />
+        <ion-button slot="end" fill="clear" color="medium" (click)="$event.stopPropagation(); openMenu(item, $event)">
+          <ion-icon slot="icon-only" [icon]="moreIcon" />
+        </ion-button>
+      </ion-item>
     }
-  }
-</div>
+  </ion-list>
+} @else if (loaded()) {
+  <p class="ion-padding ion-text-center">{{ 'conversation.emptySaved' | transloco }}</p>
+}
 @if (nextCursor() != null && !failed()) {
   <ion-infinite-scroll threshold="100px" (ionInfinite)="more($event)">
     <ion-infinite-scroll-content />
   </ion-infinite-scroll>
 }
-@if (loading() && !savedRows().length) {
+@if (loading() && !loaded()) {
   <div class="page-loading">
     <ion-spinner></ion-spinner>
   </div>
 }
 @if (failed()) {
-  <app-load-error
-    [compact]="!!savedRows().length"
-    [message]="'conversation.loadFailed' | transloco"
-    (retry)="retry()" />
+  <app-load-error [compact]="loaded()" [message]="'conversation.loadFailed' | transloco" (retry)="retry()" />
 }
 <ion-toast
   [isOpen]="removeFailed()"
@@ -39,19 +36,28 @@
   [duration]="2500"
   (didDismiss)="removeFailed.set(false)"></ion-toast>
 
-<ion-popover [isOpen]="!!menu()" [event]="menu()?.event" (didDismiss)="menu.set(undefined)">
+<ion-popover
+  [isOpen]="!!menu()"
+  [event]="menu()?.event"
+  reference="event"
+  [arrow]="false"
+  (didDismiss)="menu.set(undefined)">
   <ng-template>
     @if (menu(); as selected) {
       <ion-list>
-        <ion-item [button]="true" [disabled]="!selected.item.canLocateContext" (click)="locateSaved(selected.item)">
+        <ion-item
+          [button]="true"
+          [detail]="false"
+          [disabled]="!selected.item.canLocateContext"
+          (click)="locateSaved(selected.item)">
           {{ 'conversation.viewOriginal' | transloco }}
         </ion-item>
         <ion-item
           [button]="true"
+          [detail]="false"
           [disabled]="removing() || loading()"
-          (click)="removeSaved(selected.item)"
-          color="danger">
-          {{ 'conversation.unsave' | transloco }}
+          (click)="removeSaved(selected.item)">
+          <ion-text color="danger">{{ 'conversation.unsave' | transloco }}</ion-text>
         </ion-item>
       </ion-list>
     }

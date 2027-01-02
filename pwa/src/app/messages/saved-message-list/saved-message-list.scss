@@ -1,12 +1,15 @@
 :host {
   display: block;
-  background: var(--ion-color-light);
 }
 
-.saved-source {
-  margin: 8px 12px;
-  text-align: center;
-  font-size: var(--app-font-caption);
-  line-height: var(--app-line-caption);
-  color: var(--ion-color-medium);
+ion-item {
+  --inner-padding-end: 0;
+  --border-color: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.12);
+}
+
+ion-button {
+  width: 44px;
+  height: 44px;
+  margin: 0 2px;
+  font-size: 16px;
 }

@@ -171,7 +171,6 @@ export class Message<T extends MessageContent = MessageResponse> {
   readonly selectable = input(true);
   readonly toggleSelected = output<void>();
   readonly record = input(false);
-  readonly savedId = input<SnowflakeID>();
   readonly bundleOpened = output<void>();
   protected readonly origin = computed(() =>
     showsForwardOrigin(this.message()) ? this.message().forwardedFrom : undefined,
@@ -181,8 +180,6 @@ export class Message<T extends MessageContent = MessageResponse> {
     if (!this.canOpenBundle()) return;
     if (this.record()) {
       if (this.preview() || message.forwardedBundleId != null) this.bundleOpened.emit();
-    } else if (this.savedId() != null) {
-      void this.router.navigate(['/chats/saved', decodeId(this.savedId()!), 'forwarded']);
     } else if (this.canInteract() && message.id != null) {
       void this.router.navigate([
         '/chats/chat',
@@ -205,12 +202,9 @@ export class Message<T extends MessageContent = MessageResponse> {
   protected readonly canOpenBundle = computed(
     () =>
       !this.selecting() &&
-      (this.preview()
-        ? this.record() && this.allowPreviewBundle()
-        : this.canInteract() || this.savedId() != null || this.record()),
+      (this.preview() ? this.record() && this.allowPreviewBundle() : this.canInteract() || this.record()),
   );
   readonly interactive = input(true);
-  readonly contextMenu = input(false);
   readonly inviteResult = input<InviteCardResult>();
   private readonly inviteCard = viewChild(InviteCard);
   readonly outgoingId = input<string>();
@@ -222,8 +216,8 @@ export class Message<T extends MessageContent = MessageResponse> {
       !this.preview() &&
       !this.selecting() &&
       !this.record() &&
-      (this.contextMenu() ||
-        (this.message().messageType !== MessageType.system && (this.canInteract() || !!this.outgoingId()))),
+      this.message().messageType !== MessageType.system &&
+      (this.canInteract() || !!this.outgoingId()),
   );
   readonly delivery = input<MessageDelivery>();
   /** The active DM scope's authorized peer receipt covers this confirmed outgoing message. */

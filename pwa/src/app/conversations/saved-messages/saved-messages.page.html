@@ -1,11 +1,30 @@
+@let item = selected();
 <ion-header>
   <ion-toolbar>
-    <ion-buttons slot="start"><app-page-back fallback="/chats" /></ion-buttons>
-    <ion-title>{{ 'conversation.savedTitle' | transloco }}</ion-title>
+    <ion-buttons slot="start">
+      @if (item) {
+        <ion-button (click)="back()"><ion-icon slot="icon-only" [icon]="icons.chevronBack" /></ion-button>
+      } @else {
+        <app-page-back fallback="/chats" />
+      }
+    </ion-buttons>
+    <ion-title>{{ (item ? 'conversation.savedDetail' : 'conversation.savedTitle') | transloco }}</ion-title>
+    @if (item) {
+      <ion-buttons slot="end">
+        <ion-button (click)="list()!.openMenu(item, $event)">
+          <ion-icon slot="icon-only" [icon]="icons.ellipsisHorizontal" />
+        </ion-button>
+      </ion-buttons>
+    }
   </ion-toolbar>
 </ion-header>
-<ion-content class="message-viewport" appScrollbars color="light">
+<ion-content appScrollbars [class.ion-hide]="!!item">
   @if (active()) {
     <app-saved-message-list />
   }
 </ion-content>
+@if (item) {
+  <ion-content appScrollbars>
+    <app-saved-message-detail [item]="item" />
+  </ion-content>
+}

@@ -1,0 +1,92 @@
+@let saved = item();
+@let attachment = first();
+@let visual = kind() === Kind.Image || kind() === Kind.Video;
+@let sender = saved.sender.name ?? ('chats.content.userWithUid' | transloco: { uid: saved.sender.uid });
+<div class="content">
+  @if (attachment && kind() === Kind.Audio && attachment.state !== unavailable) {
+    @defer (on viewport) {
+      <app-voice-player [src]="attachment.url" (click)="$event.stopPropagation()" />
+    } @placeholder {
+      <div class="voice-placeholder skeleton-block"></div>
+    }
+  } @else {
+    <div class="summary">
+      @if (link(); as page) {
+        {{ page.title }}
+      } @else if (visual && saved.message?.trim()) {
+        <app-markdown-summary
+          [text]="saved.message!"
+          [mentions]="saved.mentions"
+          [mentionsEveryone]="!!saved.metadata?.mentionsEveryone" />
+      } @else if (attachment && kind() === Kind.File && saved.attachments.length === 1 && attachment.fileName) {
+        {{ attachment.fileName }}
+      } @else if (attachment && kind() === Kind.Audio) {
+        {{ 'messages.media.unavailable' | transloco }}
+      } @else {
+        <app-message-preview [message]="saved" />
+      }
+    </div>
+    @if (link(); as page) {
+      <div class="note">{{ page.host }}</div>
+    } @else if (visual && attachment?.state === unavailable) {
+      <div class="note">{{ 'messages.media.unavailable' | transloco }}</div>
+    } @else if (attachment && kind() === Kind.File && saved.attachments.length === 1) {
+      <div class="note">
+        {{ attachment.size | fileSize }}
+        @if (attachment.state === unavailable) {
+          · {{ 'messages.media.unavailable' | transloco }}
+        }
+      </div>
+    }
+    @if (fileAudio(); as url) {
+      <app-file-audio [src]="url" />
+    }
+  }
+  <div class="source">
+    <span>
+      {{ sender }}
+      @if (saved.chat.name && saved.chat.name !== sender) {
+        · {{ saved.chat.name }}
+      }
+    </span>
+    <time [attr.datetime]="saved.savedAt">{{ saved.savedAt | chatDate }}</time>
+  </div>
+</div>
+@if (attachment && visual) {
+  @let video = kind() === Kind.Video;
+  @if (attachment.state === unavailable) {
+    <span class="thumbnail unavailable"><ion-icon [icon]="icons.alertCircleOutline" /></span>
+  } @else {
+    <button class="thumbnail" type="button" (click)="viewMedia($event)">
+      @if (reveals.masked(saved.originalMessageId, attachment)) {
+        <app-media-spoiler [url]="attachment.url" [video]="video" />
+      } @else if (failed()) {
+        <ion-icon [icon]="video ? icons.playCircle : icons.imageOutline" />
+      } @else if (video) {
+        <video
+          appVideoPreview
+          [src]="attachment.url"
+          muted
+          playsinline
+          preload="none"
+          (error)="failed.set(true)"></video>
+        <ion-icon class="play" [icon]="icons.playCircle" />
+      } @else {
+        <img [src]="attachment.url" loading="lazy" decoding="async" draggable="false" (error)="failed.set(true)" />
+      }
+      @if (saved.attachments.length > 1) {
+        <ion-badge class="message-time-pill">{{ saved.attachments.length }}</ion-badge>
+      }
+    </button>
+  }
+} @else if (attachment && kind() === Kind.File) {
+  <app-file-badge [extension]="fileExtension(attachment.fileName)" [kind]="attachment.kind" />
+} @else if (link(); as page) {
+  <span class="thumbnail">
+    @if (page.image && !failed()) {
+      <img [src]="page.image" loading="lazy" decoding="async" draggable="false" (error)="failed.set(true)" />
+    } @else {
+      <ion-icon [icon]="icons.linkOutline" />
+    }
+  </span>
+}
