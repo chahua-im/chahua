@@ -7,7 +7,7 @@ import { vi } from 'vitest';
 import { Connection, ResyncReason } from '../../api/connection';
 import { RpcErrorCode } from '../../api/rpc-error';
 import { Subject } from 'rxjs';
-import { MessageType } from '../../../generated/models';
+import { AttachmentState, LinkPreviewStatus, MessageType } from '../../../generated/models';
 import { RpcTestPeer, provideRpcTesting } from '../../api/rpc-testing';
 import { encodeId } from '../../api/snowflake-id';
 import { testUser, wireChat, wireMessage } from '../../api/testing';
@@ -127,7 +127,7 @@ describe('SavedMessagesPage', () => {
     await saved();
     const item = list()['saved']()[0];
     const event = new MouseEvent('contextmenu');
-    const row = fixture.nativeElement.querySelector('app-message');
+    const row = fixture.nativeElement.querySelector('app-saved-message-preview');
     list()['menu'].set({ item, event });
     refresh();
     expect(list()['menu']()?.item).toBe(item);
@@ -139,7 +139,7 @@ describe('SavedMessagesPage', () => {
     expect(selection.item).toBe(list()['saved']()[0]);
     expect(selection.item.canLocateContext).toBe(false);
     expect(selection.event).toBe(event);
-    expect(fixture.nativeElement.querySelector('app-message')).toBe(row);
+    expect(fixture.nativeElement.querySelector('app-saved-message-preview')).toBe(row);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     await list()['locateSaved'](selection.item);
     expect(navigate).not.toHaveBeenCalled();
@@ -178,22 +178,22 @@ describe('SavedMessagesPage', () => {
 
   it('keeps rows and pagination on refresh failure and retries from the first page', async () => {
     await saved();
-    const node = fixture.nativeElement.querySelector('app-message');
+    const node = fixture.nativeElement.querySelector('app-saved-message-preview');
     refresh();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('app-message')).toBe(node);
+    expect(fixture.nativeElement.querySelector('app-saved-message-preview')).toBe(node);
     expect(list()['nextCursor']()).toBe(encodeId('499'));
     peer.expect('savedMessages.list', { limit: 50 }).error(RpcErrorCode.Unavailable);
     await settle();
     fixture.detectChanges();
     expect(list()['failed']()).toBe(true);
-    expect(fixture.nativeElement.querySelector('app-message')).toBe(node);
+    expect(fixture.nativeElement.querySelector('app-saved-message-preview')).toBe(node);
     expect(list()['nextCursor']()).toBe(encodeId('499'));
     list()['retry']();
     peer.expect('savedMessages.list', { limit: 50 }).flush({ savedMessages: [savedSnapshot()], nextCursor: '498' });
     await settle();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('app-message')).toBe(node);
+    expect(fixture.nativeElement.querySelector('app-saved-message-preview')).toBe(node);
     expect(list()['nextCursor']()).toBe(encodeId('498'));
     expect(list()['failed']()).toBe(false);
   });
@@ -276,7 +276,7 @@ describe('SavedMessagesPage', () => {
     expect(list()['failed']()).toBe(true);
   });
 
-  it('labels yesterday using the original send date instead of the save date', async () => {
+  it('uses the save time in the list and both local timestamps in the snapshot detail', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2027, 0, 1, 12));
     fixture.detectChanges();
@@ -291,8 +291,27 @@ describe('SavedMessagesPage', () => {
     });
     await settle();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.saved-source').textContent).toContain('昨天');
-    expect(fixture.nativeElement.querySelector('app-message time').textContent.trim()).toBe('14:30');
+    const row = fixture.nativeElement.querySelector('app-saved-message-preview');
+    expect(row.querySelector('time').textContent.trim()).toBe('12:00');
+    expect(fixture.nativeElement.querySelector('app-message')).toBeNull();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    row.click();
+    expect(navigate).toHaveBeenCalledWith(['/chats/saved'], {
+      queryParams: { detail: '500' },
+      state: { fromSavedList: true },
+    });
+    fixture.componentRef.setInput('detail', '500');
+    fixture.detectChanges();
+    const detail = fixture.nativeElement.querySelector('app-saved-message-detail');
+    expect(detail.textContent).toContain('昨天 14:30');
+    expect(detail.textContent).toContain('今天 12:00');
+    expect(detail.textContent).toContain('收藏快照内容');
+    expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('收藏详情');
+    fixture.componentRef.setInput('detail', undefined);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-saved-message-preview')).toBe(row);
+    expect(fixture.nativeElement.querySelector('app-saved-message-detail')).toBeNull();
+    peer.expectNone('savedMessages.list');
   });
 
   it('paginates immutable saved snapshots and locates the original topic message', async () => {
@@ -300,7 +319,7 @@ describe('SavedMessagesPage', () => {
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('收藏');
     expect(fixture.nativeElement.textContent).toContain('保存时的群名');
     expect(fixture.nativeElement.textContent).toContain('保存时的作者');
-    expect(fixture.nativeElement.querySelector('app-message')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('app-saved-message-preview')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('.reply-button')).toBeNull();
     expect(fixture.nativeElement.querySelector('ion-textarea')).toBeNull();
     expect(list()['saved']()[0]).not.toHaveProperty('clientGeneratedId');
@@ -373,13 +392,13 @@ describe('SavedMessagesPage', () => {
 
   it('preserves saved rows beneath media details and releases them when leaving the collection', async () => {
     await saved();
-    const node = fixture.nativeElement.querySelector('app-message');
+    const node = fixture.nativeElement.querySelector('app-saved-message-preview');
     const router = TestBed.inject(Router);
     await router.navigateByUrl('/media');
     page.ionViewDidLeave();
     await router.navigateByUrl('/chats/saved');
     page.ionViewDidEnter();
-    expect(fixture.nativeElement.querySelector('app-message')).toBe(node);
+    expect(fixture.nativeElement.querySelector('app-saved-message-preview')).toBe(node);
     peer.expectNone('savedMessages.list');
     await router.navigateByUrl('/media');
     page.ionViewDidLeave();
@@ -387,30 +406,155 @@ describe('SavedMessagesPage', () => {
     expect(fixture.nativeElement.querySelector('app-saved-message-list')).toBeNull();
   });
 
+  it('preserves the list when Back wins the race with the forwarded page transition', async () => {
+    await saved();
+    const collection = list();
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/chats/saved/500/forwarded');
+    await router.navigateByUrl('/chats/saved');
+    page.ionViewDidLeave();
+    page.ionViewDidEnter();
+    expect(list()).toBe(collection);
+    expect(collection['nextCursor']()).toBe(encodeId('499'));
+    peer.expectNone('savedMessages.list');
+  });
+
   it('retains the loaded collection and pagination while reading forwarded records', async () => {
     await saved();
     const collection = list();
-    const node = fixture.nativeElement.querySelector('app-message');
+    const node = fixture.nativeElement.querySelector('app-saved-message-preview');
     await TestBed.inject(Router).navigateByUrl('/chats/saved/500/forwarded');
     page.ionViewDidLeave();
     expect(list()).toBe(collection);
     await TestBed.inject(Router).navigateByUrl('/chats/saved');
     page.ionViewDidEnter();
-    expect(fixture.nativeElement.querySelector('app-message')).toBe(node);
+    expect(fixture.nativeElement.querySelector('app-saved-message-preview')).toBe(node);
     expect(list()['nextCursor']()).toBe(encodeId('499'));
     peer.expectNone('savedMessages.list');
   });
 
-  it('offers the saved-message menu for system snapshots without per-row action buttons', async () => {
+  it('offers the same menu by right click or the row action, including system snapshots', async () => {
     fixture.detectChanges();
     peer.expect('savedMessages.list', { limit: 50 }).flush({
       savedMessages: [{ ...savedSnapshot(), messageType: MessageType.system, message: 'joined the chat' }],
     });
     await settle();
     fixture.detectChanges();
-    const entry = fixture.nativeElement.querySelector('.system-message') as HTMLElement;
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+    const entry = fixture.nativeElement.querySelector('ion-item') as HTMLElement;
+    entry.querySelector('ion-button')!.click();
+    expect(list()['menu']()?.item.id).toBe(encodeId('500'));
+    list()['menu'].set(undefined);
     entry.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 80 }));
     expect(list()['menu']()?.item.id).toBe(encodeId('500'));
-    expect(fixture.nativeElement.querySelector('.collection-actions')).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps a confirmed empty list while refreshing it', async () => {
+    fixture.detectChanges();
+    peer.expect('savedMessages.list').flush({ savedMessages: [] });
+    await settle();
+    refresh();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('暂无收藏');
+    expect(fixture.nativeElement.querySelector('.page-loading')).toBeNull();
+    peer.expect('savedMessages.list').flush({ savedMessages: [savedSnapshot()] });
+    await settle();
+    expect(fixture.nativeElement.textContent).toContain('收藏快照内容');
+  });
+
+  it('keeps unreadable sources viewable and drops detail when the snapshot is removed remotely', async () => {
+    await saved();
+    fixture.componentRef.setInput('detail', '500');
+    fixture.detectChanges();
+    const detail = fixture.nativeElement.querySelector('app-saved-message-detail');
+    refresh();
+    peer.expect('savedMessages.list').flush({ savedMessages: [{ ...savedSnapshot(), canLocateContext: false }] });
+    await settle();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-saved-message-detail')).toBe(detail);
+    fixture.nativeElement.querySelector('ion-buttons[slot=end] ion-button').click();
+    expect(list()['menu']()?.item.canLocateContext).toBe(false);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    refresh();
+    peer.expect('savedMessages.list').flush({ savedMessages: [] });
+    await settle();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-saved-message-detail')).toBeNull();
+    expect(navigate).toHaveBeenCalledWith('/chats/saved', { replaceUrl: true });
+  });
+
+  it('opens an album from its thumbnail without opening detail and preserves unavailable slots', async () => {
+    const image = { id: '803', kind: 'image/png', fileName: 'photo.png', size: 128, url: '/image.png' };
+    const unavailable = { ...image, id: '804', url: '/blocked.png', state: AttachmentState.unavailable };
+    fixture.detectChanges();
+    peer.expect('savedMessages.list').flush({
+      savedMessages: [
+        { ...savedSnapshot(), message: '**配图**', attachments: [image, unavailable] },
+        { ...savedSnapshot(), id: '499', attachments: [unavailable] },
+      ],
+    });
+    await settle();
+    fixture.detectChanges();
+    const rows = fixture.nativeElement.querySelectorAll('app-saved-message-preview');
+    expect(rows[0].querySelector('strong').textContent).toBe('配图');
+    expect(rows[0].querySelector('ion-badge').textContent.trim()).toBe('2');
+    expect(rows[1].querySelector('img,video,button')).toBeNull();
+    expect(rows[1].textContent).toContain('附件已不可用');
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    rows[0].querySelector('button').click();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(['/media'], {
+      state: {
+        initial: 0,
+        media: [
+          expect.objectContaining({
+            url: image.url,
+            origin: expect.objectContaining({ messageId: encodeId(wireMessage.id) }),
+          }),
+          expect.objectContaining({ state: AttachmentState.unavailable }),
+        ],
+      },
+    });
+  });
+
+  it('shows the cached link title, hostname, thumbnail and file metadata, and opens records by saved id', async () => {
+    const url = 'https://example.org/photo';
+    fixture.detectChanges();
+    peer.expect('savedMessages.list').flush({
+      savedMessages: [
+        {
+          ...savedSnapshot(),
+          message: url,
+          metadata: {
+            linkPreviews: [
+              {
+                url,
+                status: LinkPreviewStatus.ready,
+                title: '拍摄指南',
+                image: { url: '/cached.png', width: 10, height: 10 },
+              },
+            ],
+          },
+        },
+        {
+          ...savedSnapshot(),
+          id: '499',
+          messageType: MessageType.file,
+          attachments: [{ id: '800', kind: 'application/pdf', fileName: '路线图.pdf', size: 2048, url: '/map.pdf' }],
+        },
+        { ...savedSnapshot(), id: '498', messageType: MessageType.forwarded, forwardedBundleId: '999' },
+      ],
+    });
+    await settle();
+    fixture.detectChanges();
+    const rows = fixture.nativeElement.querySelectorAll('app-saved-message-preview');
+    expect(rows[0].textContent).toContain('拍摄指南');
+    expect(rows[0].textContent).toContain('example.org');
+    expect(rows[0].querySelector('img').getAttribute('src')).toBe('/cached.png');
+    expect(rows[1].textContent).toContain('路线图.pdf');
+    expect(rows[1].textContent).toContain('2.0 KB');
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    rows[2].click();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(['/chats/saved', '498', 'forwarded']);
   });
 });

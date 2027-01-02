@@ -1,17 +1,13 @@
 import type { SavedMessageResponse } from '../../../generated/models';
-import type { MessageContent } from '../message/message';
+import type { MessageAttachmentSource } from '../message-attachments/message-attachments';
 
-export function savedMessageContent(saved: SavedMessageResponse): MessageContent {
+export function savedMessageContent(saved: SavedMessageResponse): MessageAttachmentSource {
   const sticker = saved.sticker;
   return {
     id: saved.originalMessageId,
     chatId: saved.originalChatId,
     sender: saved.sender,
     createdAt: saved.originalCreatedAt,
-    message: saved.message,
-    metadata: saved.metadata,
-    mentions: saved.mentions,
-    forwardedBundleId: saved.forwardedBundleId,
     messageType: saved.messageType,
     attachments: saved.attachments,
     sticker: sticker

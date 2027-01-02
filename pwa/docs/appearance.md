@@ -119,8 +119,9 @@ iOS 根布局保留 Ionic 默认 body 样式，不根据 VisualViewport 的 resi
 - 分格算法的对照基准固定到上述 Telegram Android commit。`telegram-album-fixtures.json` 的标准坐标由 `scripts/telegram-album-reference.py` 从该版本 Java 原始表达式生成，测试逐项精确比较行列、整数宽度及 float 高度，不以移植实现自身生成期望值。
 - 发送气泡保留应用蓝色与白色文字。媒体预览从顶部开始，按钮悬浮，底部为同消息 gallery。媒体查看器弹层打开和关闭均使用 180ms 淡入淡出，画布与背景同步变化，不做位移或缩放。
 - 媒体查看器以图片实际缩放尺寸扩展滚动区域，未超出视口的轴居中，不同比例的留白不随倍率扩展。高宽比至少 3 的图片使用适宽阅读尺寸，宽高比至少 3 的图片使用适高阅读尺寸；其他图片的阅读尺寸取原始尺寸与初始显示尺寸两倍中的较大者。
+- 收藏页使用与接收气泡同色的连续列表，行间细线分隔。正文统一左对齐，摘要最多两行，下方以 caption 字号显示来源和时间。媒体、文件和带预览的链接在右侧显示 52px 方形缩略图或类型标识，行尾菜单按钮为 44px。详情正文最大宽度 720px。
 - 完整置顶列表使用 Ionic 列表行，左侧为 40px 作者头像，首行显示作者和置顶时间，摘要最多三行，媒体仅显示文字摘要。话题入口位于摘要右侧，排序时原位禁用。有管理权限时，行尾显示灰色取消置顶按钮，排序时替换为等宽的拖动手柄。消息菜单和列表中的取消置顶按钮共用带斜线的图钉，置顶操作和置顶栏使用普通图钉。列表不显示气泡、日期分组或浮动日期。
-- 会话消息区使用全局页面背景（浅色 `#f5f5f5`、深色 `#000`）。接收气泡在浅色模式下为白色（`#fff`），深色模式下使用 `--ion-background-color-step-100`（`#1a1a1a`），发送气泡用 `--ion-color-primary`。创建/加入/加好友页（StartChat）、收藏页与资料类页面一样通过 IonContent 的 `color="light"` 设置背景。
+- 会话消息区使用全局页面背景（浅色 `#f5f5f5`、深色 `#000`）。接收气泡在浅色模式下为白色（`#fff`），深色模式下使用 `--ion-background-color-step-100`（`#1a1a1a`），发送气泡用 `--ion-color-primary`。创建/加入/加好友页（StartChat）与资料类页面一样通过 IonContent 的 `color="light"` 设置背景。
 
 引用形状、气泡内边距和消息分组参考 [TG iOS 引用布局](https://github.com/TelegramMessenger/Telegram-iOS/blob/6ad963e5b62d354da79040f388ae2b9132fb17b8/submodules/TelegramUI/Components/Chat/ChatMessageReplyInfoNode/Sources/ChatMessageReplyInfoNode.swift)与[消息布局常量](https://github.com/TelegramMessenger/Telegram-iOS/blob/6ad963e5b62d354da79040f388ae2b9132fb17b8/submodules/TelegramUI/Components/Chat/ChatMessageItemCommon/Sources/ChatMessageItemCommon.swift)。参数表达应用的外观选择，不意味着在所有主题和系统字体设置下与 TG 逐像素一致。
 
@@ -130,7 +131,7 @@ iOS 根布局保留 Ionic 默认 body 样式，不根据 VisualViewport 的 resi
 
 NotificationPrompt 使用 Angular 默认的 Emulated 封装，模板内 spinner 的定位和显隐由组件样式负责。Ionic 动态生成的通知弹窗按钮与外框样式放在 `styles.scss`，通过 `ion-alert.notification-prompt` 限定作用范围。底部 Toast 的紧凑宽度、居中文字和上移距离同样放在 `styles.scss`，避让距离读取 `--app-footer-height`；会话页把输入区高度写入该变量，没有输入区的页面按 0 处理。
 
-下表覆盖手写 SCSS 和内联样式。每一组样式对应可见需求或布局约束，框架及库内部样式不在应用中复制。按钮的默认零内边距、零边框和点击光标由 Ionic normalize 提供；单图标按钮使用 grid 居中。收藏页面通过 IonContent 的 color 设置背景，不需要专用 SCSS。Ionic display 工具样式负责布局占位页的响应式隐藏；padding 和 text-alignment 工具样式用于内容排版。
+下表覆盖手写 SCSS 和内联样式。每一组样式对应可见需求或布局约束，框架及库内部样式不在应用中复制。按钮的默认零内边距、零边框和点击光标由 Ionic normalize 提供；单图标按钮使用 grid 居中。Ionic display 工具样式负责布局占位页的响应式隐藏；padding 和 text-alignment 工具样式用于内容排版。
 
 | 文件/组件                                  | 保留的用途                                                                                                                                                                                                                                                                                                   |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -145,7 +146,7 @@ NotificationPrompt 使用 Angular 默认的 Emulated 封装，模板内 spinner 
 | UserPresenceDisplay / GroupPresenceDisplay | 正常字重的单行状态、固定行高占位、紧凑加载线框。                                                                                                                                                                                                                                                             |
 | ChatDetails                                | 内容容器、安全区、居中资料、横排操作及紧凑标签。                                                                                                                                                                                                                                                             |
 | ConversationPage                           | 360px 信息栏、移动端普通会话标题无法完整显示时操作收进竖排三点菜单并在下方弹出带图标的纵向操作列表、手动锚点下关闭浏览器二次锚定、未读线、下箭头、表态、提及、回到底部按钮（从上到下排列，按钮间距 16px；隐藏项不占位，其余按钮向底部补齐） 与置顶/回复栏；吸顶语音播放条；主 toolbar 保留底边，置顶栏有自己的底边。 |
-| SavedMessageList                           | 收藏消息背景、来源与快照操作排列；用于全局收藏页面。                                                                                                                                                                                                                                                         |
+| SavedMessageList 及其预览和详情            | 收藏列表行、摘要、缩略图和详情排版。文件标识与资料页共用 FileBadge。                                                                                                                                                                                                                                                 |
 | Message                                    | 气泡、尾巴、作者分组、媒体贴边、时间、引用、桌面 hover 与手机回复手势反馈。                                                                                                                                                                                                                                  |
 | MessageAuthor                              | 用户名、用户组和性别在同一行的颜色及密度。                                                                                                                                                                                                                                                                   |
 | MessageReactions                           | 气泡下方的表情、计数和重叠用户头像。                                                                                                                                                                                                                                                                         |

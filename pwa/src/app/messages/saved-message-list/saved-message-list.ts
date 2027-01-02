@@ -1,7 +1,9 @@
-import { Component, computed, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslocoPipe } from '@jsverse/transloco';
-import { MessageDatePipe } from '../message-date.pipe';
+import { Router } from '@angular/router';
+import { ellipsisHorizontal } from 'ionicons/icons';
+import { ContextPress } from '../../ui/context-press';
 import {
   IonInfiniteScroll,
   IonInfiniteScrollContent,
@@ -10,29 +12,31 @@ import {
   IonPopover,
   IonList,
   IonItem,
+  IonButton,
+  IonIcon,
+  IonText,
   type InfiniteScrollCustomEvent,
 } from '@ionic/angular';
 import { firstValueFrom, Subject, takeUntil } from 'rxjs';
 import { RpcApi } from '../../../generated/rpc-api';
-import type { SavedMessageResponse } from '../../../generated/models';
+import { MessageType, type SavedMessageResponse } from '../../../generated/models';
 import { Connection } from '../../api/connection';
-import type { SnowflakeID } from '../../api/snowflake-id';
+import { decodeId, type SnowflakeID } from '../../api/snowflake-id';
 import { ConversationNavigation } from '../../conversations/conversation-navigation';
 import { fillScrollViewport } from '../../scrolling/fill-scroll-viewport';
 import { SessionStore } from '../../session/session-store';
 import { LoadError } from '../../ui/load-error/load-error';
-import { Message, type MessageMenuSelection } from '../message/message';
-import { savedMessageContent } from './saved-message-content';
+import { SavedMessagePreview } from './saved-message-preview';
 import { readPages } from '../../api/query';
 import { RpcError, RpcErrorCode } from '../../api/rpc-error';
 
 @Component({
   selector: 'app-saved-message-list',
-  host: { '[class.load-error-page]': 'failed() && !savedRows().length' },
+  host: { '[class.load-error-page]': 'failed() && !loaded()' },
   templateUrl: './saved-message-list.html',
   styleUrl: './saved-message-list.scss',
   imports: [
-    MessageDatePipe,
+    ContextPress,
     TranslocoPipe,
     LoadError,
     IonInfiniteScroll,
@@ -42,11 +46,16 @@ import { RpcError, RpcErrorCode } from '../../api/rpc-error';
     IonPopover,
     IonList,
     IonItem,
-    Message,
+    IonButton,
+    IonIcon,
+    IonText,
+    SavedMessagePreview,
   ],
 })
 export class SavedMessageList {
-  protected readonly session = inject(SessionStore);
+  private readonly router = inject(Router);
+  protected readonly moreIcon = ellipsisHorizontal;
+  private readonly session = inject(SessionStore);
   private readonly savedApi = inject(RpcApi);
   private readonly navigation = inject(ConversationNavigation);
   private readonly destroyRef = inject(DestroyRef);
@@ -54,10 +63,8 @@ export class SavedMessageList {
   private refreshPending = false;
   private retryMore = false;
   private readonly cancelReads = new Subject<void>();
-  protected readonly saved = signal<SavedMessageResponse[]>([]);
-  protected readonly savedRows = computed(() =>
-    this.saved().map((item) => ({ item, content: savedMessageContent(item) })),
-  );
+  readonly saved = signal<SavedMessageResponse[]>([]);
+  readonly loaded = signal(false);
   protected readonly nextCursor = signal<SnowflakeID | undefined>(undefined);
   protected readonly loading = signal(false);
   protected readonly failed = signal(false);
@@ -65,10 +72,16 @@ export class SavedMessageList {
   protected readonly removeFailed = signal(false);
   protected readonly menu = signal<{ item: SavedMessageResponse; event: MouseEvent } | undefined>(undefined);
 
-  protected openMenu(item: SavedMessageResponse, selection: MessageMenuSelection) {
-    const point = selection.point ?? { x: selection.rect.x + selection.rect.width / 2, y: selection.rect.y };
-    this.menu.set({ item, event: new MouseEvent('contextmenu', { clientX: point.x, clientY: point.y }) });
+  openMenu(item: SavedMessageResponse, event: MouseEvent) {
+    this.menu.set({ item, event });
   }
+
+  protected open(item: SavedMessageResponse) {
+    const id = decodeId(item.id);
+    if (item.messageType === MessageType.forwarded) return this.router.navigate(['/chats/saved', id, 'forwarded']);
+    return this.router.navigate(['/chats/saved'], { queryParams: { detail: id }, state: { fromSavedList: true } });
+  }
+
   constructor() {
     fillScrollViewport(this.loading, this.failed, this.nextCursor, () => this.load(true));
     this.reset();
@@ -90,6 +103,7 @@ export class SavedMessageList {
     this.menu.set(undefined);
     this.cancelReads.next();
     this.saved.set([]);
+    this.loaded.set(false);
     this.nextCursor.set(undefined);
     this.loading.set(false);
     this.removing.set(false);
@@ -147,6 +161,7 @@ export class SavedMessageList {
         const item = this.saved().find((item) => item.id === selection.item.id);
         return item ? { ...selection, item } : undefined;
       });
+      this.loaded.set(true);
       this.nextCursor.set(page.cursor);
     } catch (error) {
       if (version === this.version) {
@@ -156,6 +171,7 @@ export class SavedMessageList {
           (error.code === RpcErrorCode.Unauthorized || error.code === RpcErrorCode.Forbidden)
         ) {
           this.saved.set([]);
+          this.loaded.set(false);
           this.nextCursor.set(undefined);
           this.menu.set(undefined);
           this.retryMore = false;

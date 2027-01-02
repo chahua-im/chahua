@@ -2,8 +2,7 @@ import { AttachmentState } from '../../../generated/models';
 import { TestBed } from '@angular/core/testing';
 import { LinkPreviewStatus, MessageType, type SavedMessageResponse } from '../../../generated/models';
 import { encodeId } from '../../api/snowflake-id';
-import { Message } from '../message/message';
-import { savedMessageContent } from './saved-message-content';
+import { SavedMessageDetail } from './saved-message-detail';
 
 const snapshot: SavedMessageResponse = {
   id: encodeId('500'),
@@ -21,7 +20,7 @@ const snapshot: SavedMessageResponse = {
   mentions: [],
 };
 
-describe('savedMessageContent rendered by Message', () => {
+describe('SavedMessageDetail', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'ResizeObserver',
@@ -34,11 +33,9 @@ describe('savedMessageContent rendered by Message', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   async function render(message: SavedMessageResponse) {
-    await TestBed.configureTestingModule({ imports: [Message] }).compileComponents();
-    const fixture = TestBed.createComponent(Message);
-    fixture.componentRef.setInput('message', savedMessageContent(message));
-    fixture.componentRef.setInput('own', false);
-    fixture.componentRef.setInput('interactive', false);
+    await TestBed.configureTestingModule({ imports: [SavedMessageDetail] }).compileComponents();
+    const fixture = TestBed.createComponent(SavedMessageDetail);
+    fixture.componentRef.setInput('item', message);
     fixture.detectChanges();
     return fixture;
   }
@@ -66,12 +63,14 @@ describe('savedMessageContent rendered by Message', () => {
     fixture.destroy();
   });
 
-  it('maps saved preview metadata without consulting the original message', () => {
+  it('opens saved link previews without consulting the original message', async () => {
     const metadata = {
       linkPreviews: [{ url: 'https://example.com/', status: LinkPreviewStatus.ready, title: 'Saved title' }],
     };
-    expect(savedMessageContent({ ...snapshot, metadata }).metadata).toEqual(metadata);
-    expect(savedMessageContent(snapshot).metadata).toBeUndefined();
+    const fixture = await render({ ...snapshot, metadata });
+    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('app-message-link-previews a');
+    expect(link.href).toBe('https://example.com/');
+    expect(link.textContent).toContain('Saved title');
   });
 
   it('renders snapshot metadata and original attachment downloads without a live message', async () => {
@@ -102,13 +101,7 @@ describe('savedMessageContent rendered by Message', () => {
     );
     expect(download.download).toBe('记录.pdf');
     expect(element.querySelector('.reply-button')).toBeNull();
-    const menu = vi.fn();
-    fixture.componentInstance.menu.subscribe(menu);
-    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
-    element.querySelector('.bubble')!.dispatchEvent(event);
-    expect(menu).not.toHaveBeenCalled();
-    expect(event.defaultPrevented).toBe(false);
-    expect(savedMessageContent(snapshot)).not.toHaveProperty('reactions');
+    expect(element.querySelector('.bubble')).toBeNull();
   });
 
   it('plays a saved sticker using only the media fields available in its snapshot', async () => {

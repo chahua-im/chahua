@@ -26,12 +26,7 @@
     [interactive]="canInteract() && canOpenThread()"
     (open)="openThread.emit($event)" />
 } @else if (message().messageType === system) {
-  <p
-    #systemMessage
-    class="system-message"
-    [attr.inert]="selecting() ? '' : null"
-    (contextmenu)="showMenu($event, systemMessage)"
-    (pointerdown)="startPress($event, systemMessage)">
+  <p class="system-message" [attr.inert]="selecting() ? '' : null">
     <app-message-preview
       [groupId]="groupId()"
       [class.pin-notice]="isPinNotice(message().systemKind)"
@@ -137,7 +132,7 @@
           <div class="media-content" [attr.inert]="preview() ? '' : null" (click)="sticker($event)">
             <app-message-attachments
               [message]="message()"
-              [dockEnabled]="!record() && savedId() == null"
+              [dockEnabled]="!record()"
               [staticPreview]="preview()"
               [overlayTime]="mediaOverlay()"
               [outgoing]="own()"
@@ -226,7 +221,7 @@
             ) {
               <app-message-link-previews
                 [previews]="message().metadata!.linkPreviews"
-                [interactive]="!preview() && !selecting() && (canInteract() || savedId() != null || record())" />
+                [interactive]="!preview() && !selecting() && (canInteract() || record())" />
             }
             @if (forwardedReplies != null) {
               <div class="message-metadata">
